@@ -37,8 +37,9 @@ const shot = (name) => withPage(async (s) => {
 // 侧栏「最近」列表里的会话标题：按文档顺序取「最近」标记之后、时间标签之外的叶子文本。
 // 不能全页乱取——会把「编辑(E)」这类菜单项当标题点出去。
 const recentTitles = () => withPage((s) => s.evaluate(`(() => {
+  const vis = (e) => e.checkVisibility ? e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : true;
   const leaves = [...document.querySelectorAll('*')].filter(e =>
-    e.children.length === 0 && (e.innerText || '').trim().length > 0);
+    e.children.length === 0 && vis(e) && (e.innerText || '').trim().length > 0);
   const texts = leaves.map(e => (e.innerText || '').trim());
   const start = texts.indexOf('最近');
   if (start < 0) return [];
@@ -54,10 +55,16 @@ const recentTitles = () => withPage((s) => s.evaluate(`(() => {
 
 async function clickTitle(title) {
   return withPage(async (s) => {
+    // 必须过滤可见性 + 侧栏区域：WorkBuddy 会把旧会话壳以 opacity:0 保留在 DOM 里，
+    // 其标题节点有真实坐标且可能排在侧栏前面，不过滤就会点到隐藏节点上（实测踩坑）。
     const box = await s.evaluate(`(() => {
       const t = ${JSON.stringify(title)};
-      const el = [...document.querySelectorAll('*')].find(e =>
-        e.children.length === 0 && (e.innerText || '').trim() === t);
+      const vis = (e) => e.checkVisibility ? e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : true;
+      const el = [...document.querySelectorAll('*')].find(e => {
+        if (e.children.length !== 0 || (e.innerText || '').trim() !== t || !vis(e)) return false;
+        const r = e.getBoundingClientRect();
+        return r.left < 400 && r.top > 150 && r.width > 0;
+      });
       if (!el) return null;
       const r = el.getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
@@ -78,7 +85,7 @@ const before = await recentTitles();
 const task = {
   taskId: 'wb-lock',
   title: '会话锁定验收',
-  brief: '请写一段 50 字以上的中文说明：为什么多会话共用一个界面时，读取任务结果前必须先确认会话身份。',
+  brief: '请写一段 50 字以上的中文说明：为什么读取任务结果前必须先确认当前会话身份，而不能直接相信页面内容。',
   outputPath: OUTPUT,
   acceptance: { minBytes: 100, mustContain: ['会话'] },
   requiredCapabilities: ['file-write'],
@@ -101,6 +108,19 @@ const clicked = await clickTitle(oldTitle);
 log('点击结果:', clicked);
 await new Promise(r => setTimeout(r, 1500));
 await shot('lock-02-switched');
+
+// 等切换真正生效（页面文本不再含跟踪码），最多 6s——把导航延迟和锁判定分开测
+let switched = false;
+for (let i = 0; i < 12; i++) {
+  const body = await withPage((s) => s.bodyText());
+  if (!body.includes(trackId)) { switched = true; break; }
+  await new Promise(r => setTimeout(r, 500));
+}
+log('切换已生效（跟踪码离开页面）:', switched);
+if (!switched) {
+  log('切换未生效：验收基础设施问题，非锁逻辑问题，中止');
+  process.exit(2);
+}
 
 const r2 = await driver.readResult(handle);
 log('切走后轮询:', JSON.stringify({ status: r2.status, sessionSwitched: r2.sessionSwitched, message: r2.message }));
