@@ -26,12 +26,17 @@ import { ApprovalStore } from './controller/approvals.mjs';
 import { normalizeRequirements } from './controller/router.mjs';
 import { Notifier } from './notify/channels.mjs';
 import { createPanelServer } from './panel/server.mjs';
+import { validateConfig, formatConfigErrors } from './configSchema.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
 function loadConfig() {
-  const raw = JSON.parse(readFileSync(join(ROOT, 'config', 'collab.json'), 'utf8'));
+  const rawText = readFileSync(join(ROOT, 'config', 'collab.json'), 'utf8');
+  const raw = JSON.parse(rawText);
+  // 未知键静默忽略是踩过的坑（键名写错=配置没生效但没人知道），这里直接报错带行号
+  const errs = validateConfig(raw, rawText);
+  if (errs.length) throw new Error(`配置 schema 校验失败：\n${formatConfigErrors(errs)}`);
   return {
     ...raw,
     sessionsRoot: resolve(ROOT, 'config', raw.sessionsRoot ?? '../sessions'),
@@ -131,13 +136,18 @@ function parseFlags(argv) {
 
 async function cmdDrivers() {
   const config = loadConfig();
-  const { controller, outbox } = buildController(config, { verbose: false });
+  const { controller, outbox, skipped } = buildController(config, { verbose: false });
   const probes = await controller.probeDrivers();
   console.log('成员探活：');
   for (const p of probes) {
-    console.log(`  ${p.ok ? '✓' : '✗'} ${p.id}（${p.kind}，cost ${p.cost ?? 1}）— ${p.detail ?? ''}`);
+    console.log(`  ${p.ok ? '✓' : '✗'} ${p.id}${p.kind === 'mock' ? ' [模拟]' : ''}（${p.kind}，cost ${p.cost ?? 1}）— ${p.detail ?? ''}`);
   }
   if (!probes.length) console.log('  （配置里没有启用任何成员）');
+  // 禁用/跳过显式告警：静默跳过曾被误判成「成员不存在」
+  if (skipped.length) {
+    console.log('\n已禁用/跳过的成员：');
+    for (const s of skipped) console.log(`  - ${s.id}：${s.reason}`);
+  }
   console.log(`\n会话目录：${config.sessionsRoot}`);
   console.log(`通知落盘：${outbox}`);
 }

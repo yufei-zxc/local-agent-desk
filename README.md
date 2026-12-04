@@ -1,6 +1,6 @@
 # agent-collab
 
-把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI，均通过真机验证）**。4 个成员可用；核心命题「便宜的干粗活、贵的干细活」尚待验证。
+把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证**。4 个成员可用；核心命题按「链路 + 配置择优」口径已验证（3/4 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。
 
 > **接手开发请先读 [`HANDOVER-TO-DOUBAO.md`](./HANDOVER-TO-DOUBAO.md)**：当前真实状态、60 秒上手命令、待办优先级与验收标准、禁区清单、已踩过的坑。
 > 需要历史背景与完整风险清单再读 [`HANDOVER.md`](./HANDOVER.md)。
@@ -11,6 +11,13 @@
 - **不碰 DSH 本体**：独立目录、独立进程，可脱离宿主单跑。
 - **只信产物**：任务必须带 `outputPath + acceptance`，验收由机器判定，不看「我做好了」这类回报。
 - **批准不靠布尔开关**：不可逆动作落成待办记录，带任务指纹，批准后才执行。
+
+## 形态级限制（派单前必读）
+
+- **两个真成员都是 GUI 附着**：豆包走 CDP 9222、WorkBuddy 走 CDP 9223，共用同一块真人桌面。这不是 bug，是形态——它决定了这个团队**只能在你不用电脑的时候干活**，否则派单会和你抢界面。
+- **派单期间不要切会话**：WorkBuddy 所有会话共用一个渲染进程，切走即读串。P0-A 会话锁定会检测到切换并显式报 `failed`（`sessionSwitched: true`），但任务本身仍被打断——锁是止损，不是免死。
+- **CLI 路线为何搁置**：WorkBuddy 安装包只有 lite 构建（无 TUI、无 `login` 子命令），且账号非标准版取不到 API Key，两条自助路都已证伪（详见下文 WorkBuddy 成员节）。不要再去扫码或索要 Key。
+- **Mock 产物无实质内容**：文件头自标「由 MockDriver 生成」。验证报告里 mock 命中必须单列，不能拿 mock 证据当真实能力或省钱证据。
 
 ## 目录
 
@@ -42,14 +49,17 @@ agent-collab/
 │  │  ├─ server.mjs            面板后端：零依赖 HTTP，7 个接口 + 目录穿越防护
 │  │  └─ index.html            单页面板（待审批 / 路由预览 / 会话详情 / 账本）
 │  ├─ debateBridge.mjs         复用 dsh-debate core（不做任何编排）
+│  ├─ configSchema.mjs         配置 schema 校验：未知键报错带行号
 │  └─ cli.mjs                  命令行入口
 ├─ tests/
 │  ├─ mock-e2e.mjs             21 项 P1 全链路 + 失败路径
 │  ├─ p2-routing-approval.mjs  29 项 P2 路由打分 + 批准闸门
 │  ├─ p3-panel-notify.mjs      54 项 P3 面板接口 + 并发锁 + 通知降级
-│  ├─ workbuddy-driver.mjs     26 项 成员契约 + 校准闸门 + 路由淘汰
+│  ├─ workbuddy-driver.mjs     43 项 成员契约 + 校准闸门 + 路由淘汰 + 会话锁定
 │  ├─ workbuddy-cli-driver.mjs 87 项 CLI 参数拼装 + 输出解析 + 中止/超时 + 路由淘汰
-│  └─ credentials.mjs          60 项 凭据优先级 + 多键解析 + 不泄露 token
+│  ├─ credentials.mjs          60 项 凭据优先级 + 多键解析 + 不泄露 token
+│  ├─ config-schema.mjs        12 项 未知键带行号 + 自由键表 + 真实配置零误报
+│  └─ ledger-cost.mjs          14 项 成本账本三字段 + 批准不能覆盖验收
 ├─ scripts/
 │  ├─ probe-ui.mjs             通用 CDP 界面探测器（给没有选择器的 Electron 应用用）
 │  ├─ diagnose-wb.mjs          WorkBuddy 成员诊断（构建产物/凭据/命令表/探活/端口）
@@ -394,6 +404,8 @@ node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png
 - **选择器依赖 UI**：豆包改版需更新 `doubao-selectors.json`。
 - **Mock 产物无实质内容**：文件头已标注，用于验证链路而非验证分析质量。
 - **成本是相对指数而非真实计费**：`cost` 只用于排序，不代表实际花费。
+- **成本账本是 proxy 口径**：账本 `driverCost / wallMs / desktopMs` 三字段中 cost 为相对指数；`desktopMs` 只计 GUI 附着成员占真人桌面的时长，mock 与 CLI 子进程记 0。
+- **稳态负载可能把粗活推给贵成员**：公平性因子 `1/(1+已接单数)` 在当前权重下可压过成本因子（实测反例见 `docs/P0B-VERIFICATION.md` §3.1）；权重调整待拍板。
 - **面板无鉴权**：只监听回环地址，靠「本机可信」这一假设。要放局域网必须先加鉴权。
 - **面板轮询 5s**：没有 SSE/WebSocket，会话多时会有无谓请求；页面不可见时自动停拉。
 - **企业微信只做群机器人**：没有应用号回执与消息卡片按钮，批准仍需点进面板。

@@ -442,7 +442,7 @@ export class CollabController {
 
       const status = normalizeStatus(poll?.status);
       if (status !== 'done') {
-        ledger({ step: 'task.failed', taskId: task.taskId, detail: poll?.message, timeout: Boolean(poll?.timeout) });
+        ledger({ step: 'task.failed', taskId: task.taskId, detail: poll?.message, timeout: Boolean(poll?.timeout), ...costFields(driver, poll) });
         this.onEvent({ type: 'task.failed', taskId: task.taskId });
         return {
           task, status: TASK_STATUS.FAILED, accepted: false,
@@ -455,6 +455,7 @@ export class CollabController {
       ledger({
         step: 'task.verified', taskId: task.taskId, ok: check.ok,
         verdict: check.verdict, checks: check.checks,
+        ...costFields(driver, poll),
       });
       this.onEvent({ type: 'task.verified', taskId: task.taskId, ok: check.ok });
 
@@ -469,6 +470,7 @@ export class CollabController {
         routing,
         driverMeta: poll?.driverMeta ?? null,
         elapsedMs: poll?.elapsedMs ?? null,
+        ...costFields(driver, poll),
       };
     } finally {
       const current = this.#inFlight.get(driver.id) ?? 1;
@@ -586,7 +588,21 @@ export function serializeResult(r) {
     } : null,
     verification: r.verification ?? null,
     elapsedMs: r.elapsedMs ?? null,
+    driverCost: r.driverCost ?? null,
+    wallMs: r.wallMs ?? null,
+    desktopMs: r.desktopMs ?? null,
   };
+}
+
+/**
+ * 成本账本字段（proxy 口径：cost 是相对指数不是金额；desktopMs 只计 GUI 附着成员
+ * 占用真人桌面的时长，mock/CLI 子进程不占桌面记 0）。成功与失败都记账——
+ * 「a cheap run that fails is not a saving」。
+ */
+export function costFields(driver, poll) {
+  const wallMs = poll?.elapsedMs ?? null;
+  const gui = driver?.kind === 'doubao' || driver?.kind === 'workbuddy';
+  return { driverCost: driver?.cost ?? null, wallMs, desktopMs: gui ? wallMs : 0 };
 }
 
 function readJson(path) {

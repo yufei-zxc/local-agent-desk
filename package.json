@@ -15,7 +15,7 @@
     "approvals": "node src/cli.mjs approvals",
     "panel": "node src/cli.mjs panel",
     "demo": "node src/cli.mjs demo",
-    "test": "node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs",
+    "test": "node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs && node tests/config-schema.mjs && node tests/ledger-cost.mjs",
     "test:p1": "node tests/mock-e2e.mjs",
     "test:p2": "node tests/p2-routing-approval.mjs",
     "test:p3": "node tests/p3-panel-notify.mjs",
@@ -27,6 +27,8 @@
     "wb:check": "node scripts/set-token.mjs --check",
     "verify:wb": "node scripts/verify-workbuddy-real.mjs",
     "probe": "node scripts/probe-ui.mjs",
-    "test:cred": "node tests/credentials.mjs"
+    "test:cred": "node tests/credentials.mjs",
+    "test:schema": "node tests/config-schema.mjs",
+    "test:ledger": "node tests/ledger-cost.mjs"
   }
 }
