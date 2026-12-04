@@ -2,16 +2,16 @@
 
 | 项 | 值 |
 |---|---|
-| 报告时间 | 2026-12-04 13:50 |
+| 报告时间 | 2026-12-04 13:50，状态更新 14:08 |
 | 项目版本 | 0.2.0（package.json） |
 | 项目根目录 | `C:\Users\Lenovo\.dsh\agent-collab` |
 | 运行环境 | Node v22.22.2（要求 `>=22`）；**零运行时依赖**，无 `node_modules`、无 lockfile |
-| 版本控制 | **未初始化 git**（重要，见 R1） |
-| 测试基线 | `npm test` → 6 个文件 / **277 项** / 全绿（本次实测，exit 0） |
+| 版本控制 | 已初始化 git，5 个提交，39 个跟踪文件；最新 `e543578`（详见 3.R1 的作者异常提示） |
+| 测试基线 | `npm test` → 6 个文件 / **277 项** / 全绿（14:00 实测，exit 0） |
 
 ## 0. 一句话现状
 
-P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工批准闸门 → 协作面板 + 企业微信通知）已全部完成并在 Mock 链路上验证通过。四个真实成员 driver 代码就绪，但配置中全部 `enabled: false`——**当前系统实际只有两个 Mock 成员在跑，没有任何真实模型参与**。阻塞点不在代码，在三件外部依赖：WorkBuddy CLI 凭据、WorkBuddy 调试端口 9223、豆包「工作」模式页面。
+P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工批准闸门 → 协作面板 + 企业微信通知）已全部完成并在 Mock 链路上验证通过。**豆包成员已于 14:01 接通并通过真机验证**（真实豆包写出 706B 产物，机器验收 3/3 通过）。当前 `drivers` 探活到 3 个可用成员：2 个 Mock + 豆包。剩下两个 WorkBuddy 成员仍 `enabled: false`，阻塞点不在代码，在两项外部依赖：WorkBuddy CLI 凭据、调试端口 9223。
 
 ---
 
@@ -32,7 +32,7 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 |---|---|---|---|---|---|
 | `mock-planner` | mock | `MockDriver.mjs` | 160 | **enabled** | 可跑，含故障注入 |
 | `mock-writer` | mock | `MockDriver.mjs` | 160 | **enabled** | 可跑 |
-| `doubao` | doubao | `DoubaoDriver.mjs` | 311 | disabled | **CDP 9222 当前在线**，页面为真实豆包会话，技术上前置条件已满足 |
+| `doubao` | doubao | `DoubaoDriver.mjs` | 311 | **enabled**（14:01 开启） | **已真机验证通过**：`drivers` 报「豆包可驱动（本地电脑已就绪）」；冒烟产物 `D:/agent-collab-test/p1/sessions/20261204060107-doubao-smoke/artifacts/doubao-check.md`（706B） |
 | `workbuddy` | workbuddy-cli | `WorkBuddyCliDriver.mjs` | 504 | disabled | **缺凭据**，`.credentials/` 目录不存在，driver 静态判失败、不启子进程 |
 | `workbuddy-ui` | workbuddy | `WorkBuddyDriver.mjs` | 266 | disabled | **9223 未监听**；选择器 `_status: "uncalibrated"`，探活即失败 |
 
@@ -92,9 +92,11 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 
 ### P0 — 阻塞真实运行，必须最先做
 
+> 状态更正：T1 已于 14:01 完成（非本次报告作者执行，见 R1）。T2 与 T3 是**二选一**，不是都要做。
+
 | # | 事项 | 具体动作 | 验收标准 |
 |---|---|---|---|
-| T1 | 豆包真成员回归（**成本最低，建议第一步**） | 9222 已在线，把 `config/collab.json` 中 `doubao.enabled` 改 `true` → `node src/cli.mjs drivers` → `node tests/doubao-smoke.mjs` | `drivers` 显示豆包探活通过；冒烟脚本产物落盘且验收通过 |
+| ~~T1~~ | ~~豆包真成员回归~~ **已完成 14:01** | `doubao.enabled: true` + `tests/doubao-smoke.mjs` | 已达成：真实产物 706B，3 项校验通过，`drivers` 探活正常 |
 | T2 | WorkBuddy CLI 凭据注入 | 取 key（`https://copilot.tencent.com/profile/`）→ `npm run wb:set-token`（自动写入 `CODEBUDDY_INTERNET_ENVIRONMENT=internal`）→ `npm run wb:check` → `workbuddy.enabled: true` → `npm run verify:wb` | `wb:check` 返回已认证 + 指纹；`verify:wb` 真模型写出文件并通过验收 |
 | T3 | WorkBuddy CDP 回退路线（T2 失败的备选） | 托盘退出 → `wb-debug-restart.cmd`（确认 9223 通）→ `probe-ui.mjs --port 9223` → 填 `workbuddy-selectors.json` → `_status: "calibrated"` → `workbuddy-ui.enabled: true` | `drivers` 中 workbuddy-ui 探活通过；单任务派单成功 |
 
@@ -123,7 +125,7 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 
 ### 高
 
-- **R1 无版本控制。** `git status` 报 `not a git repository`。277 项测试与全部源码仅存于本地单一副本，任何误删/误改不可回滚。**接手第一件事请初始化仓库并提交基线。**
+- **R1 版本控制已建立，但有两笔提交来源不明。** 仓库于 14:00:16 由署名 `agent-collab-local <agent-collab@local.invalid>` 的进程初始化，并产生两笔提交：`8f72666`（baseline，含本报告）与 `5a002d0`（开启豆包 + 声称冒烟通过）。作者身份不是本报告作者，**该进程未在报告中登记**。经独立复核，`5a002d0` 陈述的成果属实（产物文件存在、706B、`drivers` 探活正常），但审计时需知道：这两笔提交的执行者未知，不排除是并行会话或人工脚本所为。后续提交请使用真实身份配置（`git config user.name/user.email`），避免继续混入 `local.invalid`。
 - **R2 三处硬编码绝对路径，换机即断。**
   - `src/debateBridge.mjs:18` → `DEFAULT_DEBATE_PLUGIN = 'C:/Users/Lenovo/.dsh/plugins-src/dsh-debate'`
   - `src/drivers/WorkBuddyCliDriver.mjs:31` → codebuddy CLI 路径 `C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy`
@@ -137,7 +139,7 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 - **R4 外部硬依赖 `dsh-debate` 的 `dist`。** 通过 `createRequire` 加载 `plugins-src/dsh-debate/dist/index.js`（CJS 产物）。该插件处于**共存观察期**，`scripts/coexist.mjs` 存在——**不要执行 `coexist.mjs remove`**，否则 agent-collab 的讨论环节立即失效。同时 dist 是构建产物，若上游重新构建导致 API 变动，这里会静默崩。
 - **R5 WorkBuddy CLI 无自助登录能力。** 该安装包（v2.176.0）`cli/dist/` 只有 `codebuddy-lite-wb.mjs`，`codebuddy.js`/`lazy/`/`lazy-headless/` 全缺，命令表无 `login` 子命令。裸跑 `codebuddy` 报 `Cannot find module '../dist/codebuddy'` 后进程直接退出，窗口掉回 cmd，用户输入的 `/login` 会打在 cmd 上。**结论：此路必经外部凭据注入，不要再尝试扫码登录。** 相关文案已改为「该 CLI 未认证，配一个即可」，不再误导。
 - **R6 9223 未监听。** 上一轮尝试带 `--remote-debugging-port=9223` 重启未生效，进程命令行里无该参数——WorkBuddy 有单实例锁，若托盘未真正退出，新参数会被静默丢弃。`wb-debug-restart.cmd` 已针对此加了「先确认进程退干净 + 启动后自检端口」，但仍需人工确保先退出。
-- **R7 277 项测试证明的是「链路正确」，不是「产物正确」。** 全部使用 Mock 或假子进程，真模型是否真能写出合格产物只能靠 `verify:wb` / `doubao-smoke` 证明，而这两者**至今未成功跑过一次真模型**。不要用「测试全绿」代替真机验证。
+- **R7 277 项测试证明的是「链路正确」，不是「产物正确」。** 全部使用 Mock 或假子进程。豆包已补上一次真机验证（706B 真实产物 + 机器验收），可证明「控制器 + 真 GUI 成员」这条链路成立；但 **WorkBuddy 两个 route 至今零真机验证**。不要用「测试全绿」代替真机验证。
 - **R8 并发状态是进程内状态。** `#load` / `#inFlight` 重启即清零，不跨进程共享。面板有同会话串行锁，批准队列用原子落盘 + 状态校验兜底（重复决定会被拒），但**CLI 与面板同时操作同一会话时没有跨进程文件锁**，极端时序下有重复派单的窗口期。
 
 ### 低
@@ -151,11 +153,12 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 
 ## 4. 正在进行中的工作
 
-**没有。** 当前不存在后台进程、定时任务或半成品分支：
+**当前没有活跃进程。** 但 14:00–14:01 之间有一个未登记的会话执行了 T1（建库 → 基线提交 → 开启豆包 → 冒烟），随后自行结束，无驻留。
 
 - 无自动化任务在跑；面板未启动（`cli.mjs demo` 是前台阻塞进程，未驻留）。
-- 上一轮工作停在「等用户提供 WorkBuddy API Key」这一步，属**人为阻塞**，不是代码半成品。
-- 本次交接核对时的实测环境状态：`9222` 监听中（豆包 CDP，页面 `doubao://doubao-chat/chat/...` 真实存在）、`9223` 未监听、`.credentials/` 不存在、`npm run wb:status` 报「未配置凭据」、`node src/cli.mjs drivers` 只探到 2 个 mock 成员（其余 3 个因 `enabled:false` 被跳过）。
+- 该外部会话的产出已复核为真：仓库 5 笔提交、`doubao.enabled: true`、冒烟产物 706B。
+- 14:08 实测环境状态：`9222` 监听中（豆包 CDP，真实会话页）、`9223` 未监听、`.credentials/` 不存在、`wb:status` 报「未配置凭据」、`cli drivers` 探到 **3 个可用成员**（2 mock + 豆包），`workbuddy` 与 `workbuddy-ui` 因 `enabled:false` 被跳过。
+- **下一步的唯一阻塞点**：WorkBuddy 凭据（需账号持有人操作，见 T2）。
 
 **注意**：配置里 `enabled: false` 的成员是被 `factory.mjs` 主动跳过的，`drivers` 命令不会提示「已禁用」，容易误判成「成员不存在」。
 
@@ -204,7 +207,7 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 **必做**
 
 1. 先 `npm test` 跑一遍拿基线（应 277 项全绿），任何后续改动以它为对照。
-2. 立即 `git init` + 首提交（R1）。
+2. 仓库已建立（5 笔提交），接手先 `git log` 看清 `8f72666` / `5a002d0` 两笔外部提交的内容，并配置真实 `user.name/user.email`（R1）。
 3. 改任何 driver 前先读 `MemberDriver.mjs` 的四方法契约与 `assertDriver` 校验，契约不满足会被 `factory` 直接跳过且只在 `skipped` 里出现。
 4. 改 UI 交互只改 `*-selectors.json`，不要在选择器里写位置启发式——豆包的发送按钮若按位置猜会误点模型选择器（README 已记录此坑）。
 5. 真机验证与单测分开做：单测证明参数拼装正确，`verify:wb` / `doubao-smoke` 证明产物正确。
@@ -222,13 +225,13 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 
 ## 7. 建议推进顺序
 
-**第一步（约 30 分钟，零外部依赖）：建立安全底座 + 拿下第一个真实成员**
-1. `git init` + 提交基线（T4）。
-2. 豆包真跑（T1）：9222 现在就是通的，只需改 `doubao.enabled: true` 并跑 `tests/doubao-smoke.mjs`。这是当前**唯一不需要任何凭据**就能验证「真成员 + 控制器」协同的路径，也是验证抽象层是否真的可复用的最便宜方式。
+**第一步（已完成 14:01）：建立安全底座 + 拿下第一个真实成员**
+1. ~~`git init` + 提交基线~~ 已完成（T4）。
+2. ~~豆包真跑~~ 已完成（T1），真实产物 706B / 3 项校验通过。抽象层「Mock 与真成员可互换」这一点已被证实——同一套 controller 代码驱动了真实 GUI。
 
-**第二步（取决于能否拿到 key）：接通 WorkBuddy**
+**第二步（当前唯一步骤，需账号持有人操作）：接通 WorkBuddy**
 3. 拿到 key 走 T2（15 分钟）；拿不到则走 T3（CDP 校准，需人工退出托盘，30–60 分钟）。
-4. 成功后跑 `npm run verify:wb`，确认路由能在 mock / 豆包 / WorkBuddy 三者间按 `cost` 做出「便宜的干粗活」的选择——这是本项目最初要验证的核心命题，**至今尚未在真实成员上验证过**。
+4. 成功后跑 `npm run verify:wb`，确认路由能在 mock / 豆包 / WorkBuddy 三者间按 `cost` 做出「便宜的干粗活、贵的干细活」的选择。**这是本项目最初的核心命题，至今仍未在 WorkBuddy 上验证**（豆包只证明了单成员可用，未证明跨成员择优）。
 
 **第三步：补齐工程化短板**
 5. T5 路径参数化（为换机/交付做准备）、T6 企微通道、T7 并行调度。
