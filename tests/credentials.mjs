@@ -18,7 +18,7 @@ import {
   loadToken,
   parseCredentialsFile,
 } from '../src/drivers/credentials.mjs';
-import { DEFAULT_CLI_PATH, WorkBuddyCliDriver } from '../src/drivers/WorkBuddyCliDriver.mjs';
+import { WorkBuddyCliDriver } from '../src/drivers/WorkBuddyCliDriver.mjs';
 
 let pass = 0;
 const failures = [];
@@ -30,6 +30,9 @@ const eq = (name, actual, expected) => ok(name, actual === expected, `实际 ${J
 
 const TMP = mkdtempSync(join(tmpdir(), 'collab-cred-'));
 const CRED = join(TMP, 'token');
+// P1-A：存在性检查用 tmp stub，不依赖真机 CLI 路径。
+const STUB_CLI = join(TMP, 'stub-cli');
+writeFileSync(STUB_CLI, '');
 
 function fakeChild({ stdout = '', stderr = '', exitCode = 0, delayMs = 5 } = {}) {
   const child = new EventEmitter();
@@ -121,7 +124,7 @@ console.log('\n[5] 没有凭据时不启动子进程');
 {
   const spy = spySpawn({ stdout: 'x', exitCode: 0 });
   const d = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH,
+    cliPath: STUB_CLI,
     credentialsPath: join(TMP, 'absent'),
     spawn: spy.spawn,
     kill: () => {},
@@ -162,7 +165,7 @@ console.log('\n[6] 有凭据时注入子进程环境');
 {
   const spy = spySpawn({ stdout: JSON.stringify({ result: '就绪' }), exitCode: 0 });
   const d = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH,
+    cliPath: STUB_CLI,
     credentialsPath: CRED,
     spawn: spy.spawn,
     kill: () => {},
@@ -188,7 +191,7 @@ console.log('\n[7] 凭据文件里的附加环境变量会传给子进程');
   );
   const spy = spySpawn({ stdout: JSON.stringify({ result: '就绪' }), exitCode: 0 });
   const d = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH,
+    cliPath: STUB_CLI,
     credentialsPath: withEnv,
     spawn: spy.spawn,
     kill: () => {},
@@ -210,7 +213,7 @@ console.log('\n[8] 凭据被拒时不泄露 token');
     exitCode: 0,
   });
   const d = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH,
+    cliPath: STUB_CLI,
     credentialsPath: CRED,
     spawn: spy.spawn,
     kill: () => {},
@@ -225,7 +228,7 @@ console.log('\n[8] 凭据被拒时不泄露 token');
 
 console.log('\n[9] credentialsInfo 只暴露来源与指纹');
 {
-  const d = new WorkBuddyCliDriver({ cliPath: DEFAULT_CLI_PATH, credentialsPath: CRED });
+  const d = new WorkBuddyCliDriver({ cliPath: STUB_CLI, credentialsPath: CRED });
   delete process.env.CODEBUDDY_AUTH_TOKEN;
   delete process.env.CODEBUDDY_API_KEY;
   const info = d.credentialsInfo();

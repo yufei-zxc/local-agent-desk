@@ -50,6 +50,7 @@ agent-collab/
 │  │  └─ index.html            单页面板（待审批 / 路由预览 / 会话详情 / 账本）
 │  ├─ debateBridge.mjs         复用 dsh-debate core（不做任何编排）
 │  ├─ configSchema.mjs         配置 schema 校验：未知键报错带行号
+│  ├─ assets.mjs               内嵌资产读取（单文件回退）
 │  └─ cli.mjs                  命令行入口
 ├─ tests/
 │  ├─ mock-e2e.mjs             21 项 P1 全链路 + 失败路径
@@ -59,18 +60,24 @@ agent-collab/
 │  ├─ workbuddy-cli-driver.mjs 87 项 CLI 参数拼装 + 输出解析 + 中止/超时 + 路由淘汰
 │  ├─ credentials.mjs          60 项 凭据优先级 + 多键解析 + 不泄露 token
 │  ├─ config-schema.mjs        12 项 未知键带行号 + 自由键表 + 真实配置零误报
-│  └─ ledger-cost.mjs          14 项 成本账本三字段 + 批准不能覆盖验收
+│  ├─ ledger-cost.mjs          14 项 成本账本三字段 + 批准不能覆盖验收
+│  └─ cli-run.mjs              17 项 run 入口 + 批准续跑 + env 覆盖 + core 退化
 ├─ scripts/
 │  ├─ probe-ui.mjs             通用 CDP 界面探测器（给没有选择器的 Electron 应用用）
 │  ├─ diagnose-wb.mjs          WorkBuddy 成员诊断（构建产物/凭据/命令表/探活/端口）
 │  ├─ set-token.mjs            凭据写入/查看/清除（不回显，不落 shell 历史）
-│  └─ verify-workbuddy-real.mjs 真任务验证（探活→派单→验收，一条命令）
+│  ├─ verify-workbuddy-real.mjs 真任务验证（探活→派单→验收，一条命令）
+│  ├─ build-single.mjs         单文件打包（esbuild，构建期依赖）
+│  └─ _single-smoke.mjs        单文件五组冒烟（只读 + mock，不派真 GUI）
+├─ agent-collab.single.mjs     单文件分发产物（build:single 生成）
 └─ sessions/                   每次协作一个目录（自包含）
 ```
 
 ## 用法
 
 ```bash
+node src/cli.mjs run tasks.json [--label 名] [--no-discussion] [--approve]
+                                        # 派自定义任务（数组或 {objective,tasks,...}），机器验收
 node src/cli.mjs demo                   # 一条命令看全部：跑链路 + 开面板（推荐）
 node src/cli.mjs panel                  # 只开面板（默认 7788，占用自动顺延）
 node src/cli.mjs drivers                # 探活所有配置成员（含成本）
@@ -93,6 +100,10 @@ node src/cli.mjs resume  <会话目录>               # 只执行「已批准但
 node tests/mock-e2e.mjs               # P1：21 项
 node tests/p2-routing-approval.mjs    # P2：29 项
 node tests/p3-panel-notify.mjs        # P3：54 项
+
+npm test                              # 337 项验收
+npm run build:single                  # 产出单文件 agent-collab.single.mjs（需 esbuild）
+npm run smoke:single                  # 单文件五组冒烟（含空目录内嵌回退）
 ```
 
 会话产物：
@@ -109,6 +120,26 @@ sessions/<时间戳>-<标签>/
 ├─ artifacts/        各任务产物
 └─ summary.md        汇总
 ```
+
+## 单文件分发
+
+`agent-collab.single.mjs`（仓库根，约 197 KB）把全部源码与四份资产
+（`config/collab.json`、两份 selectors、`panel/index.html`）打成一个 ESM 文件，
+拷到任何有 Node ≥22 的机器即可跑，**不需要仓库其余文件**：
+
+```bash
+node agent-collab.single.mjs drivers          # 无配置时回退内嵌默认配置（mock 成员）
+AGENT_COLLAB_CONFIG=/path/collab.json node agent-collab.single.mjs run tasks.json
+node agent-collab.single.mjs panel            # 面板页走内嵌 HTML
+```
+
+- **路径环境变量化（P1-A）**：`AGENT_COLLAB_CONFIG`（配置）、`AGENT_COLLAB_SESSIONS`（会话根）、
+  `WORKBUDDY_CLI_PATH`（CLI）、`DSH_DEBATE_PLUGIN`（讨论插件根）。磁盘资产优先，缺失回退内嵌。
+- **讨论退化**：目标机器没装 dsh-debate 时，讨论桥退化为内置 mock 终稿并显式标注
+  `fallback:'builtin-mock'`；`allowBuiltinMock:false` 可关闭退化改为如实报失败。不假装真讨论。
+- **构建**：`scripts/build-single.mjs` 用 esbuild（仅构建期依赖，不进项目 package.json）。
+  本机 esbuild 装在工作区 scratch 目录时用 `ESBUILD_PACKAGE=<包目录>` 指定；否则 `require('esbuild')` 自解析。
+- 真成员派单仍需对应桌面端开着调试端口；单文件只解决「代码与资产的分发」，不解决「对端在线」。
 
 ## 三因子路由
 
@@ -403,6 +434,7 @@ node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png
 - **豆包中止不可靠**：`abort()` 只能停止跟踪，客户端内任务可能仍在跑。
 - **选择器依赖 UI**：豆包改版需更新 `doubao-selectors.json`。
 - **Mock 产物无实质内容**：文件头已标注，用于验证链路而非验证分析质量。
+- **讨论退化是 mock**：没装 dsh-debate 的机器上讨论桥退化为内置 mock 终稿，标注 `fallback:'builtin-mock'`；`allowBuiltinMock:false` 可关闭。
 - **成本是相对指数而非真实计费**：`cost` 只用于排序，不代表实际花费。
 - **成本账本是 proxy 口径**：账本 `driverCost / wallMs / desktopMs` 三字段中 cost 为相对指数；`desktopMs` 只计 GUI 附着成员占真人桌面的时长，mock 与 CLI 子进程记 0。
 - **稳态负载可能把粗活推给贵成员**：公平性因子 `1/(1+已接单数)` 在当前权重下可压过成本因子（实测反例见 `docs/P0B-VERIFICATION.md` §3.1）；权重调整待拍板。

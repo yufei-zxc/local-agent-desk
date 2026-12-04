@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MemberBase, sleep } from './MemberDriver.mjs';
 import { CdpSession, CdpError, listTargets, pickTarget } from './cdp.mjs';
+import { embeddedAsset } from '../assets.mjs';
 
 const SELECTORS_PATH = fileURLToPath(new URL('./doubao-selectors.json', import.meta.url));
 
@@ -44,10 +45,16 @@ export class DoubaoDriver extends MemberBase {
   async #loadSelectors() {
     if (this.sel) return this.sel;
     if (!this._selLoaded) {
-      this._selLoaded = readFile(this.selectorsPath, 'utf8').then((raw) => {
-        this.sel = JSON.parse(raw);
-        return this.sel;
-      });
+      this._selLoaded = readFile(this.selectorsPath, 'utf8')
+        .catch(() => {
+          const emb = embeddedAsset('doubao-selectors.json');
+          if (emb == null) throw new CdpError(`选择器文件不存在：${this.selectorsPath}`);
+          return emb;
+        })
+        .then((raw) => {
+          this.sel = JSON.parse(raw);
+          return this.sel;
+        });
     }
     return this._selLoaded;
   }

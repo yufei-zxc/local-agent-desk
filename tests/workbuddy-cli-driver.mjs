@@ -35,6 +35,10 @@ const TMP = mkdtempSync(join(tmpdir(), 'agent-collab-wbcli-'));
 // 统一给用例一份「已配置凭据」。凭据层的无凭据分支由 tests/credentials.mjs 专门覆盖，
 // 这里不该每个用例都重复测「没配凭据会怎样」。
 const TOKEN_FILE = join(TMP, 'token');
+// P1-A：探活的存在性检查不依赖真机路径——用 tmp 内 stub 文件当 cliPath，
+// 真实 CLI 在不在本机都不影响注入 spawn 的链路验证。
+const STUB_CLI = join(TMP, 'stub-cli');
+writeFileSync(STUB_CLI, '');
 writeFileSync(TOKEN_FILE, 'sk-test-driver-1234567890abcdef\n', 'utf8');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -93,7 +97,9 @@ console.log('\n[1] 契约、工厂与默认参数');
   eq('默认 kind', d.kind, 'workbuddy-cli');
   ok('成本低于豆包（3）', d.cost < 3, `实际 ${d.cost}`);
   eq('默认权限模式', d.permissionMode, 'acceptEdits');
-  ok('默认 CLI 路径指向桌面端内置', /WorkBuddy.*cli.*bin.*codebuddy$/.test(DEFAULT_CLI_PATH.replace(/\\/g, '/')));
+  ok('默认 CLI 路径指向桌面端内置（或 env 覆盖）', process.env.WORKBUDDY_CLI_PATH
+    ? DEFAULT_CLI_PATH === process.env.WORKBUDDY_CLI_PATH
+    : /WorkBuddy.*cli.*bin.*codebuddy$/.test(DEFAULT_CLI_PATH.replace(/\\/g, '/')));
 
   const { drivers, skipped } = createDrivers([{ id: 'wb', kind: 'workbuddy-cli', enabled: true }]);
   eq('工厂能实例化 workbuddy-cli', drivers.map((x) => x.kind), ['workbuddy-cli']);
@@ -140,7 +146,7 @@ console.log('\n[3] 探活：三态 + 缓存');
   ok('提示改哪个配置项', /cliPath/.test(h0.detail), h0.detail);
 
   const { spawn, calls } = recorder({ stdout: AUTH_OUT, exitCode: 0, delayMs: 5 });
-  const unauth = new WorkBuddyCliDriver({ cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE, spawn, kill: killFn });
+  const unauth = new WorkBuddyCliDriver({ cliPath: STUB_CLI, credentialsPath: TOKEN_FILE, spawn, kill: killFn });
   const h1 = await unauth.health();
   eq('未登录 → 探活失败', h1.ok, false);
   eq('失败码为 auth_required', h1.meta.code, 'auth_required');
@@ -152,13 +158,13 @@ console.log('\n[3] 探活：三态 + 缓存');
   eq('缓存标记', h2.cached, true);
 
   const okRec = recorder({ stdout: OK_JSON, exitCode: 0, delayMs: 5 });
-  const good = new WorkBuddyCliDriver({ cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE, spawn: okRec.spawn, kill: killFn });
+  const good = new WorkBuddyCliDriver({ cliPath: STUB_CLI, credentialsPath: TOKEN_FILE, spawn: okRec.spawn, kill: killFn });
   const h3 = await good.health();
   eq('已登录 → 探活通过', h3.ok, true);
   ok('探活说明含 CLI', /WorkBuddy CLI/.test(h3.detail), h3.detail);
 
   const nonZero = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE, spawn: recorder({ stderr: 'boom', exitCode: 2 }).spawn, kill: killFn,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE, spawn: recorder({ stderr: 'boom', exitCode: 2 }).spawn, kill: killFn,
   });
   const h4 = await nonZero.health();
   eq('非 0 退出 → 探活失败', h4.ok, false);
@@ -169,14 +175,14 @@ console.log('\n[3] 探活：三态 + 缓存');
 console.log('\n[4] 派单：参数拼装与指令内容');
 {
   const rec = recorder({ stdout: OK_JSON, exitCode: 0, delayMs: 5 });
-  const d = new WorkBuddyCliDriver({ cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE, spawn: rec.spawn, kill: killFn });
+  const d = new WorkBuddyCliDriver({ cliPath: STUB_CLI, credentialsPath: TOKEN_FILE, spawn: rec.spawn, kill: killFn });
   const task = TASK();
   const handle = await d.assign(task);
 
   eq('只跑了一次', rec.calls.length, 1);
   const { cmd, args, opts } = rec.calls[0];
   eq('用 node 跑 CLI 脚本', cmd, process.execPath);
-  eq('第一参是 CLI 路径', args[0], DEFAULT_CLI_PATH);
+  eq('第一参是 CLI 路径', args[0], STUB_CLI);
   ok('带 -p 非交互标记', args.includes('-p'), args.join(' '));
   ok('输出格式为 json', args.includes('--output-format') && args.includes('json'));
   ok('权限模式 acceptEdits', args.includes('--permission-mode') && args.includes('acceptEdits'));
@@ -199,7 +205,7 @@ console.log('\n[5] 结果判定：running → done → 幂等');
   const task = TASK();
   writeFileSync(task.outputPath, '这是一段说明，内容足够长以满足体积要求。', 'utf8');
   const rec = recorder({ stdout: OK_JSON, exitCode: 0, delayMs: 60 });
-  const d = new WorkBuddyCliDriver({ cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE, spawn: rec.spawn, kill: killFn });
+  const d = new WorkBuddyCliDriver({ cliPath: STUB_CLI, credentialsPath: TOKEN_FILE, spawn: rec.spawn, kill: killFn });
   const handle = await d.assign(task);
 
   const r1 = await d.readResult(handle);
@@ -222,7 +228,7 @@ console.log('\n[5] 结果判定：running → done → 幂等');
 console.log('\n[6] 失败路径：非 0 退出 / 未登录 / 产物缺失');
 {
   const bad = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE,
     spawn: recorder({ stderr: 'Error: EACCES 权限不足', exitCode: 7, delayMs: 5 }).spawn,
     kill: killFn,
   });
@@ -236,7 +242,7 @@ console.log('\n[6] 失败路径：非 0 退出 / 未登录 / 产物缺失');
   ok('失败也留原始输出', Boolean(r1.rawPath) && existsSync(r1.rawPath), r1.rawPath);
 
   const unauthRun = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE,
     spawn: recorder({ stdout: AUTH_OUT, exitCode: 1, delayMs: 5 }).spawn,
     kill: killFn,
   });
@@ -248,7 +254,7 @@ console.log('\n[6] 失败路径：非 0 退出 / 未登录 / 产物缺失');
 
   // 退出 0 但没写文件：不谎报成功，把「产物不存在」如实交给验收层
   const noArtifact = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE,
     spawn: recorder({ stdout: OK_JSON, exitCode: 0, delayMs: 5 }).spawn,
     kill: killFn,
   });
@@ -265,7 +271,7 @@ console.log('\n[7] 中止与超时');
 {
   killCalls.reset();
   const d = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE, spawn: recorder({ exitCode: 0, delayMs: -1 }).spawn, kill: killFn,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE, spawn: recorder({ exitCode: 0, delayMs: -1 }).spawn, kill: killFn,
   });
   const h = await d.assign(TASK());
   const ab = await d.abort(h);
@@ -279,7 +285,7 @@ console.log('\n[7] 中止与超时');
 
   killCalls.reset();
   const slow = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE,
     timeoutMs: 20,
     spawn: recorder({ exitCode: 0, delayMs: 5000 }).spawn,
     kill: killFn,
@@ -300,7 +306,7 @@ console.log('\n[8] 与路由联动：未登录成员被淘汰（安全边界）'
 {
   const cli = new WorkBuddyCliDriver({
     id: 'workbuddy',
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE,
     spawn: recorder({ stdout: AUTH_OUT, exitCode: 0, delayMs: 5 }).spawn,
     kill: killFn,
   });
@@ -336,7 +342,7 @@ console.log('\n[8] 与路由联动：未登录成员被淘汰（安全边界）'
 process.env.CODEBUDDY_AUTH_TOKEN = 'placeholder-invalid-token';
 try {
   const withToken = new WorkBuddyCliDriver({
-    cliPath: DEFAULT_CLI_PATH, credentialsPath: TOKEN_FILE,
+    cliPath: STUB_CLI, credentialsPath: TOKEN_FILE,
     spawn: recorder({ stdout: AUTH_OUT, exitCode: 0, delayMs: 5 }).spawn,
     kill: killFn,
   });

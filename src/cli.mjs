@@ -16,7 +16,7 @@
  *   node src/cli.mjs panel  [--port 7788]         启动协作面板（待审批/路由预览/一键批准续跑）
  *   node src/cli.mjs demo   [--port 7788]         跑一次完整链路并打开面板
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,19 +27,38 @@ import { normalizeRequirements } from './controller/router.mjs';
 import { Notifier } from './notify/channels.mjs';
 import { createPanelServer } from './panel/server.mjs';
 import { validateConfig, formatConfigErrors } from './configSchema.mjs';
+import { embeddedAsset } from './assets.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
 function loadConfig() {
-  const rawText = readFileSync(join(ROOT, 'config', 'collab.json'), 'utf8');
+  // 配置来源优先级：环境变量 AGENT_COLLAB_CONFIG > 项目内 config > cwd config > 内嵌默认（单文件分发）
+  const candidates = [
+    process.env.AGENT_COLLAB_CONFIG,
+    join(ROOT, 'config', 'collab.json'),
+    join(process.cwd(), 'config', 'collab.json'),
+  ].filter(Boolean);
+  let rawText = null;
+  let configDir = join(ROOT, 'config');
+  let embedded = false;
+  for (const p of candidates) {
+    if (existsSync(p)) { rawText = readFileSync(p, 'utf8'); configDir = dirname(resolve(p)); break; }
+  }
+  if (rawText == null) {
+    rawText = embeddedAsset('config/collab.json');
+    if (rawText == null) throw new Error(`找不到配置：${candidates.join(' / ')}，且无内嵌默认`);
+    configDir = ROOT;
+    embedded = true;
+  }
   const raw = JSON.parse(rawText);
   // 未知键静默忽略是踩过的坑（键名写错=配置没生效但没人知道），这里直接报错带行号
   const errs = validateConfig(raw, rawText);
   if (errs.length) throw new Error(`配置 schema 校验失败：\n${formatConfigErrors(errs)}`);
   return {
     ...raw,
-    sessionsRoot: resolve(ROOT, 'config', raw.sessionsRoot ?? '../sessions'),
+    sessionsRoot: process.env.AGENT_COLLAB_SESSIONS
+      ?? resolve(configDir, raw.sessionsRoot ?? (embedded ? './sessions' : '../sessions')),
     panel: { port: 7788, host: '127.0.0.1', ...(raw.panel ?? {}) },
   };
 }
@@ -239,6 +258,61 @@ async function cmdMock(argv) {
   console.log(`通知：${outbox}`);
 }
 
+/**
+ * 派自己的任务清单：node src/cli.mjs run <tasks.json> [--label 名] [--no-discussion] [--approve]
+ * tasks.json 可以是任务数组，或 {objective, tasks, sessionLabel, skipDiscussion, maxRounds}。
+ * 退出码：全部验收通过且无待批准 = 0，否则 1（方便脚本串联）。
+ */
+async function cmdRun(argv) {
+  const { flags, rest } = parseFlags(argv);
+  const tasksPath = rest[0] ?? flags.tasks;
+  if (!tasksPath) {
+    console.error('用法：node src/cli.mjs run <tasks.json> [--label 名] [--no-discussion] [--approve]');
+    process.exitCode = 1;
+    return;
+  }
+  let spec;
+  try {
+    spec = JSON.parse(readFileSync(resolve(tasksPath), 'utf8'));
+  } catch (error) {
+    console.error(`读取任务文件失败：${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  const tasks = Array.isArray(spec) ? spec : spec.tasks;
+  if (!Array.isArray(tasks) || !tasks.length) {
+    console.error('tasks.json 必须是任务数组，或含非空 tasks 数组的对象');
+    process.exitCode = 1;
+    return;
+  }
+  const config = loadConfig();
+  const { controller, outbox } = buildController(config);
+  const result = await controller.run({
+    objective: (Array.isArray(spec) ? null : spec.objective) ?? '显式任务清单派单',
+    templateId: Array.isArray(spec) ? undefined : spec.templateId,
+    maxRounds: Array.isArray(spec) ? undefined : spec.maxRounds,
+    tasks,
+    sessionLabel: flags.label ?? (Array.isArray(spec) ? null : spec.sessionLabel) ?? 'run',
+    skipDiscussion: flags['no-discussion'] === true || (!Array.isArray(spec) && spec.skipDiscussion === true),
+    approveIrreversible: flags.approve === true,
+  });
+  if (!result.ok && result.stage === 'discussion') {
+    console.error('失败：', result.error);
+    process.exitCode = 1;
+    return;
+  }
+  printResults(result);
+  console.log(`\n账本：${join(result.session.dir, 'ledger.jsonl')}`);
+  console.log(`总结：${result.summaryPath}`);
+  console.log(`通知：${outbox}`);
+  if (result.pendingApprovals?.length) {
+    console.log(`\n待批准 ${result.pendingApprovals.length} 条：`);
+    for (const p of result.pendingApprovals) console.log(`  · ${p.taskId}｜${p.title}｜${p.permissionNeeded}`);
+    console.log(`\n批准：node src/cli.mjs approve ${result.session.dir} ${result.pendingApprovals.map((p) => p.taskId).join(' ')}`);
+  }
+  if (!result.ok) process.exitCode = 1;
+}
+
 function printResults(result) {
   console.log(`\n=== 结果 ===`);
   console.log(`会话目录：${result.session?.dir}`);
@@ -433,6 +507,9 @@ switch (cmd) {
   case 'mock':
     await cmdMock(rest);
     break;
+  case 'run':
+    await cmdRun(rest);
+    break;
   case 'approvals':
     await cmdApprovals(positional[0]);
     break;
@@ -457,6 +534,7 @@ switch (cmd) {
   node src/cli.mjs route                            预览路由打分（不派单）
   node src/cli.mjs discuss "问题"                    跑一场讨论
   node src/cli.mjs mock                             跑 mock 全链路
+  node src/cli.mjs run <tasks.json>                 派自己的任务清单（--label / --no-discussion / --approve）
   node src/cli.mjs mock --no-discussion             跳过讨论只验派单链路
   node src/cli.mjs mock --with-approval             含批准闸门演示
   node src/cli.mjs mock --with-approval --approve   闸门演示后自动批准续跑

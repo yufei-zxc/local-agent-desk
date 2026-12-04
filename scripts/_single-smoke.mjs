@@ -1,0 +1,90 @@
+/**
+ * 单文件冒烟：bundle 产出后必须真跑这几条路径才算打包成功。
+ * 只读探活 + mock 派单，不派真 GUI 任务、不耗额度。
+ *   node scripts/_single-smoke.mjs
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, mkdirSync, copyFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BUNDLE = join(ROOT, 'agent-collab.single.mjs');
+const tmp = mkdtempSync(join(tmpdir(), 'collab-single-'));
+let pass = 0;
+let fail = 0;
+const ok = (cond, name) => {
+  if (cond) { pass++; console.log(`  ✓ ${name}`); }
+  else { fail++; console.log(`  ✗ ${name}`); }
+};
+const run = (args, env = process.env, cwd = ROOT) =>
+  spawnSync(process.execPath, [BUNDLE, ...args], { env, encoding: 'utf8', timeout: 60000, cwd });
+
+console.log('\n[1] 项目内跑 bundle（读项目 config）');
+{
+  const r = run(['drivers']);
+  ok(r.status === 0, `drivers exit 0（实际 ${r.status}）`);
+  ok(/workbuddy-ui/.test(r.stdout) && /已禁用\/跳过/.test(r.stdout), '真成员探活 + 禁用显式告警');
+}
+
+console.log('\n[2] 拷到空目录跑（内嵌配置回退）');
+{
+  const isolated = join(tmp, 'isolated');
+  mkdirSync(isolated, { recursive: true });
+  copyFileSync(BUNDLE, join(isolated, 'agent-collab.single.mjs'));
+  const r = run(['drivers'], process.env, isolated);
+  ok(r.status === 0, `空目录 drivers exit 0（实际 ${r.status}）`);
+  ok(/\[模拟\]/.test(r.stdout), '内嵌默认配置生效（含 mock 标签）');
+  ok(/已禁用\/跳过/.test(r.stdout), '内嵌配置含禁用成员告警');
+}
+
+console.log('\n[3] bundle run 派 mock 任务（env 指定配置）');
+{
+  mkdirSync(join(tmp, 'config'), { recursive: true });
+  const configPath = join(tmp, 'config', 'collab.json');
+  writeFileSync(configPath, JSON.stringify({
+    version: 2, sessionsRoot: '../sessions',
+    routePolicy: { maxConcurrent: 1, weights: { fit: 0.6, availability: 0.25, cost: 0.15 } },
+    notify: { channels: [{ type: 'json' }] },
+    drivers: [{ id: 'm1', kind: 'mock', cost: 1, latencyMs: 20, capabilities: { 'file-write': 1 } }],
+  }));
+  const tasksPath = join(tmp, 'tasks.json');
+  writeFileSync(tasksPath, JSON.stringify([
+    { taskId: 's1', title: '单文件冒烟任务', brief: '写一段不少于 20 字节的说明。', requiredCapabilities: ['file-write'], permissionNeeded: 'write', acceptance: { minBytes: 20 } },
+  ]));
+  const r = run(['run', tasksPath, '--no-discussion', '--label', 'single-smoke'], { ...process.env, AGENT_COLLAB_CONFIG: configPath });
+  ok(r.status === 0, `run exit 0（实际 ${r.status}）`);
+  ok(/验收通过/.test(r.stdout), 'bundle 内验收器工作');
+  const dir = /会话目录：(.+)/.exec(r.stdout)?.[1]?.trim();
+  ok(Boolean(dir) && readFileSync(join(dir, 'ledger.jsonl'), 'utf8').includes('task.verified'), 'bundle 账本落盘');
+}
+
+console.log('\n[4] core 缺失时 discuss 退化（分发到无 dsh-debate 机器）');
+{
+  const r = run(['discuss', '单文件冒烟'], { ...process.env, DSH_DEBATE_PLUGIN: join(tmp, 'no-such-plugin') });
+  ok(r.status === 0, `discuss exit 0（实际 ${r.status}）`);
+  ok(/内置 mock 退化/.test(r.stdout), '终稿标注退化来源');
+}
+
+console.log('\n[5] bundle 面板（内嵌 index.html 回退）');
+{
+  const child = spawn(process.execPath, [BUNDLE, 'panel', '--port', '7799'], { cwd: join(tmp, 'isolated'), stdio: 'ignore' });
+  let health = null;
+  let html = null;
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    try {
+      health = await (await fetch('http://127.0.0.1:7799/api/health')).json();
+      html = await (await fetch('http://127.0.0.1:7799/')).text();
+      break;
+    } catch { /* 还没起 */ }
+  }
+  child.kill();
+  ok(Boolean(health?.ok ?? health?.sessionsRoot), '面板 /api/health 响应');
+  ok(/<html|<!doctype/i.test(html ?? ''), '根路径返回内嵌面板页');
+}
+
+console.log(`\n${'='.repeat(50)}`);
+if (fail) { console.log(`失败 ${fail} 项 / 通过 ${pass} 项`); process.exit(1); }
+console.log(`全部通过：${pass} 项`);

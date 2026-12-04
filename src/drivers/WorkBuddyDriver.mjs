@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { MemberBase, sleep } from './MemberDriver.mjs';
 import { CdpSession, CdpError, listTargets, pickTarget } from './cdp.mjs';
 import { buildPrompt, inspectArtifact, isWorking, isDone, checkSelectors } from './driverUtils.mjs';
+import { readTextAsset } from '../assets.mjs';
 
 const SELECTORS_PATH = fileURLToPath(new URL('./workbuddy-selectors.json', import.meta.url));
 
@@ -74,10 +75,13 @@ export class WorkBuddyDriver extends MemberBase {
 
   #loadSelectors() {
     if (this.sel) return this.sel;
-    if (!existsSync(this.selectorsPath)) {
+    let text;
+    try {
+      text = readTextAsset(this.selectorsPath, 'workbuddy-selectors.json');
+    } catch {
       throw new CdpError(`选择器文件不存在：${this.selectorsPath}`);
     }
-    this.sel = JSON.parse(readFileSync(this.selectorsPath, 'utf8'));
+    this.sel = JSON.parse(text);
     if (this.endpointOverride) this.sel.endpoint = this.endpointOverride;
     return this.sel;
   }

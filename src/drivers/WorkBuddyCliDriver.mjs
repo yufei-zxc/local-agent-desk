@@ -26,9 +26,10 @@ import { MemberBase } from './MemberDriver.mjs';
 import { buildPrompt, inspectArtifact } from './driverUtils.mjs';
 import { DEFAULT_CREDENTIALS_PATH, describeSource, loadToken } from './credentials.mjs';
 
-/** WorkBuddy 桌面版内置 CLI 的默认位置。换机器只需改配置里的 cliPath。 */
+/** WorkBuddy 桌面版内置 CLI 的默认位置。换机器：环境变量 WORKBUDDY_CLI_PATH > 配置 cliPath > 此默认值。 */
 export const DEFAULT_CLI_PATH =
-  'C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy';
+  process.env.WORKBUDDY_CLI_PATH
+  ?? 'C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy';
 
 const AUTH_PATTERN = /Authentication required|Please use \/login|not logged in|未登录/i;
 

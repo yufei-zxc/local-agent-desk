@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { TASK_STATUS } from '../protocol/task.mjs';
 import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
+import { embeddedAsset } from '../assets.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
@@ -328,10 +329,14 @@ export function createPanelServer(opts) {
       return sendJson(res, 400, { error: '非法路径' });
     }
     const file = join(HERE, name);
+    const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }[extname(name)] ?? 'application/octet-stream';
     if (!file.startsWith(resolve(HERE)) || !existsSync(file) || !statSync(file).isFile()) {
-      return sendJson(res, 404, { error: `未找到 ${name}` });
+      // 单文件分发时磁盘上没有 panel 目录，回退内嵌页（白名单校验已在上面做过）
+      const emb = embeddedAsset(`panel/${name}`);
+      if (emb == null) return sendJson(res, 404, { error: `未找到 ${name}` });
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+      return res.end(emb);
     }
-    const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }[extname(file)] ?? 'application/octet-stream';
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
     createReadStream(file).pipe(res);
   }

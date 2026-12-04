@@ -14,8 +14,9 @@ import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 
-/** 默认指向本机已注册的 dsh-debate 插件。 */
-export const DEFAULT_DEBATE_PLUGIN = 'C:/Users/Lenovo/.dsh/plugins-src/dsh-debate';
+/** 默认指向本机已注册的 dsh-debate 插件；换机器用环境变量 DSH_DEBATE_PLUGIN 覆盖。 */
+export const DEFAULT_DEBATE_PLUGIN =
+  process.env.DSH_DEBATE_PLUGIN ?? 'C:/Users/Lenovo/.dsh/plugins-src/dsh-debate';
 
 let _core = null;
 let _pluginRoot = null;
@@ -51,6 +52,35 @@ export function listTemplates(pluginRoot) {
 }
 
 /**
+ * 内置 mock 讨论（仅 core 缺失时的退化路径）。
+ * 终稿是占位清单，供 planToTasks 解析；transcript 单轮、明确标注来源。
+ */
+function builtinMockDiscussion(opts) {
+  const objective = opts.objective ?? '(未给目标)';
+  const plan = [
+    '# 讨论终稿（内置 mock 退化：dsh-debate core 不可用）',
+    '',
+    `- [ ] 整理「${objective}」的方案要点清单`,
+    `- [ ] 列出「${objective}」的风险与短板`,
+  ].join('\n');
+  return {
+    ok: true,
+    sessionId: `builtin-mock-${Date.now()}`,
+    rounds: 1,
+    decision: { category: 'converged' },
+    stopReason: 'builtin-mock',
+    plan,
+    planVersion: 1,
+    transcript: [{
+      role: 'moderator', speakerId: 'builtin-mock', act: 'summary', verdict: 'converged',
+      excerpt: '内置 mock 退化：core 不可用，直接生成占位终稿，非真实模型讨论。',
+    }],
+    members: [],
+    fallback: 'builtin-mock',
+  };
+}
+
+/**
  * 跑一场讨论（默认 mock，无需密钥）。
  *
  * @param {object} opts
@@ -64,7 +94,18 @@ export function listTemplates(pluginRoot) {
  *   plan?: string, transcript?: Array, error?: string}>}
  */
 export async function runDiscussion(opts) {
-  const { core, buildDiscussionOverrides } = loadDebateCore(opts.pluginRoot);
+  let coreBundle;
+  try {
+    coreBundle = loadDebateCore(opts.pluginRoot);
+  } catch (error) {
+    // 单文件分发到没装 dsh-debate 的机器：core 缺失时退化为内置 mock 终稿，
+    // 明确标注 fallback，不假装是真讨论。allowBuiltinMock:false 可关闭退化。
+    if (opts.allowBuiltinMock === false) {
+      return { ok: false, error: `dsh-debate core 不可用：${error.message}` };
+    }
+    return builtinMockDiscussion(opts);
+  }
+  const { core, buildDiscussionOverrides } = coreBundle;
   const pluginRoot = opts.pluginRoot ?? DEFAULT_DEBATE_PLUGIN;
   const configPath = join(pluginRoot, 'config', 'default.config.json');
 

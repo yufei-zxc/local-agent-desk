@@ -11,6 +11,7 @@
 - **对照实验（同一任务派两个真成员）先不跑**。用户 2026-12-04 拍板暂缓；将来跑时按评审 §3.1 设计（只读、对真值机器验收），控制脚本必须后台跑（豆包臂会向当前豆包会话注入消息）。
 - **P0-B 结论口径**：链路 + 配置择优已验证（3/4 成员为 mock）；稳态「便宜干粗活」有实测反例（公平性因子压过成本因子），权重三选项待拍板，见 `docs/P0B-VERIFICATION.md` §3.1。
 - **评审落地第一批已完成**（提交见 git log）：config schema 校验带行号、`drivers` 显式打印禁用/跳过与 `[模拟]` 标签、成本账本三字段（proxy 口径）、README 形态级限制、批准不能覆盖验收的回归测试。驱动层动作前校验 + settle 为下一批。
+- **入口缺口已关闭 + 单文件分发已落地**（2026-12-04 第二批）：`cli run <tasks.json>` 派自定义任务（17 项测试）；P1-A 三处硬编码路径全部 env 化（`WORKBUDDY_CLI_PATH` / `DSH_DEBATE_PLUGIN`，另加 `AGENT_COLLAB_CONFIG` / `AGENT_COLLAB_SESSIONS`）；资产内嵌 + core 缺失退化（`fallback:'builtin-mock'`）；产物 `agent-collab.single.mjs`（`npm run build:single` / `smoke:single`）。全套 337 项在「env 指向别处」与默认环境双模式全绿。
 
 ---
 
@@ -134,6 +135,12 @@ WorkBuddy 的 CDP 目标列表**只有 1 条** `renderer/index.html`——所有
 | `scripts/diagnose-wb.mjs` | 24 | WorkBuddy 安装目录 |
 
 **验收**：在非 `Lenovo` 用户名下（或把路径指向别处）能跑通 `npm test`。
+
+**状态：已完成（2026-12-04 第二批）**。三处路径均加 env 覆盖：`DSH_DEBATE_PLUGIN`（debateBridge）、
+`WORKBUDDY_CLI_PATH`（WorkBuddyCliDriver 与 diagnose-wb）。验收证据：
+`WORKBUDDY_CLI_PATH=D:/nonexistent/fake-cli DSH_DEBATE_PLUGIN=D:/nonexistent/fake-debate npm test`
+337 项全绿（测试内存在性检查改用 tmp stub，不再借真机路径存在性）；默认环境同跑全绿。
+单文件分发另见 README「单文件分发」节。
 
 ### P1-B：并行调度（T7）
 

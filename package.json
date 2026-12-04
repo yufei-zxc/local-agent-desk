@@ -15,7 +15,7 @@
     "approvals": "node src/cli.mjs approvals",
     "panel": "node src/cli.mjs panel",
     "demo": "node src/cli.mjs demo",
-    "test": "node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs && node tests/config-schema.mjs && node tests/ledger-cost.mjs",
+    "test": "node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs && node tests/config-schema.mjs && node tests/ledger-cost.mjs && node tests/cli-run.mjs",
     "test:p1": "node tests/mock-e2e.mjs",
     "test:p2": "node tests/p2-routing-approval.mjs",
     "test:p3": "node tests/p3-panel-notify.mjs",
@@ -29,6 +29,9 @@
     "probe": "node scripts/probe-ui.mjs",
     "test:cred": "node tests/credentials.mjs",
     "test:schema": "node tests/config-schema.mjs",
-    "test:ledger": "node tests/ledger-cost.mjs"
+    "test:ledger": "node tests/ledger-cost.mjs",
+    "test:run": "node tests/cli-run.mjs",
+    "build:single": "node scripts/build-single.mjs",
+    "smoke:single": "node scripts/_single-smoke.mjs"
   }
 }

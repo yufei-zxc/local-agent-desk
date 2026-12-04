@@ -21,7 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_CLI =
-  'C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy';
+  process.env.WORKBUDDY_CLI_PATH
+  ?? 'C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy';
 const CDP_PORT = 9223;
 
 /** 从配置里取 cliPath，取不到就用默认值。配置坏了不应该让诊断本身挂掉。 */
