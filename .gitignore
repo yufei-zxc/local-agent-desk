@@ -7,6 +7,9 @@
 sessions/
 
 # 临时文件
+.bak-*
+*.bak-*
+*.bak
 .tmp-*
 probe-workbuddy.png
 *.log
