@@ -26,6 +26,26 @@ import { buildPrompt, inspectArtifact, isWorking, isDone, checkSelectors } from 
 
 const SELECTORS_PATH = fileURLToPath(new URL('./workbuddy-selectors.json', import.meta.url));
 
+/**
+ * P0-A 会话锁定的纯函数判定（导出供测试直接打真实逻辑）。
+ *
+ * 背景：WorkBuddy 的 CDP 目标只有 1 个 renderer，所有会话共用渲染进程，
+ * 切会话是前端路由，URL 不变（实测 wbSeedToken 是启动种子，不是会话 ID）。
+ * 所以会话身份只能靠「我们注入指令里的一次性跟踪码是否还在页面正文里」。
+ *
+ * state 取值：
+ *   match    —— 跟踪码在页面里，确认是当前任务会话
+ *   switched —— 曾确认过跟踪码、现在不在了：用户切走了，必须显式失败
+ *   unknown  —— 页面读不到，或跟踪码从未被确认过（渲染延迟），不能妄断
+ *   unlocked —— 没有锁（旧句柄兼容），保持原行为
+ */
+export function sessionLockVerdict(text, lock) {
+  if (!lock?.trackId) return { state: 'unlocked' };
+  if (typeof text !== 'string') return { state: 'unknown' };
+  if (text.includes(lock.trackId)) return { state: 'match' };
+  return { state: lock.confirmed ? 'switched' : 'unknown' };
+}
+
 export class WorkBuddyDriver extends MemberBase {
   /**
    * @param {object} [spec]
@@ -46,6 +66,9 @@ export class WorkBuddyDriver extends MemberBase {
     });
     this.selectorsPath = spec.selectorsPath ?? SELECTORS_PATH;
     this.endpointOverride = spec.endpoint ?? null;
+    // 测试接缝：注入假的 CDP 连接（返回 {session, sel, target}），
+    // 让单测能不打真实 UI 就跑 assign/readResult/abort 的完整逻辑。
+    this._connectOverride = typeof spec.connect === 'function' ? spec.connect : null;
     this.sel = null;
   }
 
@@ -62,6 +85,7 @@ export class WorkBuddyDriver extends MemberBase {
   /** 连上目标页；每次独立会话，避免长连接悬挂。 */
   async #connect() {
     const sel = this.#loadSelectors();
+    if (this._connectOverride) return this._connectOverride(sel);
     const targets = await listTargets(sel.endpoint);
     const target = pickTarget(targets, sel.target);
     if (!target) {
@@ -154,7 +178,12 @@ export class WorkBuddyDriver extends MemberBase {
       }
 
       // 2) 写入指令
-      const prompt = buildPrompt(task);
+      //    P0-A 会话锁定：WorkBuddy 只有 1 个渲染进程，切会话是前端路由，URL 完全不变
+      //    （实测 wbSeedToken 是启动种子，不是会话 ID）。唯一可靠的会话身份是消息正文。
+      //    给指令注入一次性跟踪码，发送后以它为会话指纹；readResult 每轮比对，
+      //    用户切到别的会话时立即判 failed，绝不把别人的会话当成本任务的结果。
+      const trackId = `wb-${randomUUID().slice(0, 8)}`;
+      const prompt = `${buildPrompt(task)}\n（系统跟踪码：${trackId}，仅用于会话校验，无需写入产物）`;
       await session.insertTextInto(sel.ui.composer, prompt);
       await sleep(timing.afterInsertMs ?? 400);
       const filled = await session.evaluate(
@@ -211,6 +240,13 @@ export class WorkBuddyDriver extends MemberBase {
         throw new CdpError('发送未生效：指令仍在输入框里，且页面无执行标记');
       }
 
+      // P0-A：布防会话锁。跟踪码刚随指令发出，应已渲染在消息正文里；
+      // 见到了才标记 confirmed，之后任何一轮见不到即判「会话被切换」。
+      // 若此刻还没渲染出来（lockSeen=false），先不确认，避免把渲染延迟误判成切换。
+      const lockSeen = after.tail.includes(trackId);
+      const sessionLock = { trackId, confirmed: lockSeen };
+      steps.push({ step: 'session-lock', ok: lockSeen, trackId });
+
       const handle = {
         handleId: `wb-${randomUUID().slice(0, 8)}`,
         taskId: task.taskId,
@@ -218,11 +254,13 @@ export class WorkBuddyDriver extends MemberBase {
         assignedAt: Date.now(),
         steps,
         url: after.url,
+        sessionLock,
       };
       this._jobs.set(handle.handleId, {
         task,
         handle,
         aborted: false,
+        sessionLock,
         deadline: Date.now() + (task.deadlineMs ?? timing.hardTimeoutMs ?? 600000),
       });
       return handle;
@@ -246,10 +284,12 @@ export class WorkBuddyDriver extends MemberBase {
     let working = false;
     let pageTail = '';
     let pageError = null;
+    let fullText = null;
     try {
       const { session } = await this.#connect();
       try {
         const text = await session.bodyText();
+        fullText = text;
         pageTail = text.slice(-600);
         working = isWorking(text, sel.markers?.working);
         if (isDone(text, sel.markers?.done)) working = false;
@@ -258,6 +298,23 @@ export class WorkBuddyDriver extends MemberBase {
       }
     } catch (error) {
       pageError = error.message;
+    }
+
+    // P0-A 会话锁比对：必须先于产物/页面标记判定。
+    // 单渲染进程里 readResult 读到的永远是「当前屏幕上的会话」，用户切走后
+    // 若继续判定，就会把别人的会话状态当成本任务结果。这里显式失败，不静默读错。
+    // 页面连不上（fullText=null）时无法比对，保持原行为并如实暴露 pageError。
+    const verdict = sessionLockVerdict(fullText, job.sessionLock);
+    if (verdict.state === 'match') job.sessionLock.confirmed = true;
+    if (verdict.state === 'switched') {
+      return {
+        status: 'failed',
+        message: '会话已被切换，无法读取任务结果',
+        sessionSwitched: true,
+        artifactPath: artifact.exists ? task.outputPath : null,
+        elapsedMs: elapsed,
+        pageTail,
+      };
     }
 
     // 产物优先：必须是「本次派单之后写的」新文件，且页面不再显示在干活，才算完成。
@@ -301,6 +358,14 @@ export class WorkBuddyDriver extends MemberBase {
     try {
       const { session } = await this.#connect();
       try {
+        // P0-A：会话已切走时绝不能点「停止」——那个按钮属于屏幕上别人的会话，
+        // 点了会停掉用户自己的任务。只停止跟踪，如实说明。
+        const text = await session.bodyText();
+        const verdict = sessionLockVerdict(text, job.sessionLock);
+        if (verdict.state === 'match') job.sessionLock.confirmed = true;
+        if (verdict.state === 'switched') {
+          return { ok: true, detail: '会话已被切换，未点击停止（避免停掉其他会话的任务），已停止跟踪' };
+        }
         const clicked = await session.clickByLabel(sel.ui.stopButton, { exact: false });
         return clicked.ok
           ? { ok: true, detail: '已点击停止并停止跟踪' }

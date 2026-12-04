@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockDriver } from '../src/drivers/MockDriver.mjs';
-import { WorkBuddyDriver } from '../src/drivers/WorkBuddyDriver.mjs';
+import { WorkBuddyDriver, sessionLockVerdict } from '../src/drivers/WorkBuddyDriver.mjs';
 import { createDrivers } from '../src/drivers/factory.mjs';
 import { assertDriver } from '../src/drivers/MemberDriver.mjs';
 import { checkSelectors, buildPrompt, inspectArtifact } from '../src/drivers/driverUtils.mjs';
@@ -147,6 +147,83 @@ console.log('\n[5] 与路由联动：未校准成员被自动淘汰');
   });
   eq('任务被派给 mock 而非 workbuddy', run.results[0].driverId, 'mock-writer');
   ok('任务验收通过', run.results[0].accepted === true, run.results[0].reason);
+}
+
+console.log('\n[6] P0-A 会话锁定（假 CDP 打真实 handler）');
+{
+  // 纯函数判定
+  eq('无锁 → unlocked', sessionLockVerdict('任意文本', null).state, 'unlocked');
+  eq('页面读不到 → unknown', sessionLockVerdict(null, { trackId: 'wb-x', confirmed: true }).state, 'unknown');
+  eq('跟踪码在 → match', sessionLockVerdict('前缀 wb-x 后缀', { trackId: 'wb-x', confirmed: false }).state, 'match');
+  eq('确认过又消失 → switched', sessionLockVerdict('别的会话', { trackId: 'wb-x', confirmed: true }).state, 'switched');
+  eq('从未确认过消失 → unknown（渲染延迟不误判）', sessionLockVerdict('别的会话', { trackId: 'wb-x', confirmed: false }).state, 'unknown');
+
+  // 集成：假 CDP 会话，走真实 assign/readResult/abort 代码路径
+  const LOCK_SEL = join(TMP, 'lock.json');
+  writeFileSync(LOCK_SEL, JSON.stringify({
+    _status: 'calibrated',
+    endpoint: 'http://127.0.0.1:59223',
+    target: { type: 'page', urlIncludes: [] },
+    ui: { composer: '#composer', sendKey: 'Enter', sendButton: { ariaLabel: '发送' }, stopButton: { ariaLabel: '停止' } },
+    markers: { working: ['正在生成'], done: ['已完成'] },
+    timing: { afterClickMs: 10, afterInsertMs: 10, afterSendMs: 10, hardTimeoutMs: 60000 },
+  }, null, 2), 'utf8');
+
+  const state = { composer: '', body: '', clicks: [] };
+  const fakeSession = {
+    evaluate: async (expr) => {
+      if (expr.includes('Boolean(')) return true;
+      if (expr.includes('location.href')) return { url: 'file:///fake', inputText: state.composer, tail: state.body };
+      if (expr.includes('innerText')) return state.composer;
+      return null;
+    },
+    insertTextInto: async (_sel, text) => { state.composer = text; },
+    pressKey: async () => { state.body = state.composer; state.composer = ''; },
+    clickByLabel: async (label) => { state.clicks.push(label); return { ok: true }; },
+    bodyText: async () => state.body,
+    url: async () => 'file:///fake',
+    close: () => {},
+  };
+  const d = new WorkBuddyDriver({
+    selectorsPath: LOCK_SEL,
+    connect: async (sel) => ({ session: fakeSession, sel, target: {} }),
+  });
+  const handle = await d.assign(TASK);
+  const trackId = handle.sessionLock?.trackId;
+  ok('assign 生成一次性跟踪码', /^wb-[0-9a-f]{8}$/.test(trackId ?? ''), String(trackId));
+  ok('跟踪码已注入指令正文', state.body.includes(trackId) && state.body.includes('系统跟踪码'));
+  eq('发送后即确认会话锁', handle.sessionLock.confirmed, true);
+
+  const r1 = await d.readResult(handle);
+  eq('本会话仍在 → running', r1.status, 'running');
+
+  const taskBody = state.body;
+  state.body = '这是用户自己的另一个会话，没有跟踪码';
+  const r2 = await d.readResult(handle);
+  eq('切走会话 → 一次轮询内 failed', r2.status, 'failed');
+  eq('失败带 sessionSwitched 标记', r2.sessionSwitched, true);
+  ok('失败原因明说会话被切换', /会话已被切换/.test(r2.message), r2.message);
+
+  writeFileSync(TASK.outputPath, '说明'.repeat(30), 'utf8');
+  const r3 = await d.readResult(handle);
+  eq('即使新产物已落盘，切走仍判 failed（不静默读错）', r3.status, 'failed');
+
+  state.body = taskBody;
+  const r4 = await d.readResult(handle);
+  eq('切回本会话且产物新鲜 → done', r4.status, 'done');
+
+  const job = d._jobs.get(handle.handleId);
+  job.sessionLock.confirmed = false;
+  rmSync(TASK.outputPath, { force: true });
+  state.body = '渲染还没出来';
+  const r5 = await d.readResult(handle);
+  eq('锁未确认过 → 不误判切换', r5.status, 'running');
+
+  job.sessionLock.confirmed = true;
+  const clicksBefore = state.clicks.length;
+  const ab = await d.abort(handle);
+  eq('切走后 abort 不点停止（避免停掉别人的任务）', state.clicks.length, clicksBefore);
+  ok('abort 如实说明未点停止', /会话已被切换/.test(ab.detail), ab.detail);
 }
 
 rmSync(TMP, { recursive: true, force: true });
