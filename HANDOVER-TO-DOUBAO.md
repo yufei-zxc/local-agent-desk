@@ -94,6 +94,13 @@ WorkBuddy 的 CDP 目标列表**只有 1 条** `renderer/index.html`——所有
 
 **验收**：派单后手动切到另一个会话，`readResult` 必须在一次轮询内返回该失败态，而不是继续报 `running` 或误报 `done`。
 
+**状态（2026-12-04 豆包）：已完成，真机验收通过。**
+- 实现：URL 无会话 ID，改用一次性跟踪码（`wb-xxxxxxxx` 追加在指令末尾）作锁指纹；`assign` 布防、`readResult` 每轮先比对（confirmed 后消失→显式 `failed` + `sessionSwitched:true`；未确认过消失→`unknown` 防渲染延迟误判）、`abort` 锁感知（切走后绝不点停止）。导出纯函数 `sessionLockVerdict`，构造器 `spec.connect` 测试接缝。
+- 测试：`tests/workbuddy-driver.mjs` 43 项（含 17 项假 CDP 锁断言），全套 294 绿（`npm test`，注意不是 `node --test tests/`）。
+- 真机：`scripts/_wb-lock-test.mjs` exit 0——派单→切会话→一次轮询内 `failed/sessionSwitched:true`→还原界面。证据：`wb-lock-test.log`、`.driver-shots/lock-02-switched.png`、`lock-03-restored.png`。
+- 首跑失败根因（已修）：WorkBuddy 把旧会话壳以 opacity:0 留在 DOM，标题节点有真实坐标且文档序靠前，侧栏点击命中隐藏节点导致未导航。修复=点击候选加 `checkVisibility({checkOpacity:true})` + 侧栏区域过滤，并等跟踪码离开页面后再验锁。**隐藏壳不泄漏进 `innerText`**（已实证），故跟踪码锁机制本身成立。
+- 提交：代码与单测在 `5ed25c9`（上一手维护者混入其 docs 提交），验收脚本修复在 `1cff2bc`。
+
 ### P0-B：跑通「便宜的干粗活、贵的干细活」——本项目核心命题
 
 **这是整个项目最初要验证的东西，至今一次都没验证过。** 豆包和 WorkBuddy 各自只证明了「单个成员能用」，从没证明过「跨成员择优」。
