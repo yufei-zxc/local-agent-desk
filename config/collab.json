@@ -66,7 +66,7 @@
       "enabled": true,
       "cost": 3,
       "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },
-      "$comment": "回退路线（CDP 点界面）。需两步：①重启 WorkBuddy 带 --remote-debugging-port=9223 ②跑 scripts/probe-ui.mjs 校准选择器（_status 改成 calibrated）。未校准探活即失败，不会误点界面。"
+      "$comment": "已接通（2026-12-04 14:36 真机验证通过）。前置：WorkBuddy 以 --remote-debugging-port=9223 启动（双击 wb-restart-with-cdp.cmd，每次重启应用后都要重跑），选择器已 calibrated。硬约束：应用只有 1 个 renderer 页面，driver 与用户共享同一视图——派单期间不得切换会话，否则 readResult 会读到别的会话。改版后重跑 scripts/probe-ui.mjs 重新校准。"
     }
   ]
 }
