@@ -109,6 +109,11 @@ WorkBuddy 的 CDP 目标列表**只有 1 条** `renderer/index.html`——所有
 
 **验收**：至少一次真实会话里，便宜成员（cost 1 / 1.2）拿到粗活、贵成员（cost 3）拿到细活；`ledger.jsonl` 能逐条解释淘汰原因。**如果结果不是这样，说明路由权重或能力等级需要调，这本身就是有价值的结论——如实记录，不要为了好看去改数据。**
 
+**状态（2026-12-04 豆包）：已完成，命题成立（4/4 验收通过）。** 详见 `docs/P0B-VERIFICATION.md`。
+- 会话 `sessions/20261204072103-p0b-routing`：纯 file-write / planning / writing 三类粗活落 mock-writer(1.2) / mock-planner(1) / mock-writer(1.2)；local-exec 细活真机落 workbuddy-ui(3)。账本含全候选算式与淘汰原因。
+- 脚本 `scripts/_p0b-routing-test.mjs`（**必须后台跑**），日志 `p0b-routing.log`。
+- 如实记录的发现：①公平性因子 `1/(1+load)` 在成员各接 1 单后可把粗活推给贵成员（avail .25 压过 cost .15），调权重留待 P1；②首跑 t4 验收失败系 minBytes 阈值错（字面产物 24B < 30），非执行错，改 20 重跑通过；③控制器路径强制 outputPath 在会话目录内（normalizeTask），直调 driver 的脚本不受此约束。
+
 ### P1-A：硬编码路径参数化（T5）
 
 3 处本机绝对路径，换机即崩，且**都没有环境变量覆盖入口**：
