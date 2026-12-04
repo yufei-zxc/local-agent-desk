@@ -1,0 +1,60 @@
+/**
+ * driver 公共小工具 —— 从 DoubaoDriver 里抽出来的纯函数，供各 driver 复用。
+ *
+ * 抽出来的原因：这些是「怎么把任务翻译成自然语言指令」「怎么判断产物」「怎么判断在干活」，
+ * 与具体客户端无关。放在此处可以让新 driver 不必抄一遍。
+ * 豆包那份（DoubaoDriver.mjs 内联版本）暂不动：它是 P0 时期验证过的，等 WorkBuddy driver
+ * 稳定后再统一，避免同一批改动同时动两个已测文件。
+ */
+import { existsSync, statSync } from 'node:fs';
+
+/** 把任务翻译成客户端能照做的指令：产物路径与验收条件必须写死，减少歧义。 */
+export function buildPrompt(task) {
+  const lines = [
+    task.brief,
+    '',
+    '【产物要求】',
+    `- 必须把结果写入这个绝对路径：${task.outputPath}`,
+    '- 不要只回复文字说明，必须真实创建该文件',
+    '- 完成后不需要额外的解释，文件内容要可直接使用',
+  ];
+  const acc = task.acceptance ?? {};
+  if (acc.minBytes > 1) lines.push(`- 文件不少于 ${acc.minBytes} 字节`);
+  if (acc.mustContain?.length) lines.push(`- 内容需包含：${acc.mustContain.join('、')}`);
+  if (acc.mustMatch) lines.push(`- 内容需匹配正则：${acc.mustMatch}`);
+  return lines.join('\n');
+}
+
+/** 产物检查：存在 + 是文件 + 大小。不读内容，内容由 verifier 判定。 */
+export function inspectArtifact(path) {
+  if (!path || !existsSync(path)) return { exists: false, size: 0 };
+  try {
+    const st = statSync(path);
+    return { exists: st.isFile(), size: st.size, mtimeMs: st.mtimeMs };
+  } catch {
+    return { exists: false, size: 0 };
+  }
+}
+
+/** 页面文案里是否出现「正在干活」的标记。 */
+export function isWorking(text, markers = []) {
+  if (!text) return false;
+  return markers.some((m) => m && text.includes(m));
+}
+
+/** 页面文案里是否出现「已结束」的标记（用于压过误判的 working）。 */
+export function isDone(text, markers = []) {
+  if (!text) return false;
+  return markers.some((m) => m && text.includes(m));
+}
+
+/** 读选择器文件并做最小校验，返回 { sel, calibrated }。 */
+export function checkSelectors(sel) {
+  const missing = [];
+  if (sel?._status !== 'calibrated') missing.push('_status 不是 calibrated');
+  for (const key of ['composer', 'sendButton']) {
+    if (!sel?.ui?.[key]) missing.push(`ui.${key} 为空`);
+  }
+  if (!sel?.endpoint) missing.push('endpoint 为空');
+  return { ok: missing.length === 0, missing };
+}

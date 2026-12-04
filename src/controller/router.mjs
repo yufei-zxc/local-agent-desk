@@ -1,0 +1,195 @@
+/**
+ * 能力路由 —— 纯函数，不碰 IO，便于单测和「为什么派给他」的可追溯。
+ *
+ * 三因子（对应方案 P2）：
+ *   1. 能力匹配度 fit      —— 声明能力的加权覆盖度（缺能力直接淘汰，不靠分数兜）
+ *   2. 可用性 availability —— 探活状态 × 并发余量 × 近期负载（避免把所有活堆给同一个人）
+ *   3. 成本 cost           —— 相对成本指数，最便宜者得满分，其余按比例打折
+ *
+ * 硬约束先行、打分只用于「都合格的候选之间排序」：
+ * 分数再高也不能掩盖「不会做」「连不上」「已占满」这三类硬伤。
+ */
+import { normalizeRequirements } from '../protocol/task.mjs';
+
+// 需求归一化属于任务协议，这里转出方便路由调用方少一个 import 路径
+export { normalizeRequirements };
+
+export const DEFAULT_WEIGHTS = { fit: 0.6, availability: 0.25, cost: 0.15 };
+
+/** 未探活的成员可用但降权：既不至于因「没探活」而无人接单，也不该和有把握的成员同分。 */
+const UNPROBED_FACTOR = 0.75;
+
+const clamp01 = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(1, Math.max(0, n));
+};
+
+const round4 = (v) => Math.round(v * 10000) / 10000;
+
+/**
+ * 把成员声明的能力归一化为 Map<能力名, 等级0..1>。
+ * 兼容三种写法，老配置不用改：
+ *   ['file-write']                       → 全部 1.0
+ *   [{ id: 'file-write', level: 0.7 }]   → 按声明
+ *   { 'file-write': 0.7 }                → 按声明
+ */
+export function normalizeCapabilities(raw) {
+  const out = new Map();
+  if (!raw) return out;
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        if (item) out.set(item, 1);
+      } else if (item && typeof item === 'object' && item.id) {
+        out.set(String(item.id), clamp01(item.level));
+      }
+    }
+    return out;
+  }
+  if (typeof raw === 'object') {
+    for (const [key, value] of Object.entries(raw)) {
+      if (key) out.set(key, clamp01(value));
+    }
+  }
+  return out;
+}
+
+/**
+ * 把任务需求归一化：['file-write'] 或 [{id, weight, minLevel}]。
+ * minLevel 默认 0 —— 即「有这项能力即可」，与 P1 行为一致；关键任务可显式抬高。
+ * 实现放在 protocol/task.mjs（任务协议的形状归协议层管），此处仅转出。
+ */
+
+export function normalizeWeights(raw) {
+  const w = { ...DEFAULT_WEIGHTS, ...(raw ?? {}) };
+  const fit = Number.isFinite(Number(w.fit)) ? Math.max(0, Number(w.fit)) : DEFAULT_WEIGHTS.fit;
+  const availability = Number.isFinite(Number(w.availability)) ? Math.max(0, Number(w.availability)) : DEFAULT_WEIGHTS.availability;
+  const cost = Number.isFinite(Number(w.cost)) ? Math.max(0, Number(w.cost)) : DEFAULT_WEIGHTS.cost;
+  const sum = fit + availability + cost;
+  if (sum <= 0) return { ...DEFAULT_WEIGHTS };
+  return { fit: fit / sum, availability: availability / sum, cost: cost / sum };
+}
+
+/**
+ * 排名候选成员。
+ *
+ * @param {object} opts
+ * @param {object} opts.task 规范化任务
+ * @param {Array} opts.drivers
+ * @param {(id: string) => ({ok: boolean, detail?: string}|null)} [opts.healthOf] 探活缓存查询
+ * @param {(id: string) => number} [opts.loadOf] 累计派单数（公平性）
+ * @param {(id: string) => number} [opts.inFlightOf] 当前在执行数（并发上限）
+ * @param {{maxConcurrent?: number, weights?: object}} [opts.policy]
+ * @returns {{picked: object|null, ranked: Array, rejected: Array, weights: object}}
+ */
+export function rankCandidates(opts) {
+  const {
+    task,
+    drivers = [],
+    healthOf = () => null,
+    loadOf = () => 0,
+    inFlightOf = () => 0,
+    policy = {},
+  } = opts;
+
+  const weights = normalizeWeights(policy.weights);
+  const maxConcurrent = Number.isFinite(Number(policy.maxConcurrent)) ? Number(policy.maxConcurrent) : 0;
+  const requirements = normalizeRequirements(task?.requiredCapabilities);
+  const totalWeight = requirements.reduce((s, r) => s + r.weight, 0);
+
+  const rejected = [];
+  const candidates = [];
+
+  for (const driver of drivers) {
+    const caps = normalizeCapabilities(driver.capabilities);
+
+    // 硬约束 1：能力必须齐备
+    const missing = requirements.filter((r) => !caps.has(r.id));
+    if (missing.length) {
+      rejected.push({ driverId: driver.id, reason: `缺能力：${missing.map((m) => m.id).join('、')}` });
+      continue;
+    }
+    // 硬约束 2：能力等级不能低于任务要求
+    const tooLow = requirements.filter((r) => (caps.get(r.id) ?? 0) < r.minLevel);
+    if (tooLow.length) {
+      rejected.push({
+        driverId: driver.id,
+        reason: `能力不足：${tooLow.map((r) => `${r.id} ${caps.get(r.id) ?? 0}<${r.minLevel}`).join('、')}`,
+      });
+      continue;
+    }
+
+    // 硬约束 3：探活失败不派单（宁可不做，也不要派给一个连不上的成员）
+    const health = healthOf(driver.id) ?? null;
+    if (health && health.ok === false) {
+      rejected.push({ driverId: driver.id, reason: `探活失败：${health.detail ?? '不可用'}` });
+      continue;
+    }
+
+    // 硬约束 4：并发已满（顺序执行时不会触发，为并行预留）
+    const inFlight = inFlightOf(driver.id) ?? 0;
+    if (maxConcurrent > 0 && inFlight >= maxConcurrent) {
+      rejected.push({ driverId: driver.id, reason: `并发已满（${inFlight}/${maxConcurrent}）` });
+      continue;
+    }
+
+    const fit = totalWeight > 0
+      ? requirements.reduce((s, r) => s + r.weight * (caps.get(r.id) ?? 0), 0) / totalWeight
+      : 1;
+
+    const healthFactor = health?.ok === true ? 1 : UNPROBED_FACTOR;
+    const headroom = maxConcurrent > 0 ? Math.max(0, 1 - inFlight / maxConcurrent) : 1;
+    const load = loadOf(driver.id) ?? 0;
+    const fairness = 1 / (1 + Math.max(0, load));
+    const availability = healthFactor * headroom * fairness;
+
+    const cost = Number.isFinite(Number(driver.cost)) && Number(driver.cost) > 0 ? Number(driver.cost) : 1;
+
+    candidates.push({ driver, caps, fit, availability, healthFactor, headroom, fairness, load, inFlight, cost, health });
+  }
+
+  if (!candidates.length) {
+    return { picked: null, ranked: [], rejected, weights, maxConcurrent };
+  }
+
+  const minCost = Math.min(...candidates.map((c) => c.cost));
+  for (const c of candidates) {
+    c.costScore = minCost / c.cost;
+    c.score = weights.fit * c.fit + weights.availability * c.availability + weights.cost * c.costScore;
+  }
+
+  candidates.sort((a, b) =>
+    b.score - a.score
+    || a.cost - b.cost
+    || String(a.driver.id).localeCompare(String(b.driver.id)));
+
+  const ranked = candidates.map((c) => ({
+    driverId: c.driver.id,
+    score: round4(c.score),
+    fit: round4(c.fit),
+    availability: round4(c.availability),
+    cost: c.cost,
+    costScore: round4(c.costScore),
+    capabilityLevels: Object.fromEntries([...c.caps.entries()].map(([k, v]) => [k, round4(v)])),
+    health: c.health?.ok === undefined ? '未探活' : (c.health.ok ? 'ok' : 'fail'),
+    note: `${c.driver.id}：fit ${round4(c.fit)} × ${weights.fit} + avail ${round4(c.availability)} × ${weights.availability}`
+      + ` + cost ${round4(c.costScore)} × ${weights.cost} = ${round4(c.score)}`,
+  }));
+
+  const top = candidates[0];
+  return {
+    picked: {
+      driver: top.driver,
+      score: round4(top.score),
+      fit: round4(top.fit),
+      availability: round4(top.availability),
+      cost: top.cost,
+      health: top.health,
+    },
+    ranked,
+    rejected,
+    weights,
+    maxConcurrent,
+  };
+}

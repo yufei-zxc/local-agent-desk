@@ -1,0 +1,715 @@
+/**
+ * CollabController —— 把「讨论结论」变成「真执行的活」，并验收回传。
+ *
+ * 链路：讨论 → 拆解任务 → 三因子路由派单 → driver 执行 → 机器验收 → 汇总 → 通知
+ *
+ * 设计约束：
+ *  - 只依赖 MemberDriver 四方法，不认识任何具体客户端 → 换真 driver 不改编排层；
+ *  - 每个任务必须带 outputPath + acceptance，验收由 verifier 机器判定，不看口头汇报；
+ *  - 派单打分交给 router.mjs（纯函数），账本记录每个候选的分数与淘汰原因，
+ *    这样「为什么派给他」永远可以复盘，而不是一句「按策略」；
+ *  - 不可逆动作落成 approvals.json 待办，批准后可 resume 续跑，而不是重跑整场。
+ *
+ * 目录结构（每个会话自包含）：
+ *   meta.json      运行元信息（目标、模板、时间）
+ *   plan.md        讨论终稿
+ *   transcript.json 讨论逐轮记录
+ *   tasks.json     规范化后的任务
+ *   results.json   每个任务的结果（resume 时与旧结果合并）
+ *   approvals.json 待批准/已决定记录（带任务指纹）
+ *   ledger.jsonl   全量事件账本
+ *   summary.md     人读的总结
+ *   artifacts/     产物
+ */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { normalizeTask, needsHumanApproval, TASK_STATUS } from '../protocol/task.mjs';
+import { verify } from '../protocol/verifier.mjs';
+import { assertDriver, waitForResult, normalizeStatus } from '../drivers/MemberDriver.mjs';
+import { runDiscussion } from '../debateBridge.mjs';
+import { Notifier } from '../notify/channels.mjs';
+import { rankCandidates } from './router.mjs';
+import { ApprovalStore, ApprovalError, APPROVAL_STATUS } from './approvals.mjs';
+
+export class CollabController {
+  /**
+   * @param {object} opts
+   * @param {Array} opts.drivers  已实例化的 driver 列表
+   * @param {string} opts.sessionsRoot 会话根目录（自包含）
+   * @param {Notifier} [opts.notifier]
+   * @param {(evt: object) => void} [opts.onEvent] 进度回调（CLI/面板用）
+   * @param {{maxConcurrent?: number, weights?: {fit?: number, availability?: number, cost?: number}}} [opts.routePolicy]
+   */
+  constructor(opts) {
+    const problems = [];
+    for (const d of opts.drivers ?? []) {
+      const check = assertDriver(d);
+      if (!check.ok) problems.push(`${d?.id ?? '(未知)'}: ${check.errors.join('; ')}`);
+    }
+    if (problems.length) throw new Error(`driver 契约不满足：\n${problems.join('\n')}`);
+
+    this.drivers = opts.drivers ?? [];
+    this.sessionsRoot = opts.sessionsRoot;
+    this.notifier = opts.notifier ?? new Notifier({ channels: [{ type: 'console' }] });
+    this.onEvent = opts.onEvent ?? (() => {});
+    // maxConcurrent 默认 1：同一成员同时只接一单。顺序执行时不会卡住（执行完即释放），
+    // 但为将来的并行执行预留了硬上限。
+    this.routePolicy = { maxConcurrent: 1, ...(opts.routePolicy ?? {}) };
+    mkdirSync(this.sessionsRoot, { recursive: true });
+  }
+
+  // ---------------------------------------------------------------- 讨论
+
+  /**
+   * 跑讨论。mock 模式无需密钥，P1 默认走这条。
+   * @param {object} opts {objective, templateId, members, maxRounds, workspace}
+   */
+  async discuss(opts) {
+    const result = await runDiscussion({
+      objective: opts.objective,
+      templateId: opts.templateId,
+      members: opts.members,
+      maxRounds: opts.maxRounds,
+      workspace: opts.workspace ?? this.sessionsRoot,
+      pluginRoot: opts.pluginRoot,
+    });
+    this.onEvent({ type: 'discussion', ok: result.ok, rounds: result.rounds, sessionId: result.sessionId });
+    return result;
+  }
+
+  // ---------------------------------------------------------------- 主流程
+
+  /**
+   * 完整跑一次协作。
+   * @param {object} input
+   * @param {string} input.objective
+   * @param {string} [input.templateId]
+   * @param {Array} [input.members]
+   * @param {number} [input.maxRounds]
+   * @param {Array} [input.tasks] 显式任务清单；不给则从讨论终稿解析
+   * @param {string} [input.sessionLabel]
+   * @param {boolean} [input.approveIrreversible] 粗粒度放行全部不可逆动作（建议改用 resume 逐条批准）
+   */
+  async run(input) {
+    const started = Date.now();
+    const session = this.#createSession(input.sessionLabel);
+    const ledger = (entry) => this.#ledger(session, entry);
+
+    writeFileSync(join(session.dir, 'meta.json'), JSON.stringify({
+      sessionId: session.id,
+      objective: input.objective,
+      templateId: input.templateId ?? null,
+      startedAt: session.startedAt,
+      app: 'agent-collab',
+      version: 2,
+    }, null, 2), 'utf8');
+
+    ledger({ step: 'session.created', dir: session.dir });
+    this.onEvent({ type: 'session', dir: session.dir });
+
+    // 1) 讨论
+    let discussion = null;
+    if (input.skipDiscussion !== true) {
+      discussion = await this.discuss({
+        objective: input.objective,
+        templateId: input.templateId,
+        members: input.members,
+        maxRounds: input.maxRounds,
+        // core 内部固定写 <workspace>/.workbuddy/debate/sessions/<id>，
+        // 这里传会话根即可，避免出现 debate/.workbuddy/debate 的重复嵌套
+        workspace: session.dir,
+        pluginRoot: input.pluginRoot,
+      });
+      if (!discussion.ok) {
+        ledger({ step: 'discussion.failed', error: discussion.error });
+        await this.notifier.send({
+          kind: 'failed',
+          title: '讨论阶段失败',
+          text: discussion.error ?? '未知错误',
+          meta: { session: session.id },
+        });
+        return { ok: false, stage: 'discussion', error: discussion.error, session };
+      }
+      writeFileSync(join(session.dir, 'plan.md'), discussion.plan ?? '', 'utf8');
+      writeFileSync(join(session.dir, 'transcript.json'),
+        JSON.stringify(discussion.transcript ?? [], null, 2), 'utf8');
+      ledger({ step: 'discussion.done', rounds: discussion.rounds, decision: discussion.decision?.category });
+      this.onEvent({ type: 'discussion.done', rounds: discussion.rounds });
+      // 讨论元信息也落盘：否则 resume 重写 summary 时轮次会变成「-」
+      writeFileSync(join(session.dir, 'meta.json'), JSON.stringify({
+        sessionId: session.id,
+        objective: input.objective,
+        templateId: input.templateId ?? null,
+        startedAt: session.startedAt,
+        app: 'agent-collab',
+        version: 2,
+        discussion: {
+          rounds: discussion.rounds ?? null,
+          decision: discussion.decision?.category ?? null,
+        },
+      }, null, 2), 'utf8');
+    }
+
+    // 2) 拆解任务
+    const rawTasks = input.tasks?.length ? input.tasks : planToTasks(discussion?.plan ?? '');
+    if (!rawTasks.length) {
+      const msg = '没有可执行任务（讨论终稿未解析出任务，也未显式提供 tasks）';
+      ledger({ step: 'tasks.empty' });
+      await this.notifier.send({ kind: 'info', title: '无事可做', text: msg, meta: { session: session.id } });
+      return { ok: true, stage: 'no-tasks', session, discussion, tasks: [] };
+    }
+
+    const tasks = rawTasks.map((t, i) => {
+      // 先定 taskId 再拼产物路径，否则账本记的 id 与文件名对不上
+      const taskId = t.taskId ?? `task-${i + 1}`;
+      const withPath = t.outputPath
+        ? { ...t, taskId }
+        : { ...t, taskId, outputPath: join(session.dir, 'artifacts', `${taskId}.md`) };
+      return normalizeTask(withPath, { workspaceRoot: session.dir, strictAbsolute: true });
+    });
+    writeFileSync(join(session.dir, 'tasks.json'), JSON.stringify(tasks, null, 2), 'utf8');
+    ledger({ step: 'tasks.decomposed', count: tasks.length });
+
+    // 3) 执行
+    const results = [];
+    for (const task of tasks) {
+      results.push(await this.#executeOne(task, session, ledger, input));
+    }
+
+    // 4) 落结果 + 汇总
+    writeFileSync(join(session.dir, 'results.json'),
+      JSON.stringify(results.map(serializeResult), null, 2), 'utf8');
+    const summaryPath = this.#writeSummary(session, {
+      objective: input.objective,
+      discussion,
+      results,
+    });
+
+    const okCount = results.filter((r) => r.accepted).length;
+    const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+    const kind = pending.length ? 'approval' : (okCount === results.length ? 'done' : 'partial');
+    await this.notifier.send({
+      kind,
+      title: pending.length ? `有 ${pending.length} 个任务待你批准` : `协作完成（${okCount}/${results.length} 通过验收）`,
+      text: buildNoticeText({ objective: input.objective, results, summaryPath, session, panelUrl: this.notifier.panelUrl }),
+      meta: { session: session.id, okCount, total: results.length, pending: pending.length },
+    });
+    ledger({ step: 'summary.written', path: summaryPath, okCount, total: results.length });
+
+    return {
+      ok: okCount === results.length && pending.length === 0,
+      stage: 'done',
+      session,
+      discussion,
+      tasks,
+      results,
+      summaryPath,
+      pendingApprovals: this.#approvalStore(session).pending(),
+      elapsedMs: Date.now() - started,
+    };
+  }
+
+  // ---------------------------------------------------------------- 批准与续跑
+
+  /** 只读列出某个会话的批准记录。 */
+  listApprovals(sessionDir) {
+    if (!sessionDir) throw new Error('listApprovals 需要 sessionDir');
+    const store = new ApprovalStore(sessionDir);
+    const all = store.list();
+    return {
+      pending: all.filter((a) => a.status === APPROVAL_STATUS.PENDING),
+      decided: all.filter((a) => a.status !== APPROVAL_STATUS.PENDING),
+      all,
+    };
+  }
+
+  /**
+   * 按人工决定续跑：只执行被批准的任务，被拒绝的记入结果，其余保持原状。
+   *
+   * @param {object} input
+   * @param {string} input.sessionDir
+   * @param {Array<{taskId: string, decision: 'approve'|'reject', note?: string, decidedBy?: string}>} input.decisions
+   * @param {number} [input.pollIntervalMs]
+   */
+  async resume(input = {}) {
+    const { sessionDir, decisions = [], pollIntervalMs } = input;
+    if (!sessionDir) throw new Error('resume 需要 sessionDir');
+    const tasksPath = join(sessionDir, 'tasks.json');
+    if (!existsSync(tasksPath)) throw new Error(`会话缺少 tasks.json：${sessionDir}`);
+
+    const session = { id: basename(sessionDir), dir: sessionDir, startedAt: new Date().toISOString() };
+    const ledger = (entry) => this.#ledger(session, entry);
+    const tasks = JSON.parse(readFileSync(tasksPath, 'utf8'));
+    const store = this.#approvalStore(session);
+
+    const meta = readJson(join(sessionDir, 'meta.json')) ?? {};
+    ledger({ step: 'resume.start', decisions: decisions.length });
+
+    // 1) 先落决定：指纹校验通过才写，避免「批的是 A、跑的是 B」
+    for (const d of decisions) {
+      const task = tasks.find((t) => t.taskId === d.taskId);
+      if (!task) throw new ApprovalError(`会话里没有任务 ${d.taskId}`, 'not-found');
+      const rec = store.decide(d.taskId, {
+        decision: d.decision,
+        note: d.note,
+        decidedBy: d.decidedBy,
+        task,
+      });
+      ledger({
+        step: `approval.${rec.status}`,
+        taskId: rec.taskId,
+        by: rec.decidedBy,
+        note: rec.note,
+        fingerprint: rec.fingerprint,
+      });
+      this.onEvent({ type: 'approval.decided', taskId: rec.taskId, status: rec.status });
+    }
+
+    // 2) 载入既有结果，只补跑「仍是 pending 且已有决定」的任务
+    const prevPath = join(sessionDir, 'results.json');
+    const prev = readJson(prevPath) ?? [];
+    const byId = new Map(prev.map((r) => [r.taskId, r]));
+
+    const approvedIds = new Set();
+    for (const task of tasks) {
+      const rec = store.get(task.taskId);
+      const old = byId.get(task.taskId);
+      if (!rec) continue;
+      if (old && old.status !== TASK_STATUS.PENDING) continue; // 已经执行过，不重复跑
+
+      if (rec.status === APPROVAL_STATUS.REJECTED) {
+        byId.set(task.taskId, {
+          taskId: task.taskId,
+          title: task.title,
+          status: TASK_STATUS.ABORTED,
+          accepted: false,
+          reason: `人工拒绝${rec.note ? `：${rec.note}` : ''}`,
+          driverId: null,
+          approvalId: rec.approvalId,
+          decidedBy: rec.decidedBy,
+          settledAt: new Date().toISOString(),
+        });
+        ledger({ step: 'task.rejected-by-human', taskId: task.taskId, by: rec.decidedBy });
+        this.onEvent({ type: 'task.rejected', taskId: task.taskId });
+        continue;
+      }
+      if (rec.status === APPROVAL_STATUS.APPROVED) approvedIds.add(task.taskId);
+    }
+
+    // 3) 执行已批准的任务
+    for (const task of tasks) {
+      if (!approvedIds.has(task.taskId)) continue;
+      ledger({ step: 'task.approved-run', taskId: task.taskId });
+      const r = await this.#executeOne(task, session, ledger, {
+        approvedTaskIds: approvedIds,
+        pollIntervalMs,
+      });
+      byId.set(task.taskId, serializeResult(r));
+    }
+
+    // 4) 合并结果、重写汇总
+    const results = tasks.map((task) => {
+      const r = byId.get(task.taskId);
+      return r ? { ...r, task } : {
+        task, status: TASK_STATUS.PENDING, accepted: false, reason: '仍未批准', driverId: null,
+      };
+    });
+    writeFileSync(prevPath, JSON.stringify(results.map(serializeResult), null, 2), 'utf8');
+
+    const summaryPath = this.#writeSummary(session, {
+      objective: meta.objective ?? '(未记录)',
+      discussion: meta.discussion
+        ? {
+            rounds: meta.discussion.rounds,
+            decision: meta.discussion.decision ? { category: meta.discussion.decision } : null,
+            plan: readText(join(sessionDir, 'plan.md')),
+          }
+        : (meta.templateId ? { plan: readText(join(sessionDir, 'plan.md')) } : null),
+      results,
+    });
+
+    const okCount = results.filter((r) => r.accepted).length;
+    const stillPending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+    await this.notifier.send({
+      kind: stillPending.length ? 'approval' : (okCount === results.length ? 'done' : 'partial'),
+      title: `续跑完成（${okCount}/${results.length} 通过验收）`,
+      text: buildNoticeText({ objective: meta.objective ?? '', results, summaryPath, session, panelUrl: this.notifier.panelUrl }),
+      meta: { session: session.id, okCount, total: results.length, pending: stillPending.length },
+    });
+    ledger({ step: 'resume.done', okCount, total: results.length, pending: stillPending.length });
+
+    return {
+      ok: okCount === results.length && stillPending.length === 0,
+      stage: 'resumed',
+      session,
+      tasks,
+      results,
+      summaryPath,
+      pendingApprovals: store.pending(),
+    };
+  }
+
+  // ---------------------------------------------------------------- 单个任务
+
+  async #executeOne(task, session, ledger, input = {}) {
+    // 权限闸门：不可逆动作必须人工批准
+    const preApproved = input.approveIrreversible === true
+      || (input.approvedTaskIds instanceof Set && input.approvedTaskIds.has(task.taskId));
+    if (needsHumanApproval(task) && !preApproved) {
+      const rec = this.#approvalStore(session).open({
+        task,
+        reason: `权限级别 ${task.permissionNeeded}，需人工批准`,
+      });
+      ledger({
+        step: 'task.pending-approval',
+        taskId: task.taskId,
+        permission: task.permissionNeeded,
+        approvalId: rec.approvalId,
+        fingerprint: rec.fingerprint,
+      });
+      this.onEvent({ type: 'task.pending', taskId: task.taskId, approvalId: rec.approvalId });
+      return {
+        task,
+        status: TASK_STATUS.PENDING,
+        accepted: false,
+        reason: '不可逆动作待人工批准',
+        approvalId: rec.approvalId,
+      };
+    }
+
+    const decision = this.#route(task);
+    if (!decision.picked) {
+      const detail = decision.rejected.map((r) => `${r.driverId}: ${r.reason}`).join('；');
+      ledger({
+        step: 'task.unroutable',
+        taskId: task.taskId,
+        required: task.requiredCapabilities,
+        rejected: decision.rejected,
+      });
+      return {
+        task,
+        status: TASK_STATUS.REJECTED,
+        accepted: false,
+        reason: `无成员可接单（${detail || '没有可用成员'}）`,
+        routing: { rejected: decision.rejected },
+      };
+    }
+
+    const { driver } = decision.picked;
+    ledger({
+      step: 'task.assigned',
+      taskId: task.taskId,
+      driver: driver.id,
+      capabilities: task.requiredCapabilities,
+      healthOk: decision.picked.health?.ok ?? null,
+      score: decision.picked.score,
+      fit: decision.picked.fit,
+      availability: decision.picked.availability,
+      cost: decision.picked.cost,
+      ranked: decision.ranked,
+      rejected: decision.rejected,
+    });
+    this.onEvent({ type: 'task.assigned', taskId: task.taskId, driver: driver.id, score: decision.picked.score });
+
+    const routing = {
+      driverId: driver.id,
+      score: decision.picked.score,
+      fit: decision.picked.fit,
+      availability: decision.picked.availability,
+      cost: decision.picked.cost,
+      candidates: decision.ranked,
+      rejected: decision.rejected,
+    };
+
+    this.#inFlight.set(driver.id, (this.#inFlight.get(driver.id) ?? 0) + 1);
+    try {
+      let handle;
+      try {
+        handle = await driver.assign(task);
+      } catch (error) {
+        ledger({ step: 'task.assign-failed', taskId: task.taskId, error: error.message });
+        return {
+          task, status: TASK_STATUS.FAILED, accepted: false,
+          reason: `派单失败：${error.message}`, driverId: driver.id, routing,
+        };
+      }
+
+      const poll = await waitForResult(driver, handle, {
+        timeoutMs: task.deadlineMs,
+        intervalMs: input.pollIntervalMs ?? 500,
+        onTick: (r, elapsed) => this.onEvent({ type: 'task.tick', taskId: task.taskId, elapsed, status: r?.status }),
+      });
+
+      const status = normalizeStatus(poll?.status);
+      if (status !== 'done') {
+        ledger({ step: 'task.failed', taskId: task.taskId, detail: poll?.message, timeout: Boolean(poll?.timeout) });
+        this.onEvent({ type: 'task.failed', taskId: task.taskId });
+        return {
+          task, status: TASK_STATUS.FAILED, accepted: false,
+          reason: poll?.message ?? '执行失败', handle, driverId: driver.id, routing,
+        };
+      }
+
+      // 机器验收：不信「已完成」，只认产物
+      const check = verify(task);
+      ledger({
+        step: 'task.verified', taskId: task.taskId, ok: check.ok,
+        verdict: check.verdict, checks: check.checks,
+      });
+      this.onEvent({ type: 'task.verified', taskId: task.taskId, ok: check.ok });
+
+      return {
+        task,
+        status: check.ok ? TASK_STATUS.DONE : TASK_STATUS.REJECTED,
+        accepted: check.ok,
+        reason: check.ok ? '验收通过' : check.verdict,
+        verification: check,
+        handle,
+        driverId: driver.id,
+        routing,
+        driverMeta: poll?.driverMeta ?? null,
+        elapsedMs: poll?.elapsedMs ?? null,
+      };
+    } finally {
+      const current = this.#inFlight.get(driver.id) ?? 1;
+      this.#inFlight.set(driver.id, Math.max(0, current - 1));
+    }
+  }
+
+  /**
+   * 三因子路由：能力匹配 → 可用性 → 成本。
+   * 硬约束（缺能力/能力不足/探活失败/并发满）先行淘汰，分数只在合格者之间排序。
+   * 打分逻辑在 router.mjs，这里只负责把运行时状态喂进去并记负载。
+   */
+  #route(task) {
+    const decision = rankCandidates({
+      task,
+      drivers: this.drivers,
+      healthOf: (id) => this.#healthCache.get(id) ?? null,
+      loadOf: (id) => this.#load.get(id) ?? 0,
+      inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
+      policy: this.routePolicy,
+    });
+    if (decision.picked) {
+      const id = decision.picked.driver.id;
+      this.#load.set(id, (this.#load.get(id) ?? 0) + 1);
+    }
+    return decision;
+  }
+
+  /** 只做打分不派单，供 CLI/面板预览「这次会派给谁」。 */
+  previewRoute(task) {
+    return rankCandidates({
+      task,
+      drivers: this.drivers,
+      healthOf: (id) => this.#healthCache.get(id) ?? null,
+      loadOf: (id) => this.#load.get(id) ?? 0,
+      inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
+      policy: this.routePolicy,
+    });
+  }
+
+  /** 探活所有 driver，供调用方提前判断可用性。 */
+  async probeDrivers() {
+    const out = [];
+    for (const driver of this.drivers) {
+      try {
+        const h = await driver.health();
+        this.#healthCache.set(driver.id, h);
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h });
+      } catch (error) {
+        const h = { ok: false, detail: error.message };
+        this.#healthCache.set(driver.id, h);
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h });
+      }
+    }
+    return out;
+  }
+
+  #healthCache = new Map();
+  /** 累计派单数，用于公平性（避免全压在同一个成员身上）。 */
+  #load = new Map();
+  /** 当前在执行数，用于并发上限。 */
+  #inFlight = new Map();
+  /** 每个会话一个 ApprovalStore，避免重复读盘。 */
+  #approvalStores = new Map();
+
+  // ---------------------------------------------------------------- 落盘
+
+  #approvalStore(session) {
+    if (!this.#approvalStores.has(session.dir)) {
+      this.#approvalStores.set(session.dir, new ApprovalStore(session.dir));
+    }
+    return this.#approvalStores.get(session.dir);
+  }
+
+  #writeSummary(session, { objective, discussion, results }) {
+    const summaryPath = join(session.dir, 'summary.md');
+    const summary = renderSummary({ objective, discussion, results, session });
+    writeFileSync(summaryPath, summary, 'utf8');
+    return summaryPath;
+  }
+
+  #createSession(label) {
+    const id = `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${(label ?? 'collab').slice(0, 20)}`;
+    const dir = join(this.sessionsRoot, id);
+    mkdirSync(join(dir, 'artifacts'), { recursive: true });
+    return { id, dir, startedAt: new Date().toISOString() };
+  }
+
+  #ledger(session, entry) {
+    const line = JSON.stringify({ at: new Date().toISOString(), ...entry });
+    appendFileSync(join(session.dir, 'ledger.jsonl'), line + '\n', 'utf8');
+  }
+}
+
+// ------------------------------------------------------------------ 纯函数
+
+/** 结果落盘时只保留可序列化且有复盘价值的字段。 */
+export function serializeResult(r) {
+  return {
+    taskId: r.task?.taskId ?? r.taskId,
+    title: r.task?.title ?? r.title,
+    status: r.status,
+    accepted: Boolean(r.accepted),
+    reason: r.reason ?? null,
+    driverId: r.driverId ?? r.handle?.driverId ?? null,
+    approvalId: r.approvalId ?? null,
+    routing: r.routing ? {
+      driverId: r.routing.driverId,
+      score: r.routing.score,
+      fit: r.routing.fit,
+      availability: r.routing.availability,
+      cost: r.routing.cost,
+      candidates: r.routing.candidates,
+      rejected: r.routing.rejected,
+    } : null,
+    verification: r.verification ?? null,
+    elapsedMs: r.elapsedMs ?? null,
+  };
+}
+
+function readJson(path) {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function readText(path) {
+  if (!existsSync(path)) return '';
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 从讨论终稿解析任务清单。
+ * 支持形如：
+ *   - [ ] 生成方案要点
+ *   TASK: 标题 | 指令
+ * 解析不出返回空数组（由调用方决定退化策略）。
+ */
+export function planToTasks(plan) {
+  if (!plan) return [];
+  const tasks = [];
+  const lines = String(plan).split(/\r?\n/);
+
+  for (const line of lines) {
+    const checkbox = line.match(/^\s*[-*]\s*\[\s*\]\s*(.+)$/);
+    if (checkbox) {
+      const title = checkbox[1].trim();
+      if (title.length < 2) continue;
+      tasks.push({
+        taskId: `task-${tasks.length + 1}`,
+        title,
+        brief: title,
+        requiredCapabilities: ['file-write'],
+        permissionNeeded: 'write',
+        acceptance: { minBytes: 80, mustContain: [] },
+      });
+      continue;
+    }
+    const tagged = line.match(/^\s*TASK\s*[:：]\s*(.+)$/i);
+    if (tagged) {
+      const [title, brief] = tagged[1].split('|').map((s) => s?.trim());
+      tasks.push({
+        taskId: `task-${tasks.length + 1}`,
+        title: title || brief,
+        brief: brief || title,
+        requiredCapabilities: ['file-write'],
+        permissionNeeded: 'write',
+        acceptance: { minBytes: 80 },
+      });
+    }
+  }
+  return tasks;
+}
+
+function renderSummary({ objective, discussion, results, session }) {
+  const lines = [
+    `# 协作总结`,
+    '',
+    `- 目标：${objective}`,
+    `- 会话：${session.id}`,
+    `- 时间：${new Date().toISOString()}`,
+    discussion ? `- 讨论轮次：${discussion.rounds ?? '-'}，终止：${discussion.decision?.category ?? '-'}` : '- 讨论：跳过',
+    '',
+    '## 任务与验收',
+    '',
+    '| # | 任务 | 执行成员 | 路由分 | 状态 | 验收 |',
+    '|---|---|---|---|---|---|',
+  ];
+  results.forEach((r, i) => {
+    const member = r.driverId ?? r.handle?.driverId ?? '-';
+    const score = r.routing?.score != null ? r.routing.score.toFixed(2) : '-';
+    const accepted = r.accepted ? '通过' : (r.reason ?? '未通过');
+    lines.push(`| ${i + 1} | ${r.task.title} | ${member} | ${score} | ${r.status} | ${accepted} |`);
+  });
+
+  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+  if (pending.length) {
+    lines.push('', '## 待人工批准', '',
+      '以下任务涉及不可逆动作，未批准前不会执行：', '');
+    for (const p of pending) {
+      lines.push(`- \`${p.task.taskId}\` ${p.task.title}（权限：${p.task.permissionNeeded}）`);
+    }
+    lines.push('',
+      '批准：`node src/cli.mjs approve <会话目录> <taskId>`',
+      '拒绝：`node src/cli.mjs reject <会话目录> <taskId>`');
+  }
+
+  lines.push('', '## 产物', '');
+  for (const r of results) {
+    lines.push(`- \`${r.task.outputPath}\`${r.accepted ? '' : '（未通过验收）'}`);
+  }
+
+  if (discussion?.plan) {
+    lines.push('', '## 讨论终稿', '', discussion.plan);
+  }
+  return lines.join('\n');
+}
+
+function buildNoticeText({ objective, results, summaryPath, session, panelUrl }) {
+  const ok = results.filter((r) => r.accepted).length;
+  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+  const lines = [`目标：${objective}`, `验收通过：${ok}/${results.length}`];
+  if (pending.length) {
+    lines.push(`待批准（${pending.length}）：${pending.map((p) => p.task.title).join('、')}`);
+    // 有面板就给能点的入口，没有才退化成命令行 —— 通知的第一用途是让人立刻动手
+    if (panelUrl) {
+      const link = session?.id ? `${panelUrl.replace(/\/+$/, '')}/#session=${session.id}` : panelUrl;
+      lines.push(`批准入口：${link}`);
+    } else if (session) {
+      lines.push(`批准入口：${session.dir}（cli approve / reject）`);
+    }
+  }
+  const failed = results.filter((r) => !r.accepted && r.status !== TASK_STATUS.PENDING);
+  if (failed.length) lines.push(`未通过：${failed.map((f) => `${f.task.title}（${f.reason}）`).join('、')}`);
+  lines.push(`总结：${summaryPath}`);
+  return lines.join('\n');
+}

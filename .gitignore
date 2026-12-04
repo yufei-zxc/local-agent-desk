@@ -1,0 +1,13 @@
+# 凭据：绝不能进版本库
+.credentials/
+*.token
+*.key
+
+# 运行产物：每次协作一个目录，含产物、账本、CLI 原始输出
+sessions/
+
+# 临时文件
+.tmp-*
+probe-workbuddy.png
+*.log
+node_modules/

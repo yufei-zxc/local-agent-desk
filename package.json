@@ -1,0 +1,32 @@
+{
+  "name": "agent-collab",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "把讨论结论转化为可验收的真任务：driver 抽象 + 三因子路由 + 机器验收 + 人工批准 + 通知",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "drivers": "node src/cli.mjs drivers",
+    "route": "node src/cli.mjs route",
+    "discuss": "node src/cli.mjs discuss",
+    "mock": "node src/cli.mjs mock",
+    "approvals": "node src/cli.mjs approvals",
+    "panel": "node src/cli.mjs panel",
+    "demo": "node src/cli.mjs demo",
+    "test": "node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs",
+    "test:p1": "node tests/mock-e2e.mjs",
+    "test:p2": "node tests/p2-routing-approval.mjs",
+    "test:p3": "node tests/p3-panel-notify.mjs",
+    "test:wb": "node tests/workbuddy-driver.mjs",
+    "test:wbcli": "node tests/workbuddy-cli-driver.mjs",
+    "wb:diagnose": "node scripts/diagnose-wb.mjs",
+    "wb:set-token": "node scripts/set-token.mjs",
+    "wb:status": "node scripts/set-token.mjs --status",
+    "wb:check": "node scripts/set-token.mjs --check",
+    "verify:wb": "node scripts/verify-workbuddy-real.mjs",
+    "probe": "node scripts/probe-ui.mjs",
+    "test:cred": "node tests/credentials.mjs"
+  }
+}

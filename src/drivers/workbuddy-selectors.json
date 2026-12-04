@@ -1,0 +1,33 @@
+{
+  "_status": "uncalibrated",
+  "_howToCalibrate": [
+    "1. 完全退出 WorkBuddy（任务管理器里确认没有残留进程，单实例锁会让新参数失效）",
+    "2. 重启：\"C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/WorkBuddy.exe\" --remote-debugging-port=9223",
+    "3. 探测：node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",
+    "4. 按探测结果填写下面的 ui.* 与 markers.*，把 _status 改成 \"calibrated\"",
+    "5. 在 config/collab.json 里把 workbuddy 的 enabled 改成 true，然后 node src/cli.mjs drivers 验证"
+  ],
+  "_note": "未校准时 health() 直接返回失败、assign() 拒绝派单，路由会自动淘汰它，不会误发任务。",
+  "endpoint": "http://127.0.0.1:9223",
+  "target": {
+    "type": "page",
+    "urlIncludes": []
+  },
+  "ui": {
+    "composer": null,
+    "sendButton": null,
+    "newTaskButton": null,
+    "stopButton": null
+  },
+  "markers": {
+    "working": [],
+    "done": []
+  },
+  "timing": {
+    "afterClickMs": 600,
+    "afterInsertMs": 400,
+    "afterSendMs": 1200,
+    "pollIntervalMs": 2000,
+    "hardTimeoutMs": 600000
+  }
+}

@@ -1,0 +1,398 @@
+# agent-collab
+
+把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知**。
+
+> 交接/接手开发请先读 [`HANDOVER.md`](./HANDOVER.md)：进度快照、待办优先级、已知风险、禁止操作清单。
+
+## 边界
+
+- **不重写编排**：讨论仍由 `dsh-debate` 的 core 跑（通过 `debateBridge.mjs` 薄调，core 零改动）。
+- **不碰 DSH 本体**：独立目录、独立进程，可脱离宿主单跑。
+- **只信产物**：任务必须带 `outputPath + acceptance`，验收由机器判定，不看「我做好了」这类回报。
+- **批准不靠布尔开关**：不可逆动作落成待办记录，带任务指纹，批准后才执行。
+
+## 目录
+
+```
+agent-collab/
+├─ config/collab.json          成员（能力表 + 成本）与路由权重（改这里，不改代码）
+├─ src/
+│  ├─ protocol/
+│  │  ├─ task.mjs              任务协议：outputPath 绝对路径 + 越界拦截 + 能力需求归一化
+│  │  └─ verifier.mjs          验收器：存在/体积/关键词/正则/JSON 键
+│  ├─ drivers/
+│  │  ├─ MemberDriver.mjs      四方法契约 + 契约校验 + 统一轮询
+│  │  ├─ MockDriver.mjs        真写文件的模拟成员（含故障注入）
+│  │  ├─ DoubaoDriver.mjs      CDP 驱动豆包「工作 + 本地电脑」
+│  │  ├─ WorkBuddyCliDriver.mjs 内置 codebuddy CLI（-p 非交互，需注入凭据）
+│  │  ├─ WorkBuddyDriver.mjs   CDP 驱动 WorkBuddy（带未校准闸门，回退用）
+│  │  ├─ credentials.mjs       凭据解析：env > 文件，令牌只以指纹外露
+│  │  ├─ driverUtils.mjs       指令拼接 / 产物检查 / 干活判定（driver 公共纯函数）
+│  │  ├─ cdp.mjs               极简 CDP 客户端（零依赖）
+│  │  ├─ doubao-selectors.json 选择器外置，UI 改版只改这里
+│  │  ├─ workbuddy-selectors.json  同上，含校准步骤说明
+│  │  └─ factory.mjs           按 kind 实例化成员
+│  ├─ controller/
+│  │  ├─ CollabController.mjs  讨论→拆解→路由→执行→验收→汇总→通知，含 resume
+│  │  ├─ router.mjs            三因子路由（纯函数，可单测、可解释）
+│  │  └─ approvals.mjs         批准队列（指纹绑定 + 原子落盘）
+│  ├─ notify/channels.mjs      json / console / wecom 三种通道（带失败降级）
+│  ├─ panel/
+│  │  ├─ server.mjs            面板后端：零依赖 HTTP，7 个接口 + 目录穿越防护
+│  │  └─ index.html            单页面板（待审批 / 路由预览 / 会话详情 / 账本）
+│  ├─ debateBridge.mjs         复用 dsh-debate core（不做任何编排）
+│  └─ cli.mjs                  命令行入口
+├─ tests/
+│  ├─ mock-e2e.mjs             21 项 P1 全链路 + 失败路径
+│  ├─ p2-routing-approval.mjs  29 项 P2 路由打分 + 批准闸门
+│  ├─ p3-panel-notify.mjs      54 项 P3 面板接口 + 并发锁 + 通知降级
+│  ├─ workbuddy-driver.mjs     26 项 成员契约 + 校准闸门 + 路由淘汰
+│  ├─ workbuddy-cli-driver.mjs 87 项 CLI 参数拼装 + 输出解析 + 中止/超时 + 路由淘汰
+│  └─ credentials.mjs          60 项 凭据优先级 + 多键解析 + 不泄露 token
+├─ scripts/
+│  ├─ probe-ui.mjs             通用 CDP 界面探测器（给没有选择器的 Electron 应用用）
+│  ├─ diagnose-wb.mjs          WorkBuddy 成员诊断（构建产物/凭据/命令表/探活/端口）
+│  ├─ set-token.mjs            凭据写入/查看/清除（不回显，不落 shell 历史）
+│  └─ verify-workbuddy-real.mjs 真任务验证（探活→派单→验收，一条命令）
+└─ sessions/                   每次协作一个目录（自包含）
+```
+
+## 用法
+
+```bash
+node src/cli.mjs demo                   # 一条命令看全部：跑链路 + 开面板（推荐）
+node src/cli.mjs panel                  # 只开面板（默认 7788，占用自动顺延）
+node src/cli.mjs drivers                # 探活所有配置成员（含成本）
+node src/cli.mjs route                  # 预览路由打分：谁接单、为什么、谁被淘汰
+node src/cli.mjs discuss "要评估的问题"   # 只跑讨论，看终稿
+node src/cli.mjs mock                   # 全链路：讨论→路由→执行→验收→汇总→通知
+node src/cli.mjs mock --no-discussion   # 跳过讨论，只验派单/验收
+node src/cli.mjs mock --with-approval   # 追加一个不可逆任务，验证闸门挂起
+node src/cli.mjs mock --with-approval --approve   # 闸门演示后自动批准并续跑
+
+node scripts/diagnose-wb.mjs            # WorkBuddy 为什么不可用：构建/凭据/命令表/端口，一条查清
+node scripts/set-token.mjs              # 写入 CodeBuddy 凭据（不回显，含中国版网络环境项）
+node scripts/set-token.mjs --status     # 查看凭据来源与指纹（不显示 token）
+
+node src/cli.mjs approvals <会话目录>              # 列出待批准/已决定
+node src/cli.mjs approve <会话目录> <taskId...>   # 批准并执行（可 --by 名字 --note 备注）
+node src/cli.mjs reject  <会话目录> <taskId...>   # 拒绝，记入结果，不执行
+node src/cli.mjs resume  <会话目录>               # 只执行「已批准但未执行」的任务
+
+node tests/mock-e2e.mjs               # P1：21 项
+node tests/p2-routing-approval.mjs    # P2：29 项
+node tests/p3-panel-notify.mjs        # P3：54 项
+```
+
+会话产物：
+
+```
+sessions/<时间戳>-<标签>/
+├─ meta.json         运行元信息（目标、模板、时间）
+├─ plan.md           讨论终稿
+├─ transcript.json   发言摘要
+├─ tasks.json        拆解后的任务（含 outputPath 与验收标准）
+├─ results.json      每个任务的结果（resume 时与旧结果合并）
+├─ approvals.json    待批准/已决定记录（含任务指纹与批准人）
+├─ ledger.jsonl      逐步账本：谁派给谁、各候选得分、淘汰原因、验收细节
+├─ artifacts/        各任务产物
+└─ summary.md        汇总
+```
+
+## 三因子路由
+
+派单不再只看「有没有这个能力」，而是三个因子加权：
+
+| 因子 | 计算 | 默认权重 |
+|---|---|---|
+| 能力匹配 `fit` | 声明能力的加权覆盖度（等级 0..1，按需求 weight 加权） | 0.60 |
+| 可用性 `availability` | 探活状态 × 并发余量 × 近期负载（`1/(1+已接单数)`） | 0.25 |
+| 成本 `cost` | `最便宜者成本 / 本方成本`，越便宜分越高 | 0.15 |
+
+**硬约束先行，分数只用于「都合格的候选之间排序」**——分数再高也不能掩盖这四类硬伤：
+
+1. 缺能力（`缺能力：gui-control`）
+2. 能力等级低于任务门槛（`能力不足：file-write 0.5<0.8`）
+3. 探活失败（`探活失败：连不上`）
+4. 并发已满（`并发已满（1/1）`）
+
+成员能力在配置里写成表，可带等级：
+
+```json
+{ "id": "mock-writer", "kind": "mock", "cost": 1.2,
+  "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 } }
+```
+
+老写法 `"capabilities": ["file-write"]` 仍然有效，等价于全部 1.0。
+
+`node src/cli.mjs route` 会打印每个任务的候选得分、淘汰原因和算式的可读形式；
+账本的 `task.assigned` 事件同样记录 `ranked`（全部候选分数）与 `rejected`（淘汰原因），
+所以「为什么派给他」永远可以复盘。
+
+## 人工批准闸门
+
+`permissionNeeded: 'irreversible'` 的任务默认**不会执行**，而是落成 `approvals.json` 待办：
+
+```json
+{
+  "approvalId": "ap-a08dfa7490a1875b",
+  "taskId": "task-archive",
+  "fingerprint": "a08dfa7490a1875b",
+  "status": "pending",
+  "decidedBy": null,
+  "decidedAt": null,
+  "note": null
+}
+```
+
+- **指纹绑定**：`fingerprint = sha256(taskId|title|brief|outputPath|permission)` 前 16 位。
+  批准时回查该任务内容是否仍一致——防「批的是归档、跑的是删库」。
+- **不可重复决定**：已 `approved` 的记录再决一次会被拒。
+- **续跑而非重跑**：`resume` 只执行被批准的任务，其余结果（含已完成的）从 `results.json` 合并，
+  不会把整场协作重做一遍。
+- **拒绝也留痕**：拒绝的任务状态为 `aborted`，`reason` 写明「人工拒绝：备注」，且不产生产物。
+
+## 协作面板
+
+```bash
+node src/cli.mjs demo                      # 跑一次链路 + 直接打开到该会话
+node src/cli.mjs panel --port 7788         # 只开面板
+```
+
+面板是零依赖的 `node:http` 服务 + 一个静态页，默认只监听 `127.0.0.1`。
+它解决的是一个具体问题：批准队列落在 `approvals.json` 里，靠 `cli approvals <目录>` 一处处翻，
+真正要人拍板时没人愿意翻——结果就是绕过闸门直接 `--approve`。
+
+四个区域：
+
+| 区域 | 内容 | 能做什么 |
+|---|---|---|
+| 待审批队列 | 跨会话汇总所有 `pending`，含指令原文、产物路径、任务指纹 | 批准并续跑 / 拒绝 / 路由预览 / 跳到会话 |
+| 会话列表 | 每个会话的通过数、待批数、失败数 | 点开看详情 |
+| 会话详情 | 任务与验收（含每条校验明细）、账本、批准记录、讨论终稿 | 切 tab 看 |
+| 路由预览 | 该任务会派给谁、各候选三因子分数、谁被硬约束淘汰 | 批准前先确认「批了会发生什么」 |
+
+接口（全部同源，前端 `fetch` 即可）：
+
+```
+GET  /api/health                        存活 + 会话根目录
+GET  /api/sessions                      会话摘要列表
+GET  /api/session?id=<id>&tail=80       单会话：任务/结果/批准/账本/总结/终稿
+GET  /api/approvals                     跨会话待审批队列
+GET  /api/route?id=<id>&taskId=<tid>    路由预览（只打分不派单）
+GET  /api/drivers                       成员探活
+POST /api/decide                        {sessionId, taskIds[], decision, decidedBy, note, resume?}
+```
+
+三个安全设计，都有测试覆盖：
+
+1. **目录穿越防护**：`sessionId` 只允许 `[0-9A-Za-z_-]`，解析后还要再校验落在 `sessionsRoot` 内。
+   面板能批准不可逆动作，`?id=../../` 读到别人的 `approvals.json` 就等于绕过闸门。
+2. **同会话串行锁**：双击「批准并续跑」只会真派单一次，第二次报 `already-decided`。
+   P3 测试断言 `driver.calls.assign` 增量为 1。
+3. **端口先探后绑**：先 `net` 探测可用端口再建 controller，否则端口顺延后通知里的深链指向旧端口，
+   变成死链接。这类错在日志里看不出来，只能在顺序上避开。
+
+`POST /api/decide` 带 `resume: false` 时只记决定不执行——给「先批下来，等会儿再跑」留出口。
+
+## 通知
+
+三种通道：`json`（落 `sessions/outbox.jsonl`，离线演示用）、`console`、`wecom`（企业微信群机器人）。
+
+```json
+{
+  "type": "wecom",
+  "enabled": true,
+  "mentionOnApproval": ["zhangsan"],
+  "timeoutMs": 8000
+}
+```
+
+webhook 地址只从 `WECOM_WEBHOOK_URL` 环境变量或配置读，不写进代码。
+`enabled: false` 的通道会被直接剔除，不必为了关掉它去删配置。
+
+三个实现细节：
+
+- **深链**：待批准通知里带 `http://<host>:<port>/#session=<id>`，点开就是那个会话；
+- **只 @ 该 @ 的**：只有 `kind: 'approval'` 的消息会 @ 人，完成类通知不打扰；
+- **失败不静默**：webhook 超时（默认 8s）或返回 `errcode != 0`（最常见是 `45009` 限频）
+  会判为失败，消息降级写入 `outbox.jsonl` 并标注 `meta.deliveryFailed`，
+  调用方也能从返回值拿到具体原因——否则「通知发了」就是一句谎话。
+  消息按 UTF-8 字节截断到 3800 字节以内（企微 markdown 上限 4096），并保证不切出半个汉字。
+
+## 加一个新成员
+
+只需实现四个方法，控制器不用改一行：
+
+```js
+import { MemberBase } from '../src/drivers/MemberDriver.mjs';
+
+export class MyDriver extends MemberBase {
+  constructor() {
+    super({
+      id: 'my', kind: 'custom', cost: 1,
+      capabilities: { 'file-write': 0.9 },   // 或 ['file-write']
+    });
+  }
+  async health() { return { ok: true, detail: '就绪' }; }
+  async assign(task) { /* 返回 handle，不等待完成 */ }
+  async readResult(handle) { return { status: 'running' | 'done' | 'failed' }; }
+  async abort(handle) { return { ok: true }; }
+}
+```
+
+然后在 `factory.mjs` 的 `REGISTRY` 里加一行，在 `config/collab.json` 的 `drivers` 里加一条配置。
+`tests/mock-e2e.mjs` 第 8 组验证了「自定义 driver 无需改编排层即可接入」。
+
+## 任务协议要点
+
+- `outputPath` **必须绝对路径**，且必须落在会话目录内（防路径穿越）。
+- `acceptance` 支持：`minBytes / mustContain / mustMatch / mustNotContain / requiredKeys`。
+- `requiredCapabilities` 支持两种写法：
+  - `['file-write']` —— 有这项能力即可（等价于 weight 1 / minLevel 0）
+  - `[{ id: 'file-write', weight: 3, minLevel: 0.8 }]` —— 加权 + 硬门槛
+- `permissionNeeded: 'irreversible'` 默认挂起待批准；`approveIrreversible: true` 只是粗粒度放行，
+  正式流程应走 `approve` / `reject` + `resume`。
+
+## 验收为何不可省
+
+MockDriver 会**真的把文件写到 outputPath**。如果它只返回「done」而不产生产物，
+验收器会判不通过——P1 测试第 4 组专门验证：
+「driver 说完成但没产物 → 验收不通过」。
+
+## WorkBuddy 成员（两条路线，默认走 CLI）
+
+桌面版把**完整的 CLI 打在安装包里**（2026-12-04 实测发现，版本 2.176.0）：
+
+```
+C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy
+```
+
+它支持 `-p/--print`、`--output-format json`、`--permission-mode`、`--add-dir`、`--model`，
+是比 CDP 稳得多的入口：不开调试端口、不占用真人桌面、不用校准选择器，一次调用一个产物。
+
+### 路线 A：`workbuddy-cli`（需外部注入凭据，不能自助登录）
+
+**实测结论（2026-12-04）：这个安装包没有可以输 `/login` 的界面。**
+
+`cli/dist/` 里只有 `codebuddy-lite-wb.mjs` 一个构建——`codebuddy.js`（TUI）、
+`codebuddy-headless.js`、`lazy/`、`lazy-headless/` 全部缺失，命令表里也没有 `login` 子命令。后果：
+
+| 动作 | 实际结果 |
+|---|---|
+| 裸跑 `codebuddy` | `Cannot find module '../dist/codebuddy'`，进程直接退出，窗口掉回 cmd 提示符 |
+| 带 `-p` 跑 | 能跑，但固定返回 `Authentication required. Please use /login` |
+| 输入 `/login` | 打在 cmd 提示符上，报 `not recognized as an internal or external command` |
+| `~/.credentials.json` | 不存在（CLI 只认这一个文件 + 两个环境变量） |
+
+所以「扫码登录」在本机不成立：没有界面。桌面端那份 token 由 Electron safeStorage 加密存着，
+不去拆（解一次、刷一次就失效，成本高且越界）。
+
+一条命令看清当前状态（只读，不启动任何东西）：
+
+```bash
+npm run wb:diagnose        # 或双击 wb-diagnose.cmd
+```
+
+**启用分三步，全程不需要界面。**
+
+**第 1 步：拿 API Key。** 本机凭据域是 `www.workbuddy.cn`，属中国版：
+
+```
+https://copilot.tencent.com/profile/
+```
+
+**第 2 步：存进凭据文件**（不回显、不进 shell 历史）：
+
+```bash
+npm run wb:set-token     # 粘贴 key，回车
+npm run wb:check         # 真实探活，确认这把 key 能用
+```
+
+`set-token` 会连同 `CODEBUDDY_INTERNET_ENVIRONMENT=internal` 一起写入。
+**这一项不能漏**——官方文档称之为「用户最常遗漏的配置项」，
+不设或设错会连到错误端点，表现就是「key 明明是对的却认证失败」。
+文件落在 `.credentials/codebuddy-token`，已排除在 `.gitignore` 外。
+
+**第 3 步：** 把 `config/collab.json` 里 `workbuddy` 的 `enabled` 改成 `true`。
+
+也支持临时覆盖（优先级高于文件，适合 CI 或一次性验证）：
+
+```bash
+CODEBUDDY_API_KEY=<key> CODEBUDDY_INTERNET_ENVIRONMENT=internal npm run verify:wb
+```
+
+**安全边界**：token 只以 sha256 前 8 位指纹形式出现在任何输出里（detail / meta / 账本 / 面板）；
+`npm run wb:status` 随时查看来源与指纹，`--clear` 一句话清除。
+凭据被拒时文案是「凭据无效（来源：… 指纹 …）」而不是「没配置」，
+所以不会出现「反复重设同一个坏 token」这种事。
+
+派单时实际执行的命令形态：
+
+```
+node <cli> -p "<任务指令>" --output-format json --permission-mode acceptEdits --add-dir <产物目录>
+```
+
+- `cwd` 与 `--add-dir` 都指向产物目录，写入范围被框住；
+- 指令里写死绝对产物路径，并声明「无交互、不要提问」；
+- 原始输出落在 `<产物目录>/.driver/<taskId>.<时间>.log`，解析失败或退出码非 0 时这是唯一线索；
+- **退出码 0 但没写文件仍报 done + `artifactExists:false`**，交给验收层判死——不把「agent 说做完了」当成「做对了」。
+
+需要更强的本地能力（跑命令、装包）时，把 `permissionMode` 改成 `bypassPermissions`；
+需要限定工具时用 `extraArgs: ["--allowedTools", "Read,Write,Edit,Glob,Grep"]`。
+
+### 路线 B：`workbuddy-ui`（CDP 点界面，当前唯一免凭据的路径）
+
+WorkBuddy 是纯 GUI 的 Electron 应用，没有本地 HTTP API。CLI 那条缺凭据入口，
+于是 CDP 成了**现在唯一不需要任何凭据就能走通的路**——它复用桌面端已经登录的会话。
+
+**为什么默认关闭**：选择器没校准之前，用猜出来的选择器去点真实界面，
+可能点在「删除任务」上——比不工作更糟。所以 driver 里有一道硬闸门：
+`workbuddy-selectors.json` 的 `_status` 不是 `calibrated` 时，`health()` 返回失败、`assign()` 直接抛错，
+路由会自动把它淘汰，**不会误发任务**（`tests/workbuddy-driver.mjs` 第 5 组专门验证这一点）。
+
+**两步启用**：
+
+```bash
+# 1. 右键托盘图标退出 WorkBuddy（不是关窗口：单实例锁会让新参数静默失效），
+#    然后双击 wb-debug-restart.cmd —— 它会先确认进程真的退干净了，再带端口启动，并自检端口。
+#    端口通了会打印 [OK]，没通会说明是被单实例锁丢了参数。
+
+# 2. 校准选择器（应用起来后）
+node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png
+```
+
+`probe-ui.mjs` 是通用探测器，对任何 Electron 应用都能用：它列出 targets、
+页面里的可编辑元素、带 `data-testid` 的元素、有名字的按钮，并按关键词给出建议选择器。
+把确认后的值填进 `workbuddy-selectors.json` 的 `ui.*` 与 `markers.*`，
+把 `_status` 改成 `calibrated`，再把 `config/collab.json` 里 `workbuddy-ui` 的 `enabled` 改成 `true`。
+
+调试端口的安全含义：任何本机进程都能通过它控制该应用界面。用完可以改回不带参数启动。
+
+能力与成本：CLI 路线 `cost: 2`，CDP 路线 `cost: 3`（要占用真人桌面）。
+
+## 豆包成员（DoubaoDriver）
+
+前置：豆包以 `--remote-debugging-port=9222` 启动，且当前页处于「工作」模式。
+
+实测确认的关键锚点（2026-12-04）：
+- 输入框是 TipTap ProseMirror，必须 `Input.insertText`，直接改 innerText 无效；
+- 发送按钮 `button[aria-label="发送"]`，不可用位置启发式（会误点模型选择器）；
+- 本地电脑按钮 `data-testid="chat_input_action_mode"`，选中态靠 class 高亮，无 aria 状态；
+- 「全部允许」是**权限下拉菜单触发器**，其文字即当前权限值——自动点击会弹菜单挡住输入框，
+  因此 driver 只校验不自动切换，不是「全部允许」时记录告警并继续。
+
+启用方式：`config/collab.json` 里把 `doubao` 的 `enabled` 改为 `true`（默认 `cost: 3`，
+因为它占用真人桌面，同等条件下路由会优先选便宜成员）。
+
+## 已知限制
+
+- **串行执行**：控制器逐条 `await`，`maxConcurrent` 目前只作为硬上限存在，还没有并行调度。
+- **并发判定是进程内状态**：重启后 `load` / `inFlight` 清零，不跨进程共享。
+- **豆包中止不可靠**：`abort()` 只能停止跟踪，客户端内任务可能仍在跑。
+- **选择器依赖 UI**：豆包改版需更新 `doubao-selectors.json`。
+- **Mock 产物无实质内容**：文件头已标注，用于验证链路而非验证分析质量。
+- **成本是相对指数而非真实计费**：`cost` 只用于排序，不代表实际花费。
+- **面板无鉴权**：只监听回环地址，靠「本机可信」这一假设。要放局域网必须先加鉴权。
+- **面板轮询 5s**：没有 SSE/WebSocket，会话多时会有无谓请求；页面不可见时自动停拉。
+- **企业微信只做群机器人**：没有应用号回执与消息卡片按钮，批准仍需点进面板。
