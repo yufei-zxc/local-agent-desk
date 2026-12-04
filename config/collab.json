@@ -44,7 +44,7 @@
     {
       "id": "doubao",
       "kind": "doubao",
-      "enabled": false,
+      "enabled": true,
       "cost": 3,
       "autoGrantPermission": true,
       "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },
