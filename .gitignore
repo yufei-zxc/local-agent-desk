@@ -12,5 +12,7 @@ sessions/
 *.bak
 .tmp-*
 probe-workbuddy.png
+probe-now.png
+.driver-shots/
 *.log
 node_modules/

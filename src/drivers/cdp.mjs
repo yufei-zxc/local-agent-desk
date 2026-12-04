@@ -221,6 +221,20 @@ export class CdpSession {
     return Buffer.from(result.data, 'base64');
   }
 
+  /**
+   * 按键。用于「发送按钮在空输入时不在 DOM 里」的客户端（WorkBuddy 实测如此）：
+   * 写入文本后按 Enter 提交，比等按钮出现再点更稳。
+   * rawKeyDown + char + keyUp 三段是 TipTap/ProseMirror 认的组合，
+   * 只发 keyDown 时部分编辑器不会触发提交。
+   */
+  async pressKey(key = 'Enter') {
+    const vk = key === 'Enter' ? 13 : 0;
+    const base = { key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+    await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    await this.send('Input.dispatchKeyEvent', { type: 'char', text: '\r', ...base });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  }
+
   async bodyText() {
     return this.evaluate(`document.body.innerText || ''`);
   }

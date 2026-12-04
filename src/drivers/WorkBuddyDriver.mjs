@@ -75,8 +75,18 @@ export class WorkBuddyDriver extends MemberBase {
     return { session, sel, target };
   }
 
-  /** 校准是硬前置：没校准就不许派单，否则等于在用猜的选择器改写用户界面。 */
-  #assertCalibrated(sel) {
+  /** 轮询等输入框出现：新建任务会让输入区整块重挂载，不等就会撞在空档上。 */
+  async #waitComposer(session, selector, timeoutMs = 8000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const ok = await session.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+      if (ok) return true;
+      if (Date.now() > deadline) return false;
+      await sleep(300);
+    }
+  }
+
+  /** 校准是硬前置：没校准就不许派单，否则等于在用猜的选择器改写用户界面。 */  #assertCalibrated(sel) {
     const check = checkSelectors(sel);
     if (!check.ok) {
       const err = new CdpError(`选择器未校准（${check.missing.join('；')}）。按 ${this.selectorsPath} 里的 _howToCalibrate 操作`);
@@ -124,17 +134,20 @@ export class WorkBuddyDriver extends MemberBase {
 
     try {
       // 1) 确保处于可输入的任务页
-      let hasComposer = await session.evaluate(
-        `Boolean(document.querySelector(${JSON.stringify(sel.ui.composer)}))`,
-      );
+      //    alwaysNewTask：WorkBuddy 的输入框在会话页里也一直存在，只判「有没有输入框」
+      //    会把新任务写进当前正在看的对话（可能就是用户自己的会话）。所以校准后默认先点「新建任务」。
+      //    点击会触发整块输入区重挂载，固定 sleep 会撞在 DOM 空档里 —— 必须轮询等它回来。
+      let hasComposer = await this.#waitComposer(session, sel.ui.composer, 3000);
       steps.push({ step: 'composer-check', ok: hasComposer });
-      if (!hasComposer && sel.ui.newTaskButton) {
+
+      if ((sel.ui.alwaysNewTask || !hasComposer) && sel.ui.newTaskButton) {
         const clicked = await session.clickByLabel(sel.ui.newTaskButton, { exact: false });
         steps.push({ step: 'new-task', ok: clicked.ok, reason: clicked.reason });
-        await sleep(timing.afterClickMs ?? 600);
-        hasComposer = await session.evaluate(
-          `Boolean(document.querySelector(${JSON.stringify(sel.ui.composer)}))`,
-        );
+        if (clicked.ok) {
+          await sleep(timing.afterClickMs ?? 600);
+          hasComposer = await this.#waitComposer(session, sel.ui.composer, 10000);
+          steps.push({ step: 'composer-after-new-task', ok: hasComposer });
+        }
       }
       if (!hasComposer) {
         throw new CdpError('无法进入任务输入页：输入框不存在，且新建入口不可用');
@@ -152,22 +165,50 @@ export class WorkBuddyDriver extends MemberBase {
       }
       steps.push({ step: 'fill-prompt', ok: true, chars: filled.length });
 
-      // 3) 发送
-      const sent = await session.clickByLabel(sel.ui.sendButton, { exact: true });
-      if (!sent.ok) throw new CdpError(`点击发送失败：${sent.reason}`);
-      await sleep(timing.afterSendMs ?? 1200);
+      // 3) 发送：先按键，未清空再点按钮。
+      //    不能反过来：按钮在输入为空时是 disabled，而「找到并点到」会返回 ok，
+      //    于是永远走不到回车兜底，表现为「点了发送但没发出去」。
+      //    判定「是否已发出」不能用 innerText 是否为空：首页/新会话的输入框里
+      //    常驻占位文案（今天帮你做些什么？…），永远非空。改成看指令是否还在输入框里。
+      const promptHead = prompt.slice(0, 24);
+      const readComposer = async () =>
+        session.evaluate(
+          `(document.querySelector(${JSON.stringify(sel.ui.composer)})?.innerText || '').trim()`,
+        );
+      const stillHoldingPrompt = async () => (await readComposer()).includes(promptHead);
+
+      const attempts = [];
+      if (sel.ui.sendKey) {
+        await session.pressKey(sel.ui.sendKey);
+        await sleep(timing.afterSendMs ?? 1200);
+        attempts.push({ via: 'key', holding: await stillHoldingPrompt() });
+      }
+      if (attempts.at(-1)?.holding && sel.ui.sendButton) {
+        const clicked = await session.clickByLabel(sel.ui.sendButton, { exact: true });
+        await sleep(timing.afterSendMs ?? 1200);
+        attempts.push({
+          via: 'button',
+          clicked: clicked.ok,
+          reason: clicked.reason,
+          holding: await stillHoldingPrompt(),
+        });
+      }
+      steps.push({ step: 'send-attempts', attempts });
+      if (attempts.length === 0) {
+        throw new CdpError('发送失败：既没有发送键也没有发送按钮');
+      }
 
       const after = await session.evaluate(`(() => ({
         url: location.href,
         inputText: (document.querySelector(${JSON.stringify(sel.ui.composer)})?.innerText || '').trim(),
         tail: (document.body.innerText || '').slice(-1200),
       }))()`);
-      const inputCleared = after.inputText.length === 0;
+      const inputCleared = !after.inputText.includes(promptHead);
       const workingDetected = isWorking(after.tail, sel.markers?.working);
       steps.push({ step: 'send', ok: inputCleared || workingDetected, inputCleared, workingDetected, url: after.url });
       if (!inputCleared && !workingDetected) {
-        // 输入框没清空、页面也没有干活标记 —— 多半是没发出去（按钮禁用/焦点丢失）
-        throw new CdpError('发送未生效：输入框未清空且页面无执行标记');
+        // 指令还留在输入框里、页面也没有干活标记 —— 没发出去（按钮禁用/焦点丢失）
+        throw new CdpError('发送未生效：指令仍在输入框里，且页面无执行标记');
       }
 
       const handle = {
@@ -219,15 +260,23 @@ export class WorkBuddyDriver extends MemberBase {
       pageError = error.message;
     }
 
-    // 产物优先：文件在且页面不显示在干活，就算完成（内容对不对由 verifier 判）
-    if (artifact.exists && !working) {
-      return {
-        status: 'done',
-        message: `产物已落盘（${artifact.size} 字节）`,
-        artifactPath: task.outputPath,
-        elapsedMs: elapsed,
-        pageTail,
-      };
+    // 产物优先：必须是「本次派单之后写的」新文件，且页面不再显示在干活，才算完成。
+    // 只判 exists 会把上一轮遗留的旧产物当成本次结果——这是最容易骗过验收的一条假通过路径。
+    const freshArtifact = artifact.exists && artifact.mtimeMs >= handle.assignedAt - 2000;
+    if (freshArtifact) {
+      const stable = job.lastMtime === artifact.mtimeMs ? (job.stableCount ?? 0) + 1 : 0;
+      job.lastMtime = artifact.mtimeMs;
+      job.stableCount = stable;
+      // 页面标记可能滞后（刚写完还显示「思考中」）：文件连续两次轮询未变也判完成
+      if (!working || stable >= 2) {
+        return {
+          status: 'done',
+          message: `产物已落盘（${artifact.size} 字节）`,
+          artifactPath: task.outputPath,
+          elapsedMs: elapsed,
+          pageTail,
+        };
+      }
     }
     if (Date.now() > deadline) {
       return {

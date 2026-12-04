@@ -63,7 +63,7 @@
     {
       "id": "workbuddy-ui",
       "kind": "workbuddy",
-      "enabled": false,
+      "enabled": true,
       "cost": 3,
       "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },
       "$comment": "回退路线（CDP 点界面）。需两步：①重启 WorkBuddy 带 --remote-debugging-port=9223 ②跑 scripts/probe-ui.mjs 校准选择器（_status 改成 calibrated）。未校准探活即失败，不会误点界面。"

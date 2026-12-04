@@ -11,7 +11,7 @@
 
 ## 0. 一句话现状
 
-P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工批准闸门 → 协作面板 + 企业微信通知）已全部完成并在 Mock 链路上验证通过。**豆包成员已于 14:01 接通并通过真机验证**（真实豆包写出 706B 产物，机器验收 3/3 通过）。当前 `drivers` 探活到 3 个可用成员：2 个 Mock + 豆包。剩下两个 WorkBuddy 成员仍 `enabled: false`，阻塞点不在代码，在两项外部依赖：WorkBuddy CLI 凭据、调试端口 9223。
+P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工批准闸门 → 协作面板 + 企业微信通知）已全部完成并在 Mock 链路上验证通过。**两个真实 GUI 成员均已接通并通过真机验证**：豆包 14:01（706B 产物）、WorkBuddy 14:36（1850B 产物，无人干预全自动）。当前 `drivers` 探活到 **4 个可用成员**：2 个 Mock + 豆包 + WorkBuddy。仅 `workbuddy`（CLI 凭据路线）仍 `enabled: false`，该路线因账号非标准版拿不到 Key 而搁置，已被 `workbuddy-ui`（CDP 路线）取代。
 
 ---
 
@@ -34,7 +34,7 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 | `mock-writer` | mock | `MockDriver.mjs` | 160 | **enabled** | 可跑 |
 | `doubao` | doubao | `DoubaoDriver.mjs` | 311 | **enabled**（14:01 开启） | **已真机验证通过**：`drivers` 报「豆包可驱动（本地电脑已就绪）」；冒烟产物 `D:/agent-collab-test/p1/sessions/20261204060107-doubao-smoke/artifacts/doubao-check.md`（706B） |
 | `workbuddy` | workbuddy-cli | `WorkBuddyCliDriver.mjs` | 504 | disabled | **缺凭据**，`.credentials/` 目录不存在，driver 静态判失败、不启子进程 |
-| `workbuddy-ui` | workbuddy | `WorkBuddyDriver.mjs` | 266 | disabled | **9223 未监听**；选择器 `_status: "uncalibrated"`，探活即失败 |
+| `workbuddy-ui` | workbuddy | `WorkBuddyDriver.mjs` | 266 | **enabled** | **9223 已就绪、选择器已校准、真机派单跑通**（14:36 无人干预完成：新建任务 → 发送 → 写作 → 1850B 产物落盘，38s） |
 
 支撑件：`cdp.mjs`（236 行，零依赖 CDP 客户端）、`driverUtils.mjs`（60 行公共纯函数）、`credentials.mjs`（180 行，env > 文件，token 仅以 sha256 前 8 位指纹外露）、`factory.mjs`（55 行，按 kind 注册，`enabled:false` 与未知 kind 均归入 `skipped`）。
 
@@ -80,7 +80,10 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 | `scripts/set-token.mjs`（222） | 凭据写入 / 查看 / 清除，raw mode 逐字符读、不回显、不进 shell 历史 | 完成 |
 | `scripts/probe-ui.mjs`（197） | 通用 Electron CDP 界面探测器，输出建议选择器 | 完成 |
 | `scripts/verify-workbuddy-real.mjs`（104） | 真任务端到端验证（探活 → 派单 → 机器验收 → 汇总） | 完成，**未跑过真模型** |
-| `wb-diagnose.cmd` / `wb-debug-restart.cmd` | 双击入口；后者先确认进程退干净再带端口启动并自检 | 完成，9223 未成功（R6） |
+| `wb-diagnose.cmd` / `wb-debug-restart.cmd` | 双击入口；后者先确认进程退干净再带端口启动并自检 | 完成 |
+| `wb-restart-with-cdp.cmd` | 带 `--remote-debugging-port=9223` 重启 + 端口自检，日志写 `wb-restart.log` | **14:20 实测成功** |
+| `scripts/_wb-once.mjs` | WorkBuddy UI 真机派单验证（新建任务 → 发送 → 轮询 → 产物校验），带截图与 `wb-once.log` | **14:36 实测通过** |
+| `scripts/_inspect.mjs` `_input.mjs` `_home.mjs` `_newtask.mjs` `_sendbtn.mjs` `_footer*.mjs` `_targets.mjs` `_shot.mjs` | 校准期的一次性探测器，`_` 前缀表示可随手删。用途：定位输入框/按钮/页脚标记、截当前界面 | 仅作排查工具，非产品代码 |
 
 ### 1.7 端到端证据
 
@@ -92,13 +95,14 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 
 ### P0 — 阻塞真实运行，必须最先做
 
-> 状态更正：T1 已于 14:01 完成（非本次报告作者执行，见 R1）。T2 与 T3 是**二选一**，不是都要做。
+> 状态更正：T1 已于 14:01 完成（非本次报告作者执行，见 R1）；**T3 已于 14:36 完成并取代 T2**。T2 与 T3 本是二选一，现 T2 因账号非标准版取不到 Key 而**搁置**。
 
 | # | 事项 | 具体动作 | 验收标准 |
 |---|---|---|---|
 | ~~T1~~ | ~~豆包真成员回归~~ **已完成 14:01** | `doubao.enabled: true` + `tests/doubao-smoke.mjs` | 已达成：真实产物 706B，3 项校验通过，`drivers` 探活正常 |
-| T2 | WorkBuddy CLI 凭据注入 | 取 key（`https://copilot.tencent.com/profile/`）→ `npm run wb:set-token`（自动写入 `CODEBUDDY_INTERNET_ENVIRONMENT=internal`）→ `npm run wb:check` → `workbuddy.enabled: true` → `npm run verify:wb` | `wb:check` 返回已认证 + 指纹；`verify:wb` 真模型写出文件并通过验收 |
-| T3 | WorkBuddy CDP 回退路线（T2 失败的备选） | 托盘退出 → `wb-debug-restart.cmd`（确认 9223 通）→ `probe-ui.mjs --port 9223` → 填 `workbuddy-selectors.json` → `_status: "calibrated"` → `workbuddy-ui.enabled: true` | `drivers` 中 workbuddy-ui 探活通过；单任务派单成功 |
+| ~~T2~~ | ~~WorkBuddy CLI 凭据注入~~ **搁置** | 账号非标准版，`https://copilot.tencent.com/profile/` 取不到 API Key；`wb:set-token` / `wb:check` 代码保留但无法验证 | 无 Key 则不成立；日后升级标准版可直接复用脚本 |
+| ~~T3~~ | ~~WorkBuddy CDP 路线~~ **已完成 14:36** | `wb-restart-with-cdp.cmd` 带 `--remote-debugging-port=9223` 重启 → `probe-ui.mjs` 校准 → `_status: "calibrated"` → `workbuddy-ui.enabled: true` | 已达成：`drivers` 探活通过；`scripts/_wb-once.mjs` 无人干预全自动完成派单→执行→1850B 产物落盘（38s） |
+| **T3.1** | **固化 CDP 路线的固有约束** | WorkBuddy 只有 1 个 renderer 页面，driver 与该页面共享同一视图：派单会把用户眼前界面切走，轮询读的是「当前显示的会话」（R13） | 文档写明「派单期间不得操作 WorkBuddy 界面」；driver 增加会话锁定校验 |
 
 ### P1 — 影响可用性与可维护性
 
@@ -138,8 +142,9 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 
 - **R4 外部硬依赖 `dsh-debate` 的 `dist`。** 通过 `createRequire` 加载 `plugins-src/dsh-debate/dist/index.js`（CJS 产物）。该插件处于**共存观察期**，`scripts/coexist.mjs` 存在——**不要执行 `coexist.mjs remove`**，否则 agent-collab 的讨论环节立即失效。同时 dist 是构建产物，若上游重新构建导致 API 变动，这里会静默崩。
 - **R5 WorkBuddy CLI 无自助登录能力。** 该安装包（v2.176.0）`cli/dist/` 只有 `codebuddy-lite-wb.mjs`，`codebuddy.js`/`lazy/`/`lazy-headless/` 全缺，命令表无 `login` 子命令。裸跑 `codebuddy` 报 `Cannot find module '../dist/codebuddy'` 后进程直接退出，窗口掉回 cmd，用户输入的 `/login` 会打在 cmd 上。**结论：此路必经外部凭据注入，不要再尝试扫码登录。** 相关文案已改为「该 CLI 未认证，配一个即可」，不再误导。
-- **R6 9223 未监听。** 上一轮尝试带 `--remote-debugging-port=9223` 重启未生效，进程命令行里无该参数——WorkBuddy 有单实例锁，若托盘未真正退出，新参数会被静默丢弃。`wb-debug-restart.cmd` 已针对此加了「先确认进程退干净 + 启动后自检端口」，但仍需人工确保先退出。
-- **R7 277 项测试证明的是「链路正确」，不是「产物正确」。** 全部使用 Mock 或假子进程。豆包已补上一次真机验证（706B 真实产物 + 机器验收），可证明「控制器 + 真 GUI 成员」这条链路成立；但 **WorkBuddy 两个 route 至今零真机验证**。不要用「测试全绿」代替真机验证。
+- **R6 9223 配置已生效，但依赖人工重启。** 14:20 用 `wb-restart-with-cdp.cmd` 成功带 `--remote-debugging-port=9223` 重启（脚本先确认进程退干净、启动后自检端口，并把结果写 `wb-restart.log`）。**风险保留**：WorkBuddy 有单实例锁，托盘未真正退出时新参数会被静默丢弃；每次重启 WorkBuddy 后都要重跑该脚本，否则 9223 消失、成员探活失败。
+- **R7 277 项测试证明的是「链路正确」，不是「产物正确」。** 全部使用 Mock 或假子进程。**真机验证现状**：豆包（706B 产物，14:01）、WorkBuddy UI（1850B 产物，14:36，无人干预全自动）各跑通一次。仍属单次抽样，不能据此认为长期稳定。
+- **R13 CDP 路线与用户共享同一界面（新增，14:36 实测）。** WorkBuddy 的 CDP 目标列表**只有 1 条** `renderer/index.html`——所有会话共用同一个渲染进程，切换会话是前端路由。三个后果：① 派单会点「新建任务」，把用户当前正在看的界面切走（包括正在与 AI 对话的会话）；② `readResult` 读的是页面当前显示的会话，用户切回去就会读串；③ 页面上任何持续变化（例如用户自己发起的对话正在生成）都会被 `markers.working` 当成「任务在干活」。**结论：派单期间必须独占 WorkBuddy 界面，且必须保证在任务结束前不切换会话。** 这不是 bug，是入口形态的固有约束；要根治只能改走进程内 Gateway（需要网关密码，见 R14）。
 - **R8 并发状态是进程内状态。** `#load` / `#inFlight` 重启即清零，不跨进程共享。面板有同会话串行锁，批准队列用原子落盘 + 状态校验兜底（重复决定会被拒），但**CLI 与面板同时操作同一会话时没有跨进程文件锁**，极端时序下有重复派单的窗口期。
 
 ### 低
@@ -148,17 +153,18 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 - **R10 企微限频。** 返回 `errcode != 0`（常见 `45009`）或 8s 超时判失败，消息降级写入 `outbox.jsonl` 并标 `meta.deliveryFailed`，不会静默丢。
 - **R11 选择器依赖 UI。** 豆包/WorkBuddy 改版需更新对应 `*-selectors.json`；WorkBuddy 未校准时的硬闸门会直接淘汰该成员，不会误点界面（`tests/workbuddy-driver.mjs` 第 5 组有断言）。
 - **R12 Mock 产物无实质内容。** 文件头已标注，仅用于验证链路。
+- **R14 进程内 Gateway 拿不到密码。** WorkBuddy 内部跑着 `codebuddy --serve`（CodeBuddy Gateway），有 `POST /api/v1/runs`、`GET /runs/:id/stream`（SSE）等完整 REST 接口，形态比 CDP 干净得多，且不碰用户界面。但鉴权密码由主进程 `randomBytes(32)` 启动时生成，只经 `CODEBUDDY_GATEWAY_PASSWORD[_FILE|_FD]` 注入子进程环境，不落盘、不写配置、无界面开关。要拿到只能读其他进程内存（越权，且 DPAPI 路线已被安全策略拦过）。**结论：暂时不可用；若要启用，需向用户申请「以固定密码启动」，属产品侧改动。**
 
 ---
 
 ## 4. 正在进行中的工作
 
-**当前没有活跃进程。** 但 14:00–14:01 之间有一个未登记的会话执行了 T1（建库 → 基线提交 → 开启豆包 → 冒烟），随后自行结束，无驻留。
+**当前没有活跃进程。** 面板未启动（`cli.mjs demo` 是前台阻塞进程，未驻留）；无自动化任务、无定时任务。
 
-- 无自动化任务在跑；面板未启动（`cli.mjs demo` 是前台阻塞进程，未驻留）。
-- 该外部会话的产出已复核为真：仓库 5 笔提交、`doubao.enabled: true`、冒烟产物 706B。
-- 14:08 实测环境状态：`9222` 监听中（豆包 CDP，真实会话页）、`9223` 未监听、`.credentials/` 不存在、`wb:status` 报「未配置凭据」、`cli drivers` 探到 **3 个可用成员**（2 mock + 豆包），`workbuddy` 与 `workbuddy-ui` 因 `enabled:false` 被跳过。
-- **下一步的唯一阻塞点**：WorkBuddy 凭据（需账号持有人操作，见 T2）。
+- 14:36 实测环境状态：`9222` 监听中（豆包 CDP）、**`9223` 监听中**（WorkBuddy CDP）、`workbuddy-selectors.json` 为 `calibrated`、`cli drivers` 探到 **4 个可用成员**（2 mock + 豆包 + workbuddy-ui）。
+- `.credentials/` 不存在，`wb:status` 仍报「未配置凭据」——但 **`workbuddy`（CLI 路线）已不需要**，`workbuddy-ui` 走的是 CDP，不依赖凭据。
+- 14:36 真机验证产物：`D:/agent-collab-test/wb/wb-check.md`（2183B）、`wb-check2.md`（1850B，全自动那次）。
+- **下一步不再有凭据阻塞**，剩下的是工程活：T3.1（固化独占约束）、T5（路径参数化）、T7（并行调度）。
 
 **注意**：配置里 `enabled: false` 的成员是被 `factory.mjs` 主动跳过的，`drivers` 命令不会提示「已禁用」，容易误判成「成员不存在」。
 
@@ -229,12 +235,14 @@ P0–P3（探针 → 统一接口 + Mock 全链路 → 三因子路由 + 人工�
 1. ~~`git init` + 提交基线~~ 已完成（T4）。
 2. ~~豆包真跑~~ 已完成（T1），真实产物 706B / 3 项校验通过。抽象层「Mock 与真成员可互换」这一点已被证实——同一套 controller 代码驱动了真实 GUI。
 
-**第二步（当前唯一步骤，需账号持有人操作）：接通 WorkBuddy**
-3. 拿到 key 走 T2（15 分钟）；拿不到则走 T3（CDP 校准，需人工退出托盘，30–60 分钟）。
-4. 成功后跑 `npm run verify:wb`，确认路由能在 mock / 豆包 / WorkBuddy 三者间按 `cost` 做出「便宜的干粗活、贵的干细活」的选择。**这是本项目最初的核心命题，至今仍未在 WorkBuddy 上验证**（豆包只证明了单成员可用，未证明跨成员择优）。
+**第二步（已完成 14:36）：接通 WorkBuddy**
+3. ~~T3 CDP 校准~~ 已完成。`workbuddy-ui` 探活通过，`scripts/_wb-once.mjs` 无人干预完成「新建任务 → 发送 → 执行 → 1850B 产物落盘」，耗时 38s。T2（CLI 凭据）因非标准版取不到 Key 而搁置。
+4. 现状：4 个可用成员（2 mock + 豆包 + workbuddy-ui），**已具备验证跨成员择优的条件**。
 
-**第三步：补齐工程化短板**
-5. T5 路径参数化（为换机/交付做准备）、T6 企微通道、T7 并行调度。
-6. T8 之后再考虑接真讨论模型——一旦 `mock: true` 改成真实调用，讨论成本与耗时结构都会变，建议先有并行调度与超时兜底。
+**第三步（下一步，按序推进）**
+5. **T3.1 固化独占约束**：给 `WorkBuddyDriver` 加「派单后锁定会话」校验，并在 README 写明派单期间不得操作 WorkBuddy 界面（R13）。这是 CDP 路线能否放心用于自动化的前提。
+6. **跑通路由命题**（本项目核心待验证项）：构造一个「粗活 + 细活」任务组，让 4 个真实/mock 成员按 `fit × availability × cost` 择优，实测是否真的把便宜的派给粗活、贵的派给细活。**至今没有任何一次跨成员择优的真实验证**——豆包与 WorkBuddy 各自只证明了「单成员能用」。
+7. T5 路径参数化（3 处硬编码，R2）→ T7 并行调度 → T6 企微通道。
+8. T8 之后再考虑接真讨论模型——一旦 `mock: true` 改成真实调用（目前讨论恒为 mock，见 R3），讨论成本与耗时结构都会变，建议先有并行调度与超时兜底。
 
-**判断依据**：T1/T2 完成前，任何关于「多成员协同效果」的结论都不成立；在此之前不建议投入 T8–T12 的增强工作。
+**判断依据**：在第 6 步跑出结果前，任何关于「多成员协同效果」的结论都不成立；在此之前不建议投入 T8–T12 的增强工作。

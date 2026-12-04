@@ -52,9 +52,9 @@ export function isDone(text, markers = []) {
 export function checkSelectors(sel) {
   const missing = [];
   if (sel?._status !== 'calibrated') missing.push('_status 不是 calibrated');
-  for (const key of ['composer', 'sendButton']) {
-    if (!sel?.ui?.[key]) missing.push(`ui.${key} 为空`);
-  }
+  if (!sel?.ui?.composer) missing.push('ui.composer 为空');
+  // 有的客户端空输入时发送按钮不在 DOM 里，只能按键提交，因此二者满足其一即可
+  if (!sel?.ui?.sendButton && !sel?.ui?.sendKey) missing.push('ui.sendButton 与 ui.sendKey 至少填一个');
   if (!sel?.endpoint) missing.push('endpoint 为空');
   return { ok: missing.length === 0, missing };
 }
