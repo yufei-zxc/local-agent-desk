@@ -2255,8 +2255,8 @@ function rankCandidates(opts) {
     const fit = totalWeight > 0 ? requirements.reduce((s, r) => s + r.weight * (caps.get(r.id) ?? 0), 0) / totalWeight : 1;
     const healthFactor = health?.ok === true ? 1 : UNPROBED_FACTOR;
     const headroom = maxConcurrent > 0 ? Math.max(0, 1 - inFlight / maxConcurrent) : 1;
-    const load = loadOf(driver.id) ?? 0;
-    const fairness = 1 / (1 + Math.max(0, load));
+    const load = Math.max(0, Number(loadOf(driver.id)) || 0);
+    const fairness = 1 - FAIRNESS_MAX_PENALTY * (load / (load + FAIRNESS_HALF_LOAD));
     const availability = healthFactor * headroom * fairness;
     const cost = Number.isFinite(Number(driver.cost)) && Number(driver.cost) > 0 ? Number(driver.cost) : 1;
     candidates.push({ driver, caps, fit, availability, healthFactor, headroom, fairness, load, inFlight, cost, health });
@@ -2297,12 +2297,14 @@ function rankCandidates(opts) {
     maxConcurrent
   };
 }
-var DEFAULT_WEIGHTS, UNPROBED_FACTOR, clamp01, round4;
+var DEFAULT_WEIGHTS, UNPROBED_FACTOR, FAIRNESS_MAX_PENALTY, FAIRNESS_HALF_LOAD, clamp01, round4;
 var init_router = __esm({
   "src/controller/router.mjs"() {
     init_task();
     DEFAULT_WEIGHTS = { fit: 0.6, availability: 0.25, cost: 0.15 };
     UNPROBED_FACTOR = 0.75;
+    FAIRNESS_MAX_PENALTY = 0.1;
+    FAIRNESS_HALF_LOAD = 3;
     clamp01 = (v) => {
       const n = Number(v);
       if (!Number.isFinite(n)) return 1;

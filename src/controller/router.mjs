@@ -19,6 +19,25 @@ export const DEFAULT_WEIGHTS = { fit: 0.6, availability: 0.25, cost: 0.15 };
 /** 未探活的成员可用但降权：既不至于因「没探活」而无人接单，也不该和有把握的成员同分。 */
 const UNPROBED_FACTOR = 0.75;
 
+/**
+ * 公平性罚分的上界与半衰负载。
+ *
+ * 为什么要有上界（2026-12-04 实测修正）：
+ * 旧式 fairness = 1/(1+load) 里 load 是「累计派单数」，只增不减。
+ * 做完一单 load=1 → fairness 0.5 → availability 罚分 0.25×0.5 = 0.125，
+ * 而 file-write 0.95 与 0.90 的能力差只值 0.6×0.05 = 0.03。
+ * 罚分是能力差的 4.2 倍，于是「谁更能干」被「谁刚干过」压过去：
+ * 连派第二单会从 workbuddy-ui(0.97) 掉到 0.845，被 doubao(0.94) 抢走。
+ * 证据见 scripts/probe-load-fairness.mjs。
+ *
+ * 现在改成有界衰减：fairness = 1 - MAX_PENALTY × load/(load+HALF)。
+ * 罚分最大 0.25×0.1 = 0.025 < 0.03，**永远压不过能力差**，
+ * 只在能力与成本同分时起摊派作用——这才是公平性该管的事。
+ * 累计负载因此不再有害：它饱和于 0.90，不会随进程运行时长无限衰减。
+ */
+export const FAIRNESS_MAX_PENALTY = 0.1;
+export const FAIRNESS_HALF_LOAD = 3;
+
 const clamp01 = (v) => {
   const n = Number(v);
   if (!Number.isFinite(n)) return 1;
@@ -140,8 +159,9 @@ export function rankCandidates(opts) {
 
     const healthFactor = health?.ok === true ? 1 : UNPROBED_FACTOR;
     const headroom = maxConcurrent > 0 ? Math.max(0, 1 - inFlight / maxConcurrent) : 1;
-    const load = loadOf(driver.id) ?? 0;
-    const fairness = 1 / (1 + Math.max(0, load));
+    const load = Math.max(0, Number(loadOf(driver.id)) || 0);
+    // 有界衰减：同分时摊派，但绝不压过能力差（详见 FAIRNESS_MAX_PENALTY 注释）
+    const fairness = 1 - FAIRNESS_MAX_PENALTY * (load / (load + FAIRNESS_HALF_LOAD));
     const availability = healthFactor * headroom * fairness;
 
     const cost = Number.isFinite(Number(driver.cost)) && Number(driver.cost) > 0 ? Number(driver.cost) : 1;
