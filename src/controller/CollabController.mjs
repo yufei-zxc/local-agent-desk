@@ -88,11 +88,13 @@ export class CollabController {
    * @param {number} [input.maxRounds]
    * @param {Array} [input.tasks] 显式任务清单；不给则从讨论终稿解析
    * @param {string} [input.sessionLabel]
+   * @param {{id: string, dir: string, startedAt: string}} [input.session] 预建会话（S1 工作台钩子：
+   *   派单接口要先同步返回 sessionId，故允许外部用 createSessionDir 建好目录再传入；不给则内部自建）
    * @param {boolean} [input.approveIrreversible] 粗粒度放行全部不可逆动作（建议改用 resume 逐条批准）
    */
   async run(input) {
     const started = Date.now();
-    const session = this.#createSession(input.sessionLabel);
+    const session = input.session ?? this.#createSession(input.sessionLabel);
     const ledger = (entry) => this.#ledger(session, entry);
 
     writeFileSync(join(session.dir, 'meta.json'), JSON.stringify({
@@ -553,16 +555,26 @@ export class CollabController {
   }
 
   #createSession(label) {
-    const id = `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${(label ?? 'collab').slice(0, 20)}`;
-    const dir = join(this.sessionsRoot, id);
-    mkdirSync(join(dir, 'artifacts'), { recursive: true });
-    return { id, dir, startedAt: new Date().toISOString() };
+    return createSessionDir(this.sessionsRoot, label);
   }
 
   #ledger(session, entry) {
     const line = JSON.stringify({ at: new Date().toISOString(), ...entry });
     appendFileSync(join(session.dir, 'ledger.jsonl'), line + '\n', 'utf8');
+    // S1 钩子：账本追加即广播，面板 SSE 据此推 ledger.append（只加事件，不改记账逻辑）
+    this.onEvent({ type: 'ledger.append', sessionId: session.id, entry: { at: new Date().toISOString(), ...entry } });
   }
+}
+
+/**
+ * 建会话目录（纯增量导出：S1 派单接口需要在 controller.run 之前拿到 sessionId）。
+ * 与原先 #createSession 完全同一套 id 规则与目录形状。
+ */
+export function createSessionDir(sessionsRoot, label, { create = true } = {}) {
+  const id = `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${(label ?? 'collab').slice(0, 20)}`;
+  const dir = join(sessionsRoot, id);
+  if (create) mkdirSync(join(dir, 'artifacts'), { recursive: true });
+  return { id, dir, startedAt: new Date().toISOString() };
 }
 
 // ------------------------------------------------------------------ 纯函数

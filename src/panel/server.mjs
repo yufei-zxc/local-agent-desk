@@ -23,6 +23,7 @@ import { TASK_STATUS } from '../protocol/task.mjs';
 import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
+import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile } from './workbench.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
@@ -180,6 +181,22 @@ export function createPanelServer(opts) {
   /** 同一会话的 resume 串行锁：双击「批准并续跑」不能跑两遍。 */
   const locks = new Map();
 
+  // ---- S1 工作台：GUI 派单锁 / SSE bus / 后台任务登记（编排核心零改动）
+  const hub = new SseHub({ pingMs: opts.ssePingMs ?? 15000, log });
+  const lock = new GuiLock(join(sessionsRoot, '.gui-lock.json'), {
+    log,
+    onChange: (snap) => hub.broadcast('job.phase', { sessionId: snap.sessionId ?? null, phase: snap.busy ? 'lock' : 'unlock', lock: snap }),
+  });
+  lock.init();
+  const jobs = new JobRegistry(hub);
+  hub.start();
+  // 包一层 onEvent：原有回调（CLI 打印等）照常先跑，工作台只追加转发，不改核心。
+  const prevEvent = controller.onEvent;
+  controller.onEvent = (evt) => {
+    prevEvent(evt);
+    forwardEvent(evt, { controller, jobs, hub, lock, log });
+  };
+
   function withLock(key, fn) {
     const prev = locks.get(key) ?? Promise.resolve();
     const next = prev.then(fn, fn);
@@ -193,7 +210,32 @@ export function createPanelServer(opts) {
     const q = url.searchParams;
 
     if (req.method === 'GET' && pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, sessionsRoot, at: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, sessionsRoot, at: new Date().toISOString(), lock: lock.snapshot() });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/lock') {
+      return sendJson(res, 200, lock.snapshot());
+    }
+
+    if (req.method === 'GET' && pathname === '/api/stream') {
+      hub.add(req, res);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/artifact') {
+      const dir = resolveSessionDir(sessionsRoot, q.get('id'));
+      const r = readArtifactFile(dir, q.get('taskId'));
+      if (r.headers) {
+        res.writeHead(r.status, r.headers);
+        return res.end(r.body);
+      }
+      return sendJson(res, r.status, r.payload);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/dispatch') {
+      const body = await readBody(req);
+      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body);
+      return sendJson(res, r.status, r.payload);
     }
 
     if (req.method === 'GET' && pathname === '/api/sessions') {
@@ -344,6 +386,8 @@ export function createPanelServer(opts) {
   return {
     server,
     sessionsRoot,
+    /** S1 工作台组件暴露给测试/冒烟：锁快照、SSE 连接数、后台任务登记。 */
+    workbench: { hub, lock, jobs },
     /** @param {number} [port] 0 表示随机端口（测试用） */
     listen(port = 7788, host = '127.0.0.1') {
       return new Promise((ok, fail) => {
@@ -356,7 +400,11 @@ export function createPanelServer(opts) {
       });
     },
     close() {
-      return new Promise((ok) => server.close(() => ok()));
+      return new Promise((ok) => {
+        hub.close();
+        lock.releaseProcess();
+        server.close(() => ok());
+      });
     },
   };
 }

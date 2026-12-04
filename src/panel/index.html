@@ -20,6 +20,8 @@
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  /* hidden 属性必须压过组件自己的 display（banner/drawer 是 flex），否则空横幅常显挡点击 */
+  [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; }
   body {
     background: var(--bg); color: var(--text);
@@ -40,6 +42,13 @@
   button.danger:hover:not(:disabled) { background: #2c1c1c; }
   button.ghost { background: transparent; }
   code, .mono { font-family: var(--mono); font-size: 12px; }
+  input, select, textarea {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+  }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: #2d5590; }
+  input.invalid, textarea.invalid { border-color: var(--bad); }
+  label.chk { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 
   header {
     position: sticky; top: 0; z-index: 10;
@@ -55,6 +64,16 @@
   .dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(63,185,80,.6); }
   .dot.bad { background: var(--bad); }
   .dot.warn { background: var(--warn); }
+
+  /* ---- S1：桌面占用横幅 / 连接模式 ---- */
+  #gui-banner {
+    padding: 8px 20px; background: #241d0c; border-bottom: 1px solid #4a3a12;
+    color: #e3b341; font-size: 12.5px; display: flex; gap: 10px; align-items: center;
+  }
+  #gui-banner .mono { color: #c9a13b; }
+  #conn-mode.ok { color: #7ee787; border-color: #23482c; background: #12210f; }
+  #conn-mode.warn { color: #e3b341; border-color: #4a3a12; background: #241d0c; }
+  #conn-mode.bad { color: #ff7b72; border-color: #4a2020; background: #2a1414; }
 
   main { padding: 18px 20px 60px; max-width: 1180px; margin: 0 auto; }
   section { margin-bottom: 22px; }
@@ -101,6 +120,61 @@
   .pill.ok { color: #7ee787; border-color: #23482c; background: #12210f; }
   .pill.warn { color: #e3b341; border-color: #4a3a12; background: #241d0c; }
   .pill.bad { color: #ff7b72; border-color: #4a2020; background: #2a1414; }
+
+  /* ---- S1：派单表单 ---- */
+  #dispatch-card { padding: 14px; }
+  #dispatch-card .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  #dispatch-card .row > label { color: var(--muted); font-size: 12px; }
+  #dispatch-card input[type="text"] { flex: 1; min-width: 220px; }
+  .ftask { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin-bottom: 8px; background: var(--panel-2); }
+  .ftask .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ftask .grid .full { grid-column: 1 / -1; }
+  .ftask label { display: block; color: var(--dim); font-size: 11px; margin-bottom: 2px; }
+  .ftask input, .ftask select, .ftask textarea { width: 100%; }
+  .ftask textarea { min-height: 54px; resize: vertical; }
+  .ftask .head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .ftask .head .n { color: var(--muted); font-size: 12px; flex: 1; }
+  #dispatch-err { color: #ffb4ae; font-size: 12px; margin-top: 8px; white-space: pre-wrap; }
+  #json-mode { width: 100%; min-height: 220px; font-family: var(--mono); font-size: 12px; }
+
+  /* ---- S1：任务看板 ---- */
+  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .bcol { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-height: 120px; }
+  .bcol > h3 {
+    margin: 0; padding: 8px 12px; font-size: 11px; font-weight: 600; color: var(--muted);
+    border-bottom: 1px solid var(--line); letter-spacing: .6px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .bcol > h3 .count { color: var(--dim); font-family: var(--mono); }
+  .bcol .body { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .tcard {
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
+    background: var(--panel-2); cursor: pointer; transition: .15s;
+  }
+  .tcard:hover { border-color: #3a4050; }
+  .tcard .t { font-weight: 600; font-size: 12.5px; }
+  .tcard .s { color: var(--dim); font-size: 11px; margin-top: 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .tcard.run { border-left: 3px solid var(--accent); }
+  .tcard.await { border-left: 3px solid var(--warn); }
+  .tcard.good { border-left: 3px solid var(--ok); }
+  .tcard.bad { border-left: 3px solid var(--bad); }
+
+  /* ---- S1：产物抽屉 ---- */
+  #drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 92vw); z-index: 40;
+    background: var(--panel); border-left: 1px solid var(--line);
+    box-shadow: -12px 0 32px rgba(0,0,0,.45); display: flex; flex-direction: column;
+  }
+  #drawer .head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #drawer .head .t { flex: 1; font-weight: 600; }
+  #drawer .body { padding: 14px 16px; overflow: auto; }
+  #drawer h4 { margin: 14px 0 6px; font-size: 11px; color: var(--muted); letter-spacing: .6px; text-transform: uppercase; }
+  #drawer h4:first-child { margin-top: 0; }
+  #drawer pre.art {
+    margin: 0; padding: 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto;
+    font-family: var(--mono); font-size: 12px; color: #c2c8d0;
+  }
 
   /* ---- 详情 ---- */
   .detail-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
@@ -158,12 +232,49 @@
   <h1>agent-collab</h1>
   <span class="sep">/</span>
   <span class="meta" id="root-label">连接中…</span>
+  <span class="pill" id="conn-mode">连接中</span>
   <span class="spacer"></span>
   <span class="meta" id="drivers"></span>
+  <button class="primary" data-act="new-dispatch">新建协作</button>
   <button class="ghost" id="refresh">刷新</button>
 </header>
+<div id="gui-banner" hidden></div>
 
 <main>
+  <section id="workbench-sec">
+    <h2>工作台 <span class="count" id="job-count">0</span></h2>
+    <div class="card" id="dispatch-card" hidden>
+      <div class="row">
+        <label>目标</label>
+        <input type="text" id="f-objective" placeholder="这次协作要达成什么（一句话）">
+        <label class="chk"><input type="checkbox" id="f-skip" checked> 跳过讨论</label>
+        <button class="ghost" data-act="mode-form" id="btn-mode-form">表单模式</button>
+        <button class="ghost" data-act="mode-json" id="btn-mode-json">JSON 模式</button>
+      </div>
+      <div id="form-mode">
+        <div id="form-rows"></div>
+        <div class="row">
+          <button class="ghost" data-act="add-task">+ 加一个任务</button>
+          <span class="spacer" style="flex:1"></span>
+          <button class="primary" data-act="submit">提交派单</button>
+        </div>
+      </div>
+      <div id="json-wrap" hidden>
+        <textarea id="json-mode" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <span class="spacer" style="flex:1"></span>
+          <button class="primary" data-act="submit">提交派单</button>
+        </div>
+      </div>
+      <div id="dispatch-err"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>任务看板 <span class="count" id="board-session">未选会话</span></h2>
+    <div class="board" id="board"></div>
+  </section>
+
   <section>
     <h2>待审批队列 <span class="count" id="pending-count">0</span></h2>
     <div id="approvals"></div>
@@ -179,6 +290,14 @@
     <div class="card" id="detail"></div>
   </section>
 </main>
+
+<aside id="drawer" hidden>
+  <div class="head">
+    <span class="t" id="drawer-title">任务</span>
+    <button class="ghost" data-act="close-drawer">关闭</button>
+  </div>
+  <div class="body" id="drawer-body"></div>
+</aside>
 
 <div id="toast"></div>
 
@@ -198,6 +317,28 @@ let currentTab = 'tasks';
 let busy = false;
 let timer = null;
 
+// ---- S1 状态：单向数据流。SSE/轮询只改状态或触发 refreshAll，渲染函数互不调用。
+let detailData = null;          // 当前会话的 /api/session 快照
+// sessionId -> Map(taskId -> {phase, driverId})。不按 current 过滤写入：
+// SSE 的 assigned 事件可能先于 submit 拿到 sessionId 到达，按 current 过滤会丢运行态。
+const liveBySession = new Map();
+function liveFor(sessionId) {
+  if (!liveBySession.has(sessionId)) liveBySession.set(sessionId, new Map());
+  return liveBySession.get(sessionId);
+}
+let lockInfo = { busy: false }; // GUI 桌面占用
+let connMode = 'poll';          // sse | poll | offline
+let formTasks = [newFormTask()];
+let formMode = 'form';
+let formErr = null;             // {field, index, message}
+let es = null;
+let esRetry = null;
+let refreshScheduled = false;
+
+function newFormTask() {
+  return { title: '', brief: '', caps: 'file-write', permission: 'write', output: '', minBytes: '1', mustContain: '' };
+}
+
 function toast(msg, isErr) {
   const el = $('toast');
   el.textContent = msg;
@@ -209,7 +350,14 @@ function toast(msg, isErr) {
 async function api(path, opts) {
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || (res.status + ' ' + res.statusText));
+  if (!res.ok) {
+    const e = new Error(data.error || (res.status + ' ' + res.statusText));
+    e.status = res.status;
+    e.field = data.field;
+    e.index = data.index;
+    e.data = data;
+    throw e;
+  }
   return data;
 }
 
@@ -289,7 +437,7 @@ $('approvals').addEventListener('click', async (ev) => {
 
   if (act === 'approve') return decide(sessionId, [taskId], 'approve');
   if (act === 'reject') return decide(sessionId, [taskId], 'reject');
-  if (act === 'open') { current = sessionId; currentTab = 'tasks'; return loadDetail(); }
+  if (act === 'open') { current = sessionId; currentTab = 'tasks'; return refreshAll(); }
 
   if (act === 'route') {
     const slot = card.querySelector('.route-slot');
@@ -343,7 +491,7 @@ async function loadSessions() {
   $('session-count').textContent = sessions.length;
   const box = $('sessions');
   if (!sessions.length) {
-    box.innerHTML = '<div class="empty">还没有会话。跑一次 <code>node src/cli.mjs demo</code> 就有了。</div>';
+    box.innerHTML = '<div class="empty">还没有会话。点右上角「新建协作」派一单，或跑 <code>node src/cli.mjs demo</code>。</div>';
     return;
   }
   box.innerHTML = sessions.map((s) => {
@@ -367,21 +515,26 @@ $('sessions').addEventListener('click', (ev) => {
   if (!row) return;
   current = row.dataset.id;
   currentTab = 'tasks';
-  loadSessions();
-  loadDetail();
+  refreshAll();
 });
 
 // ---------------------------------------------------------------- 详情
 
 async function loadDetail() {
-  if (!current) return;
+  if (!current) { detailData = null; return; }
   const sec = $('detail-section');
   sec.hidden = false;
   const box = $('detail');
   try {
     const d = await api('/api/session?id=' + encodeURIComponent(current));
+    detailData = d;
+    // 中途进入/刷新页面时 SSE 历史事件已错过：用账本尾播种运行态，看板不至于全落「待派」
+    if (!d.results?.length && liveFor(current).size === 0) {
+      for (const e of d.ledger ?? []) putLive(current, e);
+    }
     box.innerHTML = renderDetail(d);
   } catch (e) {
+    detailData = null;
     box.innerHTML = `<div class="empty" style="color:#ffb4ae">${esc(e.message)}</div>`;
   }
 }
@@ -466,12 +619,376 @@ $('detail').addEventListener('click', (ev) => {
   if (ev.target.id === 'reload-detail') loadDetail();
 });
 
+// ---------------------------------------------------------------- S1 顶栏：连接模式 / 桌面占用
+
+function renderConn() {
+  const el = $('conn-mode');
+  const map = { sse: ['SSE 实时', 'ok'], poll: ['5s 轮询', 'warn'], offline: ['离线', 'bad'] };
+  const [label, cls] = map[connMode] ?? map.poll;
+  el.textContent = label;
+  el.className = 'pill ' + cls;
+}
+
+function renderBanner() {
+  const el = $('gui-banner');
+  el.hidden = !lockInfo.busy;
+  if (lockInfo.busy) {
+    el.innerHTML = `<span>桌面占用中：GUI 派单串行，第二单会被 409 挡住</span>
+      <span class="mono">${esc(lockInfo.driverId)}</span>
+      <span>会话 <span class="mono">${esc(lockInfo.sessionId)}</span></span>
+      <span>自 ${fmtTime(lockInfo.busySince)}</span>`;
+  }
+}
+
+async function loadLock() {
+  lockInfo = await api('/api/lock');
+}
+
+// ---------------------------------------------------------------- S1 看板
+
+/** 列归属：results 是终态权威；运行态靠 SSE 账本推的 liveMap。 */
+function columnOf(task, result, live) {
+  if (result) {
+    if (result.accepted) return 'done';
+    if (result.status === 'pending') return 'await';
+    return 'done'; // failed / rejected / aborted 都进已完成列，用红pill区分
+  }
+  const phase = live?.phase;
+  if (phase === 'running') return 'run';
+  if (phase === 'verifying' || phase === 'approval') return 'await';
+  if (phase === 'accepted' || phase === 'rejected' || phase === 'failed' || phase === 'aborted') return 'done';
+  return 'todo';
+}
+
+function renderBoard() {
+  const box = $('board');
+  $('board-session').textContent = current ?? '未选会话';
+  const cols = [
+    ['todo', '待派'], ['run', '执行中'], ['await', '待验收'], ['done', '已完成'],
+  ];
+  if (!detailData?.tasks?.length) {
+    box.innerHTML = cols.map(([k, label]) =>
+      `<div class="bcol"><h3>${label}<span class="count">0</span></h3><div class="body"><div class="empty" style="padding:14px">—</div></div></div>`).join('');
+    return;
+  }
+  const results = new Map((detailData.results ?? []).map((r) => [r.taskId, r]));
+  const liveMap = liveFor(current);
+  const buckets = { todo: [], run: [], await: [], done: [] };
+  for (const t of detailData.tasks) {
+    const r = results.get(t.taskId);
+    const live = liveMap.get(t.taskId);
+    buckets[columnOf(t, r, live)].push({ t, r, live });
+  }
+  box.innerHTML = cols.map(([k, label]) => `
+    <div class="bcol"><h3>${label}<span class="count">${buckets[k].length}</span></h3>
+      <div class="body">${buckets[k].map(({ t, r, live }) => {
+        const cls = r ? (r.accepted ? 'good' : (r.status === 'pending' ? 'await' : 'bad'))
+          : (live?.phase === 'running' ? 'run' : (live?.phase === 'verifying' || live?.phase === 'approval' ? 'await' : ''));
+        const pill = r ? statusPill(r)
+          : live?.phase === 'running' ? '<span class="pill">执行中</span>'
+          : live?.phase === 'verifying' ? '<span class="pill warn">待验收</span>'
+          : live?.phase === 'approval' ? '<span class="pill warn">待批准</span>'
+          : '<span class="pill">待派</span>';
+        return `<div class="tcard ${cls}" data-task="${esc(t.taskId)}">
+          <div class="t">${esc(t.title)}</div>
+          <div class="s"><span class="mono">${esc(t.taskId)}</span>${pill}
+            ${r?.driverId || live?.driverId ? `<span class="mono">${esc(r?.driverId || live?.driverId)}</span>` : ''}</div>
+        </div>`;
+      }).join('') || '<div class="empty" style="padding:14px">—</div>'}</div>
+    </div>`).join('');
+}
+
+$('board').addEventListener('click', (ev) => {
+  const card = ev.target.closest('.tcard');
+  if (!card || !current) return;
+  openDrawer(card.dataset.task);
+});
+
+// ---------------------------------------------------------------- S1 产物抽屉
+
+async function openDrawer(taskId) {
+  const d = detailData;
+  const task = d?.tasks?.find((t) => t.taskId === taskId);
+  const result = d?.results?.find((r) => r.taskId === taskId);
+  $('drawer-title').textContent = task?.title ?? taskId;
+  $('drawer').hidden = false;
+  const body = $('drawer-body');
+  const checks = (result?.verification?.checks || []).map((c) =>
+    `<li><span class="${c.ok ? 'y' : 'n'}">${c.ok ? '✓' : '✗'}</span> ${esc(c.name)}：${esc(c.detail)}</li>`).join('');
+  body.innerHTML = `
+    <h4>验收明细</h4>
+    ${checks ? `<ul class="checks">${checks}</ul>` : '<div class="empty" style="padding:10px">尚未验收（执行中或中断）</div>'}
+    ${result?.reason ? `<div class="sub" style="color:#8b929e;margin-top:6px">${esc(result.reason)}</div>` : ''}
+    <h4>产物正文</h4><div id="art-slot"><div class="empty" style="padding:10px">读取中…</div></div>
+    <h4>路由算式</h4><div id="route-slot"><div class="empty" style="padding:10px">计算中…</div></div>`;
+  const [art, route] = await Promise.allSettled([
+    fetch(`/api/artifact?id=${encodeURIComponent(current)}&taskId=${encodeURIComponent(taskId)}`).then(async (res) => {
+      const text = await res.text();
+      if (!res.ok) {
+        let msg = text;
+        try { msg = JSON.parse(text).error; } catch { /* 保留原文 */ }
+        throw new Error(`${res.status} ${msg}`);
+      }
+      return { text, truncated: res.headers.get('x-truncated') === '1' };
+    }),
+    // 历史任务用 results 里冻结的路由算式；实时 /api/route 只作无结果时的预览兜底
+    // （load 是进程内累计量，事后重算会和当时派单不符）。
+    result?.routing
+      ? Promise.resolve({
+          picked: {
+            driverId: result.routing.driverId, score: result.routing.score, fit: result.routing.fit,
+            availability: result.routing.availability, cost: result.routing.cost,
+          },
+          ranked: result.routing.candidates, rejected: result.routing.rejected, frozen: true,
+        })
+      : api(`/api/route?id=${encodeURIComponent(current)}&taskId=${encodeURIComponent(taskId)}`),
+  ]);
+  const artSlot = $('art-slot');
+  const routeSlot = $('route-slot');
+  if (artSlot) {
+    artSlot.innerHTML = art.status === 'fulfilled'
+      ? `<pre class="art">${esc(art.value.text)}</pre>${art.value.truncated ? '<div class="sub" style="color:#e3b341">已截断到 256KB（X-Truncated: 1）</div>' : ''}`
+      : `<div class="empty" style="padding:10px;color:#ffb4ae">${esc(art.reason?.message ?? art.reason)}</div>`;
+  }
+  if (routeSlot) {
+    routeSlot.innerHTML = route.status === 'fulfilled'
+      ? `<div class="route-box">${renderRoute(route.value)}</div>${route.value.frozen ? '' : '<div class="sub" style="color:#8b929e">实时预览：该任务尚无结果，算式随当前负载变化</div>'}`
+      : `<div class="empty" style="padding:10px;color:#ffb4ae">${esc(route.reason?.message ?? route.reason)}</div>`;
+  }
+}
+
+$('drawer').addEventListener('click', (ev) => {
+  if (ev.target.closest('button[data-act="close-drawer"]')) $('drawer').hidden = true;
+});
+
+// ---------------------------------------------------------------- S1 派单表单
+
+function renderFormRows() {
+  $('form-rows').innerHTML = formTasks.map((t, i) => {
+    const inv = (k) => (formErr && formErr.index === i && formErr.field === k ? ' invalid' : '');
+    return `<div class="ftask" data-idx="${i}">
+      <div class="head"><span class="n">任务 ${i + 1}</span>
+        ${formTasks.length > 1 ? `<button class="ghost danger" data-act="del-task">删除</button>` : ''}</div>
+      <div class="grid">
+        <div><label>标题 *</label><input type="text" data-k="title" class="${inv('title')}" value="${esc(t.title)}"></div>
+        <div><label>产物文件名（落在本会话 artifacts/ 内）</label><input type="text" data-k="output" class="${inv('outputPath')}" value="${esc(t.output)}" placeholder="report.md（留空用 task-N.md）"></div>
+        <div class="full"><label>指令 brief *</label><textarea data-k="brief" class="${inv('brief')}">${esc(t.brief)}</textarea></div>
+        <div><label>能力（逗号分隔）</label><input type="text" data-k="caps" value="${esc(t.caps)}"></div>
+        <div><label>权限</label><select data-k="permission" class="${inv('permissionNeeded')}">
+          ${['read', 'write', 'irreversible'].map((p) => `<option value="${p}"${p === t.permission ? ' selected' : ''}>${p}</option>`).join('')}
+        </select></div>
+        <div><label>最小字节</label><input type="text" data-k="minBytes" value="${esc(t.minBytes)}"></div>
+        <div><label>必须包含（逗号分隔）</label><input type="text" data-k="mustContain" value="${esc(t.mustContain)}"></div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function buildPayload() {
+  const tasks = formTasks.map((t) => ({
+    title: t.title.trim(),
+    brief: t.brief.trim(),
+    requiredCapabilities: t.caps.split(',').map((s) => s.trim()).filter(Boolean),
+    permissionNeeded: t.permission,
+    ...(t.output.trim() ? { outputPath: t.output.trim() } : {}),
+    acceptance: {
+      minBytes: Number(t.minBytes) || 1,
+      mustContain: t.mustContain.split(',').map((s) => s.trim()).filter(Boolean),
+    },
+  }));
+  return {
+    objective: $('f-objective').value.trim(),
+    skipDiscussion: $('f-skip').checked,
+    tasks,
+  };
+}
+
+/** 客户端先校验一遍常见错，服务端仍是唯一权威（400 带 field/index 回显）。 */
+function clientValidate(payload) {
+  if (!Array.isArray(payload.tasks) || !payload.tasks.length) return { field: 'tasks', message: '至少一个任务' };
+  for (let i = 0; i < payload.tasks.length; i++) {
+    const t = payload.tasks[i];
+    if (!t.title) return { field: 'title', index: i, message: `任务 ${i + 1} 缺标题` };
+    if (!t.brief) return { field: 'brief', index: i, message: `任务 ${i + 1} 缺指令 brief` };
+    if (t.outputPath) {
+      if (/^[A-Za-z]:[\\/]/.test(t.outputPath) || t.outputPath.startsWith('\\\\')) {
+        return { field: 'outputPath', index: i, message: `任务 ${i + 1}：请填文件名或相对子路径，绝对路径由服务端落在会话目录内` };
+      }
+      if (t.outputPath.includes(':') || t.outputPath.split(/[\\/]/).includes('..')) {
+        return { field: 'outputPath', index: i, message: `任务 ${i + 1}：产物路径不能带盘符或 ..` };
+      }
+    }
+  }
+  return null;
+}
+
+function showFormErr(err) {
+  formErr = err;
+  $('dispatch-err').textContent = err ? err.message : '';
+  renderFormRows();
+}
+
+async function submitDispatch() {
+  let payload;
+  if (formMode === 'json') {
+    try {
+      payload = JSON.parse($('json-mode').value);
+    } catch (e) {
+      showFormErr({ field: 'json', message: 'JSON 解析失败：' + e.message });
+      return;
+    }
+  } else {
+    payload = buildPayload();
+  }
+  const cv = clientValidate(payload);
+  if (cv) { showFormErr(cv); return; }
+  showFormErr(null);
+  try {
+    const r = await api('/api/dispatch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    toast(`已派单：${r.taskCount} 个任务，会话 ${r.sessionId}`);
+    current = r.sessionId;
+    currentTab = 'tasks';
+    $('dispatch-card').hidden = true;
+    await refreshAll();
+  } catch (e) {
+    if (e.status === 409) {
+      toast(`桌面被占用：${e.data?.blockedBy ?? '?'} 自 ${fmtTime(e.data?.busySince)}，GUI 派单串行`, true);
+      await loadLock();
+      renderBanner();
+      return;
+    }
+    showFormErr({ field: e.field ?? 'root', index: e.index, message: e.message });
+  }
+}
+
+$('dispatch-card').addEventListener('input', (ev) => {
+  const input = ev.target.closest('[data-k]');
+  if (!input) return;
+  const row = input.closest('.ftask');
+  if (!row) return;
+  formTasks[Number(row.dataset.idx)][input.dataset.k] = input.value;
+});
+
+$('dispatch-card').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'add-task') { formTasks.push(newFormTask()); renderFormRows(); return; }
+  if (act === 'del-task') {
+    const row = btn.closest('.ftask');
+    formTasks.splice(Number(row.dataset.idx), 1);
+    renderFormRows();
+    return;
+  }
+  if (act === 'mode-json') {
+    formMode = 'json';
+    $('json-mode').value = JSON.stringify(buildPayload(), null, 2);
+    $('form-mode').hidden = true;
+    $('json-wrap').hidden = false;
+    return;
+  }
+  if (act === 'mode-form') {
+    if (formMode === 'json') {
+      try {
+        const p = JSON.parse($('json-mode').value);
+        if (Array.isArray(p.tasks)) {
+          formTasks = p.tasks.map((t) => ({
+            title: t.title ?? '', brief: t.brief ?? '',
+            caps: (t.requiredCapabilities ?? []).map((c) => (typeof c === 'string' ? c : c.id)).join(', '),
+            permission: t.permissionNeeded ?? 'write',
+            output: t.outputPath ?? '', minBytes: String(t.acceptance?.minBytes ?? 1),
+            mustContain: (t.acceptance?.mustContain ?? []).join(', '),
+          }));
+        }
+      } catch { toast('JSON 不合法，保留表单原内容', true); return; }
+    }
+    formMode = 'form';
+    $('form-mode').hidden = false;
+    $('json-wrap').hidden = true;
+    renderFormRows();
+    return;
+  }
+  if (act === 'submit') submitDispatch();
+});
+
+document.querySelector('header').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-act="new-dispatch"]');
+  if (!btn) return;
+  const card = $('dispatch-card');
+  card.hidden = !card.hidden;
+  if (!card.hidden) {
+    renderFormRows();
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+});
+
+// ---------------------------------------------------------------- S1 SSE
+
+function scheduleRefresh() {
+  if (refreshScheduled) return;
+  refreshScheduled = true;
+  setTimeout(() => { refreshScheduled = false; refreshAll(); }, 250);
+}
+
+/** SSE 账本事件 → 运行态。只改状态，刷新统一走 refreshAll。 */
+function putLive(sessionId, entry) {
+  if (!sessionId || !entry?.taskId) return;
+  const map = liveFor(sessionId);
+  const step = entry.step;
+  const prev = map.get(entry.taskId) ?? {};
+  if (step === 'task.assigned') map.set(entry.taskId, { ...prev, phase: 'running', driverId: entry.driver });
+  else if (step === 'task.tick') map.set(entry.taskId, { ...prev, phase: entry.status === 'done' ? 'verifying' : 'running' });
+  else if (step === 'task.verified') map.set(entry.taskId, { ...prev, phase: entry.ok ? 'accepted' : 'rejected' });
+  else if (step === 'task.pending') map.set(entry.taskId, { ...prev, phase: 'approval' });
+  else if (step === 'task.failed') map.set(entry.taskId, { ...prev, phase: 'failed' });
+  else if (step === 'task.rejected') map.set(entry.taskId, { ...prev, phase: 'aborted' });
+  // 会话级运行态只留最近 20 场，避免长开页面无限涨
+  if (liveBySession.size > 20) liveBySession.delete(liveBySession.keys().next().value);
+}
+
+function connectSSE() {
+  if (es) return;
+  try {
+    es = new EventSource('/api/stream');
+  } catch {
+    connMode = 'poll';
+    renderConn();
+    return;
+  }
+  es.onopen = () => { connMode = 'sse'; renderConn(); };
+  es.addEventListener('ledger.append', (e) => {
+    try { const d = JSON.parse(e.data); putLive(d.sessionId, d.entry); } catch { /* 坏帧忽略 */ }
+    scheduleRefresh();
+  });
+  es.addEventListener('job.phase', (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.lock) { lockInfo = d.lock; renderBanner(); }
+      if (d.phase === 'warning') toast(`告警：${d.reason}（${d.driverId}）`, true);
+    } catch { /* 坏帧忽略 */ }
+    scheduleRefresh();
+  });
+  es.addEventListener('session.updated', () => scheduleRefresh());
+  es.onerror = () => {
+    // SSE 不可用 → 退回 5s 轮询（现有逻辑保留），15s 后尝试重连
+    es.close();
+    es = null;
+    connMode = 'poll';
+    renderConn();
+    clearTimeout(esRetry);
+    esRetry = setTimeout(connectSSE, 15000);
+  };
+}
+
 // ---------------------------------------------------------------- 启动
 
 async function loadDrivers() {
   try {
     const { drivers } = await api('/api/drivers');
-    const up = drivers.filter((d) => d.ok).length;
     $('drivers').innerHTML = drivers.map((d) =>
       `<span class="dot ${d.ok ? 'ok' : 'bad'}"></span>${esc(d.id)}`).join('&nbsp;&nbsp;');
     $('drivers').title = drivers.map((d) => `${d.id}(${d.kind}) ${d.ok ? '可用' : '不可用'} ${d.detail || ''}`).join('\n');
@@ -481,10 +998,18 @@ async function loadDrivers() {
 
 async function refreshAll() {
   try {
-    await Promise.all([loadApprovals(), loadSessions(), loadDrivers()]);
+    await Promise.all([loadApprovals(), loadSessions(), loadDrivers(), loadLock()]);
     if (current) await loadDetail();
+    else detailData = null;
+    renderBoard();
+    renderBanner();
+    renderConn();
+    $('job-count').textContent = (detailData?.tasks ?? []).length;
     $('root-label').textContent = '已连接';
+    if (connMode === 'offline') { connMode = es ? 'sse' : 'poll'; renderConn(); }
   } catch (e) {
+    connMode = 'offline';
+    renderConn();
     $('root-label').textContent = '连接失败：' + e.message;
     toast(e.message, true);
   }
@@ -497,16 +1022,17 @@ function applyHash() {
   const m = location.hash.match(/session=([0-9A-Za-z_-]+)/);
   if (!m) return false;
   current = m[1];
-  loadSessions();
-  loadDetail();
+  refreshAll();
   return true;
 }
 window.addEventListener('hashchange', applyHash);
 
-refreshAll().then(applyHash);
-// 5s 轮询：只有页面可见时才拉，避免后台标签空转
+refreshAll().then(() => { applyHash(); connectSSE(); });
+// 5s 轮询兜底：SSE 在线时只补探活/锁（事件已驱动刷新），SSE 掉了全量轮询。
 timer = setInterval(() => {
-  if (!busy && document.visibilityState === 'visible') refreshAll();
+  if (busy || document.visibilityState !== 'visible') return;
+  if (connMode === 'sse') { loadDrivers().catch(() => {}); loadLock().then(renderBanner).catch(() => {}); }
+  else refreshAll();
 }, 5000);
 </script>
 </body>

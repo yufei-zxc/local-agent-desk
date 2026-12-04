@@ -400,7 +400,7 @@ var init_cdp = __esm({
         return session;
       }
       #open(timeoutMs) {
-        return new Promise((resolve4, reject) => {
+        return new Promise((resolve5, reject) => {
           let settled = false;
           const ws = new WebSocket(this.wsUrl);
           const timer = setTimeout(() => {
@@ -417,7 +417,7 @@ var init_cdp = __esm({
             settled = true;
             clearTimeout(timer);
             this.ws = ws;
-            resolve4();
+            resolve5();
           };
           ws.onerror = (event) => {
             if (settled) return;
@@ -450,7 +450,7 @@ var init_cdp = __esm({
       send(method, params = {}, timeoutMs = 15e3) {
         if (!this.ws || this.closed) return Promise.reject(new CdpError("\u8FDE\u63A5\u672A\u5C31\u7EEA"));
         const id = ++this.seq;
-        return new Promise((resolve4, reject) => {
+        return new Promise((resolve5, reject) => {
           const timer = setTimeout(() => {
             this.pending.delete(id);
             reject(new CdpError(`CDP ${method} \u8D85\u65F6`));
@@ -458,7 +458,7 @@ var init_cdp = __esm({
           this.pending.set(id, (msg) => {
             clearTimeout(timer);
             if (msg.error) reject(new CdpError(`CDP ${method} \u5931\u8D25\uFF1A${msg.error.message}`, msg.error));
-            else resolve4(msg.result);
+            else resolve5(msg.result);
           });
           this.ws.send(JSON.stringify({ id, method, params }));
         });
@@ -2437,6 +2437,12 @@ var init_approvals = __esm({
 // src/controller/CollabController.mjs
 import { appendFileSync as appendFileSync2, existsSync as existsSync7, mkdirSync as mkdirSync5, readFileSync as readFileSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename, join as join6 } from "node:path";
+function createSessionDir(sessionsRoot, label, { create = true } = {}) {
+  const id = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:T]/g, "").slice(0, 14)}-${(label ?? "collab").slice(0, 20)}`;
+  const dir = join6(sessionsRoot, id);
+  if (create) mkdirSync5(join6(dir, "artifacts"), { recursive: true });
+  return { id, dir, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
+}
 function serializeResult(r) {
   return {
     taskId: r.task?.taskId ?? r.taskId,
@@ -2644,11 +2650,13 @@ ${problems.join("\n")}`);
        * @param {number} [input.maxRounds]
        * @param {Array} [input.tasks] 显式任务清单；不给则从讨论终稿解析
        * @param {string} [input.sessionLabel]
+       * @param {{id: string, dir: string, startedAt: string}} [input.session] 预建会话（S1 工作台钩子：
+       *   派单接口要先同步返回 sessionId，故允许外部用 createSessionDir 建好目录再传入；不给则内部自建）
        * @param {boolean} [input.approveIrreversible] 粗粒度放行全部不可逆动作（建议改用 resume 逐条批准）
        */
       async run(input) {
         const started = Date.now();
-        const session = this.#createSession(input.sessionLabel);
+        const session = input.session ?? this.#createSession(input.sessionLabel);
         const ledger = (entry) => this.#ledger(session, entry);
         writeFileSync4(join6(session.dir, "meta.json"), JSON.stringify({
           sessionId: session.id,
@@ -3073,47 +3081,20 @@ ${problems.join("\n")}`);
         return summaryPath;
       }
       #createSession(label) {
-        const id = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:T]/g, "").slice(0, 14)}-${(label ?? "collab").slice(0, 20)}`;
-        const dir = join6(this.sessionsRoot, id);
-        mkdirSync5(join6(dir, "artifacts"), { recursive: true });
-        return { id, dir, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
+        return createSessionDir(this.sessionsRoot, label);
       }
       #ledger(session, entry) {
         const line = JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), ...entry });
         appendFileSync2(join6(session.dir, "ledger.jsonl"), line + "\n", "utf8");
+        this.onEvent({ type: "ledger.append", sessionId: session.id, entry: { at: (/* @__PURE__ */ new Date()).toISOString(), ...entry } });
       }
     };
   }
 });
 
-// src/panel/server.mjs
-import { createReadStream, existsSync as existsSync8, readFileSync as readFileSync6, readdirSync, statSync as statSync5 } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join as join7, resolve as resolve2, sep } from "node:path";
-import { fileURLToPath as fileURLToPath4 } from "node:url";
-function resolveSessionDir(sessionsRoot, id) {
-  if (typeof id !== "string" || !ID_PATTERN.test(id)) {
-    const err = new Error(`\u975E\u6CD5\u4F1A\u8BDD id\uFF1A${id}`);
-    err.status = 400;
-    err.code = "bad-session-id";
-    throw err;
-  }
-  const root = resolve2(sessionsRoot);
-  const dir = resolve2(root, id);
-  if (dir !== root && !dir.startsWith(root + sep)) {
-    const err = new Error(`\u4F1A\u8BDD\u76EE\u5F55\u8D8A\u754C\uFF1A${id}`);
-    err.status = 400;
-    err.code = "path-escape";
-    throw err;
-  }
-  if (!existsSync8(dir) || !statSync5(dir).isDirectory()) {
-    const err = new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${id}`);
-    err.status = 404;
-    err.code = "not-found";
-    throw err;
-  }
-  return dir;
-}
+// src/panel/workbench.mjs
+import { existsSync as existsSync8, mkdirSync as mkdirSync6, readFileSync as readFileSync6, renameSync as renameSync2, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { extname, isAbsolute as isAbsolute2, join as join7, resolve as resolve2, sep } from "node:path";
 function readJsonSafe(path, fallback = null) {
   if (!existsSync8(path)) return fallback;
   try {
@@ -3122,10 +3103,443 @@ function readJsonSafe(path, fallback = null) {
     return fallback;
   }
 }
+function inside(child, root) {
+  const c = resolve2(child);
+  const r = resolve2(root);
+  return c === r || c.startsWith(r + sep);
+}
+function capabilityEligible(driver, task) {
+  const caps = driver.capabilities;
+  for (const req of task.requiredCapabilities ?? []) {
+    const level = Array.isArray(caps) ? caps.includes(req.id) ? 1 : 0 : Number(caps?.[req.id] ?? 0);
+    if (!(level >= (req.minLevel ?? 0))) return false;
+  }
+  return true;
+}
+function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { status: 400, payload: { error: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F\u5BF9\u8C61", field: "root" } };
+  }
+  if (!Array.isArray(body.tasks) || !body.tasks.length) {
+    return { status: 400, payload: { error: "tasks \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4", field: "tasks" } };
+  }
+  if (body.objective != null && typeof body.objective !== "string") {
+    return { status: 400, payload: { error: "objective \u5FC5\u987B\u662F\u5B57\u7B26\u4E32", field: "objective" } };
+  }
+  const objective = String(body.objective ?? "").trim() || "\u5DE5\u4F5C\u53F0\u6D3E\u5355";
+  const label = typeof body.sessionLabel === "string" && body.sessionLabel.trim() ? body.sessionLabel.trim().slice(0, 20) : "workbench";
+  const session = createSessionDir(sessionsRoot, label, { create: false });
+  const artifactsDir = join7(session.dir, "artifacts");
+  const tasks = [];
+  for (let i = 0; i < body.tasks.length; i++) {
+    const raw = body.tasks[i];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { status: 400, payload: { error: `tasks[${i}] \u5FC5\u987B\u662F\u5BF9\u8C61`, field: "root", index: i } };
+    }
+    const taskId = String(raw.taskId ?? `task-${i + 1}`);
+    let outputPath = String(raw.outputPath ?? "").trim();
+    if (!outputPath) {
+      outputPath = join7(artifactsDir, `${taskId}.md`);
+    } else if (!isAbsolute2(outputPath)) {
+      if (outputPath.includes(":")) {
+        return { status: 400, payload: { error: `tasks[${i}].outputPath \u76F8\u5BF9\u8DEF\u5F84\u4E0D\u80FD\u5E26\u76D8\u7B26\uFF1A${outputPath}`, field: "outputPath", index: i } };
+      }
+      const resolved = resolve2(artifactsDir, outputPath);
+      if (!inside(resolved, artifactsDir)) {
+        return { status: 400, payload: { error: `tasks[${i}].outputPath \u76F8\u5BF9\u8DEF\u5F84\u8D8A\u754C\uFF1A${outputPath}`, field: "outputPath", index: i } };
+      }
+      outputPath = resolved;
+    }
+    try {
+      tasks.push(normalizeTask({ ...raw, taskId, outputPath }, { workspaceRoot: session.dir, strictAbsolute: true }));
+    } catch (error) {
+      if (error instanceof TaskProtocolError) {
+        return { status: 400, payload: { error: error.message, field: error.field ?? "root", index: i } };
+      }
+      throw error;
+    }
+  }
+  let gui = false;
+  let guiDriver = null;
+  for (const task of tasks) {
+    const decision = controller.previewRoute(task);
+    const kind = decision.picked?.driver?.kind;
+    if (kind && GUI_KINDS.has(kind)) {
+      gui = true;
+      guiDriver = decision.picked.driver.id;
+      break;
+    }
+    if (!decision.picked) {
+      const elig = controller.drivers.find((d) => GUI_KINDS.has(d.kind) && capabilityEligible(d, task));
+      if (elig) {
+        gui = true;
+        guiDriver = elig.id;
+        break;
+      }
+    }
+  }
+  if (gui) {
+    const acq = lock.acquire({ driverId: guiDriver, sessionId: session.id });
+    if (!acq.ok) {
+      return {
+        status: 409,
+        payload: {
+          error: `\u684C\u9762\u6B63\u88AB ${acq.blockedBy} \u5360\u7528\uFF08\u4F1A\u8BDD ${acq.sessionId}\uFF09\uFF0CGUI \u6D3E\u5355\u4E32\u884C`,
+          code: "gui-busy",
+          blockedBy: acq.blockedBy,
+          busySince: acq.busySince
+        }
+      };
+    }
+  }
+  mkdirSync6(artifactsDir, { recursive: true });
+  writeFileSync5(join7(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
+  jobs.start({
+    sessionId: session.id,
+    dir: session.dir,
+    taskCount: tasks.length,
+    taskIds: tasks.map((t) => t.taskId),
+    gui,
+    driverId: guiDriver
+  });
+  hub.broadcast("session.updated", { sessionId: session.id });
+  log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch", sessionId: session.id, taskCount: tasks.length, gui });
+  controller.run({
+    objective,
+    tasks,
+    session,
+    skipDiscussion: body.skipDiscussion ?? true,
+    approveIrreversible: false
+  }).then((result) => {
+    jobs.finish(session.id, { ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 });
+    lock.release(session.id);
+  }).catch((error) => {
+    jobs.finish(session.id, { ok: false, error: error.message });
+    lock.release(session.id);
+    log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch-run-failed", sessionId: session.id, error: error.message });
+  });
+  return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
+}
+function forwardEvent(evt, { controller, jobs, hub, lock, log }) {
+  if (!evt || typeof evt !== "object") return;
+  if (evt.type === "ledger.append") {
+    hub.broadcast("ledger.append", { sessionId: evt.sessionId, entry: evt.entry });
+    if (evt.entry?.step === "task.assigned") {
+      const driverId = evt.driver ?? evt.entry?.driver;
+      const kind = controller.drivers.find((d) => d.id === driverId)?.kind;
+      const snap = lock.snapshot();
+      if (kind && GUI_KINDS.has(kind) && snap.busy && snap.sessionId !== evt.sessionId) {
+        hub.broadcast("job.phase", {
+          sessionId: evt.sessionId,
+          phase: "warning",
+          reason: "gui-lock-conflict",
+          driverId
+        });
+        log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-conflict", sessionId: evt.sessionId, driverId });
+      }
+    }
+    return;
+  }
+  if (evt.type === "session") {
+    hub.broadcast("session.updated", { sessionId: String(evt.dir).split(/[\\/]/).pop() });
+    return;
+  }
+  const sessioned = ["task.verified", "task.pending", "task.rejected", "task.failed", "approval.decided"];
+  if (sessioned.includes(evt.type)) {
+    const sessionId = jobs.sessionOfTask(evt.taskId);
+    if (sessionId) hub.broadcast("session.updated", { sessionId });
+  }
+}
+function readArtifactFile(sessionDir, taskId) {
+  if (typeof taskId !== "string" || !taskId) {
+    return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
+  }
+  const tasks = readJsonSafe(join7(sessionDir, "tasks.json")) ?? [];
+  const raw = tasks.find((t) => t.taskId === taskId);
+  if (!raw) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
+  const file = resolve2(String(raw.outputPath ?? ""));
+  if (!inside(file, sessionDir)) {
+    return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${raw.outputPath}`, code: "path-escape" } };
+  }
+  if (!existsSync8(file) || !statSync5(file).isFile()) {
+    return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${raw.outputPath}` } };
+  }
+  const ext = extname(file).toLowerCase();
+  if (BINARY_EXTS.has(ext)) {
+    return { status: 415, payload: { error: `\u4E8C\u8FDB\u5236\u4EA7\u7269\uFF08${ext}\uFF09\u672C\u9636\u6BB5\u4E0D\u652F\u6301\u5728\u7EBF\u8BFB\u53D6`, code: "binary-unsupported" } };
+  }
+  const buf = readFileSync6(file);
+  if (buf.subarray(0, 8192).includes(0)) {
+    return { status: 415, payload: { error: "\u4EA7\u7269\u542B NUL \u5B57\u8282\uFF0C\u5224\u4E3A\u4E8C\u8FDB\u5236\uFF0C\u672C\u9636\u6BB5\u4E0D\u652F\u6301\u5728\u7EBF\u8BFB\u53D6", code: "binary-unsupported" } };
+  }
+  const truncated = buf.length > ARTIFACT_LIMIT;
+  return {
+    status: 200,
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+      ...truncated ? { "x-truncated": "1" } : {}
+    },
+    body: buf.subarray(0, ARTIFACT_LIMIT).toString("utf8")
+  };
+}
+var GUI_KINDS, ARTIFACT_LIMIT, BINARY_EXTS, GuiLock, SseHub, JobRegistry;
+var init_workbench = __esm({
+  "src/panel/workbench.mjs"() {
+    init_task();
+    init_CollabController();
+    GUI_KINDS = /* @__PURE__ */ new Set(["doubao", "workbuddy"]);
+    ARTIFACT_LIMIT = 256 * 1024;
+    BINARY_EXTS = /* @__PURE__ */ new Set([
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".gif",
+      ".webp",
+      ".bmp",
+      ".ico",
+      ".pdf",
+      ".zip",
+      ".gz",
+      ".tar",
+      ".7z",
+      ".rar",
+      ".exe",
+      ".dll",
+      ".so",
+      ".dylib",
+      ".woff",
+      ".woff2",
+      ".ttf",
+      ".otf",
+      ".mp3",
+      ".mp4",
+      ".wav",
+      ".avi",
+      ".mov"
+    ]);
+    GuiLock = class {
+      constructor(lockPath, { pid = process.pid, log = () => {
+      }, onChange = () => {
+      } } = {}) {
+        this.lockPath = lockPath;
+        this.pid = pid;
+        this.log = log;
+        this.onChange = onChange;
+        this.state = null;
+      }
+      init() {
+        const saved = readJsonSafe(this.lockPath);
+        if (!saved || typeof saved !== "object") return;
+        if (saved.pid === this.pid) {
+          this.state = null;
+        } else {
+          let alive = false;
+          try {
+            process.kill(saved.pid, 0);
+            alive = true;
+          } catch {
+            alive = false;
+          }
+          this.state = alive ? saved : null;
+        }
+        if (!this.state) this.#persist();
+      }
+      snapshot() {
+        return this.state ? { busy: true, driverId: this.state.driverId, sessionId: this.state.sessionId, busySince: this.state.busySince, pid: this.state.pid } : { busy: false };
+      }
+      acquire({ driverId, sessionId }) {
+        if (this.state) {
+          return { ok: false, blockedBy: this.state.driverId, busySince: this.state.busySince, sessionId: this.state.sessionId };
+        }
+        this.state = { driverId, sessionId, busySince: (/* @__PURE__ */ new Date()).toISOString(), pid: this.pid };
+        this.#persist();
+        this.onChange(this.snapshot());
+        return { ok: true };
+      }
+      /** 只释放自己持有的锁：别的会话结束不能误放当前占用。 */
+      release(sessionId) {
+        if (this.state && this.state.sessionId === sessionId) {
+          this.state = null;
+          this.#persist();
+          this.onChange(this.snapshot());
+        }
+      }
+      /** 面板进程退出时释放本进程的锁，避免留下死锁文件。 */
+      releaseProcess() {
+        if (this.state && this.state.pid === this.pid) {
+          this.state = null;
+          this.#persist();
+          this.onChange(this.snapshot());
+        }
+      }
+      #persist() {
+        try {
+          const tmp = `${this.lockPath}.tmp-${this.pid}`;
+          writeFileSync5(tmp, JSON.stringify(this.state ?? null, null, 2), "utf8");
+          renameSync2(tmp, this.lockPath);
+        } catch (error) {
+          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-persist-failed", error: error.message });
+        }
+      }
+    };
+    SseHub = class {
+      constructor({ pingMs = 15e3, maxBuffered = 1024 * 1024, log = () => {
+      } } = {}) {
+        this.pingMs = pingMs;
+        this.maxBuffered = maxBuffered;
+        this.log = log;
+        this.clients = /* @__PURE__ */ new Set();
+        this.timer = null;
+      }
+      start() {
+        if (this.timer) return;
+        this.timer = setInterval(() => {
+          for (const res of [...this.clients]) this.#write(res, ": ping\n\n");
+        }, this.pingMs);
+        this.timer.unref?.();
+      }
+      add(req, res) {
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-store",
+          connection: "keep-alive",
+          "x-accel-buffering": "no"
+        });
+        res.write("retry: 3000\n\n");
+        this.clients.add(res);
+        const drop = () => this.remove(res);
+        req.on("close", drop);
+        res.on("close", drop);
+        res.on("error", drop);
+      }
+      remove(res) {
+        if (!this.clients.delete(res)) return;
+        try {
+          res.end();
+        } catch {
+        }
+      }
+      broadcast(type, payload) {
+        const frame = `event: ${type}
+data: ${JSON.stringify(payload)}
+
+`;
+        for (const res of [...this.clients]) this.#write(res, frame);
+      }
+      #write(res, frame) {
+        if (res.writableLength > this.maxBuffered) {
+          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "sse-client-dropped", reason: "backpressure" });
+          this.clients.delete(res);
+          try {
+            res.destroy();
+          } catch {
+          }
+          return;
+        }
+        try {
+          res.write(frame);
+        } catch {
+          this.remove(res);
+        }
+      }
+      close() {
+        if (this.timer) clearInterval(this.timer);
+        this.timer = null;
+        for (const res of [...this.clients]) this.remove(res);
+      }
+      get size() {
+        return this.clients.size;
+      }
+    };
+    JobRegistry = class {
+      constructor(hub) {
+        this.hub = hub;
+        this.jobs = /* @__PURE__ */ new Map();
+        this.taskIndex = /* @__PURE__ */ new Map();
+      }
+      start({ sessionId, dir, taskCount, taskIds, gui, driverId }) {
+        const rec = {
+          sessionId,
+          dir,
+          taskCount,
+          gui,
+          driverId,
+          phase: "running",
+          startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          endedAt: null,
+          error: null,
+          pendingApprovals: 0
+        };
+        this.jobs.set(sessionId, rec);
+        for (const id of taskIds ?? []) this.taskIndex.set(id, sessionId);
+        this.hub.broadcast("job.phase", rec);
+        return rec;
+      }
+      finish(sessionId, { ok, error = null, pendingApprovals = 0 }) {
+        const rec = this.jobs.get(sessionId);
+        if (!rec) return null;
+        rec.phase = ok ? "done" : "failed";
+        rec.endedAt = (/* @__PURE__ */ new Date()).toISOString();
+        rec.error = error;
+        rec.pendingApprovals = pendingApprovals;
+        this.hub.broadcast("job.phase", rec);
+        this.hub.broadcast("session.updated", { sessionId });
+        return rec;
+      }
+      sessionOfTask(taskId) {
+        return this.taskIndex.get(taskId) ?? null;
+      }
+      get(sessionId) {
+        return this.jobs.get(sessionId) ?? null;
+      }
+      list() {
+        return [...this.jobs.values()];
+      }
+    };
+  }
+});
+
+// src/panel/server.mjs
+import { createReadStream, existsSync as existsSync9, readFileSync as readFileSync7, readdirSync, statSync as statSync6 } from "node:fs";
+import { createServer } from "node:http";
+import { extname as extname2, join as join8, resolve as resolve3, sep as sep2 } from "node:path";
+import { fileURLToPath as fileURLToPath4 } from "node:url";
+function resolveSessionDir(sessionsRoot, id) {
+  if (typeof id !== "string" || !ID_PATTERN.test(id)) {
+    const err = new Error(`\u975E\u6CD5\u4F1A\u8BDD id\uFF1A${id}`);
+    err.status = 400;
+    err.code = "bad-session-id";
+    throw err;
+  }
+  const root = resolve3(sessionsRoot);
+  const dir = resolve3(root, id);
+  if (dir !== root && !dir.startsWith(root + sep2)) {
+    const err = new Error(`\u4F1A\u8BDD\u76EE\u5F55\u8D8A\u754C\uFF1A${id}`);
+    err.status = 400;
+    err.code = "path-escape";
+    throw err;
+  }
+  if (!existsSync9(dir) || !statSync6(dir).isDirectory()) {
+    const err = new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${id}`);
+    err.status = 404;
+    err.code = "not-found";
+    throw err;
+  }
+  return dir;
+}
+function readJsonSafe2(path, fallback = null) {
+  if (!existsSync9(path)) return fallback;
+  try {
+    return JSON.parse(readFileSync7(path, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
 function readLedgerTail(dir, limit = 80) {
-  const path = join7(dir, "ledger.jsonl");
-  if (!existsSync8(path)) return [];
-  const text = readFileSync6(path, "utf8");
+  const path = join8(dir, "ledger.jsonl");
+  if (!existsSync9(path)) return [];
+  const text = readFileSync7(path, "utf8");
   const lines = text.split("\n").filter(Boolean);
   return lines.slice(-limit).map((line) => {
     try {
@@ -3136,9 +3550,9 @@ function readLedgerTail(dir, limit = 80) {
   });
 }
 function summarizeSession(dir) {
-  const meta = readJsonSafe(join7(dir, "meta.json")) ?? {};
-  const results = readJsonSafe(join7(dir, "results.json")) ?? [];
-  const approvals = readJsonSafe(join7(dir, "approvals.json")) ?? [];
+  const meta = readJsonSafe2(join8(dir, "meta.json")) ?? {};
+  const results = readJsonSafe2(join8(dir, "results.json")) ?? [];
+  const approvals = readJsonSafe2(join8(dir, "approvals.json")) ?? [];
   const counts = {
     total: results.length,
     accepted: results.filter((r) => r.accepted).length,
@@ -3155,14 +3569,14 @@ function summarizeSession(dir) {
     discussion: meta.discussion ?? null,
     counts,
     pendingApprovals: pending.length,
-    hasSummary: existsSync8(join7(dir, "summary.md")),
+    hasSummary: existsSync9(join8(dir, "summary.md")),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0
   };
 }
 function listSessions(sessionsRoot) {
-  if (!existsSync8(sessionsRoot)) return [];
-  return readdirSync(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN.test(d.name)).map((d) => join7(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
+  if (!existsSync9(sessionsRoot)) return [];
+  return readdirSync(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN.test(d.name)).map((d) => join8(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
 }
 function listPendingApprovals(sessionsRoot) {
   const out = [];
@@ -3214,6 +3628,19 @@ function createPanelServer(opts) {
   const log = opts.log ?? (() => {
   });
   const locks = /* @__PURE__ */ new Map();
+  const hub = new SseHub({ pingMs: opts.ssePingMs ?? 15e3, log });
+  const lock = new GuiLock(join8(sessionsRoot, ".gui-lock.json"), {
+    log,
+    onChange: (snap) => hub.broadcast("job.phase", { sessionId: snap.sessionId ?? null, phase: snap.busy ? "lock" : "unlock", lock: snap })
+  });
+  lock.init();
+  const jobs = new JobRegistry(hub);
+  hub.start();
+  const prevEvent = controller.onEvent;
+  controller.onEvent = (evt) => {
+    prevEvent(evt);
+    forwardEvent(evt, { controller, jobs, hub, lock, log });
+  };
   function withLock(key, fn) {
     const prev = locks.get(key) ?? Promise.resolve();
     const next = prev.then(fn, fn);
@@ -3225,7 +3652,28 @@ function createPanelServer(opts) {
     const { pathname } = url;
     const q = url.searchParams;
     if (req.method === "GET" && pathname === "/api/health") {
-      return sendJson(res, 200, { ok: true, sessionsRoot, at: (/* @__PURE__ */ new Date()).toISOString() });
+      return sendJson(res, 200, { ok: true, sessionsRoot, at: (/* @__PURE__ */ new Date()).toISOString(), lock: lock.snapshot() });
+    }
+    if (req.method === "GET" && pathname === "/api/lock") {
+      return sendJson(res, 200, lock.snapshot());
+    }
+    if (req.method === "GET" && pathname === "/api/stream") {
+      hub.add(req, res);
+      return;
+    }
+    if (req.method === "GET" && pathname === "/api/artifact") {
+      const dir = resolveSessionDir(sessionsRoot, q.get("id"));
+      const r = readArtifactFile(dir, q.get("taskId"));
+      if (r.headers) {
+        res.writeHead(r.status, r.headers);
+        return res.end(r.body);
+      }
+      return sendJson(res, r.status, r.payload);
+    }
+    if (req.method === "POST" && pathname === "/api/dispatch") {
+      const body = await readBody(req);
+      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body);
+      return sendJson(res, r.status, r.payload);
     }
     if (req.method === "GET" && pathname === "/api/sessions") {
       return sendJson(res, 200, { sessions: listSessions(sessionsRoot) });
@@ -3239,25 +3687,25 @@ function createPanelServer(opts) {
     }
     if (req.method === "GET" && pathname === "/api/session") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
-      const meta = readJsonSafe(join7(dir, "meta.json")) ?? {};
+      const meta = readJsonSafe2(join8(dir, "meta.json")) ?? {};
       const store = new ApprovalStore(dir);
       const approvals = store.list();
       return sendJson(res, 200, {
         ...summarizeSession(dir),
         meta,
-        tasks: readJsonSafe(join7(dir, "tasks.json")) ?? [],
-        results: readJsonSafe(join7(dir, "results.json")) ?? [],
+        tasks: readJsonSafe2(join8(dir, "tasks.json")) ?? [],
+        results: readJsonSafe2(join8(dir, "results.json")) ?? [],
         approvals,
         pending: approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING),
         ledger: readLedgerTail(dir, Number(q.get("tail") ?? 80)),
-        summary: readTextSafe(join7(dir, "summary.md")),
-        plan: readTextSafe(join7(dir, "plan.md"))
+        summary: readTextSafe(join8(dir, "summary.md")),
+        plan: readTextSafe(join8(dir, "plan.md"))
       });
     }
     if (req.method === "GET" && pathname === "/api/route") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
       const taskId = q.get("taskId");
-      const tasks = readJsonSafe(join7(dir, "tasks.json")) ?? [];
+      const tasks = readJsonSafe2(join8(dir, "tasks.json")) ?? [];
       const raw = tasks.find((t) => t.taskId === taskId);
       if (!raw) return sendJson(res, 404, { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` });
       const task = normalizeTask(raw, { workspaceRoot: dir, strictAbsolute: true });
@@ -3285,7 +3733,7 @@ function createPanelServer(opts) {
       if (!taskIds.length) return sendJson(res, 400, { error: "\u9700\u8981\u81F3\u5C11\u4E00\u4E2A taskId" });
       if (body.resume === false) {
         const store = new ApprovalStore(dir);
-        const tasks = readJsonSafe(join7(dir, "tasks.json")) ?? [];
+        const tasks = readJsonSafe2(join8(dir, "tasks.json")) ?? [];
         const applied = [];
         for (const taskId of taskIds) {
           const task = tasks.find((t) => t.taskId === taskId);
@@ -3344,9 +3792,9 @@ function createPanelServer(opts) {
     if (!/^[\w.-]+$/.test(name)) {
       return sendJson(res, 400, { error: "\u975E\u6CD5\u8DEF\u5F84" });
     }
-    const file = join7(HERE, name);
-    const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname(name)] ?? "application/octet-stream";
-    if (!file.startsWith(resolve2(HERE)) || !existsSync8(file) || !statSync5(file).isFile()) {
+    const file = join8(HERE, name);
+    const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname2(name)] ?? "application/octet-stream";
+    if (!file.startsWith(resolve3(HERE)) || !existsSync9(file) || !statSync6(file).isFile()) {
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `\u672A\u627E\u5230 ${name}` });
       res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
@@ -3358,6 +3806,8 @@ function createPanelServer(opts) {
   return {
     server,
     sessionsRoot,
+    /** S1 工作台组件暴露给测试/冒烟：锁快照、SSE 连接数、后台任务登记。 */
+    workbench: { hub, lock, jobs },
     /** @param {number} [port] 0 表示随机端口（测试用） */
     listen(port = 7788, host = "127.0.0.1") {
       return new Promise((ok, fail) => {
@@ -3370,14 +3820,18 @@ function createPanelServer(opts) {
       });
     },
     close() {
-      return new Promise((ok) => server.close(() => ok()));
+      return new Promise((ok) => {
+        hub.close();
+        lock.releaseProcess();
+        server.close(() => ok());
+      });
     }
   };
 }
 function readTextSafe(path) {
-  if (!existsSync8(path)) return "";
+  if (!existsSync9(path)) return "";
   try {
-    return readFileSync6(path, "utf8");
+    return readFileSync7(path, "utf8");
   } catch {
     return "";
   }
@@ -3389,6 +3843,7 @@ var init_server = __esm({
     init_approvals();
     init_task();
     init_assets();
+    init_workbench();
     HERE = fileURLToPath4(new URL(".", import.meta.url));
     ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
     MAX_BODY = 1024 * 1024;
@@ -3541,23 +3996,23 @@ var init_configSchema = __esm({
 
 // src/cli.mjs
 var cli_exports = {};
-import { existsSync as existsSync9, readFileSync as readFileSync7 } from "node:fs";
+import { existsSync as existsSync10, readFileSync as readFileSync8 } from "node:fs";
 import { createServer as createNetServer } from "node:net";
-import { dirname as dirname6, join as join8, resolve as resolve3 } from "node:path";
+import { dirname as dirname6, join as join9, resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 function loadConfig() {
   const candidates = [
     process.env.AGENT_COLLAB_CONFIG,
-    join8(ROOT, "config", "collab.json"),
-    join8(process.cwd(), "config", "collab.json")
+    join9(ROOT, "config", "collab.json"),
+    join9(process.cwd(), "config", "collab.json")
   ].filter(Boolean);
   let rawText = null;
-  let configDir = join8(ROOT, "config");
+  let configDir = join9(ROOT, "config");
   let embedded = false;
   for (const p of candidates) {
-    if (existsSync9(p)) {
-      rawText = readFileSync7(p, "utf8");
-      configDir = dirname6(resolve3(p));
+    if (existsSync10(p)) {
+      rawText = readFileSync8(p, "utf8");
+      configDir = dirname6(resolve4(p));
       break;
     }
   }
@@ -3573,7 +4028,7 @@ function loadConfig() {
 ${formatConfigErrors(errs)}`);
   return {
     ...raw,
-    sessionsRoot: process.env.AGENT_COLLAB_SESSIONS ?? resolve3(configDir, raw.sessionsRoot ?? (embedded ? "./sessions" : "../sessions")),
+    sessionsRoot: process.env.AGENT_COLLAB_SESSIONS ?? resolve4(configDir, raw.sessionsRoot ?? (embedded ? "./sessions" : "../sessions")),
     panel: { port: 7788, host: "127.0.0.1", ...raw.panel ?? {} }
   };
 }
@@ -3583,7 +4038,7 @@ function buildController(config, { verbose = true } = {}) {
     console.log("\u5DF2\u8DF3\u8FC7\u6210\u5458\uFF1A");
     for (const s of skipped) console.log(`  - ${s.id}\uFF1A${s.reason}`);
   }
-  const outbox = join8(config.sessionsRoot, "outbox.jsonl");
+  const outbox = join9(config.sessionsRoot, "outbox.jsonl");
   const panelUrl = config.panel?.enabled === false ? null : `http://${config.panel.host}:${config.panel.port}`;
   const channels = (config.notify?.channels ?? [{ type: "json" }]).filter((c) => c.enabled !== false).map((c) => c.type === "json" ? { ...c, path: outbox } : c);
   const notifier = new Notifier({ channels, outboxPath: outbox, panelUrl });
@@ -3739,7 +4194,7 @@ async function cmdRun(argv) {
   }
   let spec;
   try {
-    spec = JSON.parse(readFileSync7(resolve3(tasksPath), "utf8"));
+    spec = JSON.parse(readFileSync8(resolve4(tasksPath), "utf8"));
   } catch (error) {
     console.error(`\u8BFB\u53D6\u4EFB\u52A1\u6587\u4EF6\u5931\u8D25\uFF1A${error.message}`);
     process.exitCode = 1;
@@ -3769,7 +4224,7 @@ async function cmdRun(argv) {
   }
   printResults(result);
   console.log(`
-\u8D26\u672C\uFF1A${join8(result.session.dir, "ledger.jsonl")}`);
+\u8D26\u672C\uFF1A${join9(result.session.dir, "ledger.jsonl")}`);
   console.log(`\u603B\u7ED3\uFF1A${result.summaryPath}`);
   console.log(`\u901A\u77E5\uFF1A${outbox}`);
   if (result.pendingApprovals?.length) {
@@ -3850,10 +4305,10 @@ async function cmdDecide(dir, ids, decision, flags2) {
   }
 }
 function probePort(port, host) {
-  return new Promise((resolve4) => {
+  return new Promise((resolve5) => {
     const s = createNetServer();
-    s.once("error", () => resolve4(false));
-    s.listen(port, host, () => s.close(() => resolve4(true)));
+    s.once("error", () => resolve5(false));
+    s.listen(port, host, () => s.close(() => resolve5(true)));
   });
 }
 async function startPanel(config, port) {
@@ -3946,7 +4401,7 @@ var init_cli = __esm({
     init_configSchema();
     init_assets();
     HERE2 = dirname6(fileURLToPath5(import.meta.url));
-    ROOT = resolve3(HERE2, "..");
+    ROOT = resolve4(HERE2, "..");
     MOCK_TASKS = [
       {
         title: "\u751F\u6210\u65B9\u6848\u8981\u70B9\u6E05\u5355",
@@ -4029,518 +4484,1043 @@ var init_cli = __esm({
 });
 
 // single-entry.mjs
-globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>\r
-<html lang="zh-CN">\r
-<head>\r
-<meta charset="utf-8">\r
-<meta name="viewport" content="width=device-width, initial-scale=1">\r
-<title>agent-collab \xB7 \u534F\u4F5C\u9762\u677F</title>\r
-<style>\r
-  :root {\r
-    --bg: #0f1115;\r
-    --panel: #16181d;\r
-    --panel-2: #1b1e24;\r
-    --line: #262a32;\r
-    --text: #e6e8eb;\r
-    --muted: #8b929e;\r
-    --dim: #5f6672;\r
-    --ok: #3fb950;\r
-    --warn: #d29922;\r
-    --bad: #f85149;\r
-    --accent: #4c8dff;\r
-    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;\r
-  }\r
-  * { box-sizing: border-box; }\r
-  html, body { margin: 0; height: 100%; }\r
-  body {\r
-    background: var(--bg); color: var(--text);\r
-    font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;\r
-    -webkit-font-smoothing: antialiased;\r
-  }\r
-  a { color: var(--accent); text-decoration: none; }\r
-  button {\r
-    font: inherit; color: var(--text); cursor: pointer;\r
-    background: var(--panel-2); border: 1px solid var(--line);\r
-    border-radius: 6px; padding: 5px 11px; transition: .15s;\r
-  }\r
-  button:hover:not(:disabled) { border-color: #3a4050; background: #22262e; }\r
-  button:disabled { opacity: .45; cursor: not-allowed; }\r
-  button.primary { background: #1f3a63; border-color: #2d5590; color: #cfe2ff; }\r
-  button.primary:hover:not(:disabled) { background: #26477a; }\r
-  button.danger { color: #ffb4ae; border-color: #4a2a2a; }\r
-  button.danger:hover:not(:disabled) { background: #2c1c1c; }\r
-  button.ghost { background: transparent; }\r
-  code, .mono { font-family: var(--mono); font-size: 12px; }\r
-\r
-  header {\r
-    position: sticky; top: 0; z-index: 10;\r
-    display: flex; align-items: center; gap: 14px;\r
-    padding: 12px 20px; background: rgba(15,17,21,.92);\r
-    border-bottom: 1px solid var(--line); backdrop-filter: blur(8px);\r
-  }\r
-  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .3px; }\r
-  header .sep { color: var(--dim); }\r
-  header .meta { color: var(--muted); font-size: 12px; }\r
-  header .spacer { flex: 1; }\r
-  .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: 1px; }\r
-  .dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(63,185,80,.6); }\r
-  .dot.bad { background: var(--bad); }\r
-  .dot.warn { background: var(--warn); }\r
-\r
-  main { padding: 18px 20px 60px; max-width: 1180px; margin: 0 auto; }\r
-  section { margin-bottom: 22px; }\r
-  section > h2 {\r
-    margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--muted);\r
-    text-transform: uppercase; letter-spacing: .8px;\r
-    display: flex; align-items: center; gap: 8px;\r
-  }\r
-  section > h2 .count {\r
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;\r
-    padding: 0 7px; font-size: 11px; color: var(--text); letter-spacing: 0;\r
-  }\r
-\r
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }\r
-  .empty { padding: 22px; text-align: center; color: var(--dim); }\r
-\r
-  /* ---- \u5F85\u5BA1\u6279\u961F\u5217 ---- */\r
-  .approval { border-left: 3px solid var(--warn); }\r
-  .approval + .approval { margin-top: 8px; }\r
-  .approval .head { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; }\r
-  .approval .title { font-weight: 600; }\r
-  .approval .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }\r
-  .approval .brief {\r
-    margin: 8px 0 0; padding: 8px 10px; background: var(--panel-2);\r
-    border-radius: 5px; color: #c2c8d0; font-size: 12px; white-space: pre-wrap;\r
-  }\r
-  .approval .acts { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }\r
-  .fp { font-family: var(--mono); font-size: 11px; color: var(--dim); }\r
-\r
-  /* ---- \u4F1A\u8BDD\u5217\u8868 ---- */\r
-  .session {\r
-    display: flex; align-items: center; gap: 12px; padding: 10px 14px;\r
-    border-bottom: 1px solid var(--line); cursor: pointer;\r
-  }\r
-  .session:last-child { border-bottom: 0; }\r
-  .session:hover { background: var(--panel-2); }\r
-  .session.active { background: #1a1f2a; box-shadow: inset 2px 0 0 var(--accent); }\r
-  .session .obj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r
-  .session .time { color: var(--dim); font-family: var(--mono); font-size: 11px; }\r
-  .pill {\r
-    font-size: 11px; padding: 1px 7px; border-radius: 9px;\r
-    border: 1px solid var(--line); color: var(--muted); white-space: nowrap;\r
-  }\r
-  .pill.ok { color: #7ee787; border-color: #23482c; background: #12210f; }\r
-  .pill.warn { color: #e3b341; border-color: #4a3a12; background: #241d0c; }\r
-  .pill.bad { color: #ff7b72; border-color: #4a2020; background: #2a1414; }\r
-\r
-  /* ---- \u8BE6\u60C5 ---- */\r
-  .detail-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }\r
-  .detail-head .obj { font-weight: 600; flex: 1; }\r
-  .tabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); }\r
-  .tab {\r
-    padding: 5px 12px; border-radius: 6px 6px 0 0; color: var(--muted);\r
-    font-size: 12px; border: 1px solid transparent; border-bottom: 0;\r
-  }\r
-  .tab.on { color: var(--text); background: var(--panel-2); border-color: var(--line); }\r
-  .tab-body { padding: 12px 14px; }\r
-\r
-  table { width: 100%; border-collapse: collapse; }\r
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }\r
-  th { color: var(--dim); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }\r
-  tr:last-child td { border-bottom: 0; }\r
-  td.mono { font-family: var(--mono); font-size: 11.5px; color: #c2c8d0; }\r
-\r
-  .checks { margin: 4px 0 0; padding-left: 14px; color: var(--muted); font-size: 11.5px; }\r
-  .checks li { list-style: none; margin-left: -14px; }\r
-  .checks .y { color: var(--ok); }\r
-  .checks .n { color: var(--bad); }\r
-\r
-  .ledger { font-family: var(--mono); font-size: 11.5px; max-height: 340px; overflow: auto; }\r
-  .ledger div { padding: 3px 0; border-bottom: 1px dashed #1f2228; color: #9aa2ae; }\r
-  .ledger div:last-child { border-bottom: 0; }\r
-  .ledger .t { color: var(--dim); margin-right: 8px; }\r
-  .ledger .s { color: #7aa2f7; }\r
-\r
-  .route-box { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-top: 8px; }\r
-  .route-row { display: flex; gap: 10px; padding: 3px 0; font-family: var(--mono); font-size: 11.5px; }\r
-  .route-row .id { width: 130px; color: #c2c8d0; }\r
-  .route-row .num { width: 58px; color: var(--muted); }\r
-  .route-row.pick .id { color: var(--ok); font-weight: 600; }\r
-  .route-row.rej .id { color: var(--dim); text-decoration: line-through; }\r
-\r
-  pre.plan {\r
-    margin: 0; padding: 12px; background: var(--panel-2); border-radius: 6px;\r
-    white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto;\r
-    font-family: var(--mono); font-size: 12px; color: #c2c8d0;\r
-  }\r
-\r
-  #toast {\r
-    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px);\r
-    background: #22262e; border: 1px solid #3a4050; border-radius: 8px;\r
-    padding: 9px 16px; font-size: 12.5px; opacity: 0; pointer-events: none;\r
-    transition: .22s; z-index: 50; max-width: 80vw;\r
-  }\r
-  #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }\r
-  #toast.err { border-color: #5a2626; background: #2a1616; color: #ffb4ae; }\r
-</style>\r
-</head>\r
-<body>\r
-<header>\r
-  <h1>agent-collab</h1>\r
-  <span class="sep">/</span>\r
-  <span class="meta" id="root-label">\u8FDE\u63A5\u4E2D\u2026</span>\r
-  <span class="spacer"></span>\r
-  <span class="meta" id="drivers"></span>\r
-  <button class="ghost" id="refresh">\u5237\u65B0</button>\r
-</header>\r
-\r
-<main>\r
-  <section>\r
-    <h2>\u5F85\u5BA1\u6279\u961F\u5217 <span class="count" id="pending-count">0</span></h2>\r
-    <div id="approvals"></div>\r
-  </section>\r
-\r
-  <section>\r
-    <h2>\u4F1A\u8BDD <span class="count" id="session-count">0</span></h2>\r
-    <div class="card" id="sessions"><div class="empty">\u52A0\u8F7D\u4E2D\u2026</div></div>\r
-  </section>\r
-\r
-  <section id="detail-section" hidden>\r
-    <h2>\u4F1A\u8BDD\u8BE6\u60C5</h2>\r
-    <div class="card" id="detail"></div>\r
-  </section>\r
-</main>\r
-\r
-<div id="toast"></div>\r
-\r
-<script>\r
-const $ = (id) => document.getElementById(id);\r
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));\r
-// \u8D26\u672C\u548C\u6279\u51C6\u8BB0\u5F55\u90FD\u662F ISO/UTC \u4E32\uFF0C\u76F4\u63A5\u663E\u793A\u4F1A\u8BA9\u4EBA\u5BF9\u4E0D\u4E0A\u672C\u5730\u65F6\u95F4\r
-const fmtTime = (iso) => {\r
-  if (!iso) return '\u2014';\r
-  const d = new Date(iso);\r
-  if (Number.isNaN(d.getTime())) return String(iso);\r
-  const p = (n) => String(n).padStart(2, '0');\r
-  return \`\${p(d.getMonth() + 1)}-\${p(d.getDate())} \${p(d.getHours())}:\${p(d.getMinutes())}:\${p(d.getSeconds())}\`;\r
-};\r
-let current = null;      // \u5F53\u524D\u4F1A\u8BDD id\r
-let currentTab = 'tasks';\r
-let busy = false;\r
-let timer = null;\r
-\r
-function toast(msg, isErr) {\r
-  const el = $('toast');\r
-  el.textContent = msg;\r
-  el.className = 'on' + (isErr ? ' err' : '');\r
-  clearTimeout(el._t);\r
-  el._t = setTimeout(() => { el.className = isErr ? 'err' : ''; }, 4000);\r
-}\r
-\r
-async function api(path, opts) {\r
-  const res = await fetch(path, opts);\r
-  const data = await res.json().catch(() => ({}));\r
-  if (!res.ok) throw new Error(data.error || (res.status + ' ' + res.statusText));\r
-  return data;\r
-}\r
-\r
-const statusPill = (r) => {\r
-  if (r.accepted) return '<span class="pill ok">\u901A\u8FC7</span>';\r
-  if (r.status === 'pending') return '<span class="pill warn">\u5F85\u6279\u51C6</span>';\r
-  if (r.status === 'done') return '<span class="pill ok">\u5B8C\u6210</span>';\r
-  if (r.status === 'aborted') return '<span class="pill bad">\u5DF2\u62D2\u7EDD</span>';\r
-  return '<span class="pill bad">' + esc(r.status) + '</span>';\r
-};\r
-\r
-// ---------------------------------------------------------------- \u5F85\u5BA1\u6279\u961F\u5217\r
-\r
-async function loadApprovals() {\r
-  const { pending } = await api('/api/approvals');\r
-  $('pending-count').textContent = pending.length;\r
-  const box = $('approvals');\r
-  if (!pending.length) {\r
-    box.innerHTML = '<div class="card empty">\u6CA1\u6709\u5F85\u6279\u51C6\u7684\u4E0D\u53EF\u9006\u52A8\u4F5C\u3002\u8BA8\u8BBA\u4EA7\u51FA\u7684\u53EA\u8BFB/\u5199\u5165\u4EFB\u52A1\u4F1A\u76F4\u63A5\u6267\u884C\u3002</div>';\r
-    return;\r
-  }\r
-  box.innerHTML = pending.map((a) => \`\r
-    <div class="card approval" data-task="\${esc(a.taskId)}" data-session="\${esc(a.sessionId)}">\r
-      <div class="head">\r
-        <div style="flex:1">\r
-          <div class="title">\${esc(a.title)}</div>\r
-          <div class="sub">\r
-            <span class="mono">\${esc(a.taskId)}</span> \xB7 \u6743\u9650 <b>\${esc(a.permissionNeeded)}</b>\r
-            \xB7 \u4F1A\u8BDD \${esc(a.sessionId)} \xB7 \u63D0\u8BF7\u4E8E \${fmtTime(a.requestedAt)}\r
-          </div>\r
-          <div class="brief">\${esc(a.brief || '\uFF08\u65E0\u6307\u4EE4\u63CF\u8FF0\uFF09')}</div>\r
-          <div class="sub" style="margin-top:6px">\r
-            \u4EA7\u7269 <span class="fp">\${esc(a.outputPath)}</span><br>\r
-            \u6307\u7EB9 <span class="fp">\${esc(a.fingerprint)}</span> \xB7 \u6279\u51C6\u65F6\u6821\u9A8C\uFF0C\u5185\u5BB9\u88AB\u6539\u52A8\u5219\u62D2\u7EDD\u6267\u884C\r
-          </div>\r
-          <div class="acts">\r
-            <button class="primary" data-act="approve">\u6279\u51C6\u5E76\u7EED\u8DD1</button>\r
-            <button class="danger" data-act="reject">\u62D2\u7EDD</button>\r
-            <button class="ghost" data-act="route">\u8DEF\u7531\u9884\u89C8</button>\r
-            <button class="ghost" data-act="open">\u6253\u5F00\u4F1A\u8BDD</button>\r
-          </div>\r
-        </div>\r
-      </div>\r
-      <div class="route-slot"></div>\r
-    </div>\`).join('');\r
-}\r
-\r
-async function decide(sessionId, taskIds, decision) {\r
-  if (busy) return;\r
-  busy = true;\r
-  document.querySelectorAll('button').forEach((b) => (b.disabled = true));\r
-  toast(decision === 'approve' ? '\u5DF2\u63D0\u4EA4\u6279\u51C6\uFF0C\u6B63\u5728\u7EED\u8DD1\u2026' : '\u5DF2\u63D0\u4EA4\u62D2\u7EDD\u2026');\r
-  try {\r
-    const r = await api('/api/decide', {\r
-      method: 'POST',\r
-      headers: { 'content-type': 'application/json' },\r
-      body: JSON.stringify({ sessionId, taskIds, decision, decidedBy: 'panel' }),\r
-    });\r
-    const ok = (r.results || []).filter((x) => x.accepted).length;\r
-    toast(\`\u7EED\u8DD1\u5B8C\u6210\uFF1A\${ok}/\${(r.results || []).length} \u901A\u8FC7\u9A8C\u6536\` + (r.pendingApprovals ? \`\uFF0C\u4ECD\u6709 \${r.pendingApprovals} \u6761\u5F85\u6279\u51C6\` : ''));\r
-    await refreshAll();\r
-  } catch (e) {\r
-    toast('\u5931\u8D25\uFF1A' + e.message, true);\r
-  } finally {\r
-    busy = false;\r
-    document.querySelectorAll('button').forEach((b) => (b.disabled = false));\r
-  }\r
-}\r
-\r
-$('approvals').addEventListener('click', async (ev) => {\r
-  const btn = ev.target.closest('button[data-act]');\r
-  if (!btn) return;\r
-  const card = btn.closest('.approval');\r
-  const sessionId = card.dataset.session;\r
-  const taskId = card.dataset.task;\r
-  const act = btn.dataset.act;\r
-\r
-  if (act === 'approve') return decide(sessionId, [taskId], 'approve');\r
-  if (act === 'reject') return decide(sessionId, [taskId], 'reject');\r
-  if (act === 'open') { current = sessionId; currentTab = 'tasks'; return loadDetail(); }\r
-\r
-  if (act === 'route') {\r
-    const slot = card.querySelector('.route-slot');\r
-    if (slot.dataset.on === '1') { slot.innerHTML = ''; slot.dataset.on = '0'; return; }\r
-    slot.innerHTML = '<div class="route-box" style="margin:10px 14px">\u8BA1\u7B97\u4E2D\u2026</div>';\r
-    slot.dataset.on = '1';\r
-    try {\r
-      const d = await api(\`/api/route?id=\${encodeURIComponent(sessionId)}&taskId=\${encodeURIComponent(taskId)}\`);\r
-      slot.innerHTML = \`<div class="route-box" style="margin:10px 14px">\${renderRoute(d)}</div>\`;\r
-    } catch (e) {\r
-      slot.innerHTML = \`<div class="route-box" style="margin:10px 14px;color:#ffb4ae">\${esc(e.message)}</div>\`;\r
-    }\r
-  }\r
-});\r
-\r
-function renderRoute(d) {\r
-  const rows = [];\r
-  if (d.picked) {\r
-    rows.push(\`<div class="route-row pick">\r
-      <span class="id">\u2192 \${esc(d.picked.driverId)}</span>\r
-      <span class="num">\${d.picked.score?.toFixed(3)}</span>\r
-      <span style="color:#8b929e">\u5C06\u6D3E\u7ED9 \xB7 fit \${d.picked.fit} \xB7 avail \${d.picked.availability} \xB7 cost \${d.picked.cost}\r
-      \${d.picked.healthOk === false ? ' \xB7 <span style="color:#f85149">\u63A2\u6D3B\u5931\u8D25</span>' : ''}</span>\r
-    </div>\`);\r
-  } else {\r
-    rows.push('<div class="route-row rej"><span class="id">\u65E0\u53EF\u63A5\u5355\u6210\u5458</span></div>');\r
-  }\r
-  // \u4E2D\u6807\u8005\u5DF2\u5728\u4E0A\u9762\u9AD8\u4EAE\uFF0C\u6392\u540D\u8868\u91CC\u8DF3\u8FC7\uFF0C\u907F\u514D\u540C\u4E00\u4E2A id \u8FDE\u51FA\u4E24\u884C\r
-  for (const c of d.ranked || []) {\r
-    if (d.picked && c.driverId === d.picked.driverId) continue;\r
-    rows.push(\`<div class="route-row">\r
-      <span class="id">\${esc(c.driverId)}</span>\r
-      <span class="num">\${c.score}</span>\r
-      <span style="color:#5f6672">fit \${c.fit} \xB7 avail \${c.availability} \xB7 cost \${c.cost}</span>\r
-    </div>\`);\r
-  }\r
-  for (const r of d.rejected || []) {\r
-    rows.push(\`<div class="route-row rej">\r
-      <span class="id">\${esc(r.driverId)}</span>\r
-      <span class="num">\u2014</span>\r
-      <span style="color:#5f6672">\u6DD8\u6C70\uFF1A\${esc(r.reason)}</span>\r
-    </div>\`);\r
-  }\r
-  return \`<div class="sub" style="margin-bottom:6px">\u6253\u5206 = fit\xD70.6 + availability\xD70.25 + cost\xD70.15\uFF0C\u786C\u7EA6\u675F\u5148\u6DD8\u6C70</div>\` + rows.join('');\r
-}\r
-\r
-// ---------------------------------------------------------------- \u4F1A\u8BDD\u5217\u8868\r
-\r
-async function loadSessions() {\r
-  const { sessions } = await api('/api/sessions');\r
-  $('session-count').textContent = sessions.length;\r
-  const box = $('sessions');\r
-  if (!sessions.length) {\r
-    box.innerHTML = '<div class="empty">\u8FD8\u6CA1\u6709\u4F1A\u8BDD\u3002\u8DD1\u4E00\u6B21 <code>node src/cli.mjs demo</code> \u5C31\u6709\u4E86\u3002</div>';\r
-    return;\r
-  }\r
-  box.innerHTML = sessions.map((s) => {\r
-    const c = s.counts || {};\r
-    const pills = [];\r
-    if (s.pendingApprovals) pills.push(\`<span class="pill warn">\u5F85\u6279 \${s.pendingApprovals}</span>\`);\r
-    if (c.accepted) pills.push(\`<span class="pill ok">\u901A\u8FC7 \${c.accepted}</span>\`);\r
-    if (c.failed) pills.push(\`<span class="pill bad">\u672A\u8FC7 \${c.failed}</span>\`);\r
-    if (s.running) pills.push('<span class="pill">\u8FD0\u884C\u4E2D</span>');\r
-    return \`<div class="session\${s.id === current ? ' active' : ''}" data-id="\${esc(s.id)}">\r
-      <span class="time">\${fmtTime(s.startedAt)}</span>\r
-      <span class="obj">\${esc(s.objective || s.id)}</span>\r
-      \${pills.join(' ')}\r
-      <span class="mono" style="color:#5f6672">\${esc(s.id)}</span>\r
-    </div>\`;\r
-  }).join('');\r
-}\r
-\r
-$('sessions').addEventListener('click', (ev) => {\r
-  const row = ev.target.closest('.session');\r
-  if (!row) return;\r
-  current = row.dataset.id;\r
-  currentTab = 'tasks';\r
-  loadSessions();\r
-  loadDetail();\r
-});\r
-\r
-// ---------------------------------------------------------------- \u8BE6\u60C5\r
-\r
-async function loadDetail() {\r
-  if (!current) return;\r
-  const sec = $('detail-section');\r
-  sec.hidden = false;\r
-  const box = $('detail');\r
-  try {\r
-    const d = await api('/api/session?id=' + encodeURIComponent(current));\r
-    box.innerHTML = renderDetail(d);\r
-  } catch (e) {\r
-    box.innerHTML = \`<div class="empty" style="color:#ffb4ae">\${esc(e.message)}</div>\`;\r
-  }\r
-}\r
-\r
-function renderDetail(d) {\r
-  const tabs = [\r
-    ['tasks', '\u4EFB\u52A1\u4E0E\u9A8C\u6536'],\r
-    ['ledger', '\u8D26\u672C'],\r
-    ['approvals', '\u6279\u51C6\u8BB0\u5F55'],\r
-    ['plan', '\u8BA8\u8BBA\u7EC8\u7A3F'],\r
-  ];\r
-  const c = d.counts || {};\r
-  const head = \`<div class="detail-head">\r
-    <span class="obj">\${esc(d.objective || d.id)}</span>\r
-    <span class="mono" style="color:#5f6672">\${esc(d.id)}</span>\r
-    \${c.accepted ? \`<span class="pill ok">\u901A\u8FC7 \${c.accepted}/\${c.total}</span>\` : ''}\r
-    \${d.pending?.length ? \`<span class="pill warn">\u5F85\u6279 \${d.pending.length}</span>\` : ''}\r
-    <button class="ghost" id="reload-detail">\u91CD\u65B0\u52A0\u8F7D</button>\r
-  </div>\r
-  <div class="tabs">\${tabs.map(([k, label]) =>\r
-    \`<span class="tab\${k === currentTab ? ' on' : ''}" data-tab="\${k}">\${label}</span>\`).join('')}</div>\r
-  <div class="tab-body" id="tab-body">\${renderTab(d)}</div>\`;\r
-  return head;\r
-}\r
-\r
-function renderTab(d) {\r
-  if (currentTab === 'ledger') {\r
-    if (!d.ledger?.length) return '<div class="empty">\u8D26\u672C\u4E3A\u7A7A</div>';\r
-    return '<div class="ledger">' + d.ledger.map((e) => {\r
-      const t = (e.at || '').slice(11, 19);\r
-      const { at, step, ...rest } = e;\r
-      const detail = Object.keys(rest).length ? ' ' + JSON.stringify(rest) : '';\r
-      return \`<div><span class="t">\${esc(t)}</span><span class="s">\${esc(step)}</span>\${esc(detail.slice(0, 220))}</div>\`;\r
-    }).join('') + '</div>';\r
-  }\r
-\r
-  if (currentTab === 'approvals') {\r
-    if (!d.approvals?.length) return '<div class="empty">\u6CA1\u6709\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u65E0\u9700\u6279\u51C6</div>';\r
-    return \`<table><thead><tr><th>\u72B6\u6001</th><th>\u4EFB\u52A1</th><th>\u6743\u9650</th><th>\u51B3\u5B9A\u4EBA</th><th>\u65F6\u95F4</th><th>\u6307\u7EB9</th></tr></thead><tbody>\r
-      \${d.approvals.map((a) => \`<tr>\r
-        <td>\${a.status === 'pending' ? '<span class="pill warn">\u5F85\u6279</span>'\r
-          : a.status === 'approved' ? '<span class="pill ok">\u5DF2\u6279\u51C6</span>'\r
-          : '<span class="pill bad">\u5DF2\u62D2\u7EDD</span>'}</td>\r
-        <td>\${esc(a.title)}<div class="fp">\${esc(a.taskId)}</div></td>\r
-        <td class="mono">\${esc(a.permissionNeeded)}</td>\r
-        <td>\${esc(a.decidedBy || '\u2014')}\${a.note ? \`<div class="fp">\${esc(a.note)}</div>\` : ''}</td>\r
-        <td class="mono">\${fmtTime(a.decidedAt || a.requestedAt)}</td>\r
-        <td class="fp">\${esc(a.fingerprint)}</td>\r
-      </tr>\`).join('')}\r
-    </tbody></table>\`;\r
-  }\r
-\r
-  if (currentTab === 'plan') {\r
-    if (!d.plan) return '<div class="empty">\u672C\u4F1A\u8BDD\u8DF3\u8FC7\u4E86\u8BA8\u8BBA</div>';\r
-    return \`<pre class="plan">\${esc(d.plan)}</pre>\`;\r
-  }\r
-\r
-  // tasks\r
-  if (!d.results?.length) {\r
-    return \`<div class="empty">\u8FD8\u6CA1\u6709\u7ED3\u679C\${d.tasks?.length ? '\uFF08\u4EFB\u52A1\u5DF2\u62C6\u89E3\uFF0C\u6267\u884C\u4E2D\u6216\u4E2D\u65AD\uFF09' : ''}</div>\`;\r
-  }\r
-  return \`<table><thead><tr><th>#</th><th>\u4EFB\u52A1</th><th>\u6210\u5458</th><th>\u8DEF\u7531\u5206</th><th>\u72B6\u6001</th><th>\u9A8C\u6536</th></tr></thead><tbody>\r
-    \${d.results.map((r, i) => {\r
-      const checks = (r.verification?.checks || []).map((c) =>\r
-        \`<li><span class="\${c.ok ? 'y' : 'n'}">\${c.ok ? '\u2713' : '\u2717'}</span> \${esc(c.name)}\uFF1A\${esc(c.detail)}</li>\`).join('');\r
-      return \`<tr>\r
-        <td class="mono">\${i + 1}</td>\r
-        <td>\${esc(r.title)}<div class="fp">\${esc(r.taskId)}</div>\r
-          \${checks ? \`<ul class="checks">\${checks}</ul>\` : ''}</td>\r
-        <td class="mono">\${esc(r.driverId || '\u2014')}</td>\r
-        <td class="mono">\${r.routing?.score != null ? r.routing.score : '\u2014'}</td>\r
-        <td>\${statusPill(r)}</td>\r
-        <td style="color:#8b929e">\${esc(r.reason || '')}</td>\r
-      </tr>\`;\r
-    }).join('')}\r
-  </tbody></table>\`;\r
-}\r
-\r
-$('detail').addEventListener('click', (ev) => {\r
-  const tab = ev.target.closest('.tab');\r
-  if (tab) { currentTab = tab.dataset.tab; loadDetail(); return; }\r
-  if (ev.target.id === 'reload-detail') loadDetail();\r
-});\r
-\r
-// ---------------------------------------------------------------- \u542F\u52A8\r
-\r
-async function loadDrivers() {\r
-  try {\r
-    const { drivers } = await api('/api/drivers');\r
-    const up = drivers.filter((d) => d.ok).length;\r
-    $('drivers').innerHTML = drivers.map((d) =>\r
-      \`<span class="dot \${d.ok ? 'ok' : 'bad'}"></span>\${esc(d.id)}\`).join('&nbsp;&nbsp;');\r
-    $('drivers').title = drivers.map((d) => \`\${d.id}(\${d.kind}) \${d.ok ? '\u53EF\u7528' : '\u4E0D\u53EF\u7528'} \${d.detail || ''}\`).join('\\n');\r
-    if (!drivers.length) $('drivers').textContent = '\u672A\u914D\u7F6E\u6210\u5458';\r
-  } catch { /* \u9A71\u52A8\u63A2\u6D3B\u5931\u8D25\u4E0D\u5F71\u54CD\u4E3B\u6D41\u7A0B */ }\r
-}\r
-\r
-async function refreshAll() {\r
-  try {\r
-    await Promise.all([loadApprovals(), loadSessions(), loadDrivers()]);\r
-    if (current) await loadDetail();\r
-    $('root-label').textContent = '\u5DF2\u8FDE\u63A5';\r
-  } catch (e) {\r
-    $('root-label').textContent = '\u8FDE\u63A5\u5931\u8D25\uFF1A' + e.message;\r
-    toast(e.message, true);\r
-  }\r
-}\r
-\r
-$('refresh').addEventListener('click', refreshAll);\r
-\r
-// \u901A\u77E5\u91CC\u7684\u6DF1\u94FE\u5F62\u5982 /#session=<id>\uFF1A\u8FDB\u6765\u76F4\u63A5\u5B9A\u4F4D\u5230\u8BE5\u4F1A\u8BDD\uFF0C\u7701\u4E00\u6B21\u70B9\u51FB\r
-function applyHash() {\r
-  const m = location.hash.match(/session=([0-9A-Za-z_-]+)/);\r
-  if (!m) return false;\r
-  current = m[1];\r
-  loadSessions();\r
-  loadDetail();\r
-  return true;\r
-}\r
-window.addEventListener('hashchange', applyHash);\r
-\r
-refreshAll().then(applyHash);\r
-// 5s \u8F6E\u8BE2\uFF1A\u53EA\u6709\u9875\u9762\u53EF\u89C1\u65F6\u624D\u62C9\uFF0C\u907F\u514D\u540E\u53F0\u6807\u7B7E\u7A7A\u8F6C\r
-timer = setInterval(() => {\r
-  if (!busy && document.visibilityState === 'visible') refreshAll();\r
-}, 5000);\r
-</script>\r
-</body>\r
-</html>\r
-` };
+globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-collab \xB7 \u534F\u4F5C\u9762\u677F</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #16181d;
+    --panel-2: #1b1e24;
+    --line: #262a32;
+    --text: #e6e8eb;
+    --muted: #8b929e;
+    --dim: #5f6672;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --bad: #f85149;
+    --accent: #4c8dff;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  /* hidden \u5C5E\u6027\u5FC5\u987B\u538B\u8FC7\u7EC4\u4EF6\u81EA\u5DF1\u7684 display\uFF08banner/drawer \u662F flex\uFF09\uFF0C\u5426\u5219\u7A7A\u6A2A\u5E45\u5E38\u663E\u6321\u70B9\u51FB */
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  button {
+    font: inherit; color: var(--text); cursor: pointer;
+    background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 11px; transition: .15s;
+  }
+  button:hover:not(:disabled) { border-color: #3a4050; background: #22262e; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: #1f3a63; border-color: #2d5590; color: #cfe2ff; }
+  button.primary:hover:not(:disabled) { background: #26477a; }
+  button.danger { color: #ffb4ae; border-color: #4a2a2a; }
+  button.danger:hover:not(:disabled) { background: #2c1c1c; }
+  button.ghost { background: transparent; }
+  code, .mono { font-family: var(--mono); font-size: 12px; }
+  input, select, textarea {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+  }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: #2d5590; }
+  input.invalid, textarea.invalid { border-color: var(--bad); }
+  label.chk { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+
+  header {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 14px;
+    padding: 12px 20px; background: rgba(15,17,21,.92);
+    border-bottom: 1px solid var(--line); backdrop-filter: blur(8px);
+  }
+  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .3px; }
+  header .sep { color: var(--dim); }
+  header .meta { color: var(--muted); font-size: 12px; }
+  header .spacer { flex: 1; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: 1px; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(63,185,80,.6); }
+  .dot.bad { background: var(--bad); }
+  .dot.warn { background: var(--warn); }
+
+  /* ---- S1\uFF1A\u684C\u9762\u5360\u7528\u6A2A\u5E45 / \u8FDE\u63A5\u6A21\u5F0F ---- */
+  #gui-banner {
+    padding: 8px 20px; background: #241d0c; border-bottom: 1px solid #4a3a12;
+    color: #e3b341; font-size: 12.5px; display: flex; gap: 10px; align-items: center;
+  }
+  #gui-banner .mono { color: #c9a13b; }
+  #conn-mode.ok { color: #7ee787; border-color: #23482c; background: #12210f; }
+  #conn-mode.warn { color: #e3b341; border-color: #4a3a12; background: #241d0c; }
+  #conn-mode.bad { color: #ff7b72; border-color: #4a2020; background: #2a1414; }
+
+  main { padding: 18px 20px 60px; max-width: 1180px; margin: 0 auto; }
+  section { margin-bottom: 22px; }
+  section > h2 {
+    margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .8px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  section > h2 .count {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 0 7px; font-size: 11px; color: var(--text); letter-spacing: 0;
+  }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .empty { padding: 22px; text-align: center; color: var(--dim); }
+
+  /* ---- \u5F85\u5BA1\u6279\u961F\u5217 ---- */
+  .approval { border-left: 3px solid var(--warn); }
+  .approval + .approval { margin-top: 8px; }
+  .approval .head { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; }
+  .approval .title { font-weight: 600; }
+  .approval .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .approval .brief {
+    margin: 8px 0 0; padding: 8px 10px; background: var(--panel-2);
+    border-radius: 5px; color: #c2c8d0; font-size: 12px; white-space: pre-wrap;
+  }
+  .approval .acts { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .fp { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+
+  /* ---- \u4F1A\u8BDD\u5217\u8868 ---- */
+  .session {
+    display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+    border-bottom: 1px solid var(--line); cursor: pointer;
+  }
+  .session:last-child { border-bottom: 0; }
+  .session:hover { background: var(--panel-2); }
+  .session.active { background: #1a1f2a; box-shadow: inset 2px 0 0 var(--accent); }
+  .session .obj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session .time { color: var(--dim); font-family: var(--mono); font-size: 11px; }
+  .pill {
+    font-size: 11px; padding: 1px 7px; border-radius: 9px;
+    border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+  }
+  .pill.ok { color: #7ee787; border-color: #23482c; background: #12210f; }
+  .pill.warn { color: #e3b341; border-color: #4a3a12; background: #241d0c; }
+  .pill.bad { color: #ff7b72; border-color: #4a2020; background: #2a1414; }
+
+  /* ---- S1\uFF1A\u6D3E\u5355\u8868\u5355 ---- */
+  #dispatch-card { padding: 14px; }
+  #dispatch-card .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  #dispatch-card .row > label { color: var(--muted); font-size: 12px; }
+  #dispatch-card input[type="text"] { flex: 1; min-width: 220px; }
+  .ftask { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin-bottom: 8px; background: var(--panel-2); }
+  .ftask .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ftask .grid .full { grid-column: 1 / -1; }
+  .ftask label { display: block; color: var(--dim); font-size: 11px; margin-bottom: 2px; }
+  .ftask input, .ftask select, .ftask textarea { width: 100%; }
+  .ftask textarea { min-height: 54px; resize: vertical; }
+  .ftask .head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .ftask .head .n { color: var(--muted); font-size: 12px; flex: 1; }
+  #dispatch-err { color: #ffb4ae; font-size: 12px; margin-top: 8px; white-space: pre-wrap; }
+  #json-mode { width: 100%; min-height: 220px; font-family: var(--mono); font-size: 12px; }
+
+  /* ---- S1\uFF1A\u4EFB\u52A1\u770B\u677F ---- */
+  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .bcol { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-height: 120px; }
+  .bcol > h3 {
+    margin: 0; padding: 8px 12px; font-size: 11px; font-weight: 600; color: var(--muted);
+    border-bottom: 1px solid var(--line); letter-spacing: .6px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .bcol > h3 .count { color: var(--dim); font-family: var(--mono); }
+  .bcol .body { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .tcard {
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
+    background: var(--panel-2); cursor: pointer; transition: .15s;
+  }
+  .tcard:hover { border-color: #3a4050; }
+  .tcard .t { font-weight: 600; font-size: 12.5px; }
+  .tcard .s { color: var(--dim); font-size: 11px; margin-top: 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .tcard.run { border-left: 3px solid var(--accent); }
+  .tcard.await { border-left: 3px solid var(--warn); }
+  .tcard.good { border-left: 3px solid var(--ok); }
+  .tcard.bad { border-left: 3px solid var(--bad); }
+
+  /* ---- S1\uFF1A\u4EA7\u7269\u62BD\u5C49 ---- */
+  #drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 92vw); z-index: 40;
+    background: var(--panel); border-left: 1px solid var(--line);
+    box-shadow: -12px 0 32px rgba(0,0,0,.45); display: flex; flex-direction: column;
+  }
+  #drawer .head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #drawer .head .t { flex: 1; font-weight: 600; }
+  #drawer .body { padding: 14px 16px; overflow: auto; }
+  #drawer h4 { margin: 14px 0 6px; font-size: 11px; color: var(--muted); letter-spacing: .6px; text-transform: uppercase; }
+  #drawer h4:first-child { margin-top: 0; }
+  #drawer pre.art {
+    margin: 0; padding: 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto;
+    font-family: var(--mono); font-size: 12px; color: #c2c8d0;
+  }
+
+  /* ---- \u8BE6\u60C5 ---- */
+  .detail-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .detail-head .obj { font-weight: 600; flex: 1; }
+  .tabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); }
+  .tab {
+    padding: 5px 12px; border-radius: 6px 6px 0 0; color: var(--muted);
+    font-size: 12px; border: 1px solid transparent; border-bottom: 0;
+  }
+  .tab.on { color: var(--text); background: var(--panel-2); border-color: var(--line); }
+  .tab-body { padding: 12px 14px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+  tr:last-child td { border-bottom: 0; }
+  td.mono { font-family: var(--mono); font-size: 11.5px; color: #c2c8d0; }
+
+  .checks { margin: 4px 0 0; padding-left: 14px; color: var(--muted); font-size: 11.5px; }
+  .checks li { list-style: none; margin-left: -14px; }
+  .checks .y { color: var(--ok); }
+  .checks .n { color: var(--bad); }
+
+  .ledger { font-family: var(--mono); font-size: 11.5px; max-height: 340px; overflow: auto; }
+  .ledger div { padding: 3px 0; border-bottom: 1px dashed #1f2228; color: #9aa2ae; }
+  .ledger div:last-child { border-bottom: 0; }
+  .ledger .t { color: var(--dim); margin-right: 8px; }
+  .ledger .s { color: #7aa2f7; }
+
+  .route-box { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-top: 8px; }
+  .route-row { display: flex; gap: 10px; padding: 3px 0; font-family: var(--mono); font-size: 11.5px; }
+  .route-row .id { width: 130px; color: #c2c8d0; }
+  .route-row .num { width: 58px; color: var(--muted); }
+  .route-row.pick .id { color: var(--ok); font-weight: 600; }
+  .route-row.rej .id { color: var(--dim); text-decoration: line-through; }
+
+  pre.plan {
+    margin: 0; padding: 12px; background: var(--panel-2); border-radius: 6px;
+    white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto;
+    font-family: var(--mono); font-size: 12px; color: #c2c8d0;
+  }
+
+  #toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px);
+    background: #22262e; border: 1px solid #3a4050; border-radius: 8px;
+    padding: 9px 16px; font-size: 12.5px; opacity: 0; pointer-events: none;
+    transition: .22s; z-index: 50; max-width: 80vw;
+  }
+  #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.err { border-color: #5a2626; background: #2a1616; color: #ffb4ae; }
+</style>
+</head>
+<body>
+<header>
+  <h1>agent-collab</h1>
+  <span class="sep">/</span>
+  <span class="meta" id="root-label">\u8FDE\u63A5\u4E2D\u2026</span>
+  <span class="pill" id="conn-mode">\u8FDE\u63A5\u4E2D</span>
+  <span class="spacer"></span>
+  <span class="meta" id="drivers"></span>
+  <button class="primary" data-act="new-dispatch">\u65B0\u5EFA\u534F\u4F5C</button>
+  <button class="ghost" id="refresh">\u5237\u65B0</button>
+</header>
+<div id="gui-banner" hidden></div>
+
+<main>
+  <section id="workbench-sec">
+    <h2>\u5DE5\u4F5C\u53F0 <span class="count" id="job-count">0</span></h2>
+    <div class="card" id="dispatch-card" hidden>
+      <div class="row">
+        <label>\u76EE\u6807</label>
+        <input type="text" id="f-objective" placeholder="\u8FD9\u6B21\u534F\u4F5C\u8981\u8FBE\u6210\u4EC0\u4E48\uFF08\u4E00\u53E5\u8BDD\uFF09">
+        <label class="chk"><input type="checkbox" id="f-skip" checked> \u8DF3\u8FC7\u8BA8\u8BBA</label>
+        <button class="ghost" data-act="mode-form" id="btn-mode-form">\u8868\u5355\u6A21\u5F0F</button>
+        <button class="ghost" data-act="mode-json" id="btn-mode-json">JSON \u6A21\u5F0F</button>
+      </div>
+      <div id="form-mode">
+        <div id="form-rows"></div>
+        <div class="row">
+          <button class="ghost" data-act="add-task">+ \u52A0\u4E00\u4E2A\u4EFB\u52A1</button>
+          <span class="spacer" style="flex:1"></span>
+          <button class="primary" data-act="submit">\u63D0\u4EA4\u6D3E\u5355</button>
+        </div>
+      </div>
+      <div id="json-wrap" hidden>
+        <textarea id="json-mode" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <span class="spacer" style="flex:1"></span>
+          <button class="primary" data-act="submit">\u63D0\u4EA4\u6D3E\u5355</button>
+        </div>
+      </div>
+      <div id="dispatch-err"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>\u4EFB\u52A1\u770B\u677F <span class="count" id="board-session">\u672A\u9009\u4F1A\u8BDD</span></h2>
+    <div class="board" id="board"></div>
+  </section>
+
+  <section>
+    <h2>\u5F85\u5BA1\u6279\u961F\u5217 <span class="count" id="pending-count">0</span></h2>
+    <div id="approvals"></div>
+  </section>
+
+  <section>
+    <h2>\u4F1A\u8BDD <span class="count" id="session-count">0</span></h2>
+    <div class="card" id="sessions"><div class="empty">\u52A0\u8F7D\u4E2D\u2026</div></div>
+  </section>
+
+  <section id="detail-section" hidden>
+    <h2>\u4F1A\u8BDD\u8BE6\u60C5</h2>
+    <div class="card" id="detail"></div>
+  </section>
+</main>
+
+<aside id="drawer" hidden>
+  <div class="head">
+    <span class="t" id="drawer-title">\u4EFB\u52A1</span>
+    <button class="ghost" data-act="close-drawer">\u5173\u95ED</button>
+  </div>
+  <div class="body" id="drawer-body"></div>
+</aside>
+
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// \u8D26\u672C\u548C\u6279\u51C6\u8BB0\u5F55\u90FD\u662F ISO/UTC \u4E32\uFF0C\u76F4\u63A5\u663E\u793A\u4F1A\u8BA9\u4EBA\u5BF9\u4E0D\u4E0A\u672C\u5730\u65F6\u95F4
+const fmtTime = (iso) => {
+  if (!iso) return '\u2014';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const p = (n) => String(n).padStart(2, '0');
+  return \`\${p(d.getMonth() + 1)}-\${p(d.getDate())} \${p(d.getHours())}:\${p(d.getMinutes())}:\${p(d.getSeconds())}\`;
+};
+let current = null;      // \u5F53\u524D\u4F1A\u8BDD id
+let currentTab = 'tasks';
+let busy = false;
+let timer = null;
+
+// ---- S1 \u72B6\u6001\uFF1A\u5355\u5411\u6570\u636E\u6D41\u3002SSE/\u8F6E\u8BE2\u53EA\u6539\u72B6\u6001\u6216\u89E6\u53D1 refreshAll\uFF0C\u6E32\u67D3\u51FD\u6570\u4E92\u4E0D\u8C03\u7528\u3002
+let detailData = null;          // \u5F53\u524D\u4F1A\u8BDD\u7684 /api/session \u5FEB\u7167
+// sessionId -> Map(taskId -> {phase, driverId})\u3002\u4E0D\u6309 current \u8FC7\u6EE4\u5199\u5165\uFF1A
+// SSE \u7684 assigned \u4E8B\u4EF6\u53EF\u80FD\u5148\u4E8E submit \u62FF\u5230 sessionId \u5230\u8FBE\uFF0C\u6309 current \u8FC7\u6EE4\u4F1A\u4E22\u8FD0\u884C\u6001\u3002
+const liveBySession = new Map();
+function liveFor(sessionId) {
+  if (!liveBySession.has(sessionId)) liveBySession.set(sessionId, new Map());
+  return liveBySession.get(sessionId);
+}
+let lockInfo = { busy: false }; // GUI \u684C\u9762\u5360\u7528
+let connMode = 'poll';          // sse | poll | offline
+let formTasks = [newFormTask()];
+let formMode = 'form';
+let formErr = null;             // {field, index, message}
+let es = null;
+let esRetry = null;
+let refreshScheduled = false;
+
+function newFormTask() {
+  return { title: '', brief: '', caps: 'file-write', permission: 'write', output: '', minBytes: '1', mustContain: '' };
+}
+
+function toast(msg, isErr) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'on' + (isErr ? ' err' : '');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.className = isErr ? 'err' : ''; }, 4000);
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const e = new Error(data.error || (res.status + ' ' + res.statusText));
+    e.status = res.status;
+    e.field = data.field;
+    e.index = data.index;
+    e.data = data;
+    throw e;
+  }
+  return data;
+}
+
+const statusPill = (r) => {
+  if (r.accepted) return '<span class="pill ok">\u901A\u8FC7</span>';
+  if (r.status === 'pending') return '<span class="pill warn">\u5F85\u6279\u51C6</span>';
+  if (r.status === 'done') return '<span class="pill ok">\u5B8C\u6210</span>';
+  if (r.status === 'aborted') return '<span class="pill bad">\u5DF2\u62D2\u7EDD</span>';
+  return '<span class="pill bad">' + esc(r.status) + '</span>';
+};
+
+// ---------------------------------------------------------------- \u5F85\u5BA1\u6279\u961F\u5217
+
+async function loadApprovals() {
+  const { pending } = await api('/api/approvals');
+  $('pending-count').textContent = pending.length;
+  const box = $('approvals');
+  if (!pending.length) {
+    box.innerHTML = '<div class="card empty">\u6CA1\u6709\u5F85\u6279\u51C6\u7684\u4E0D\u53EF\u9006\u52A8\u4F5C\u3002\u8BA8\u8BBA\u4EA7\u51FA\u7684\u53EA\u8BFB/\u5199\u5165\u4EFB\u52A1\u4F1A\u76F4\u63A5\u6267\u884C\u3002</div>';
+    return;
+  }
+  box.innerHTML = pending.map((a) => \`
+    <div class="card approval" data-task="\${esc(a.taskId)}" data-session="\${esc(a.sessionId)}">
+      <div class="head">
+        <div style="flex:1">
+          <div class="title">\${esc(a.title)}</div>
+          <div class="sub">
+            <span class="mono">\${esc(a.taskId)}</span> \xB7 \u6743\u9650 <b>\${esc(a.permissionNeeded)}</b>
+            \xB7 \u4F1A\u8BDD \${esc(a.sessionId)} \xB7 \u63D0\u8BF7\u4E8E \${fmtTime(a.requestedAt)}
+          </div>
+          <div class="brief">\${esc(a.brief || '\uFF08\u65E0\u6307\u4EE4\u63CF\u8FF0\uFF09')}</div>
+          <div class="sub" style="margin-top:6px">
+            \u4EA7\u7269 <span class="fp">\${esc(a.outputPath)}</span><br>
+            \u6307\u7EB9 <span class="fp">\${esc(a.fingerprint)}</span> \xB7 \u6279\u51C6\u65F6\u6821\u9A8C\uFF0C\u5185\u5BB9\u88AB\u6539\u52A8\u5219\u62D2\u7EDD\u6267\u884C
+          </div>
+          <div class="acts">
+            <button class="primary" data-act="approve">\u6279\u51C6\u5E76\u7EED\u8DD1</button>
+            <button class="danger" data-act="reject">\u62D2\u7EDD</button>
+            <button class="ghost" data-act="route">\u8DEF\u7531\u9884\u89C8</button>
+            <button class="ghost" data-act="open">\u6253\u5F00\u4F1A\u8BDD</button>
+          </div>
+        </div>
+      </div>
+      <div class="route-slot"></div>
+    </div>\`).join('');
+}
+
+async function decide(sessionId, taskIds, decision) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  toast(decision === 'approve' ? '\u5DF2\u63D0\u4EA4\u6279\u51C6\uFF0C\u6B63\u5728\u7EED\u8DD1\u2026' : '\u5DF2\u63D0\u4EA4\u62D2\u7EDD\u2026');
+  try {
+    const r = await api('/api/decide', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, taskIds, decision, decidedBy: 'panel' }),
+    });
+    const ok = (r.results || []).filter((x) => x.accepted).length;
+    toast(\`\u7EED\u8DD1\u5B8C\u6210\uFF1A\${ok}/\${(r.results || []).length} \u901A\u8FC7\u9A8C\u6536\` + (r.pendingApprovals ? \`\uFF0C\u4ECD\u6709 \${r.pendingApprovals} \u6761\u5F85\u6279\u51C6\` : ''));
+    await refreshAll();
+  } catch (e) {
+    toast('\u5931\u8D25\uFF1A' + e.message, true);
+  } finally {
+    busy = false;
+    document.querySelectorAll('button').forEach((b) => (b.disabled = false));
+  }
+}
+
+$('approvals').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const card = btn.closest('.approval');
+  const sessionId = card.dataset.session;
+  const taskId = card.dataset.task;
+  const act = btn.dataset.act;
+
+  if (act === 'approve') return decide(sessionId, [taskId], 'approve');
+  if (act === 'reject') return decide(sessionId, [taskId], 'reject');
+  if (act === 'open') { current = sessionId; currentTab = 'tasks'; return refreshAll(); }
+
+  if (act === 'route') {
+    const slot = card.querySelector('.route-slot');
+    if (slot.dataset.on === '1') { slot.innerHTML = ''; slot.dataset.on = '0'; return; }
+    slot.innerHTML = '<div class="route-box" style="margin:10px 14px">\u8BA1\u7B97\u4E2D\u2026</div>';
+    slot.dataset.on = '1';
+    try {
+      const d = await api(\`/api/route?id=\${encodeURIComponent(sessionId)}&taskId=\${encodeURIComponent(taskId)}\`);
+      slot.innerHTML = \`<div class="route-box" style="margin:10px 14px">\${renderRoute(d)}</div>\`;
+    } catch (e) {
+      slot.innerHTML = \`<div class="route-box" style="margin:10px 14px;color:#ffb4ae">\${esc(e.message)}</div>\`;
+    }
+  }
+});
+
+function renderRoute(d) {
+  const rows = [];
+  if (d.picked) {
+    rows.push(\`<div class="route-row pick">
+      <span class="id">\u2192 \${esc(d.picked.driverId)}</span>
+      <span class="num">\${d.picked.score?.toFixed(3)}</span>
+      <span style="color:#8b929e">\u5C06\u6D3E\u7ED9 \xB7 fit \${d.picked.fit} \xB7 avail \${d.picked.availability} \xB7 cost \${d.picked.cost}
+      \${d.picked.healthOk === false ? ' \xB7 <span style="color:#f85149">\u63A2\u6D3B\u5931\u8D25</span>' : ''}</span>
+    </div>\`);
+  } else {
+    rows.push('<div class="route-row rej"><span class="id">\u65E0\u53EF\u63A5\u5355\u6210\u5458</span></div>');
+  }
+  // \u4E2D\u6807\u8005\u5DF2\u5728\u4E0A\u9762\u9AD8\u4EAE\uFF0C\u6392\u540D\u8868\u91CC\u8DF3\u8FC7\uFF0C\u907F\u514D\u540C\u4E00\u4E2A id \u8FDE\u51FA\u4E24\u884C
+  for (const c of d.ranked || []) {
+    if (d.picked && c.driverId === d.picked.driverId) continue;
+    rows.push(\`<div class="route-row">
+      <span class="id">\${esc(c.driverId)}</span>
+      <span class="num">\${c.score}</span>
+      <span style="color:#5f6672">fit \${c.fit} \xB7 avail \${c.availability} \xB7 cost \${c.cost}</span>
+    </div>\`);
+  }
+  for (const r of d.rejected || []) {
+    rows.push(\`<div class="route-row rej">
+      <span class="id">\${esc(r.driverId)}</span>
+      <span class="num">\u2014</span>
+      <span style="color:#5f6672">\u6DD8\u6C70\uFF1A\${esc(r.reason)}</span>
+    </div>\`);
+  }
+  return \`<div class="sub" style="margin-bottom:6px">\u6253\u5206 = fit\xD70.6 + availability\xD70.25 + cost\xD70.15\uFF0C\u786C\u7EA6\u675F\u5148\u6DD8\u6C70</div>\` + rows.join('');
+}
+
+// ---------------------------------------------------------------- \u4F1A\u8BDD\u5217\u8868
+
+async function loadSessions() {
+  const { sessions } = await api('/api/sessions');
+  $('session-count').textContent = sessions.length;
+  const box = $('sessions');
+  if (!sessions.length) {
+    box.innerHTML = '<div class="empty">\u8FD8\u6CA1\u6709\u4F1A\u8BDD\u3002\u70B9\u53F3\u4E0A\u89D2\u300C\u65B0\u5EFA\u534F\u4F5C\u300D\u6D3E\u4E00\u5355\uFF0C\u6216\u8DD1 <code>node src/cli.mjs demo</code>\u3002</div>';
+    return;
+  }
+  box.innerHTML = sessions.map((s) => {
+    const c = s.counts || {};
+    const pills = [];
+    if (s.pendingApprovals) pills.push(\`<span class="pill warn">\u5F85\u6279 \${s.pendingApprovals}</span>\`);
+    if (c.accepted) pills.push(\`<span class="pill ok">\u901A\u8FC7 \${c.accepted}</span>\`);
+    if (c.failed) pills.push(\`<span class="pill bad">\u672A\u8FC7 \${c.failed}</span>\`);
+    if (s.running) pills.push('<span class="pill">\u8FD0\u884C\u4E2D</span>');
+    return \`<div class="session\${s.id === current ? ' active' : ''}" data-id="\${esc(s.id)}">
+      <span class="time">\${fmtTime(s.startedAt)}</span>
+      <span class="obj">\${esc(s.objective || s.id)}</span>
+      \${pills.join(' ')}
+      <span class="mono" style="color:#5f6672">\${esc(s.id)}</span>
+    </div>\`;
+  }).join('');
+}
+
+$('sessions').addEventListener('click', (ev) => {
+  const row = ev.target.closest('.session');
+  if (!row) return;
+  current = row.dataset.id;
+  currentTab = 'tasks';
+  refreshAll();
+});
+
+// ---------------------------------------------------------------- \u8BE6\u60C5
+
+async function loadDetail() {
+  if (!current) { detailData = null; return; }
+  const sec = $('detail-section');
+  sec.hidden = false;
+  const box = $('detail');
+  try {
+    const d = await api('/api/session?id=' + encodeURIComponent(current));
+    detailData = d;
+    // \u4E2D\u9014\u8FDB\u5165/\u5237\u65B0\u9875\u9762\u65F6 SSE \u5386\u53F2\u4E8B\u4EF6\u5DF2\u9519\u8FC7\uFF1A\u7528\u8D26\u672C\u5C3E\u64AD\u79CD\u8FD0\u884C\u6001\uFF0C\u770B\u677F\u4E0D\u81F3\u4E8E\u5168\u843D\u300C\u5F85\u6D3E\u300D
+    if (!d.results?.length && liveFor(current).size === 0) {
+      for (const e of d.ledger ?? []) putLive(current, e);
+    }
+    box.innerHTML = renderDetail(d);
+  } catch (e) {
+    detailData = null;
+    box.innerHTML = \`<div class="empty" style="color:#ffb4ae">\${esc(e.message)}</div>\`;
+  }
+}
+
+function renderDetail(d) {
+  const tabs = [
+    ['tasks', '\u4EFB\u52A1\u4E0E\u9A8C\u6536'],
+    ['ledger', '\u8D26\u672C'],
+    ['approvals', '\u6279\u51C6\u8BB0\u5F55'],
+    ['plan', '\u8BA8\u8BBA\u7EC8\u7A3F'],
+  ];
+  const c = d.counts || {};
+  const head = \`<div class="detail-head">
+    <span class="obj">\${esc(d.objective || d.id)}</span>
+    <span class="mono" style="color:#5f6672">\${esc(d.id)}</span>
+    \${c.accepted ? \`<span class="pill ok">\u901A\u8FC7 \${c.accepted}/\${c.total}</span>\` : ''}
+    \${d.pending?.length ? \`<span class="pill warn">\u5F85\u6279 \${d.pending.length}</span>\` : ''}
+    <button class="ghost" id="reload-detail">\u91CD\u65B0\u52A0\u8F7D</button>
+  </div>
+  <div class="tabs">\${tabs.map(([k, label]) =>
+    \`<span class="tab\${k === currentTab ? ' on' : ''}" data-tab="\${k}">\${label}</span>\`).join('')}</div>
+  <div class="tab-body" id="tab-body">\${renderTab(d)}</div>\`;
+  return head;
+}
+
+function renderTab(d) {
+  if (currentTab === 'ledger') {
+    if (!d.ledger?.length) return '<div class="empty">\u8D26\u672C\u4E3A\u7A7A</div>';
+    return '<div class="ledger">' + d.ledger.map((e) => {
+      const t = (e.at || '').slice(11, 19);
+      const { at, step, ...rest } = e;
+      const detail = Object.keys(rest).length ? ' ' + JSON.stringify(rest) : '';
+      return \`<div><span class="t">\${esc(t)}</span><span class="s">\${esc(step)}</span>\${esc(detail.slice(0, 220))}</div>\`;
+    }).join('') + '</div>';
+  }
+
+  if (currentTab === 'approvals') {
+    if (!d.approvals?.length) return '<div class="empty">\u6CA1\u6709\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u65E0\u9700\u6279\u51C6</div>';
+    return \`<table><thead><tr><th>\u72B6\u6001</th><th>\u4EFB\u52A1</th><th>\u6743\u9650</th><th>\u51B3\u5B9A\u4EBA</th><th>\u65F6\u95F4</th><th>\u6307\u7EB9</th></tr></thead><tbody>
+      \${d.approvals.map((a) => \`<tr>
+        <td>\${a.status === 'pending' ? '<span class="pill warn">\u5F85\u6279</span>'
+          : a.status === 'approved' ? '<span class="pill ok">\u5DF2\u6279\u51C6</span>'
+          : '<span class="pill bad">\u5DF2\u62D2\u7EDD</span>'}</td>
+        <td>\${esc(a.title)}<div class="fp">\${esc(a.taskId)}</div></td>
+        <td class="mono">\${esc(a.permissionNeeded)}</td>
+        <td>\${esc(a.decidedBy || '\u2014')}\${a.note ? \`<div class="fp">\${esc(a.note)}</div>\` : ''}</td>
+        <td class="mono">\${fmtTime(a.decidedAt || a.requestedAt)}</td>
+        <td class="fp">\${esc(a.fingerprint)}</td>
+      </tr>\`).join('')}
+    </tbody></table>\`;
+  }
+
+  if (currentTab === 'plan') {
+    if (!d.plan) return '<div class="empty">\u672C\u4F1A\u8BDD\u8DF3\u8FC7\u4E86\u8BA8\u8BBA</div>';
+    return \`<pre class="plan">\${esc(d.plan)}</pre>\`;
+  }
+
+  // tasks
+  if (!d.results?.length) {
+    return \`<div class="empty">\u8FD8\u6CA1\u6709\u7ED3\u679C\${d.tasks?.length ? '\uFF08\u4EFB\u52A1\u5DF2\u62C6\u89E3\uFF0C\u6267\u884C\u4E2D\u6216\u4E2D\u65AD\uFF09' : ''}</div>\`;
+  }
+  return \`<table><thead><tr><th>#</th><th>\u4EFB\u52A1</th><th>\u6210\u5458</th><th>\u8DEF\u7531\u5206</th><th>\u72B6\u6001</th><th>\u9A8C\u6536</th></tr></thead><tbody>
+    \${d.results.map((r, i) => {
+      const checks = (r.verification?.checks || []).map((c) =>
+        \`<li><span class="\${c.ok ? 'y' : 'n'}">\${c.ok ? '\u2713' : '\u2717'}</span> \${esc(c.name)}\uFF1A\${esc(c.detail)}</li>\`).join('');
+      return \`<tr>
+        <td class="mono">\${i + 1}</td>
+        <td>\${esc(r.title)}<div class="fp">\${esc(r.taskId)}</div>
+          \${checks ? \`<ul class="checks">\${checks}</ul>\` : ''}</td>
+        <td class="mono">\${esc(r.driverId || '\u2014')}</td>
+        <td class="mono">\${r.routing?.score != null ? r.routing.score : '\u2014'}</td>
+        <td>\${statusPill(r)}</td>
+        <td style="color:#8b929e">\${esc(r.reason || '')}</td>
+      </tr>\`;
+    }).join('')}
+  </tbody></table>\`;
+}
+
+$('detail').addEventListener('click', (ev) => {
+  const tab = ev.target.closest('.tab');
+  if (tab) { currentTab = tab.dataset.tab; loadDetail(); return; }
+  if (ev.target.id === 'reload-detail') loadDetail();
+});
+
+// ---------------------------------------------------------------- S1 \u9876\u680F\uFF1A\u8FDE\u63A5\u6A21\u5F0F / \u684C\u9762\u5360\u7528
+
+function renderConn() {
+  const el = $('conn-mode');
+  const map = { sse: ['SSE \u5B9E\u65F6', 'ok'], poll: ['5s \u8F6E\u8BE2', 'warn'], offline: ['\u79BB\u7EBF', 'bad'] };
+  const [label, cls] = map[connMode] ?? map.poll;
+  el.textContent = label;
+  el.className = 'pill ' + cls;
+}
+
+function renderBanner() {
+  const el = $('gui-banner');
+  el.hidden = !lockInfo.busy;
+  if (lockInfo.busy) {
+    el.innerHTML = \`<span>\u684C\u9762\u5360\u7528\u4E2D\uFF1AGUI \u6D3E\u5355\u4E32\u884C\uFF0C\u7B2C\u4E8C\u5355\u4F1A\u88AB 409 \u6321\u4F4F</span>
+      <span class="mono">\${esc(lockInfo.driverId)}</span>
+      <span>\u4F1A\u8BDD <span class="mono">\${esc(lockInfo.sessionId)}</span></span>
+      <span>\u81EA \${fmtTime(lockInfo.busySince)}</span>\`;
+  }
+}
+
+async function loadLock() {
+  lockInfo = await api('/api/lock');
+}
+
+// ---------------------------------------------------------------- S1 \u770B\u677F
+
+/** \u5217\u5F52\u5C5E\uFF1Aresults \u662F\u7EC8\u6001\u6743\u5A01\uFF1B\u8FD0\u884C\u6001\u9760 SSE \u8D26\u672C\u63A8\u7684 liveMap\u3002 */
+function columnOf(task, result, live) {
+  if (result) {
+    if (result.accepted) return 'done';
+    if (result.status === 'pending') return 'await';
+    return 'done'; // failed / rejected / aborted \u90FD\u8FDB\u5DF2\u5B8C\u6210\u5217\uFF0C\u7528\u7EA2pill\u533A\u5206
+  }
+  const phase = live?.phase;
+  if (phase === 'running') return 'run';
+  if (phase === 'verifying' || phase === 'approval') return 'await';
+  if (phase === 'accepted' || phase === 'rejected' || phase === 'failed' || phase === 'aborted') return 'done';
+  return 'todo';
+}
+
+function renderBoard() {
+  const box = $('board');
+  $('board-session').textContent = current ?? '\u672A\u9009\u4F1A\u8BDD';
+  const cols = [
+    ['todo', '\u5F85\u6D3E'], ['run', '\u6267\u884C\u4E2D'], ['await', '\u5F85\u9A8C\u6536'], ['done', '\u5DF2\u5B8C\u6210'],
+  ];
+  if (!detailData?.tasks?.length) {
+    box.innerHTML = cols.map(([k, label]) =>
+      \`<div class="bcol"><h3>\${label}<span class="count">0</span></h3><div class="body"><div class="empty" style="padding:14px">\u2014</div></div></div>\`).join('');
+    return;
+  }
+  const results = new Map((detailData.results ?? []).map((r) => [r.taskId, r]));
+  const liveMap = liveFor(current);
+  const buckets = { todo: [], run: [], await: [], done: [] };
+  for (const t of detailData.tasks) {
+    const r = results.get(t.taskId);
+    const live = liveMap.get(t.taskId);
+    buckets[columnOf(t, r, live)].push({ t, r, live });
+  }
+  box.innerHTML = cols.map(([k, label]) => \`
+    <div class="bcol"><h3>\${label}<span class="count">\${buckets[k].length}</span></h3>
+      <div class="body">\${buckets[k].map(({ t, r, live }) => {
+        const cls = r ? (r.accepted ? 'good' : (r.status === 'pending' ? 'await' : 'bad'))
+          : (live?.phase === 'running' ? 'run' : (live?.phase === 'verifying' || live?.phase === 'approval' ? 'await' : ''));
+        const pill = r ? statusPill(r)
+          : live?.phase === 'running' ? '<span class="pill">\u6267\u884C\u4E2D</span>'
+          : live?.phase === 'verifying' ? '<span class="pill warn">\u5F85\u9A8C\u6536</span>'
+          : live?.phase === 'approval' ? '<span class="pill warn">\u5F85\u6279\u51C6</span>'
+          : '<span class="pill">\u5F85\u6D3E</span>';
+        return \`<div class="tcard \${cls}" data-task="\${esc(t.taskId)}">
+          <div class="t">\${esc(t.title)}</div>
+          <div class="s"><span class="mono">\${esc(t.taskId)}</span>\${pill}
+            \${r?.driverId || live?.driverId ? \`<span class="mono">\${esc(r?.driverId || live?.driverId)}</span>\` : ''}</div>
+        </div>\`;
+      }).join('') || '<div class="empty" style="padding:14px">\u2014</div>'}</div>
+    </div>\`).join('');
+}
+
+$('board').addEventListener('click', (ev) => {
+  const card = ev.target.closest('.tcard');
+  if (!card || !current) return;
+  openDrawer(card.dataset.task);
+});
+
+// ---------------------------------------------------------------- S1 \u4EA7\u7269\u62BD\u5C49
+
+async function openDrawer(taskId) {
+  const d = detailData;
+  const task = d?.tasks?.find((t) => t.taskId === taskId);
+  const result = d?.results?.find((r) => r.taskId === taskId);
+  $('drawer-title').textContent = task?.title ?? taskId;
+  $('drawer').hidden = false;
+  const body = $('drawer-body');
+  const checks = (result?.verification?.checks || []).map((c) =>
+    \`<li><span class="\${c.ok ? 'y' : 'n'}">\${c.ok ? '\u2713' : '\u2717'}</span> \${esc(c.name)}\uFF1A\${esc(c.detail)}</li>\`).join('');
+  body.innerHTML = \`
+    <h4>\u9A8C\u6536\u660E\u7EC6</h4>
+    \${checks ? \`<ul class="checks">\${checks}</ul>\` : '<div class="empty" style="padding:10px">\u5C1A\u672A\u9A8C\u6536\uFF08\u6267\u884C\u4E2D\u6216\u4E2D\u65AD\uFF09</div>'}
+    \${result?.reason ? \`<div class="sub" style="color:#8b929e;margin-top:6px">\${esc(result.reason)}</div>\` : ''}
+    <h4>\u4EA7\u7269\u6B63\u6587</h4><div id="art-slot"><div class="empty" style="padding:10px">\u8BFB\u53D6\u4E2D\u2026</div></div>
+    <h4>\u8DEF\u7531\u7B97\u5F0F</h4><div id="route-slot"><div class="empty" style="padding:10px">\u8BA1\u7B97\u4E2D\u2026</div></div>\`;
+  const [art, route] = await Promise.allSettled([
+    fetch(\`/api/artifact?id=\${encodeURIComponent(current)}&taskId=\${encodeURIComponent(taskId)}\`).then(async (res) => {
+      const text = await res.text();
+      if (!res.ok) {
+        let msg = text;
+        try { msg = JSON.parse(text).error; } catch { /* \u4FDD\u7559\u539F\u6587 */ }
+        throw new Error(\`\${res.status} \${msg}\`);
+      }
+      return { text, truncated: res.headers.get('x-truncated') === '1' };
+    }),
+    // \u5386\u53F2\u4EFB\u52A1\u7528 results \u91CC\u51BB\u7ED3\u7684\u8DEF\u7531\u7B97\u5F0F\uFF1B\u5B9E\u65F6 /api/route \u53EA\u4F5C\u65E0\u7ED3\u679C\u65F6\u7684\u9884\u89C8\u515C\u5E95
+    // \uFF08load \u662F\u8FDB\u7A0B\u5185\u7D2F\u8BA1\u91CF\uFF0C\u4E8B\u540E\u91CD\u7B97\u4F1A\u548C\u5F53\u65F6\u6D3E\u5355\u4E0D\u7B26\uFF09\u3002
+    result?.routing
+      ? Promise.resolve({
+          picked: {
+            driverId: result.routing.driverId, score: result.routing.score, fit: result.routing.fit,
+            availability: result.routing.availability, cost: result.routing.cost,
+          },
+          ranked: result.routing.candidates, rejected: result.routing.rejected, frozen: true,
+        })
+      : api(\`/api/route?id=\${encodeURIComponent(current)}&taskId=\${encodeURIComponent(taskId)}\`),
+  ]);
+  const artSlot = $('art-slot');
+  const routeSlot = $('route-slot');
+  if (artSlot) {
+    artSlot.innerHTML = art.status === 'fulfilled'
+      ? \`<pre class="art">\${esc(art.value.text)}</pre>\${art.value.truncated ? '<div class="sub" style="color:#e3b341">\u5DF2\u622A\u65AD\u5230 256KB\uFF08X-Truncated: 1\uFF09</div>' : ''}\`
+      : \`<div class="empty" style="padding:10px;color:#ffb4ae">\${esc(art.reason?.message ?? art.reason)}</div>\`;
+  }
+  if (routeSlot) {
+    routeSlot.innerHTML = route.status === 'fulfilled'
+      ? \`<div class="route-box">\${renderRoute(route.value)}</div>\${route.value.frozen ? '' : '<div class="sub" style="color:#8b929e">\u5B9E\u65F6\u9884\u89C8\uFF1A\u8BE5\u4EFB\u52A1\u5C1A\u65E0\u7ED3\u679C\uFF0C\u7B97\u5F0F\u968F\u5F53\u524D\u8D1F\u8F7D\u53D8\u5316</div>'}\`
+      : \`<div class="empty" style="padding:10px;color:#ffb4ae">\${esc(route.reason?.message ?? route.reason)}</div>\`;
+  }
+}
+
+$('drawer').addEventListener('click', (ev) => {
+  if (ev.target.closest('button[data-act="close-drawer"]')) $('drawer').hidden = true;
+});
+
+// ---------------------------------------------------------------- S1 \u6D3E\u5355\u8868\u5355
+
+function renderFormRows() {
+  $('form-rows').innerHTML = formTasks.map((t, i) => {
+    const inv = (k) => (formErr && formErr.index === i && formErr.field === k ? ' invalid' : '');
+    return \`<div class="ftask" data-idx="\${i}">
+      <div class="head"><span class="n">\u4EFB\u52A1 \${i + 1}</span>
+        \${formTasks.length > 1 ? \`<button class="ghost danger" data-act="del-task">\u5220\u9664</button>\` : ''}</div>
+      <div class="grid">
+        <div><label>\u6807\u9898 *</label><input type="text" data-k="title" class="\${inv('title')}" value="\${esc(t.title)}"></div>
+        <div><label>\u4EA7\u7269\u6587\u4EF6\u540D\uFF08\u843D\u5728\u672C\u4F1A\u8BDD artifacts/ \u5185\uFF09</label><input type="text" data-k="output" class="\${inv('outputPath')}" value="\${esc(t.output)}" placeholder="report.md\uFF08\u7559\u7A7A\u7528 task-N.md\uFF09"></div>
+        <div class="full"><label>\u6307\u4EE4 brief *</label><textarea data-k="brief" class="\${inv('brief')}">\${esc(t.brief)}</textarea></div>
+        <div><label>\u80FD\u529B\uFF08\u9017\u53F7\u5206\u9694\uFF09</label><input type="text" data-k="caps" value="\${esc(t.caps)}"></div>
+        <div><label>\u6743\u9650</label><select data-k="permission" class="\${inv('permissionNeeded')}">
+          \${['read', 'write', 'irreversible'].map((p) => \`<option value="\${p}"\${p === t.permission ? ' selected' : ''}>\${p}</option>\`).join('')}
+        </select></div>
+        <div><label>\u6700\u5C0F\u5B57\u8282</label><input type="text" data-k="minBytes" value="\${esc(t.minBytes)}"></div>
+        <div><label>\u5FC5\u987B\u5305\u542B\uFF08\u9017\u53F7\u5206\u9694\uFF09</label><input type="text" data-k="mustContain" value="\${esc(t.mustContain)}"></div>
+      </div>
+    </div>\`;
+  }).join('');
+}
+
+function buildPayload() {
+  const tasks = formTasks.map((t) => ({
+    title: t.title.trim(),
+    brief: t.brief.trim(),
+    requiredCapabilities: t.caps.split(',').map((s) => s.trim()).filter(Boolean),
+    permissionNeeded: t.permission,
+    ...(t.output.trim() ? { outputPath: t.output.trim() } : {}),
+    acceptance: {
+      minBytes: Number(t.minBytes) || 1,
+      mustContain: t.mustContain.split(',').map((s) => s.trim()).filter(Boolean),
+    },
+  }));
+  return {
+    objective: $('f-objective').value.trim(),
+    skipDiscussion: $('f-skip').checked,
+    tasks,
+  };
+}
+
+/** \u5BA2\u6237\u7AEF\u5148\u6821\u9A8C\u4E00\u904D\u5E38\u89C1\u9519\uFF0C\u670D\u52A1\u7AEF\u4ECD\u662F\u552F\u4E00\u6743\u5A01\uFF08400 \u5E26 field/index \u56DE\u663E\uFF09\u3002 */
+function clientValidate(payload) {
+  if (!Array.isArray(payload.tasks) || !payload.tasks.length) return { field: 'tasks', message: '\u81F3\u5C11\u4E00\u4E2A\u4EFB\u52A1' };
+  for (let i = 0; i < payload.tasks.length; i++) {
+    const t = payload.tasks[i];
+    if (!t.title) return { field: 'title', index: i, message: \`\u4EFB\u52A1 \${i + 1} \u7F3A\u6807\u9898\` };
+    if (!t.brief) return { field: 'brief', index: i, message: \`\u4EFB\u52A1 \${i + 1} \u7F3A\u6307\u4EE4 brief\` };
+    if (t.outputPath) {
+      if (/^[A-Za-z]:[\\\\/]/.test(t.outputPath) || t.outputPath.startsWith('\\\\\\\\')) {
+        return { field: 'outputPath', index: i, message: \`\u4EFB\u52A1 \${i + 1}\uFF1A\u8BF7\u586B\u6587\u4EF6\u540D\u6216\u76F8\u5BF9\u5B50\u8DEF\u5F84\uFF0C\u7EDD\u5BF9\u8DEF\u5F84\u7531\u670D\u52A1\u7AEF\u843D\u5728\u4F1A\u8BDD\u76EE\u5F55\u5185\` };
+      }
+      if (t.outputPath.includes(':') || t.outputPath.split(/[\\\\/]/).includes('..')) {
+        return { field: 'outputPath', index: i, message: \`\u4EFB\u52A1 \${i + 1}\uFF1A\u4EA7\u7269\u8DEF\u5F84\u4E0D\u80FD\u5E26\u76D8\u7B26\u6216 ..\` };
+      }
+    }
+  }
+  return null;
+}
+
+function showFormErr(err) {
+  formErr = err;
+  $('dispatch-err').textContent = err ? err.message : '';
+  renderFormRows();
+}
+
+async function submitDispatch() {
+  let payload;
+  if (formMode === 'json') {
+    try {
+      payload = JSON.parse($('json-mode').value);
+    } catch (e) {
+      showFormErr({ field: 'json', message: 'JSON \u89E3\u6790\u5931\u8D25\uFF1A' + e.message });
+      return;
+    }
+  } else {
+    payload = buildPayload();
+  }
+  const cv = clientValidate(payload);
+  if (cv) { showFormErr(cv); return; }
+  showFormErr(null);
+  try {
+    const r = await api('/api/dispatch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    toast(\`\u5DF2\u6D3E\u5355\uFF1A\${r.taskCount} \u4E2A\u4EFB\u52A1\uFF0C\u4F1A\u8BDD \${r.sessionId}\`);
+    current = r.sessionId;
+    currentTab = 'tasks';
+    $('dispatch-card').hidden = true;
+    await refreshAll();
+  } catch (e) {
+    if (e.status === 409) {
+      toast(\`\u684C\u9762\u88AB\u5360\u7528\uFF1A\${e.data?.blockedBy ?? '?'} \u81EA \${fmtTime(e.data?.busySince)}\uFF0CGUI \u6D3E\u5355\u4E32\u884C\`, true);
+      await loadLock();
+      renderBanner();
+      return;
+    }
+    showFormErr({ field: e.field ?? 'root', index: e.index, message: e.message });
+  }
+}
+
+$('dispatch-card').addEventListener('input', (ev) => {
+  const input = ev.target.closest('[data-k]');
+  if (!input) return;
+  const row = input.closest('.ftask');
+  if (!row) return;
+  formTasks[Number(row.dataset.idx)][input.dataset.k] = input.value;
+});
+
+$('dispatch-card').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'add-task') { formTasks.push(newFormTask()); renderFormRows(); return; }
+  if (act === 'del-task') {
+    const row = btn.closest('.ftask');
+    formTasks.splice(Number(row.dataset.idx), 1);
+    renderFormRows();
+    return;
+  }
+  if (act === 'mode-json') {
+    formMode = 'json';
+    $('json-mode').value = JSON.stringify(buildPayload(), null, 2);
+    $('form-mode').hidden = true;
+    $('json-wrap').hidden = false;
+    return;
+  }
+  if (act === 'mode-form') {
+    if (formMode === 'json') {
+      try {
+        const p = JSON.parse($('json-mode').value);
+        if (Array.isArray(p.tasks)) {
+          formTasks = p.tasks.map((t) => ({
+            title: t.title ?? '', brief: t.brief ?? '',
+            caps: (t.requiredCapabilities ?? []).map((c) => (typeof c === 'string' ? c : c.id)).join(', '),
+            permission: t.permissionNeeded ?? 'write',
+            output: t.outputPath ?? '', minBytes: String(t.acceptance?.minBytes ?? 1),
+            mustContain: (t.acceptance?.mustContain ?? []).join(', '),
+          }));
+        }
+      } catch { toast('JSON \u4E0D\u5408\u6CD5\uFF0C\u4FDD\u7559\u8868\u5355\u539F\u5185\u5BB9', true); return; }
+    }
+    formMode = 'form';
+    $('form-mode').hidden = false;
+    $('json-wrap').hidden = true;
+    renderFormRows();
+    return;
+  }
+  if (act === 'submit') submitDispatch();
+});
+
+document.querySelector('header').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-act="new-dispatch"]');
+  if (!btn) return;
+  const card = $('dispatch-card');
+  card.hidden = !card.hidden;
+  if (!card.hidden) {
+    renderFormRows();
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+});
+
+// ---------------------------------------------------------------- S1 SSE
+
+function scheduleRefresh() {
+  if (refreshScheduled) return;
+  refreshScheduled = true;
+  setTimeout(() => { refreshScheduled = false; refreshAll(); }, 250);
+}
+
+/** SSE \u8D26\u672C\u4E8B\u4EF6 \u2192 \u8FD0\u884C\u6001\u3002\u53EA\u6539\u72B6\u6001\uFF0C\u5237\u65B0\u7EDF\u4E00\u8D70 refreshAll\u3002 */
+function putLive(sessionId, entry) {
+  if (!sessionId || !entry?.taskId) return;
+  const map = liveFor(sessionId);
+  const step = entry.step;
+  const prev = map.get(entry.taskId) ?? {};
+  if (step === 'task.assigned') map.set(entry.taskId, { ...prev, phase: 'running', driverId: entry.driver });
+  else if (step === 'task.tick') map.set(entry.taskId, { ...prev, phase: entry.status === 'done' ? 'verifying' : 'running' });
+  else if (step === 'task.verified') map.set(entry.taskId, { ...prev, phase: entry.ok ? 'accepted' : 'rejected' });
+  else if (step === 'task.pending') map.set(entry.taskId, { ...prev, phase: 'approval' });
+  else if (step === 'task.failed') map.set(entry.taskId, { ...prev, phase: 'failed' });
+  else if (step === 'task.rejected') map.set(entry.taskId, { ...prev, phase: 'aborted' });
+  // \u4F1A\u8BDD\u7EA7\u8FD0\u884C\u6001\u53EA\u7559\u6700\u8FD1 20 \u573A\uFF0C\u907F\u514D\u957F\u5F00\u9875\u9762\u65E0\u9650\u6DA8
+  if (liveBySession.size > 20) liveBySession.delete(liveBySession.keys().next().value);
+}
+
+function connectSSE() {
+  if (es) return;
+  try {
+    es = new EventSource('/api/stream');
+  } catch {
+    connMode = 'poll';
+    renderConn();
+    return;
+  }
+  es.onopen = () => { connMode = 'sse'; renderConn(); };
+  es.addEventListener('ledger.append', (e) => {
+    try { const d = JSON.parse(e.data); putLive(d.sessionId, d.entry); } catch { /* \u574F\u5E27\u5FFD\u7565 */ }
+    scheduleRefresh();
+  });
+  es.addEventListener('job.phase', (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.lock) { lockInfo = d.lock; renderBanner(); }
+      if (d.phase === 'warning') toast(\`\u544A\u8B66\uFF1A\${d.reason}\uFF08\${d.driverId}\uFF09\`, true);
+    } catch { /* \u574F\u5E27\u5FFD\u7565 */ }
+    scheduleRefresh();
+  });
+  es.addEventListener('session.updated', () => scheduleRefresh());
+  es.onerror = () => {
+    // SSE \u4E0D\u53EF\u7528 \u2192 \u9000\u56DE 5s \u8F6E\u8BE2\uFF08\u73B0\u6709\u903B\u8F91\u4FDD\u7559\uFF09\uFF0C15s \u540E\u5C1D\u8BD5\u91CD\u8FDE
+    es.close();
+    es = null;
+    connMode = 'poll';
+    renderConn();
+    clearTimeout(esRetry);
+    esRetry = setTimeout(connectSSE, 15000);
+  };
+}
+
+// ---------------------------------------------------------------- \u542F\u52A8
+
+async function loadDrivers() {
+  try {
+    const { drivers } = await api('/api/drivers');
+    $('drivers').innerHTML = drivers.map((d) =>
+      \`<span class="dot \${d.ok ? 'ok' : 'bad'}"></span>\${esc(d.id)}\`).join('&nbsp;&nbsp;');
+    $('drivers').title = drivers.map((d) => \`\${d.id}(\${d.kind}) \${d.ok ? '\u53EF\u7528' : '\u4E0D\u53EF\u7528'} \${d.detail || ''}\`).join('\\n');
+    if (!drivers.length) $('drivers').textContent = '\u672A\u914D\u7F6E\u6210\u5458';
+  } catch { /* \u9A71\u52A8\u63A2\u6D3B\u5931\u8D25\u4E0D\u5F71\u54CD\u4E3B\u6D41\u7A0B */ }
+}
+
+async function refreshAll() {
+  try {
+    await Promise.all([loadApprovals(), loadSessions(), loadDrivers(), loadLock()]);
+    if (current) await loadDetail();
+    else detailData = null;
+    renderBoard();
+    renderBanner();
+    renderConn();
+    $('job-count').textContent = (detailData?.tasks ?? []).length;
+    $('root-label').textContent = '\u5DF2\u8FDE\u63A5';
+    if (connMode === 'offline') { connMode = es ? 'sse' : 'poll'; renderConn(); }
+  } catch (e) {
+    connMode = 'offline';
+    renderConn();
+    $('root-label').textContent = '\u8FDE\u63A5\u5931\u8D25\uFF1A' + e.message;
+    toast(e.message, true);
+  }
+}
+
+$('refresh').addEventListener('click', refreshAll);
+
+// \u901A\u77E5\u91CC\u7684\u6DF1\u94FE\u5F62\u5982 /#session=<id>\uFF1A\u8FDB\u6765\u76F4\u63A5\u5B9A\u4F4D\u5230\u8BE5\u4F1A\u8BDD\uFF0C\u7701\u4E00\u6B21\u70B9\u51FB
+function applyHash() {
+  const m = location.hash.match(/session=([0-9A-Za-z_-]+)/);
+  if (!m) return false;
+  current = m[1];
+  refreshAll();
+  return true;
+}
+window.addEventListener('hashchange', applyHash);
+
+refreshAll().then(() => { applyHash(); connectSSE(); });
+// 5s \u8F6E\u8BE2\u515C\u5E95\uFF1ASSE \u5728\u7EBF\u65F6\u53EA\u8865\u63A2\u6D3B/\u9501\uFF08\u4E8B\u4EF6\u5DF2\u9A71\u52A8\u5237\u65B0\uFF09\uFF0CSSE \u6389\u4E86\u5168\u91CF\u8F6E\u8BE2\u3002
+timer = setInterval(() => {
+  if (busy || document.visibilityState !== 'visible') return;
+  if (connMode === 'sse') { loadDrivers().catch(() => {}); loadLock().then(renderBanner).catch(() => {}); }
+  else refreshAll();
+}, 5000);
+</script>
+</body>
+</html>` };
 await init_cli().then(() => cli_exports);

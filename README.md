@@ -237,6 +237,32 @@ POST /api/decide                        {sessionId, taskIds[], decision, decided
 
 `POST /api/decide` 带 `resume: false` 时只记决定不执行——给「先批下来，等会儿再跑」留出口。
 
+### S1 工作台（2026-12-04）
+
+面板之上叠派单闭环：浏览器里派单、看进度、读产物，全程不敲终端。
+
+| 区块 | 内容 |
+|---|---|
+| 派单表单 | 表单 / JSON 双模式；校验失败 400 带 `field/index`，前端高亮对应字段 |
+| 任务看板 | 待派 / 执行中 / 待验收 / 已完成四列；运行态由 SSE 实时推 |
+| 产物抽屉 | 点看板卡片：验收明细、产物正文（256KB 截断带标注）、派单当时冻结的路由算式 |
+| 顶栏 | 连接模式（SSE 实时 / 轮询兜底）+ 桌面占用横幅（成员、会话、起始时间） |
+
+新增接口：
+
+```
+POST /api/dispatch                 同步返回 {sessionId,...}，后台 run 不 await；校验 400 {error,field,index}
+GET  /api/stream                   SSE：ledger.append / job.phase / session.updated + 15s ping，断开清理
+GET  /api/artifact?id=&taskId=     越界 403 / 二进制 415 / >256KB 截断带 X-Truncated: 1
+```
+
+全局 GUI 派单锁：`kind ∈ {doubao, workbuddy}` 串行；占用中第二单 409 `{code:'gui-busy', blockedBy, busySince}`，
+不建会话目录；mock 不受限；锁落盘 `sessionsRoot/.gui-lock.json`，死进程锁启动即清理；`/api/health` 带 `lock`。
+
+`outputPath` 口径：表单收文件名 / 相对子路径，服务端落 `sessions/<id>/artifacts/`；绝对路径必须在会话目录内否则 400（任务协议硬约束）。
+
+真机验收与失败修复记录见 `docs/S1-REPORT.md`。
+
 ## 通知
 
 三种通道：`json`（落 `sessions/outbox.jsonl`，离线演示用）、`console`、`wecom`（企业微信群机器人）。
@@ -439,5 +465,6 @@ node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png
 - **成本账本是 proxy 口径**：账本 `driverCost / wallMs / desktopMs` 三字段中 cost 为相对指数；`desktopMs` 只计 GUI 附着成员占真人桌面的时长，mock 与 CLI 子进程记 0。
 - **稳态负载可能把粗活推给贵成员**：公平性因子 `1/(1+已接单数)` 在当前权重下可压过成本因子（实测反例见 `docs/P0B-VERIFICATION.md` §3.1）；权重调整待拍板。
 - **面板无鉴权**：只监听回环地址，靠「本机可信」这一假设。要放局域网必须先加鉴权。
-- **面板轮询 5s**：没有 SSE/WebSocket，会话多时会有无谓请求；页面不可见时自动停拉。
+- **面板主链路 SSE 实时（S1）**：`/api/stream` 推账本/阶段/会话事件 + 15s ping；5s 轮询仅作 SSE 断开兜底，页面不可见时自动停拉。
+- **load 只增不减**：`#load` 接单 +1、完成不释放（`inFlight` 有释放），公平性因子进程内持续衰减；是稳态反例与 S1 真机 WorkBuddy 连续失标的根因。属核心逻辑，修复待拍板（`docs/S1-REPORT.md` §3.5）。
 - **企业微信只做群机器人**：没有应用号回执与消息卡片按钮，批准仍需点进面板。

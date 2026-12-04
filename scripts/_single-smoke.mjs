@@ -5,6 +5,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, copyFileSync, readFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +84,47 @@ console.log('\n[5] bundle 面板（内嵌 index.html 回退）');
   child.kill();
   ok(Boolean(health?.ok ?? health?.sessionsRoot), '面板 /api/health 响应');
   ok(/<html|<!doctype/i.test(html ?? ''), '根路径返回内嵌面板页');
+}
+
+console.log('\n[6] bundle 面板 S1 路径：dispatch / SSE / artifact / lock');
+{
+  const configPath = join(tmp, 'config', 'collab.json');
+  const child = spawn(process.execPath, [BUNDLE, 'panel', '--port', '7801'], {
+    cwd: join(tmp, 'isolated'),
+    env: { ...process.env, AGENT_COLLAB_CONFIG: configPath },
+    stdio: 'ignore',
+  });
+  const base = 'http://127.0.0.1:7801';
+  let up = false;
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    try { up = (await (await fetch(`${base}/api/health`)).json()).ok === true; if (up) break; } catch { /* 还没起 */ }
+  }
+  ok(up, 'bundle 面板起得来');
+  const frames = [];
+  const stream = httpGet(`${base}/api/stream`, (res) => {
+    res.setEncoding('utf8');
+    res.on('data', (c) => frames.push(c));
+  });
+  await new Promise((r) => setTimeout(r, 200));
+  const d = await (await fetch(`${base}/api/dispatch`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ objective: '单文件 S1 冒烟', tasks: [{ title: '冒烟', brief: '写不少于 5 字节。', acceptance: { minBytes: 5 } }] }),
+  })).json();
+  ok(typeof d.sessionId === 'string' && d.taskCount === 1, 'bundle dispatch 同步返回 sessionId');
+  let accepted = false;
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    const s = await (await fetch(`${base}/api/session?id=${d.sessionId}`)).json();
+    if (s.results?.[0]?.accepted) { accepted = true; break; }
+  }
+  ok(accepted, 'bundle 后台 run 验收通过');
+  ok(frames.join('').includes('event: ledger.append'), 'bundle SSE 推 ledger.append');
+  const art = await fetch(`${base}/api/artifact?id=${d.sessionId}&taskId=task-1`);
+  ok(art.status === 200 && /text\/plain/.test(art.headers.get('content-type')), 'bundle artifact 可读');
+  ok((await (await fetch(`${base}/api/lock`)).json()).busy === false, 'bundle mock 单不占 GUI 锁');
+  stream.destroy();
+  child.kill();
 }
 
 console.log(`\n${'='.repeat(50)}`);
