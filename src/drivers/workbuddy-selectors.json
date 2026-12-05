@@ -2,6 +2,7 @@
   "_status": "calibrated",
   "_calibratedAt": "2026-12-04T14:26:00+08:00",
   "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138（实测于 127.0.0.1:9223）",
+  "_reverified": "2026-12-05 在 5.12.3 上重探（scripts/probe-ui.mjs --port 9223）：可编辑元素整页仍 1 个、「新建任务」、aria-label=发送、data-testid 仍只有 titlebar-row，锚点全部沿用，未改选择器。注意 5.12.3 起真实主程序是 versions/<ver>/WorkBuddy-app.exe，顶层 WorkBuddy.exe 只是启动壳、不转发调试参数。",
   "_howCalibrated": [
     "启动：双击 wb-restart-with-cdp.cmd（先杀进程再带 --remote-debugging-port=9223 重启，并自检端口）",
     "探测：node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",

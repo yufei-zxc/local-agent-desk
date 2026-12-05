@@ -91,7 +91,8 @@
 ## 5. 风险与仍未决
 
 - **上界是硬编码常量**，没做成 policy 可配。若将来把 `availability` 权重调高，`0.025 < 0.03` 这条不变式可能不再成立——回归第 2 组会立刻报红，不会静默失效。
-- **未做真机 GUI 连派验证**。本轮验证是纯函数 + MockDriver 真实链路 + 单文件冒烟；**没有真的连派两单给 workbuddy-ui**。要彻底坐实，需在面板上连派两单真活观察接单者，那会消耗额度并占用桌面，未擅自做。
+- **真机 GUI 连派验证已补做（2026-12-05）**，见 §7。原先「未做真机连派」这条已消除。
+- **真机连派时 doubao 离线**（9222 未开），所以「第二单被 doubao 抢走」这个反事实**不是活体对照**，仍由单测承担。真机测到的是 workbuddy-ui 自身的 avail/score，与 doubao 的比较是「实测值 + 配置推算」，不是两个健康成员的现场竞价。
 - 仍未决（沿用 S1）：稳态权重三选项、DSH 挂载三选项、SSE 同线程压测、面板无鉴权。
 - `build-tools` 目录是新增的项目外构建依赖，删掉则 `build:single` 需重新提供 esbuild。
 
@@ -111,3 +112,71 @@ Remove-Item tests\router-fairness.mjs, scripts\probe-load-fairness.mjs
 - 源码改动 → **面板进程需重启**（本轮已重启，PID 34932）
 - **DSH 宿主无需重启**（agent-collab 尚未挂载为 DSH 插件）
 - 单文件用户直接 `node agent-collab.single.mjs panel`，无安装步骤
+
+## 7. 真机连派补验（2026-12-05）
+
+授权：用户「继续做」。面板与 WorkBuddy 跨天都已停，先恢复环境再验。
+
+### 7.1 环境恢复中撞到的新版变更
+
+WorkBuddy 自动升级 **5.11.3 → 5.12.3**，安装结构变了：
+
+| 项 | 5.11.3 | 5.12.3 |
+| --- | --- | --- |
+| 顶层 `WorkBuddy.exe` | Electron 主程序 | **只是启动壳**，不转发 `--remote-debugging-port` |
+| 真实主程序 | 同上 | `versions\<ver>\WorkBuddy-app.exe` |
+| 主进程名 | `WorkBuddy` | **`WorkBuddy-app`** |
+
+两个后果，都是实测：
+
+1. 给顶层 exe 传调试参数**无效**——进程起来就退，端口 30 秒不来。
+2. 桌面启动器 `启动WorkBuddy.ps1` 按 `WorkBuddy` 认进程，新版下**恒判「没在跑」**（实测 0 vs 真实 7），于是绕过了「重启需用户点头」那道分支。这是安全缺陷，不只是失效。
+
+CLI 路线复核：`versions/5.12.3/.../cli/dist/` 仍只有 `codebuddy-lite-wb.mjs` + `lazy-lite-wb/`，`codebuddy.js` 与 `codebuddy-headless.js` 依旧都不存在。**旧结论继续成立，未重试 CLI。**
+
+### 7.2 启动器修复
+
+`启动WorkBuddy.ps1` 三处改动（备份 `.bak-1205-2323`）：
+
+- 新增 `Resolve-WbExe`：按版本号降序取 `versions\*\WorkBuddy-app.exe`，取不到才回退顶层旧 exe
+- `Get-WbProcesses` 同时认 `WorkBuddy-app` 与 `WorkBuddy`
+- `Start-Process` 补 `-WorkingDirectory`
+
+实测：语法错误 0；选路命中 `versions\5.12.3\WorkBuddy-app.exe`；进程检测 0 → 7。
+
+### 7.3 选择器复核
+
+`node scripts/probe-ui.mjs --port 9223` 在 5.12.3 上重探，锚点全部仍在：可编辑元素整页 1 个（751x78）、「新建任务」按钮、`aria-label=发送`、data-testid 仍只有 `titlebar-row`。**未改选择器**，仅更新校准记录。
+
+### 7.4 连派两单实测
+
+重启前取空闲证据：4 秒 CPU 增量最高 0.156s（UI 心跳级），数据目录最后写入 10:48（12 小时前）→ 判定无在跑任务，才重启。
+
+两单都要 `local-exec` + `file-write`，把两个 mock 成员按「缺能力」淘汰，复现 S1 的竞争场景。
+
+| | 第一单 | 第二单 |
+| --- | --- | --- |
+| 会话 | `20261205152530-fairness-live` | `20261205152626-fairness-live` |
+| 接单者 | workbuddy-ui | **workbuddy-ui** |
+| fit | 0.95 | 0.95 |
+| availability | 1 | **0.975** |
+| score | 0.97 | **0.9638** |
+| 产物 | report.md 1373B | report2.md 1083B |
+| 验收 | 通过（3/3） | 通过（3/3） |
+| 耗时 | 25.856s | 16.790s |
+
+第二单原始 note：
+
+```
+workbuddy-ui：fit 0.95 × 0.6 + avail 0.975 × 0.25 + cost 1 × 0.15 = 0.9638
+```
+
+**0.9638 与单测预测值逐位一致**；旧公式 `1/(1+load)` 在此处会给 avail 0.5 → score 0.845。罚分实测只吃掉 0.0062 分。
+
+### 7.5 这条验证的边界（不夸大）
+
+两单的 `rejected` 里 doubao 都是「探活失败：9222 fetch failed」——**doubao 全程离线**。所以：
+
+- **已坐实**：真机连派两单同一 GUI 成员接单、avail 按有界衰减只降到 0.975、两单都过机器验收、锁在两单之间正常释放（`busy` True→False→True→False，末态 `.gui-lock.json` = null）。
+- **未坐实**：健康的 doubao 与 workbuddy-ui 现场竞价。doubao 的 0.94 是按其配置推算（fit 0.9×0.6 + 1×0.25 + 1×0.15），不是实测。0.9638 > 0.94 说明修复后不会跳走，但这一步是**实测值 + 配置推算**，不是活体对照。
+- 要补活体对照，需 Doubao 桌面端带 `--remote-debugging-port=9222` 重启。**那是宿主，只能用户手动做**，未擅自动。
