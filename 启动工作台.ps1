@@ -1,23 +1,38 @@
 ﻿# agent-collab 工作台启动器
 # 双击后：面板没跑就起来，已经在跑就不动它，然后打开浏览器。
+#
+# 两条硬约束（都是实测踩出来的）：
+# 1) 面板绑不上 7788 会自动顺延到 7789..7797（src/cli.mjs startPanel），
+#    所以不能把 7788 写死 —— 必须扫端口找真实监听位置，否则会误报失败、
+#    或者在已有面板跑在 7789 时再起一个重复面板。
+# 2) 用 Start-Process 从「豆包内的 shell」起的 node，是豆包进程树的后代，
+#    用户退出豆包时会被一起带走（实测：23:33:50 起的面板，在 23:43 退出豆包后
+#    进程全无，WorkBuddy 同样被带走）。改用 WMI Win32_Process.Create，
+#    父进程是 WmiPrvSE，脱离豆包生命周期，退出豆包也照常跑。
+#
 # 原则：绝不杀掉已在跑的面板（可能正在派单）。
 
 $ErrorActionPreference = 'Continue'
-$root = 'C:\Users\Lenovo\.dsh\agent-collab'
-$port = 7788
-$url  = "http://127.0.0.1:$port"
-$log  = Join-Path $root 'workbench-launch.log'
+$root     = 'C:\Users\Lenovo\.dsh\agent-collab'
+$basePort = 7788
+$log      = Join-Path $root 'workbench-launch.log'
 
 function Write-Log($msg) {
   $line = "[{0}] {1}" -f (Get-Date -Format 'MM-dd HH:mm:ss'), $msg
   Add-Content -LiteralPath $log -Value $line -Encoding UTF8
 }
 
-function Test-Panel {
-  try {
-    $r = Invoke-WebRequest -UseBasicParsing -Uri "$url/api/health" -TimeoutSec 3
-    return ($r.StatusCode -eq 200)
-  } catch { return $false }
+# 扫 base..base+9，认「有 lock 字段」这个面板指纹，避免把别的服务当成面板
+function Find-PanelPort {
+  for ($p = $basePort; $p -lt ($basePort + 10); $p++) {
+    try {
+      $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$p/api/health" -TimeoutSec 2
+      if ($r.StatusCode -ne 200) { continue }
+      $j = $r.Content | ConvertFrom-Json
+      if ($null -ne $j.PSObject.Properties['lock']) { return $p }
+    } catch { }
+  }
+  return $null
 }
 
 function Resolve-Node {
@@ -41,11 +56,11 @@ if (-not (Test-Path -LiteralPath $root)) {
   exit 1
 }
 
-$wasRunning = Test-Panel
+$port = Find-PanelPort
 
-if ($wasRunning) {
-  Write-Host '  [就绪] 面板已在运行，不动它。' -ForegroundColor Green
-  Write-Log 'already live'
+if ($port) {
+  Write-Host "  [就绪] 面板已在运行（端口 $port），不动它。" -ForegroundColor Green
+  Write-Log "already live port=$port"
 } else {
   $node = Resolve-Node
   if (-not $node) {
@@ -54,29 +69,49 @@ if ($wasRunning) {
     Start-Sleep -Seconds 20
     exit 1
   }
-  Write-Host "  正在启动面板（端口 $port）..." -ForegroundColor Gray
+  Write-Host "  正在启动面板（首选端口 $basePort）..." -ForegroundColor Gray
   Write-Host "  node: $node" -ForegroundColor DarkGray
-  Start-Process -FilePath $node -ArgumentList 'src/cli.mjs', 'panel', '--port', "$port" `
-    -WorkingDirectory $root -WindowStyle Hidden
-  Write-Log "launch port=$port node=$node"
 
-  $ok = $false
+  # 脱离本脚本进程树：父进程变成 WmiPrvSE，脚本退出后 node 继续跑
+  $cmdline = '"{0}" "{1}\src\cli.mjs" panel --port {2}' -f $node, $root, $basePort
+  try {
+    $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+      CommandLine      = $cmdline
+      CurrentDirectory = $root
+    }
+    if ($res.ReturnValue -ne 0) {
+      Write-Host "  [错误] 启动失败，WMI 返回码 $($res.ReturnValue)" -ForegroundColor Red
+      Write-Log "wmi create failed rc=$($res.ReturnValue)"
+      Start-Sleep -Seconds 25
+      exit 1
+    }
+    Write-Log "launch (detached) pid=$($res.ProcessId) node=$node"
+  } catch {
+    Write-Host "  [错误] 无法启动：$($_.Exception.Message)" -ForegroundColor Red
+    Write-Log "wmi create threw: $($_.Exception.Message)"
+    Start-Sleep -Seconds 25
+    exit 1
+  }
+
   for ($i = 1; $i -le 15; $i++) {
     Start-Sleep -Seconds 2
-    if (Test-Panel) { $ok = $true; break }
+    $port = Find-PanelPort
+    if ($port) { break }
   }
-  if (-not $ok) {
+  if (-not $port) {
     Write-Host ''
     Write-Host '  [失败] 等了 30 秒面板没起来。' -ForegroundColor Red
     Write-Host "         日志：$log" -ForegroundColor DarkGray
-    Write-Host "         手动排查：在 $root 里跑 node src/cli.mjs panel --port $port" -ForegroundColor DarkGray
+    Write-Host "         手动排查：在 $root 里跑 node src/cli.mjs panel" -ForegroundColor DarkGray
     Write-Log 'panel never came up'
     Start-Sleep -Seconds 25
     exit 1
   }
-  Write-Host "  [成功] 面板已就绪（~$($i * 2) 秒）" -ForegroundColor Green
-  Write-Log "panel live after ~$($i * 2)s"
+  Write-Host "  [成功] 面板已就绪（端口 $port，~$($i * 2) 秒）" -ForegroundColor Green
+  Write-Log "panel live port=$port after ~$($i * 2)s"
 }
+
+$url = "http://127.0.0.1:$port"
 
 # GUI 成员状态：只读探活，不改任何东西
 Write-Host ''
@@ -85,11 +120,8 @@ try {
   $drivers = (Invoke-WebRequest -UseBasicParsing -Uri "$url/api/drivers" -TimeoutSec 25).Content | ConvertFrom-Json
   foreach ($d in $drivers.drivers) {
     if ($d.kind -eq 'mock') { continue }
-    if ($d.ok) {
-      Write-Host ("    {0,-14} 可用" -f $d.id) -ForegroundColor Green
-    } else {
-      Write-Host ("    {0,-14} 不可用" -f $d.id) -ForegroundColor Yellow
-    }
+    if ($d.ok) { Write-Host ("    {0,-14} 可用"   -f $d.id) -ForegroundColor Green }
+    else       { Write-Host ("    {0,-14} 不可用" -f $d.id) -ForegroundColor Yellow }
   }
   $wb = $drivers.drivers | Where-Object { $_.id -eq 'workbuddy-ui' }
   if ($wb -and -not $wb.ok) {
@@ -103,7 +135,8 @@ try {
 
 Write-Host ''
 Write-Host "  正在打开 $url" -ForegroundColor Cyan
+Write-Host '  那个 node 黑窗口就是面板本体，关掉它面板就停了。' -ForegroundColor DarkGray
 Start-Process $url
-Write-Log 'browser opened'
+Write-Log "browser opened $url"
 Start-Sleep -Seconds 6
 exit 0

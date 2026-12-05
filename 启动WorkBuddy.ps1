@@ -98,9 +98,22 @@ if ($procs.Count -gt 0) {
 }
 
 # 3) 带端口启动并自检
+# 用 WMI 创建而非 Start-Process：父进程为 WmiPrvSE，脱离调用方进程树。
+# 否则由「豆包内的 shell」启动时，WorkBuddy 是豆包的后代，用户退出豆包会被一起带走
+# （2026-12-05 实测踩过：WorkBuddy 与面板同时消失）。用户从资源管理器双击则本就无此问题。
 Write-Host "  正在启动（端口 $port）..." -ForegroundColor Gray
-Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$port" -WorkingDirectory (Split-Path -Parent $exe)
-Write-Log "launch port=$port"
+$cmdline = '"{0}" --remote-debugging-port={1}' -f $exe, $port
+$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+  CommandLine      = $cmdline
+  CurrentDirectory = (Split-Path -Parent $exe)
+}
+if ($res.ReturnValue -ne 0) {
+  Write-Host "  [错误] 启动失败，WMI 返回码 $($res.ReturnValue)" -ForegroundColor Red
+  Write-Log "wmi create failed rc=$($res.ReturnValue)"
+  Start-Sleep -Seconds 25
+  exit 1
+}
+Write-Log "launch (detached) port=$port pid=$($res.ProcessId)"
 
 $ok = $false
 for ($i = 1; $i -le 15; $i++) {

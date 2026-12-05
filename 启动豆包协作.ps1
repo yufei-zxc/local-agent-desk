@@ -9,7 +9,11 @@
 #   Application\Doubao.exe      = 外层启动壳（1.66MB），参数可能不透传
 #   Application\app\Doubao.exe  = 真实主程序（5.19MB），当前实际在跑的就是它
 # 豆包是 Chromium/CEF 客户端，不是 Electron（app\ 下无 app.asar）。
-# CEF 是否透传 --remote-debugging-port 尚未验证，本脚本负责给出实测结论。
+#
+# 【已实测通过 2026-12-05 23:43】用户退净后双击本启动器，约 2 秒端口即通，
+# /json/version 返回 Chrome/147.0.7727.149，主进程命令行确认带
+# --remote-debugging-port=9222。结论：豆包透传该参数，9222 路线可用。
+# （此前「CEF 可能不透传」只是推测，已被实测推翻，保留失败分支仅作兜底。）
 
 $ErrorActionPreference = 'Continue'
 $base = 'C:\Users\Lenovo\AppData\Local\Doubao\Application'
