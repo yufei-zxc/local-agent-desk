@@ -1104,10 +1104,15 @@ async function openDrawer(taskId) {
     `<li><span class="${c.ok ? 'y' : 'n'}">${c.ok ? '✓' : '✗'}</span> ${esc(c.name)}：${esc(c.detail)}</li>`).join('');
   // 这一条任务的动态：分派、改动、受阻、失败，以及别人针对这条任务留的言
   const records = (d?.activity ?? []).filter((r) => r.taskId === taskId);
+  // 成员在聊天里回的原话（老会话没有这个字段，就整块不显示）
+  const replyBlock = result?.reply
+    ? '<h4>成员回复</h4><pre class="art">' + esc(result.reply) + '</pre>'
+    : '';
   body.innerHTML = `
     <h4>验收明细</h4>
     ${checks ? `<ul class="checks">${checks}</ul>` : '<div class="empty" style="padding:10px">尚未验收（执行中或中断）</div>'}
     ${result?.reason ? `<div class="sub" style="color:#8b929e;margin-top:6px">${esc(result.reason)}</div>` : ''}
+    ${replyBlock}
     <h4>动态</h4><div class="sub" style="margin-bottom:4px">这条任务的分派、改动和留言，新的在上。整个会话的动态在会话详情的「动态」标签页</div>${renderTimeline(records)}
     <h4>产物正文</h4><div id="art-slot"><div class="empty" style="padding:10px">读取中…</div></div>
     <h4>路由算式</h4><div id="route-slot"><div class="empty" style="padding:10px">计算中…</div></div>`;

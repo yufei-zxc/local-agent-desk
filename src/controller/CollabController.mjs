@@ -478,6 +478,10 @@ export class CollabController {
         };
       }
 
+      // 成员在聊天里回的那段话（CLI 驱动给解析出的正文，UI 驱动给页面尾部）。
+      // 只作展示，不参与验收：验收仍然只看产物。
+      const reply = String(poll?.text ?? poll?.pageTail ?? '').trim().slice(0, 4000);
+
       // 机器验收：不信「已完成」，只认产物
       const check = verify(task);
       ledger({
@@ -510,6 +514,7 @@ export class CollabController {
           status: TASK_STATUS.BLOCKED,
           accepted: false,
           reason,
+          reply: reply || null,
           verification: check,
           handle,
           driverId: driver.id,
@@ -528,6 +533,7 @@ export class CollabController {
         status: check.ok ? TASK_STATUS.DONE : TASK_STATUS.REJECTED,
         accepted: check.ok,
         reason: check.ok ? '验收通过' : check.verdict,
+        reply: reply || null,
         verification: check,
         handle,
         driverId: driver.id,
@@ -719,6 +725,7 @@ export function serializeResult(r) {
     status: r.status,
     accepted: Boolean(r.accepted),
     reason: r.reason ?? null,
+    reply: typeof r.reply === 'string' && r.reply ? r.reply : null,
     driverId: r.driverId ?? r.handle?.driverId ?? null,
     approvalId: r.approvalId ?? null,
     routing: r.routing ? {

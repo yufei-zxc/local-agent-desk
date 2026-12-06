@@ -2679,6 +2679,7 @@ function serializeResult(r) {
     status: r.status,
     accepted: Boolean(r.accepted),
     reason: r.reason ?? null,
+    reply: typeof r.reply === "string" && r.reply ? r.reply : null,
     driverId: r.driverId ?? r.handle?.driverId ?? null,
     approvalId: r.approvalId ?? null,
     routing: r.routing ? {
@@ -3250,6 +3251,7 @@ ${problems.join("\n")}`);
               routing
             };
           }
+          const reply = String(poll?.text ?? poll?.pageTail ?? "").trim().slice(0, 4e3);
           const check = verify(task);
           ledger({
             step: "task.verified",
@@ -3284,6 +3286,7 @@ ${problems.join("\n")}`);
               status: TASK_STATUS.BLOCKED,
               accepted: false,
               reason,
+              reply: reply || null,
               verification: check,
               handle,
               driverId: driver.id,
@@ -3300,6 +3303,7 @@ ${problems.join("\n")}`);
             status: check.ok ? TASK_STATUS.DONE : TASK_STATUS.REJECTED,
             accepted: check.ok,
             reason: check.ok ? "\u9A8C\u6536\u901A\u8FC7" : check.verdict,
+            reply: reply || null,
             verification: check,
             handle,
             driverId: driver.id,
@@ -7961,10 +7965,15 @@ async function openDrawer(taskId) {
     \`<li><span class="\${c.ok ? 'y' : 'n'}">\${c.ok ? '\u2713' : '\u2717'}</span> \${esc(c.name)}\uFF1A\${esc(c.detail)}</li>\`).join('');
   // \u8FD9\u4E00\u6761\u4EFB\u52A1\u7684\u52A8\u6001\uFF1A\u5206\u6D3E\u3001\u6539\u52A8\u3001\u53D7\u963B\u3001\u5931\u8D25\uFF0C\u4EE5\u53CA\u522B\u4EBA\u9488\u5BF9\u8FD9\u6761\u4EFB\u52A1\u7559\u7684\u8A00
   const records = (d?.activity ?? []).filter((r) => r.taskId === taskId);
+  // \u6210\u5458\u5728\u804A\u5929\u91CC\u56DE\u7684\u539F\u8BDD\uFF08\u8001\u4F1A\u8BDD\u6CA1\u6709\u8FD9\u4E2A\u5B57\u6BB5\uFF0C\u5C31\u6574\u5757\u4E0D\u663E\u793A\uFF09
+  const replyBlock = result?.reply
+    ? '<h4>\u6210\u5458\u56DE\u590D</h4><pre class="art">' + esc(result.reply) + '</pre>'
+    : '';
   body.innerHTML = \`
     <h4>\u9A8C\u6536\u660E\u7EC6</h4>
     \${checks ? \`<ul class="checks">\${checks}</ul>\` : '<div class="empty" style="padding:10px">\u5C1A\u672A\u9A8C\u6536\uFF08\u6267\u884C\u4E2D\u6216\u4E2D\u65AD\uFF09</div>'}
     \${result?.reason ? \`<div class="sub" style="color:#8b929e;margin-top:6px">\${esc(result.reason)}</div>\` : ''}
+    \${replyBlock}
     <h4>\u52A8\u6001</h4><div class="sub" style="margin-bottom:4px">\u8FD9\u6761\u4EFB\u52A1\u7684\u5206\u6D3E\u3001\u6539\u52A8\u548C\u7559\u8A00\uFF0C\u65B0\u7684\u5728\u4E0A\u3002\u6574\u4E2A\u4F1A\u8BDD\u7684\u52A8\u6001\u5728\u4F1A\u8BDD\u8BE6\u60C5\u7684\u300C\u52A8\u6001\u300D\u6807\u7B7E\u9875</div>\${renderTimeline(records)}
     <h4>\u4EA7\u7269\u6B63\u6587</h4><div id="art-slot"><div class="empty" style="padding:10px">\u8BFB\u53D6\u4E2D\u2026</div></div>
     <h4>\u8DEF\u7531\u7B97\u5F0F</h4><div id="route-slot"><div class="empty" style="padding:10px">\u8BA1\u7B97\u4E2D\u2026</div></div>\`;
