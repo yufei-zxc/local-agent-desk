@@ -433,5 +433,15 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
     || plan.objective
     || plan.name;
 
-  return { objective, tasks, skipDiscussion: body.skipDiscussion ?? true, planId: plan.id, teamId: team?.id ?? null };
+  // excludeMocks 与 driverId 是派单接口的参数，和方案无关：选了方案也要原样带过去，
+  // 否则「演练时放开模拟成员」会被展开过程悄悄丢掉，派单按默认排除模拟成员处理。
+  return {
+    objective,
+    tasks,
+    skipDiscussion: body.skipDiscussion ?? true,
+    planId: plan.id,
+    teamId: team?.id ?? null,
+    ...(typeof body.excludeMocks === 'boolean' ? { excludeMocks: body.excludeMocks } : {}),
+    ...(body.driverId ? { driverId: String(body.driverId) } : {}),
+  };
 }

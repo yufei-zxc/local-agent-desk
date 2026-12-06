@@ -368,10 +368,10 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     }
   }
 
-  // 真实派单可选排除模拟成员：mock 的 cost 最低（1/1.2 vs 真成员 3），
-  // 不排除的话按 costScore 必赢，真活会落到假人身上。
-  // 默认不排除（保持既有行为与测试语义）；派真活时显式传 excludeMocks:true。
-  const excludeKinds = body.excludeMocks === true ? ['mock'] : [];
+  // 默认排除模拟成员：mock 的 cost 最低（1/1.2 vs 真成员 2~3），不排除的话按 costScore 必赢，
+  // 真活会落到假人身上（2026-12-06 记录：界面派单 20261206064637-workbench 分给了 mock-planner）。
+  // 只走链路的演练请求显式传 excludeMocks:false 才放开 mock。
+  const excludeKinds = body.excludeMocks === false ? [] : ['mock'];
   // 指定成员（可选）：只影响排序，不绕能力/探活/并发三道硬约束。
   const preferDriverId = body.driverId ? String(body.driverId) : null;
 

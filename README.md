@@ -214,19 +214,34 @@ node src/cli.mjs panel --port 7788         # 只开面板
 | 会话详情 | 任务与验收（含每条校验明细）、账本、批准记录、讨论终稿 | 切 tab 看 |
 | 路由预览 | 该任务会派给谁、各候选三因子分数、谁被硬约束淘汰 | 批准前先确认「批了会发生什么」 |
 
-接口（全部同源，前端 `fetch` 即可）：
+接口（全部同源，前端 `fetch` 即可）。完整清单以 `GET /api` 的返回为准，下面的表是给人读的摘要：
 
 ```
+GET  /api                               接口清单（程序可读）
 GET  /api/health                        存活 + 会话根目录
 GET  /api/sessions                      会话摘要列表
 GET  /api/session?id=<id>&tail=80       单会话：任务/结果/批准/账本/总结/终稿
+GET  /api/job?id=<id>                   一张单跑到哪一步：running / done / failed / interrupted
 GET  /api/approvals                     跨会话待审批队列
 GET  /api/route?id=<id>&taskId=<tid>    路由预览（只打分不派单）
 GET  /api/drivers                       成员探活
+GET  /api/lock                          桌面占用情况
+GET  /api/stream                        事件流（SSE）
+GET  /api/artifact?id=<id>&taskId=<tid> 读取任务产物
+POST /api/dispatch                      派单，同步返回 sessionId，执行在后台进行
 POST /api/decide                        {sessionId, taskIds[], decision, decidedBy, note, resume?}
+GET|POST /api/agent-tasks               助手的任务拆解与进度
+POST /api/agent-tasks/status            更新一条进度
+GET  /api/presets                       方案、团队、角色位、已注册成员
+GET|POST|DELETE /api/teams              团队
+GET|POST|DELETE /api/plans              方案
+POST /api/plans/clone                   复制方案
+GET  /api/plan-preview?id=<id>          方案展开预览
 ```
 
-三个安全设计，都有测试覆盖：
+面板启动后把实际端口写进 `sessions/.panel-port.json`。端口被占用顺延到 7789 之后，脚本先读这个文件，读不到再逐个端口试探。
+
+四个安全设计，都有测试覆盖：
 
 1. **目录穿越防护**：`sessionId` 只允许 `[0-9A-Za-z_-]`，解析后还要再校验落在 `sessionsRoot` 内。
    面板能批准不可逆动作，`?id=../../` 读到别人的 `approvals.json` 就等于绕过闸门。
@@ -234,6 +249,8 @@ POST /api/decide                        {sessionId, taskIds[], decision, decided
    P3 测试断言 `driver.calls.assign` 增量为 1。
 3. **端口先探后绑**：先 `net` 探测可用端口再建 controller，否则端口顺延后通知里的深链指向旧端口，
    变成死链接。这类错在日志里看不出来，只能在顺序上避开。
+4. **请求来源校验**：写请求只收 `application/json`（否则 415）；带 `Origin` 的请求，`Origin` 必须是本机面板地址，
+   `Host` 必须是本机地址（否则 403）。浏览器里别的网页因此不能对本机面板发写请求；本机脚本不带 `Origin`，不受影响。
 
 `POST /api/decide` 带 `resume: false` 时只记决定不执行——给「先批下来，等会儿再跑」留出口。
 
@@ -258,6 +275,8 @@ GET  /api/artifact?id=&taskId=     越界 403 / 二进制 415 / >256KB 截断带
 
 全局 GUI 派单锁：`kind ∈ {doubao, workbuddy}` 串行；占用中第二单 409 `{code:'gui-busy', blockedBy, busySince}`，
 不建会话目录；mock 不受限；锁落盘 `sessionsRoot/.gui-lock.json`，死进程锁启动即清理；`/api/health` 带 `lock`。
+
+派单默认不派给模拟成员：模拟成员成本最低，能力够的话会在排序里赢过真实成员。只走链路的演练请求显式传 `excludeMocks: false`。
 
 `outputPath` 口径：表单收文件名 / 相对子路径，服务端落 `sessions/<id>/artifacts/`；绝对路径必须在会话目录内否则 400（任务协议硬约束）。
 

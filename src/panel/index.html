@@ -360,6 +360,7 @@
         <label>目标</label>
         <input type="text" id="f-objective" placeholder="这次协作要达成什么（一句话）">
         <label class="chk"><input type="checkbox" id="f-skip" checked> 跳过讨论</label>
+        <label class="chk" title="默认不勾选：真实任务不派给模拟成员。只验证链路、不产生真实结果时才勾选"><input type="checkbox" id="f-allow-mock"> 允许模拟成员</label>
         <button class="ghost" data-act="mode-form" id="btn-mode-form">表单模式</button>
         <button class="ghost" data-act="mode-json" id="btn-mode-json">JSON 模式</button>
       </div>
@@ -923,6 +924,8 @@ function buildPayload() {
     // 选了方案就带上，服务端负责注入铁律与交接格式（前端不重复注入）
     ...($('f-plan').value ? { planId: $('f-plan').value } : {}),
     ...($('f-team').value ? { teamId: $('f-team').value } : {}),
+    // 服务端默认不派给模拟成员；只有勾选「允许模拟成员」时才放开
+    ...($('f-allow-mock').checked ? { excludeMocks: false } : {}),
   };
 }
 

@@ -9,7 +9,8 @@
  * 设计取舍：
  *  - 零依赖：只用 node:http，不引入 express/vite。这个项目的定位是「随手能跑起来的验证件」，
  *    多一个依赖就多一个装不上的理由；
- *  - 只读优先：除 /api/decide 之外全部是 GET，且 decide 必须显式带 sessionId + taskIds；
+ *  - 只读优先：除派单、批准、方案与进度的写接口之外全部是 GET，decide 必须显式带 sessionId + taskIds；
+ *  - 来源校验：写请求只收 application/json；带 Origin 的请求，Origin 必须是本机面板地址（checkRequestSource）；
  *  - 路径防护：sessionId 只允许 [0-9A-Za-z_-]，解析后还要再校验落在 sessionsRoot 内，
  *    防止 /api/session?dir=../../ 把任意目录的 approvals.json 读出来；
  *  - 同一会话串行：resume 会真派单，双击按钮不能跑两遍，用一个 Promise 锁挡住；
@@ -30,6 +31,75 @@ import { AgentTaskStore } from './agentTasks.mjs';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
 const MAX_BODY = 1024 * 1024;
+
+// ------------------------------------------------------------------ 接口清单与来源校验
+
+/**
+ * 接口自描述：`GET /api` 原样返回，给只会走接口的调用方（脚本、agent）自己找路用。
+ * 新增或删除路由时同步改这里；tests/panel-api-index.mjs 会和实际路由逐条比对。
+ */
+const API_ROUTES = [
+  { method: 'GET', path: '/api', desc: '接口清单（就是本响应）。query、body 列出该接口用到的参数名' },
+  { method: 'GET', path: '/api/health', desc: '存活探测：进程号、会话根目录、桌面锁快照' },
+  { method: 'GET', path: '/api/sessions', desc: '会话摘要列表。每条带 job：本面板进程登记过的执行阶段，没有则为 null' },
+  { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿' },
+  { method: 'GET', path: '/api/job', query: ['id'], desc: '一张单跑到哪一步。phase 取 running、done、failed、interrupted 之一；pendingApprovals 是等待人工批准的数量' },
+  { method: 'GET', path: '/api/approvals', desc: '所有会话里等待批准的任务' },
+  { method: 'GET', path: '/api/route', query: ['id', 'taskId'], desc: '路由预览：这张任务会派给谁，其他成员为什么被淘汰' },
+  { method: 'GET', path: '/api/drivers', desc: '成员列表与探活结果' },
+  { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
+  { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
+  { method: 'GET', path: '/api/artifact', query: ['id', 'taskId'], desc: '读取任务产物的文本' },
+  { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false' },
+  { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回' },
+  { method: 'GET', path: '/api/agent-tasks', query: ['id'], desc: '助手自己的任务拆解与进度' },
+  { method: 'POST', path: '/api/agent-tasks', body: ['id', 'title', 'note', 'tasks'], desc: '新建或合并一个进度批次' },
+  { method: 'POST', path: '/api/agent-tasks/status', body: ['runId', 'taskId', 'status', 'detail'], desc: '更新一条进度的状态' },
+  { method: 'GET', path: '/api/presets', desc: '方案、团队、角色位和已注册的成员' },
+  { method: 'GET', path: '/api/teams', desc: '团队列表' },
+  { method: 'POST', path: '/api/teams', body: ['id', 'name', 'members'], desc: '新建或修改团队' },
+  { method: 'DELETE', path: '/api/teams', query: ['id'], desc: '删除团队' },
+  { method: 'GET', path: '/api/plans', desc: '方案列表' },
+  { method: 'POST', path: '/api/plans', body: ['id', 'name', 'objective', 'teamId', 'roles', 'rules', 'handoff', 'tasks'], desc: '新建或修改方案' },
+  { method: 'DELETE', path: '/api/plans', query: ['id'], desc: '删除方案' },
+  { method: 'POST', path: '/api/plans/clone', body: ['srcId', 'id', 'name'], desc: '复制方案' },
+  { method: 'GET', path: '/api/plan-preview', query: ['id'], desc: '方案展开预览：会下发成哪些任务，不建会话' },
+];
+
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/;
+
+/**
+ * 请求来源校验。目的只有一个：浏览器里的其他网页不能对本机面板发写请求。
+ * 本机脚本（curl、Node、PowerShell）不受影响。三条规则：
+ *  1. Host 必须是本机地址。别的网站把域名解析到 127.0.0.1 再来请求时，Host 是它自己的域名；
+ *  2. 带 Origin 的请求，Origin 必须等于本机面板地址。浏览器发的跨站请求一定带 Origin，
+ *     本机脚本不带，所以「不带就放行」放行的只有脚本；
+ *  3. 写请求只收 application/json。网页表单不经预检就能发出的类型里没有它。
+ * 通过返回 null；不通过返回 {status, payload}。
+ */
+export function checkRequestSource(req) {
+  const host = String(req.headers.host ?? '');
+  if (!LOCAL_HOST.test(host)) {
+    return { status: 403, payload: { error: `Host 不是本机地址：${host}`, code: 'host-not-local' } };
+  }
+  const origin = req.headers.origin;
+  if (origin !== undefined && origin !== `http://${host}`) {
+    return { status: 403, payload: { error: '请求来源不是本机面板', code: 'origin-mismatch', origin: String(origin).slice(0, 200) } };
+  }
+  if (req.headers['sec-fetch-site'] === 'cross-site') {
+    return { status: 403, payload: { error: '不接受跨站请求', code: 'cross-site' } };
+  }
+  if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
+    const type = String(req.headers['content-type'] ?? '').trim();
+    if (!/^application\/json(\s*;|$)/i.test(type)) {
+      return {
+        status: 415,
+        payload: { error: '写请求只接受 application/json', code: 'content-type', received: type.slice(0, 100) || '(未带 content-type)' },
+      };
+    }
+  }
+  return null;
+}
 
 // ------------------------------------------------------------------ 会话读取
 
@@ -110,6 +180,41 @@ export function summarizeSession(dir) {
     hasSummary: existsSync(join(dir, 'summary.md')),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0,
+  };
+}
+
+/**
+ * 一张单的执行阶段。
+ * 面板进程没重启过时，阶段来自内存里的登记；重启后登记会丢，
+ * 只能按会话文件和桌面锁推断，这时 source 写 inferred，让调用方知道是推断的。
+ */
+export function describeJob(sessionsRoot, jobs, lock, id) {
+  const dir = resolveSessionDir(sessionsRoot, id);
+  const sessionId = dir.split(/[\\/]/).pop();
+  const rec = jobs.get(sessionId);
+  if (rec) {
+    const { dir: _dir, ...rest } = rec;
+    return { ...rest, source: 'memory' };
+  }
+  const meta = readJsonSafe(join(dir, 'meta.json')) ?? {};
+  const tasks = readJsonSafe(join(dir, 'tasks.json')) ?? [];
+  const results = readJsonSafe(join(dir, 'results.json'));
+  const approvals = readJsonSafe(join(dir, 'approvals.json')) ?? [];
+  const snap = lock.snapshot();
+  const lockedHere = Boolean(snap.busy && snap.sessionId === sessionId);
+  const settled = Array.isArray(results) && results.length > 0;
+  return {
+    sessionId,
+    phase: settled ? (results.every((r) => r.accepted) ? 'done' : 'failed') : (lockedHere ? 'running' : 'interrupted'),
+    source: 'inferred',
+    startedAt: meta.startedAt ?? null,
+    endedAt: null,
+    error: null,
+    pendingApprovals: approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING).length,
+    taskCount: tasks.length,
+    gui: null,
+    driverId: lockedHere ? snap.driverId : null,
+    note: '面板重启后执行登记会丢失，这里的阶段是按会话文件推断的',
   };
 }
 
@@ -231,6 +336,10 @@ export function createPanelServer(opts) {
 
     if (req.method === 'GET' && pathname === '/api/lock') {
       return sendJson(res, 200, lock.snapshot());
+    }
+
+    if (req.method === 'GET' && pathname === '/api/job') {
+      return sendJson(res, 200, describeJob(sessionsRoot, jobs, lock, q.get('id')));
     }
 
     if (req.method === 'GET' && pathname === '/api/stream') {
@@ -359,7 +468,12 @@ export function createPanelServer(opts) {
     }
 
     if (req.method === 'GET' && pathname === '/api/sessions') {
-      return sendJson(res, 200, { sessions: listSessions(sessionsRoot) });
+      const sessions = listSessions(sessionsRoot).map((s) => ({
+        ...s,
+        // 文件推不出的「现在是否在跑」由执行登记补上；登记只在本次面板进程内有效
+        job: jobs.get(s.id) ? { phase: jobs.get(s.id).phase, pendingApprovals: jobs.get(s.id).pendingApprovals } : null,
+      }));
+      return sendJson(res, 200, { sessions });
     }
 
     if (req.method === 'GET' && pathname === '/api/approvals') {
@@ -475,6 +589,17 @@ export function createPanelServer(opts) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
+      if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+        const blocked = checkRequestSource(req);
+        if (blocked) return sendJson(res, blocked.status, blocked.payload);
+      }
+      if (req.method === 'GET' && url.pathname === '/api') {
+        return sendJson(res, 200, {
+          ok: true,
+          note: '写请求只接受 application/json；带 Origin 的请求，Origin 必须是本机面板地址',
+          routes: API_ROUTES,
+        });
+      }
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
       return await serveStatic(req, res, url);
     } catch (error) {

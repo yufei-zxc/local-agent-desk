@@ -154,7 +154,8 @@ console.log('\n[6] 预览不建会话');
 
 console.log('\n[7] 带方案派单：真展开、真落 tasks.json');
 {
-  const r = await req(BASE, 'POST', '/api/dispatch', { planId: 'plan-mine', objective: '按三位置跑一单', sessionLabel: 'preset' });
+  // 这个文件的成员全是 mock，派单默认排除 mock，这里显式放开
+  const r = await req(BASE, 'POST', '/api/dispatch', { planId: 'plan-mine', objective: '按三位置跑一单', sessionLabel: 'preset', excludeMocks: false });
   ok('派单 200', r.status === 200, JSON.stringify(r.data));
   const sid = r.data.sessionId;
   ok('返回会话 id', typeof sid === 'string' && sid.length > 0);
@@ -174,6 +175,8 @@ console.log('\n[7] 带方案派单：真展开、真落 tasks.json');
     return s.data?.results?.length > 0;
   }, 10000);
   ok('任务真跑完有结果', done);
+  const final = await req(BASE, 'GET', `/api/session?id=${sid}`);
+  ok('放开模拟成员后任务真的通过验收（不是因无人接单而失败）', final.data?.results?.[0]?.accepted === true, JSON.stringify(final.data?.results?.[0]?.reason));
 }
 
 console.log('\n[8] 坏 planId / teamId 不静默');

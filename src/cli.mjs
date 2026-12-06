@@ -16,7 +16,7 @@
  *   node src/cli.mjs panel  [--port 7788]         启动协作面板（待审批/路由预览/一键批准续跑）
  *   node src/cli.mjs demo   [--port 7788]         跑一次完整链路并打开面板
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -434,6 +434,17 @@ async function startPanel(config, port) {
   });
   const info = await panel.listen(actual, host);
   if (actual !== base) console.log(`端口 ${base} 被占用，面板改用 ${actual}`);
+  // 把实际端口写进固定文件：端口顺延后，脚本和 agent 不必从 7788 开始逐个试探。
+  // 写失败只影响「按文件找端口」这一条路，面板本身照常可用，所以不抛错。
+  const portFile = join(config.sessionsRoot, '.panel-port.json');
+  try {
+    mkdirSync(config.sessionsRoot, { recursive: true });
+    writeFileSync(portFile, JSON.stringify({
+      port: actual, url: info.url, pid: process.pid, startedAt: new Date().toISOString(),
+    }, null, 2));
+  } catch (error) {
+    console.error(`[panel] 端口文件写入失败（${portFile}）：${error?.message ?? error}`);
+  }
   return { panel, url: info.url, port: actual, controller };
 }
 

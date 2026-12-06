@@ -10,9 +10,11 @@
  *   { "id":"run-x", "title":"这次要干什么", "note":"可选",
  *     "tasks":[{"id":"t1","subject":"第一步","status":"pending","detail":"可选"}] }
  *
- * 端口不写死：面板绑不上 7788 会顺延到 7789..7797，这里扫一遍认「有 lock 字段」的指纹。
+ * 端口不写死：先读面板写下的端口文件，读不到再从 7788 起试探，认「有 lock 字段」的指纹。
  */
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const cmd = args[0] ?? 'show';
@@ -21,17 +23,53 @@ function flag(name, fallback = null) {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 }
 
+/**
+ * 找到在跑的面板地址。
+ * 先读面板启动时写下的端口文件（sessions/.panel-port.json），再用 /api/health 核对；
+ * 文件不存在或已过期时，退回从 7788 起逐个端口试探。
+ */
 async function findPanel(explicit) {
-  const ports = explicit ? [Number(explicit)] : Array.from({ length: 10 }, (_, i) => 7788 + i);
-  for (const p of ports) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${p}/api/health`, { signal: AbortSignal.timeout(2000) });
-      if (!r.ok) continue;
-      const j = await r.json();
-      if (j && Object.prototype.hasOwnProperty.call(j, 'lock')) return `http://127.0.0.1:${p}`;
-    } catch { /* 换下一个端口 */ }
+  if (explicit) return (await probePanel(Number(explicit))) ?? throwPortError([Number(explicit)]);
+  const recorded = readRecordedPort();
+  if (recorded) {
+    const base = await probePanel(recorded);
+    if (base) return base;
   }
-  throw new Error('找不到在跑的面板（扫了 7788-7797）。先启动工作台。');
+  const ports = Array.from({ length: 10 }, (_, i) => 7788 + i);
+  for (const p of ports) {
+    const base = await probePanel(p);
+    if (base) return base;
+  }
+  throwPortError(ports);
+}
+
+function throwPortError(ports) {
+  const list = ports.map(Number).filter((p) => Number.isInteger(p) && p > 0);
+  const range = list.length > 1 ? `${list[0]}-${list[list.length - 1]}` : (list[0] ?? '指定端口');
+  throw new Error(`找不到在跑的面板（试了 ${range}）。先启动工作台。`);
+}
+
+/** 面板的 /api/health 响应带 lock 字段，用它区别面板和其他占用端口的程序。 */
+async function probePanel(port) {
+  if (!Number.isInteger(port) || port <= 0) return null;
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (j && Object.prototype.hasOwnProperty.call(j, 'lock')) return `http://127.0.0.1:${port}`;
+  } catch { /* 这个端口没有面板 */ }
+  return null;
+}
+
+function readRecordedPort() {
+  try {
+    // 面板默认把会话根目录设在项目根下的 sessions；显式改过配置时文件不在这里，走端口试探
+    const file = join(dirname(fileURLToPath(import.meta.url)), '..', 'sessions', '.panel-port.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    return Number.isInteger(j?.port) ? j.port : null;
+  } catch {
+    return null;
+  }
 }
 
 async function post(base, path, body) {

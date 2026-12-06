@@ -107,9 +107,10 @@ console.log('\n[6] bundle 面板 S1 路径：dispatch / SSE / artifact / lock');
     res.on('data', (c) => frames.push(c));
   });
   await new Promise((r) => setTimeout(r, 200));
+  // 这个配置里只有 mock 成员；派单默认排除 mock，冒烟走的是链路，显式放开
   const d = await (await fetch(`${base}/api/dispatch`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ objective: '单文件 S1 冒烟', tasks: [{ title: '冒烟', brief: '写不少于 5 字节。', acceptance: { minBytes: 5 } }] }),
+    body: JSON.stringify({ objective: '单文件 S1 冒烟', tasks: [{ title: '冒烟', brief: '写不少于 5 字节。', acceptance: { minBytes: 5 } }], excludeMocks: false }),
   })).json();
   ok(typeof d.sessionId === 'string' && d.taskCount === 1, 'bundle dispatch 同步返回 sessionId');
   let accepted = false;
@@ -119,6 +120,16 @@ console.log('\n[6] bundle 面板 S1 路径：dispatch / SSE / artifact / lock');
     if (s.results?.[0]?.accepted) { accepted = true; break; }
   }
   ok(accepted, 'bundle 后台 run 验收通过');
+  const job = await (await fetch(`${base}/api/job?id=${d.sessionId}`)).json();
+  ok(job.phase === 'done' && job.source === 'memory', `bundle /api/job 报告 done（实际 ${job.phase}/${job.source}）`);
+  const index = await (await fetch(`${base}/api`)).json();
+  ok(Array.isArray(index.routes) && index.routes.some((r) => r.path === '/api/job'), 'bundle GET /api 列出接口清单');
+  const plain = await fetch(`${base}/api/dispatch`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' });
+  ok(plain.status === 415, `bundle 写请求只收 application/json（实际 ${plain.status}）`);
+  const healthNow = await (await fetch(`${base}/api/health`)).json();
+  let portFile = null;
+  try { portFile = JSON.parse(readFileSync(join(healthNow.sessionsRoot, '.panel-port.json'), 'utf8')); } catch { /* 没写出来 */ }
+  ok(portFile?.port === 7801 && portFile?.pid === healthNow.pid, `bundle 面板写了端口文件（实际 ${JSON.stringify(portFile)}）`);
   ok(frames.join('').includes('event: ledger.append'), 'bundle SSE 推 ledger.append');
   const art = await fetch(`${base}/api/artifact?id=${d.sessionId}&taskId=task-1`);
   ok(art.status === 200 && /text\/plain/.test(art.headers.get('content-type')), 'bundle artifact 可读');

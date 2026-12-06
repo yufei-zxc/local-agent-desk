@@ -43,25 +43,33 @@ async function until(fn, ms = 8000) {
 const TMP = mkdtempSync(join(tmpdir(), 'agent-collab-s1-'));
 const ROOT = join(TMP, 'sessions');
 
-/** 假 GUI 成员：kind=workbuddy（占桌面口径），assign 立即返回、latency 后才写产物。 */
-class FakeGuiDriver extends MemberBase {
-  constructor({ id = 'gui-fake', latencyMs = 500 } = {}) {
-    super({ id, kind: 'workbuddy', cost: 3, capabilities: { 'file-write': 0.9, 'gui-control': 0.9 } });
+/**
+ * 假成员：延迟 latencyMs 后才写产物，其余行为与真实成员一致。
+ * kind 默认 workbuddy（占桌面口径）；传别的 kind 就是一个普通的非桌面成员。
+ * 派单默认排除模拟成员，所以夹具里除了 mock 还要有一个非 mock 的成员，否则无人接单。
+ */
+class FakeMemberDriver extends MemberBase {
+  constructor({ id = 'gui-fake', kind = 'workbuddy', latencyMs = 500, capabilities = { 'file-write': 0.9 } } = {}) {
+    super({ id, kind, cost: 3, capabilities });
     this.latencyMs = latencyMs;
   }
-  async health() { return { ok: true, detail: '假 GUI 就绪' }; }
+  async health() { return { ok: true, detail: '假成员就绪' }; }
   async assign(task) { return { taskId: task.taskId, startedAt: Date.now(), outputPath: task.outputPath }; }
   async readResult(h) {
     if (Date.now() - h.startedAt < this.latencyMs) return { status: 'running' };
-    writeFileSync(h.outputPath, `# 假 GUI 产物\n${h.taskId}\n`, 'utf8');
+    writeFileSync(h.outputPath, `# 假成员产物\n${h.taskId}\n`, 'utf8');
     return { status: 'done' };
   }
   async abort() { return { ok: true }; }
 }
 
 function makeServer({ gui = false, latencyMs = 300, ssePingMs = 15000 } = {}) {
-  const drivers = [new MockDriver({ id: 'mock-writer', latencyMs, capabilities: { 'file-write': 0.9 } })];
-  if (gui) drivers.push(new FakeGuiDriver({ latencyMs }));
+  const drivers = [
+    new MockDriver({ id: 'mock-writer', latencyMs, capabilities: { 'file-write': 0.9 } }),
+    new FakeMemberDriver({ id: 'fake-writer', kind: 'cli', latencyMs }),
+  ];
+  // 只有占桌面的假成员具备 gui-control，桌面任务才会落到它头上
+  if (gui) drivers.push(new FakeMemberDriver({ latencyMs, capabilities: { 'file-write': 0.9, 'gui-control': 0.9 } }));
   const controller = new CollabController({
     drivers, sessionsRoot: ROOT,
     notifier: new Notifier({ channels: [{ type: 'json' }], outboxPath: join(TMP, 'outbox.jsonl') }),
@@ -125,11 +133,13 @@ console.log('\n[2] dispatch 同步返回 sessionId，run 在后台跑完');
   const dir = join(ROOT, r.data.sessionId);
   ok('tasks.json 已落盘', existsSync(join(dir, 'tasks.json')));
   ok('返回时 results.json 尚未写出（证明没 await run）', !existsSync(join(dir, 'results.json')));
-  ok('mock 单不占 GUI 锁', (await req(url, 'GET', '/api/lock')).data?.busy === false);
+  ok('非桌面单不占 GUI 锁', (await req(url, 'GET', '/api/lock')).data?.busy === false);
   ok('后台跑完验收通过', await until(async () => {
     const s = await req(url, 'GET', `/api/session?id=${r.data.sessionId}`);
     return s.data?.results?.[0]?.accepted === true;
   }));
+  const done = await req(url, 'GET', `/api/session?id=${r.data.sessionId}`);
+  ok('派单默认不派给模拟成员（执行成员是 fake-writer）', done.data?.results?.[0]?.driverId === 'fake-writer', String(done.data?.results?.[0]?.driverId));
   const art = await req(url, 'GET', `/api/artifact?id=${r.data.sessionId}&taskId=task-1`);
   ok('产物可读且为 text/plain', art.status === 200 && /text\/plain/.test(art.headers.get('content-type')), art.headers.get('content-type'));
   ok('缺省 outputPath 落在 artifacts/task-1.md', existsSync(join(dir, 'artifacts', 'task-1.md')));
@@ -202,8 +212,13 @@ console.log('\n[5] 全局 GUI 锁：409 / mock 不受限 / 跑完释放 / 陈旧
   const b = await req(url, 'POST', '/api/dispatch', { objective: 'GUI B', tasks: [GUI_TASK] });
   ok('第二单 GUI → 409', b.status === 409, `实际 ${b.status}`);
   ok('409 带 blockedBy + busySince', b.data?.blockedBy === 'gui-fake' && typeof b.data?.busySince === 'string', JSON.stringify(b.data));
-  const c = await req(url, 'POST', '/api/dispatch', { objective: 'mock C', tasks: [MOCK_TASK] });
+  // 这一组验的是「mock 不占桌面、所以不受 GUI 锁限制」，要真派给 mock 必须显式放开
+  const c = await req(url, 'POST', '/api/dispatch', { objective: 'mock C', tasks: [MOCK_TASK], excludeMocks: false });
   eq('GUI 占用期间 mock 单不受限', c.status, 200);
+  ok('显式放开时才派给 mock', await until(async () =>
+    (await req(url, 'GET', `/api/session?id=${c.data.sessionId}`)).data?.results?.[0]?.driverId === 'mock-writer'));
+  const c2 = await req(url, 'POST', '/api/dispatch', { objective: 'non-GUI C2', tasks: [MOCK_TASK] });
+  eq('GUI 占用期间非桌面单同样不受限', c2.status, 200);
   ok('A 跑完锁释放', await until(async () => (await req(url, 'GET', '/api/lock')).data?.busy === false));
   const d = await req(url, 'POST', '/api/dispatch', { objective: 'GUI D', tasks: [GUI_TASK] });
   eq('释放后 GUI 单可再派', d.status, 200);
