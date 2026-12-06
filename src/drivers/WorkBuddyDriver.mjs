@@ -57,7 +57,9 @@ export class WorkBuddyDriver extends MemberBase {
   constructor(spec = {}) {
     super({
       id: spec.id ?? 'workbuddy',
-      kind: 'workbuddy',
+      // kind 可覆盖：同一套 CDP 驱动逻辑也用于其它 Electron 应用（如 dsh），
+      // 换的是选择器文件与端口，不是驱动实现。
+      kind: spec.kind ?? 'workbuddy',
       capabilities: spec.capabilities ?? {
         'file-write': 0.95, 'local-exec': 0.95, 'doc-gen': 0.9, 'gui-control': 0.8,
       },

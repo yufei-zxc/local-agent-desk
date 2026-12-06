@@ -16,6 +16,9 @@ const REGISTRY = {
   // 两条通往同一个应用的路：workbuddy = CDP 驱动界面；workbuddy-cli = 内置 CLI（推荐）
   workbuddy: (spec) => new WorkBuddyDriver(spec),
   'workbuddy-cli': (spec) => new WorkBuddyCliDriver(spec),
+  // DSH 也是 Electron，复用同一套 CDP 驱动，只换选择器文件与端口（9224）。
+  // 没有 CLI：app.asar.unpacked 里只有 libreoffice-kit 与日志导出，主程序在 app.asar 内。
+  dsh: (spec) => new WorkBuddyDriver({ ...spec, kind: 'dsh' }),
 };
 
 /**

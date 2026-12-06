@@ -1,0 +1,37 @@
+{
+  "_status": "uncalibrated",
+  "_target": "DeepSeek Harness（Electron，D:\\应用\\deepseek）",
+  "_why": "WorkBuddy 积分耗尽，改由 DSH 承担设计方案与代码审查。DSH 无 CLI（app.asar.unpacked 内只有 libreoffice-kit 与 session-log-export，主程序在 174MB 的 app.asar 里），因此只能走 CDP 驱界面，复用 WorkBuddyDriver。",
+  "_howToCalibrate": [
+    "1. 退出 DSH（托盘也退），双击桌面「启动DSH（协作）」带 --remote-debugging-port=9224 重启",
+    "2. 探活：curl http://127.0.0.1:9224/json/version",
+    "3. 探测：node scripts/probe-ui.mjs --port 9224 --shot probe-dsh.png",
+    "4. 按探测结果填写下面的 target/ui/markers，并把 _status 改成 calibrated",
+    "5. 复核：node -e \"import('./src/drivers/factory.mjs')\" 后跑面板 /api/drivers 看 dsh 是否 ok"
+  ],
+  "_gate": "_status 不是 calibrated 时 health() 直接返回 ok:false，路由自动跳过，绝不会用猜的选择器去点真实界面。",
+  "endpoint": "http://127.0.0.1:9224",
+  "target": {
+    "type": "page",
+    "urlIncludes": []
+  },
+  "ui": {
+    "composer": "",
+    "sendKey": "Enter",
+    "sendButton": null,
+    "newTaskButton": null,
+    "stopButton": null,
+    "alwaysNewTask": false
+  },
+  "markers": {
+    "working": [],
+    "done": []
+  },
+  "timing": {
+    "afterClickMs": 800,
+    "afterInsertMs": 500,
+    "afterSendMs": 2500,
+    "pollIntervalMs": 3000,
+    "hardTimeoutMs": 900000
+  }
+}
