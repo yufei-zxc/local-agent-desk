@@ -204,6 +204,10 @@ console.log('\n[10] release 的 onChange 抛错时 abort 仍须执行（复审 M
     onChange: (snap) => { if (!snap.busy) throw new Error('onChange-release-抛错'); },
   });
   lock.init();
+  // 复审 Q4 附带发现：#notify 已在源头吞掉 onChange 抛错，原来靠 onChange 注入
+  // 已无法让 release 真的抛错 —— 这条守卫成了空守卫。改为直接 stub release，
+  // 恢复它本来的目的：release 抛错时 abort 仍须先执行、原始错误不被顶替。
+  lock.release = () => { throw new Error('release-抛错'); };
   const driver = GUI;
   const controller = {
     drivers: [driver],
@@ -211,14 +215,18 @@ console.log('\n[10] release 的 onChange 抛错时 abort 仍须执行（复审 M
     run: () => Promise.resolve({ ok: true }),
   };
   let threw = null;
+  const logs = [];
   try {
-    dispatch({ controller, sessionsRoot: dir, lock, jobs, hub, log: () => {} }, body('m1'));
+    dispatch({ controller, sessionsRoot: dir, lock, jobs, hub, log: (e) => logs.push(e) }, body('m1'));
   } catch (e) { threw = e; }
   ok('抛出的仍是原始错误，未被 onChange 顶替', threw?.message === '会话广播失败', threw?.message);
   const rec = jobs.list()[0];
   ok('abort 仍执行，记录已收尾', rec?.phase === 'failed', rec?.phase);
   ok('无僵尸 running 记录', jobs.list().every((r) => r.phase !== 'running'));
-  ok('锁状态已释放', lock.snapshot().busy === false);
+  // release 被 stub 成必抛，锁不会真的释放；这里要验的是「失败被隔离并留痕」，
+  // 而不是「锁已释放」——后者在此注入下不可能成立。
+  ok('release 抛错被隔离并记日志', logs.some((l) => l.action === 'dispatch-release-failed'),
+    JSON.stringify(logs.map((l) => l.action)));
 }
 
 rmSync(TMP, { recursive: true, force: true });

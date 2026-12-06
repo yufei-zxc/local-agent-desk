@@ -29,28 +29,46 @@ function Write-Log($msg) {
 }
 
 # 扫 base..base+9，认「有 lock 字段」这个面板指纹，避免把别的服务当成面板。
-# -Confirm：判定「已在跑」时用。taskkill 是异步的，进程正在终止时端口仍可能应答一次，
-#   单次探测会把将死进程当成健康实例 → 不启新面板 → 旧进程随后退出 → 面板整个没了。
-#   （实测过：杀完睡 2 秒就跑启动器，打印「[就绪] 已在运行」，随后面板消失。）
-#   所以隔 1.5 秒再探一次，两次都通才算活着。启动轮询不用 -Confirm，新起的进程不会正在死。
+# -Confirm：判定「已在跑」时用。taskkill 是异步的，进程正在终止时端口仍可能应答一次。
+#   复审 Q6 实测：固定睡 1.5 秒既消不掉竞态，还会把「只是探测偶发超时的健康面板」
+#   误判成死 → 返回 null → 起第二个面板，违背本脚本的硬约束。
+#   改为「PID 存活校验 + 同端口重试」：
+#     · PID 已消失 → 端口是将死进程占的，换下一个端口；
+#     · PID 还在但探测失败 → 重试同一端口；只要进程活着就认它，绝不另起实例。
+function Get-PanelHealth([int]$Port) {
+  try {
+    $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
+    if ($r.StatusCode -ne 200) { return $null }
+    $j = $r.Content | ConvertFrom-Json
+    if ($null -eq $j.PSObject.Properties['lock']) { return $null }
+    return $j
+  } catch { return $null }
+}
+
+function Test-PanelAlive($Health) {
+  if (-not $Health) { return $false }
+  $pidProp = $Health.PSObject.Properties['pid']
+  if ($null -eq $pidProp -or -not $pidProp.Value) { return $true }  # 老面板不报 pid，退回端口指纹
+  return [bool](Get-Process -Id ([int]$pidProp.Value) -ErrorAction SilentlyContinue)
+}
+
 function Find-PanelPort {
-  param([switch]$Confirm)
+  param([switch]$Confirm, [switch]$Alive)
   for ($p = $basePort; $p -lt ($basePort + 10); $p++) {
-    try {
-      $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$p/api/health" -TimeoutSec 2
-      if ($r.StatusCode -ne 200) { continue }
-      $j = $r.Content | ConvertFrom-Json
-      if ($null -eq $j.PSObject.Properties['lock']) { continue }
-      if ($Confirm) {
-        Start-Sleep -Milliseconds 1500
-        try {
-          $r2 = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$p/api/health" -TimeoutSec 2
-          $j2 = $r2.Content | ConvertFrom-Json
-          if ($r2.StatusCode -ne 200 -or $null -eq $j2.PSObject.Properties['lock']) { continue }
-        } catch { continue }
-      }
-      return $p
-    } catch { }
+    $h = Get-PanelHealth $p
+    if (-not $h) { continue }
+    # -Alive：启动轮询用。不加等待，但要求应答进程确实还活着，
+    # 否则会咬住一个正在退出的旧进程、误报「起来了」（复审 Q6 窗口 C）。
+    if ($Alive -and -not (Test-PanelAlive $h)) { continue }
+    if (-not $Confirm) { return $p }
+    $alive = $false
+    foreach ($wait in @(1500, 1000, 2000)) {
+      Start-Sleep -Milliseconds $wait
+      if (-not (Test-PanelAlive $h)) { $alive = $false; break }
+      $alive = $true
+      if (Get-PanelHealth $p) { break }
+    }
+    if ($alive) { return $p }
   }
   return $null
 }
@@ -115,7 +133,7 @@ if ($port) {
 
   for ($i = 1; $i -le 15; $i++) {
     Start-Sleep -Seconds 2
-    $port = Find-PanelPort
+    $port = Find-PanelPort -Alive
     if ($port) { break }
   }
   if (-not $port) {

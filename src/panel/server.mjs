@@ -221,7 +221,8 @@ export function createPanelServer(opts) {
     const q = url.searchParams;
 
     if (req.method === 'GET' && pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, sessionsRoot, at: new Date().toISOString(), lock: lock.snapshot() });
+      // pid 供启动器做存活校验：只认端口指纹会在进程将死时误判（复审 Q6）。
+      return sendJson(res, 200, { ok: true, pid: process.pid, sessionsRoot, at: new Date().toISOString(), lock: lock.snapshot() });
     }
 
     if (req.method === 'GET' && pathname === '/api/lock') {

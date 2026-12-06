@@ -1,6 +1,7 @@
 // 探针：异步路径（controller.run 的 then/catch）是否存在与 M1 同类的漏锁。
 // 那两段是：jobs.finish(...) → lock.release(...)，finish 内部会 hub.broadcast。
-// 若 finish 抛错，release 永不执行 → 锁泄漏。同步段已修，异步段本轮未动。
+// 若 finish 抛错，release 永不执行 → 锁泄漏。同步段与异步段现均已隔离修复。
+// 注意：本探针只覆盖「finish 自身抛错」；「收尾取值抛错」另见 probe-async-null.mjs。
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -62,7 +63,7 @@ try {
   }
   if (snap.busy) {
     console.log('【缺陷存在】异步收尾路径 jobs.finish 抛错 → lock.release 未执行 → 锁泄漏。');
-    console.log('  与同步段 M1 同类，但发生在 controller.run 的 .then/.catch 里，本轮未修。');
+    console.log('  与同步段 M1 同类；异步段已加 settle 隔离，出现此结论说明隔离被破坏。');
     code = 1;
   } else {
     console.log('【不成立】异步路径锁已释放，无泄漏。');

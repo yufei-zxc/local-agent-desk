@@ -130,7 +130,14 @@ export class GuiLock {
       this.onChange(this.snapshot());
     } catch (error) {
       try {
-        this.log({ at: new Date().toISOString(), action: 'gui-lock-notify-failed', where, error: error.message });
+        // error.message 对 throw null 会再抛 TypeError 被内层吞掉 → 该次通知失败零日志（复审 Q1 实测）。
+        // 同时补 sessionId/driverId，否则多会话下无法定位是哪一单。
+        const snap = this.snapshot();
+        this.log({
+          at: new Date().toISOString(), action: 'gui-lock-notify-failed', where,
+          sessionId: snap.sessionId ?? null, driverId: snap.driverId ?? null,
+          error: error?.message ?? String(error),
+        });
       } catch { /* 日志本身抛错也不得影响锁 */ }
     }
   }
@@ -142,7 +149,7 @@ export class GuiLock {
       writeFileSync(tmp, JSON.stringify(this.state ?? null, null, 2), 'utf8');
       renameSync(tmp, this.lockPath);
     } catch (error) {
-      this.log({ at: new Date().toISOString(), action: 'gui-lock-persist-failed', error: error.message });
+      this.log({ at: new Date().toISOString(), action: 'gui-lock-persist-failed', error: error?.message ?? String(error) });
     }
   }
 }
@@ -219,8 +226,9 @@ export class SseHub {
 
 /** 后台 run 的生命周期登记：前端顶栏/看板靠它知道「谁在跑、跑完没」。 */
 export class JobRegistry {
-  constructor(hub) {
+  constructor(hub, { log = () => {} } = {}) {
     this.hub = hub;
+    this.log = log;
     this.jobs = new Map();
     this.taskIndex = new Map(); // taskId -> sessionId（controller 的 task.* 事件不带 sessionId）
   }
@@ -232,7 +240,18 @@ export class JobRegistry {
       error: null, pendingApprovals: 0,
     };
     this.jobs.set(sessionId, rec);
-    for (const id of taskIds ?? []) this.taskIndex.set(id, sessionId);
+    for (const id of taskIds ?? []) {
+      // 显式传入的 taskId 仍可能跨会话重名（默认值已带会话前缀）。
+      // 这里不改归属规则，但必须留痕：否则事件错投时无从排查（复审 Q7-B）。
+      const prev = this.taskIndex.get(id);
+      if (prev && prev !== sessionId && this.jobs.get(prev)?.phase === 'running') {
+        this.log({
+          at: new Date().toISOString(), action: 'job-taskid-collision',
+          taskId: id, from: prev, to: sessionId,
+        });
+      }
+      this.taskIndex.set(id, sessionId);
+    }
     this.hub.broadcast('job.phase', rec);
     return rec;
   }
@@ -309,10 +328,21 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return { status: 400, payload: { error: `tasks[${i}] 必须是对象`, field: 'root', index: i } };
     }
-    const taskId = String(raw.taskId ?? `task-${i + 1}`);
+    // 默认 taskId 跨会话会撞键：taskIndex 以 taskId 为键，事件只带 taskId 不带 sessionId，
+    // 两个会话都用 task-1 时后写覆盖先写，先一会话的事件被投给后一会话（复审 Q7-B 实测）。
+    // 但不能无条件改名——artifact?taskId=task-1 是既有约定。
+    // 故只在「确实会与另一个在跑的会话撞键」时才加会话前缀，正常单单仍是 task-N。
+    const defaultName = `task-${i + 1}`;
+    let taskId = String(raw.taskId ?? defaultName);
+    if (raw.taskId == null) {
+      const owner = jobs.taskIndex.get(taskId);
+      if (owner && owner !== session.id && jobs.get(owner)?.phase === 'running') {
+        taskId = `${session.id}-t${i + 1}`;
+      }
+    }
     let outputPath = String(raw.outputPath ?? '').trim();
     if (!outputPath) {
-      outputPath = join(artifactsDir, `${taskId}.md`);
+      outputPath = join(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
     } else if (!isAbsolute(outputPath)) {
       // 相对路径只允许落在本会话 artifacts 内（文件名/子目录），防穿越
       if (outputPath.includes(':')) {
@@ -361,11 +391,20 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     }
   }
 
+  // 日志通道自身也可能抛错，统一包一层；同步段与异步段共用。
+  const safeLog = (action, error) => {
+    try {
+      log({ at: new Date().toISOString(), action, sessionId: session.id, error: error?.message ?? String(error) });
+    } catch { /* 日志通道抛错不得影响收尾与锁 */ }
+  };
+
   // 拿锁之后的同步段必须自保：任一步抛异常都不能把已获取的 GUI 锁带出去，
   // 否则锁永久泄漏、后续所有 GUI 派单被 409 gui-busy 挡死，只能重启面板。
   try {
     mkdirSync(artifactsDir, { recursive: true });
     writeFileSync(join(session.dir, 'tasks.json'), JSON.stringify(tasks, null, 2), 'utf8');
+    // 这里的 hub.broadcast 刻意不做隔离：它抛错就应走下面的回滚分支，
+    // 与 #notify 那种「纯通知不得影响业务」的语义不同（复审 Q5）。
     jobs.start({
       sessionId: session.id, dir: session.dir, taskCount: tasks.length,
       taskIds: tasks.map((t) => t.taskId), gui, driverId: guiDriver,
@@ -374,10 +413,12 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     log({ at: new Date().toISOString(), action: 'dispatch', sessionId: session.id, taskCount: tasks.length, gui });
   } catch (error) {
     // 回滚必须尽力而为：任一步的二次异常都不得阻断另一步，也不得顶替原始错误。
-    // 顺序上先 abort 再 release，且各自隔离 —— 否则 release 的 onChange 抛错会让
-    // abort 永不执行，僵尸记录照旧产生（复审 M1 实测到的失效模式）。
-    try { jobs.abort(session.id, { error: error.message }); } catch { /* 保留原错误 */ }
-    try { lock.release(session.id); } catch { /* 保留原错误 */ }
+    // 顺序上先 abort 再 release：abort 先执行才能保证记录不僵尸；
+    // release 单独隔离是防御它将来出现别的抛错点（onChange 现已在 #notify 内被吞）。
+    try { jobs.abort(session.id, { error: error?.message ?? String(error) }); }
+    catch (e) { safeLog('dispatch-abort-failed', e); }
+    try { lock.release(session.id); }
+    catch (e) { safeLog('dispatch-release-failed', e); }
     throw error;
   }
 
@@ -385,15 +426,23 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
   //  1) 用 then(onOk, onErr) 双参形式 —— onOk 自身抛错不会被 onErr 接住，
   //     否则成功单会被当成失败单二次 finish，把 phase/error 改写成收尾错误；
   //  2) finish 与 release 各自隔离，任一步抛错都不阻断另一步（release 漏执行 = 锁泄漏）；
-  //  3) 尾部 .catch 兜底，保证任何残余异常都不冒泡成未处理拒绝（Node 默认会终止进程）。
-  const safeLog = (action, error) => {
-    try {
-      log({ at: new Date().toISOString(), action, sessionId: session.id, error: error?.message ?? String(error) });
-    } catch { /* 日志通道抛错不得影响收尾与锁 */ }
-  };
+  //  3) 尾部 .catch 兜底并记日志，保证任何残余异常都不冒泡成未处理拒绝（Node 默认会终止进程）。
   const settle = (opts) => {
     try { jobs.finish(session.id, opts); } catch (error) { safeLog('dispatch-finish-failed', error); }
     try { lock.release(session.id); } catch (error) { safeLog('dispatch-release-failed', error); }
+  };
+  // 取值本身也要保护：settle({ ok: result.ok }) 的参数求值发生在 settle 之外，
+  // run 若 resolve 成 null / reject 成非 Error，取值即抛，settle 根本不会被调用，
+  // 双参 then 的 onErr 又接不到 onOk 的错 → 锁永 busy、记录永 running。
+  // 复审 Q7-A 实测坐实，这里把 compute 纳入保护，失败也要收尾并留日志。
+  const settleSafe = (compute) => {
+    let opts;
+    try { opts = compute(); }
+    catch (error) {
+      safeLog('dispatch-settle-prepare-failed', error);
+      opts = { ok: false, error: error?.message ?? String(error) };
+    }
+    settle(opts);
   };
 
   controller.run({
@@ -404,13 +453,14 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     approveIrreversible: false,
   }).then(
     (result) => {
-      settle({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 });
+      settleSafe(() => ({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 }));
     },
     (error) => {
-      settle({ ok: false, error: error.message });
+      settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
       safeLog('dispatch-run-failed', error);
     },
-  ).catch(() => { /* 收尾已全隔离，这里只做未处理拒绝的最后闸门 */ });
+    // 尾部不再空吞：残余异常必须留痕，否则故障现场彻底消失（复审 Q7-A）。
+  ).catch((error) => { safeLog('dispatch-tail-failed', error); });
 
   return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
 }

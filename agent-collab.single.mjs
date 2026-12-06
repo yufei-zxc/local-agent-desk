@@ -3143,10 +3143,17 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return { status: 400, payload: { error: `tasks[${i}] \u5FC5\u987B\u662F\u5BF9\u8C61`, field: "root", index: i } };
     }
-    const taskId = String(raw.taskId ?? `task-${i + 1}`);
+    const defaultName = `task-${i + 1}`;
+    let taskId = String(raw.taskId ?? defaultName);
+    if (raw.taskId == null) {
+      const owner = jobs.taskIndex.get(taskId);
+      if (owner && owner !== session.id && jobs.get(owner)?.phase === "running") {
+        taskId = `${session.id}-t${i + 1}`;
+      }
+    }
     let outputPath = String(raw.outputPath ?? "").trim();
     if (!outputPath) {
-      outputPath = join7(artifactsDir, `${taskId}.md`);
+      outputPath = join7(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
     } else if (!isAbsolute2(outputPath)) {
       if (outputPath.includes(":")) {
         return { status: 400, payload: { error: `tasks[${i}].outputPath \u76F8\u5BF9\u8DEF\u5F84\u4E0D\u80FD\u5E26\u76D8\u7B26\uFF1A${outputPath}`, field: "outputPath", index: i } };
@@ -3199,6 +3206,12 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
       };
     }
   }
+  const safeLog = (action, error) => {
+    try {
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action, sessionId: session.id, error: error?.message ?? String(error) });
+    } catch {
+    }
+  };
   try {
     mkdirSync6(artifactsDir, { recursive: true });
     writeFileSync5(join7(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
@@ -3214,21 +3227,17 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
     log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch", sessionId: session.id, taskCount: tasks.length, gui });
   } catch (error) {
     try {
-      jobs.abort(session.id, { error: error.message });
-    } catch {
+      jobs.abort(session.id, { error: error?.message ?? String(error) });
+    } catch (e) {
+      safeLog("dispatch-abort-failed", e);
     }
     try {
       lock.release(session.id);
-    } catch {
+    } catch (e) {
+      safeLog("dispatch-release-failed", e);
     }
     throw error;
   }
-  const safeLog = (action, error) => {
-    try {
-      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action, sessionId: session.id, error: error?.message ?? String(error) });
-    } catch {
-    }
-  };
   const settle = (opts) => {
     try {
       jobs.finish(session.id, opts);
@@ -3241,6 +3250,16 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
       safeLog("dispatch-release-failed", error);
     }
   };
+  const settleSafe = (compute) => {
+    let opts;
+    try {
+      opts = compute();
+    } catch (error) {
+      safeLog("dispatch-settle-prepare-failed", error);
+      opts = { ok: false, error: error?.message ?? String(error) };
+    }
+    settle(opts);
+  };
   controller.run({
     objective,
     tasks,
@@ -3249,13 +3268,15 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
     approveIrreversible: false
   }).then(
     (result) => {
-      settle({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 });
+      settleSafe(() => ({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 }));
     },
     (error) => {
-      settle({ ok: false, error: error.message });
+      settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
       safeLog("dispatch-run-failed", error);
     }
-  ).catch(() => {
+    // 尾部不再空吞：残余异常必须留痕，否则故障现场彻底消失（复审 Q7-A）。
+  ).catch((error) => {
+    safeLog("dispatch-tail-failed", error);
   });
   return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
 }
@@ -3423,7 +3444,15 @@ var init_workbench = __esm({
           this.onChange(this.snapshot());
         } catch (error) {
           try {
-            this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-notify-failed", where, error: error.message });
+            const snap = this.snapshot();
+            this.log({
+              at: (/* @__PURE__ */ new Date()).toISOString(),
+              action: "gui-lock-notify-failed",
+              where,
+              sessionId: snap.sessionId ?? null,
+              driverId: snap.driverId ?? null,
+              error: error?.message ?? String(error)
+            });
           } catch {
           }
         }
@@ -3434,7 +3463,7 @@ var init_workbench = __esm({
           writeFileSync5(tmp, JSON.stringify(this.state ?? null, null, 2), "utf8");
           renameSync2(tmp, this.lockPath);
         } catch (error) {
-          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-persist-failed", error: error.message });
+          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-persist-failed", error: error?.message ?? String(error) });
         }
       }
     };
@@ -3508,8 +3537,10 @@ data: ${JSON.stringify(payload)}
       }
     };
     JobRegistry = class {
-      constructor(hub) {
+      constructor(hub, { log = () => {
+      } } = {}) {
         this.hub = hub;
+        this.log = log;
         this.jobs = /* @__PURE__ */ new Map();
         this.taskIndex = /* @__PURE__ */ new Map();
       }
@@ -3527,7 +3558,19 @@ data: ${JSON.stringify(payload)}
           pendingApprovals: 0
         };
         this.jobs.set(sessionId, rec);
-        for (const id of taskIds ?? []) this.taskIndex.set(id, sessionId);
+        for (const id of taskIds ?? []) {
+          const prev = this.taskIndex.get(id);
+          if (prev && prev !== sessionId && this.jobs.get(prev)?.phase === "running") {
+            this.log({
+              at: (/* @__PURE__ */ new Date()).toISOString(),
+              action: "job-taskid-collision",
+              taskId: id,
+              from: prev,
+              to: sessionId
+            });
+          }
+          this.taskIndex.set(id, sessionId);
+        }
         this.hub.broadcast("job.phase", rec);
         return rec;
       }
@@ -4301,7 +4344,7 @@ function createPanelServer(opts) {
     const { pathname } = url;
     const q = url.searchParams;
     if (req.method === "GET" && pathname === "/api/health") {
-      return sendJson(res, 200, { ok: true, sessionsRoot, at: (/* @__PURE__ */ new Date()).toISOString(), lock: lock.snapshot() });
+      return sendJson(res, 200, { ok: true, pid: process.pid, sessionsRoot, at: (/* @__PURE__ */ new Date()).toISOString(), lock: lock.snapshot() });
     }
     if (req.method === "GET" && pathname === "/api/lock") {
       return sendJson(res, 200, lock.snapshot());
