@@ -15,14 +15,20 @@
  * gui-lock-conflict 告警（不静默），见 docs/S1-REPORT.md 的已知限制。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
-import { normalizeTask, TaskProtocolError } from '../protocol/task.mjs';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { normalizeTask, TaskProtocolError, validateTaskGraph } from '../protocol/task.mjs';
 import { createSessionDir } from '../controller/CollabController.mjs';
+import { readActivity } from './activity.mjs';
 
 /** GUI 附着成员的 kind（占用真人桌面）。workbuddy-cli 是子进程路线，不占桌面。 */
 export const GUI_KINDS = new Set(['doubao', 'workbuddy', 'dsh']);
 
 const ARTIFACT_LIMIT = 256 * 1024;
+const DIFF_LIMIT = 200 * 1024;
+const GIT_DIFF_OPTS = { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 15000 };
+const execFileAsync = promisify(execFile);
 const BINARY_EXTS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.pdf',
   '.zip', '.gz', '.tar', '.7z', '.rar', '.exe', '.dll', '.so', '.dylib',
@@ -387,6 +393,19 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
     }
   }
 
+  // 依赖图在同步段校验：坏图当场 400，不留空会话、不拿桌面锁
+  try {
+    validateTaskGraph(tasks);
+  } catch (error) {
+    if (error instanceof TaskProtocolError) {
+      return {
+        status: 400,
+        payload: { error: error.message, field: error.field ?? 'dependsOn', index: error.index ?? null },
+      };
+    }
+    throw error;
+  }
+
   // 默认排除模拟成员：mock 的 cost 最低（1/1.2 vs 真成员 2~3），不排除的话按 costScore 必赢，
   // 真活会落到假人身上（2026-12-06 记录：界面派单 20261206064637-workbench 分给了 mock-planner）。
   // 只走链路的演练请求显式传 excludeMocks:false 才放开 mock。
@@ -659,4 +678,88 @@ export function readArtifactFile(sessionDir, taskId) {
     },
     body: buf.subarray(0, ARTIFACT_LIMIT).toString('utf8'),
   };
+}
+
+/**
+ * 任务改动相对 git HEAD 的统一 diff。
+ *
+ * 口径（docs/工作台下一阶段方案-20261206.md §5）：
+ *  - 只认 git：不是仓库、没填改动目录、没有改动记录，都明确返回 reason，不做假 diff；
+ *  - 路径来自任务动态里最后一次 change 记录（已经按 allowedPaths 过滤过），不扫全仓；
+ *  - 只读，单次响应截断 200KB。
+ */
+export async function readTaskDiff(sessionDir, taskId) {
+  if (typeof taskId !== 'string' || !taskId) {
+    return { status: 400, payload: { error: '需要 taskId 参数', field: 'taskId' } };
+  }
+  const tasks = readJsonSafe(join(sessionDir, 'tasks.json')) ?? [];
+  const task = tasks.find((t) => t.taskId === taskId)
+    ?? tasks.find((t) => typeof t.outputPath === 'string'
+      && basename(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
+  if (!task) return { status: 404, payload: { error: `会话里没有任务 ${taskId}` } };
+  if (!task.workspace) {
+    return { status: 200, payload: { base: null, files: [], reason: 'no-workspace', message: '这条任务没有填改动目录，只有会话产物，没有 git 基线' } };
+  }
+  const workspace = resolve(String(task.workspace));
+  if (!existsSync(workspace) || !statSync(workspace).isDirectory()) {
+    return { status: 200, payload: { base: null, files: [], reason: 'no-workspace', message: `改动目录不存在：${task.workspace}` } };
+  }
+  // 取最后一次改动记录：resume 重跑时以最新一次为准
+  const changes = readActivity(sessionDir)
+    .filter((r) => r.kind === 'change' && r.taskId === taskId)
+    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
+  const last = changes[changes.length - 1];
+  const changed = Array.isArray(last?.files) ? last.files : [];
+  if (!changed.length) {
+    return { status: 200, payload: { base: 'git HEAD', files: [], reason: 'no-changes', message: '动态里没有改动文件记录' } };
+  }
+
+  let top;
+  try {
+    const out = await execFileAsync('git', ['-C', workspace, 'rev-parse', '--show-toplevel'], GIT_DIFF_OPTS);
+    top = String(out.stdout ?? '').trim();
+  } catch (error) {
+    const hint = error?.code === 'ENOENT' ? '本机没有 git' : '改动目录不是 git 仓库';
+    return { status: 200, payload: { base: null, files: [], reason: 'not-a-git-repo', message: `${hint}，没有基线可对比` } };
+  }
+  if (!top) return { status: 200, payload: { base: null, files: [], reason: 'not-a-git-repo', message: '取不到仓库根目录' } };
+
+  const paths = changed
+    .slice(0, 40)
+    .map((f) => relative(top, resolve(workspace, String(f.path ?? ''))).replace(/\\/g, '/'))
+    .filter((p) => p && !p.startsWith('..') && !isAbsolute(p));
+  if (!paths.length) {
+    return { status: 200, payload: { base: 'git HEAD', files: [], reason: 'no-changes', message: '改动文件都在仓库外，无法对比' } };
+  }
+
+  let diff = '';
+  try {
+    const out = await execFileAsync('git', ['-c', 'core.quotepath=false', '-C', top, 'diff', '--no-color', 'HEAD', '--', ...paths], GIT_DIFF_OPTS);
+    diff = String(out.stdout ?? '');
+  } catch (error) {
+    return { status: 200, payload: { base: 'git HEAD', files: [], reason: 'git-failed', message: `git diff 失败：${error?.message ?? String(error)}`.slice(0, 300) } };
+  }
+
+  const blocks = diff.split(/^(?=diff --git )/m).filter((b) => b.trim());
+  const files = blocks.map((block) => {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(block);
+    return { path: (m?.[2] ?? '?').replace(/\\/g, '/'), diff: block };
+  });
+  if (!files.length) {
+    return { status: 200, payload: { base: 'git HEAD', files: [], reason: 'no-diff', message: '工作区与 HEAD 无差异（可能已提交或已还原）' } };
+  }
+  let truncated = false;
+  let used = 0;
+  const capped = [];
+  for (const f of files) {
+    if (used + f.diff.length > DIFF_LIMIT) {
+      truncated = true;
+      const left = Math.max(0, DIFF_LIMIT - used);
+      if (left > 200) capped.push({ path: f.path, diff: f.diff.slice(0, left) });
+      break;
+    }
+    used += f.diff.length;
+    capped.push(f);
+  }
+  return { status: 200, payload: { base: 'git HEAD', files: capped, truncated, reason: null } };
 }

@@ -21,13 +21,16 @@ export const TASK_STATUS = {
   ABORTED: 'aborted',
   REJECTED: 'rejected', // 验收不通过
   BLOCKED: 'blocked',   // 成员主动声明卡住（产物含 BLOCKED:），不是失败、不触发额度熔断
+  SKIPPED: 'skipped',   // 上游未通过/被拒 → 这条没执行；不算失败，也不进通过率分母
 };
 
 export class TaskProtocolError extends Error {
-  constructor(message, field) {
+  constructor(message, field, index = null) {
     super(message);
     this.name = 'TaskProtocolError';
     this.field = field;
+    // 批量校验时带上任务下标，派单接口能直接定位到第几条
+    this.index = index;
   }
 }
 
@@ -88,7 +91,41 @@ export function normalizeTask(input, opts = {}) {
     allowedPaths: normalizeAllowedPaths(input.allowedPaths),
     // 由哪个位置做（例如 execute / review）：可选。有哪些位置、每个位置是哪个成员，由方案决定。
     role: normalizeRole(input.role),
+    // 依赖：同批次内先做哪几条。不写就是独立任务，行为与以前完全一致。
+    dependsOn: normalizeDependsOn(input.dependsOn),
+    // 上游没通过时怎么办：skip（默认，直接跳过）或 continue（照跑，适合收尾/汇总类）
+    onUpstreamFail: normalizeOnUpstreamFail(input.onUpstreamFail),
   };
+}
+
+/**
+ * 依赖列表：同批次内的 taskId，去重、最多 20 条。
+ * 只允许小写字母/数字/点/下划线/短横线，避免把路径或空白塞进来。
+ */
+function normalizeDependsOn(raw) {
+  if (raw === undefined || raw === null || raw === '') return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  if (list.length > 20) throw new TaskProtocolError('dependsOn 最多 20 条', 'dependsOn');
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') throw new TaskProtocolError('dependsOn 每一项都必须是字符串（同批次的 taskId）', 'dependsOn');
+    const value = item.trim();
+    if (!value) continue;
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(value)) {
+      throw new TaskProtocolError(`dependsOn 里的任务编号不合法：${value}`, 'dependsOn');
+    }
+    if (!out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+function normalizeOnUpstreamFail(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'skip';
+  const value = String(raw).trim();
+  if (value !== 'skip' && value !== 'continue') {
+    throw new TaskProtocolError(`onUpstreamFail 只能是 skip 或 continue：${value}`, 'onUpstreamFail');
+  }
+  return value;
 }
 
 /**
@@ -203,4 +240,91 @@ export function isInside(child, root) {
 /** 任务是否可安全自动执行（不可逆动作需人工批准）。 */
 export function needsHumanApproval(task) {
   return PERMISSION_LEVELS[task.permissionNeeded] >= PERMISSION_LEVELS.irreversible;
+}
+
+/**
+ * 校验一批任务的依赖图：编号唯一、依赖存在、不能自依赖、不能成环。
+ * 派单时同步调用，坏图在落盘前就被挡住。
+ * @param {Array} tasks 已 normalizeTask 的任务
+ * @returns {Array} 原样返回，便于链式调用
+ */
+export function validateTaskGraph(tasks) {
+  if (!Array.isArray(tasks) || tasks.length === 0) return tasks;
+  const indexById = new Map();
+  tasks.forEach((t, i) => {
+    const id = String(t.taskId);
+    if (indexById.has(id)) {
+      throw new TaskProtocolError(`任务编号重复：${id}`, 'taskId', i);
+    }
+    indexById.set(id, i);
+  });
+
+  for (let i = 0; i < tasks.length; i++) {
+    const deps = Array.isArray(tasks[i].dependsOn) ? tasks[i].dependsOn : [];
+    for (const dep of deps) {
+      if (dep === tasks[i].taskId) {
+        throw new TaskProtocolError(`任务不能依赖自己：${dep}`, 'dependsOn', i);
+      }
+      if (!indexById.has(dep)) {
+        throw new TaskProtocolError(`任务 ${tasks[i].taskId} 依赖的 ${dep} 不存在`, 'dependsOn', i);
+      }
+    }
+  }
+
+  // Kahn 拓扑排序：排不完就是有环
+  const indeg = tasks.map((t) => (Array.isArray(t.dependsOn) ? t.dependsOn.length : 0));
+  const next = new Map();
+  tasks.forEach((t) => {
+    for (const dep of (Array.isArray(t.dependsOn) ? t.dependsOn : [])) {
+      if (!next.has(dep)) next.set(dep, []);
+      next.get(dep).push(t.taskId);
+    }
+  });
+  const queue = tasks.filter((_, i) => indeg[i] === 0).map((t) => t.taskId);
+  let seen = 0;
+  while (queue.length) {
+    const id = queue.shift();
+    seen++;
+    for (const n of next.get(id) ?? []) {
+      const j = indexById.get(n);
+      indeg[j]--;
+      if (indeg[j] === 0) queue.push(n);
+    }
+  }
+  if (seen !== tasks.length) {
+    const cycle = findCycle(tasks, indexById);
+    throw new TaskProtocolError(`依赖成环：${cycle.join(' → ')}`, 'dependsOn', indexById.get(cycle[0]) ?? 0);
+  }
+  return tasks;
+}
+
+/** 在成环的图里找一条环路，只用于报错文案。 */
+function findCycle(tasks, indexById) {
+  const state = new Map(); // 0 未访问 / 1 在栈上 / 2 已完成
+  const stack = [];
+  const visit = (id) => {
+    state.set(id, 1);
+    stack.push(id);
+    for (const dep of (tasks[indexById.get(id)]?.dependsOn ?? [])) {
+      const s = state.get(dep) ?? 0;
+      if (s === 1) {
+        const at = stack.indexOf(dep);
+        return [...stack.slice(at), dep];
+      }
+      if (s === 0) {
+        const found = visit(dep);
+        if (found) return found;
+      }
+    }
+    stack.pop();
+    state.set(id, 2);
+    return null;
+  };
+  for (const t of tasks) {
+    if ((state.get(t.taskId) ?? 0) === 0) {
+      const found = visit(t.taskId);
+      if (found) return found;
+    }
+  }
+  return ['(无法定位)'];
 }

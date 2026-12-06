@@ -87,6 +87,8 @@ function buildController(config, { verbose = true } = {}) {
     sessionsRoot: config.sessionsRoot,
     notifier,
     routePolicy: config.routePolicy,
+    // 调度开关：不配就是串行（与旧行为一致）
+    scheduler: config.scheduler,
     onEvent: verbose
       ? (evt) => {
           if (evt.type === 'discussion.done') console.log(`  讨论完成：${evt.rounds} 轮`);

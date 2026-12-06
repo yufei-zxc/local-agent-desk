@@ -23,7 +23,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { normalizeTask, needsHumanApproval, TASK_STATUS } from '../protocol/task.mjs';
+import { normalizeTask, needsHumanApproval, TASK_STATUS, validateTaskGraph } from '../protocol/task.mjs';
 import { verify } from '../protocol/verifier.mjs';
 import { assertDriver, waitForResult, normalizeStatus } from '../drivers/MemberDriver.mjs';
 import { runDiscussion } from '../debateBridge.mjs';
@@ -31,6 +31,7 @@ import { Notifier } from '../notify/channels.mjs';
 import { rankCandidates } from './router.mjs';
 import { CircuitBreaker } from './circuitBreaker.mjs';
 import { ApprovalStore, ApprovalError, APPROVAL_STATUS } from './approvals.mjs';
+import { TaskScheduler, poolOfDriver, isFailedStatus } from './Scheduler.mjs';
 
 export class CollabController {
   /**
@@ -56,6 +57,12 @@ export class CollabController {
     // maxConcurrent 默认 1：同一成员同时只接一单。顺序执行时不会卡住（执行完即释放），
     // 但为将来的并行执行预留了硬上限。
     this.routePolicy = { maxConcurrent: 1, ...(opts.routePolicy ?? {}) };
+    // 调度：默认串行（与旧行为一致）；parallel=true 才按成员池并发。
+    this.schedulerLimits = {
+      parallel: opts.scheduler?.parallel === true,
+      cliMax: Math.max(1, Number(opts.scheduler?.cliMax) || 2),
+      guiMax: Math.max(1, Number(opts.scheduler?.guiMax) || 1),
+    };
     // 失败熔断：纯内存，进程重启即清空；不写 config、不做持久化禁用。
     // 冷却可配：routePolicy.circuitCooldownMs > 环境变量 AGENT_COLLAB_CIRCUIT_COOLDOWN_MS > 默认 30 分钟。
     this.circuit = opts.circuit ?? new CircuitBreaker({
@@ -179,16 +186,39 @@ export class CollabController {
         : { ...t, taskId, outputPath: join(session.dir, 'artifacts', `${taskId}.md`) };
       return normalizeTask(withPath, { workspaceRoot: session.dir, strictAbsolute: true });
     });
+    // 坏图（编号重复/依赖不存在/自依赖/成环）在落盘前就挡住，不留半截会话
+    validateTaskGraph(tasks);
     writeFileSync(join(session.dir, 'tasks.json'), JSON.stringify(tasks, null, 2), 'utf8');
     ledger({ step: 'tasks.decomposed', count: tasks.length });
 
-    // 3) 执行
-    const results = [];
-    for (const task of tasks) {
-      const r = await this.#executeOne(task, session, ledger, input);
-      results.push(r);
-      this.#afterTask(r, session, ledger, input);
-    }
+    // 3) 执行：按依赖就绪 + 成员池容量调度（默认串行，配置开了才并行）
+    const preferOf = (task) => (typeof input.driverId === 'function' ? input.driverId(task) : input.driverId) ?? null;
+    const results = await new TaskScheduler({
+      tasks,
+      limits: this.schedulerLimits,
+      preview: (task, ctx = {}) => {
+        const d = this.previewRoute(task, input.excludeKinds, preferOf(task), ctx.busyDriverIds ?? []);
+        return { driverId: d.picked?.driver?.id ?? null, pool: poolOfDriver(d.picked?.driver) ?? 'cli' };
+      },
+      execute: (task, ctx) => this.#executeOne(task, session, ledger, {
+        ...input,
+        // 预览已经算过会派给谁：锁住它，避免并行时同一成员被两条任务同时挑中
+        driverId: ctx.driverId ?? preferOf(task),
+      }),
+      onSkip: (task, reason, upstreamId) => {
+        ledger({ step: 'task.skipped', taskId: task.taskId, upstreamId, reason });
+        this.onEvent({ type: 'task.skipped', taskId: task.taskId, upstreamId, reason, sessionId: session.id });
+        return {
+          task, status: TASK_STATUS.SKIPPED, accepted: false,
+          reason, skippedReason: reason, driverId: null,
+        };
+      },
+      onWait: (task, waitingFor) => ({
+        task, status: TASK_STATUS.PENDING, accepted: false,
+        reason: `等上游批准：${waitingFor.join('、')}`, driverId: null,
+      }),
+      onSettled: (r) => this.#afterTask(r, session, ledger, input),
+    }).run();
 
     // 4) 落结果 + 汇总
     writeFileSync(join(session.dir, 'results.json'),
@@ -200,18 +230,25 @@ export class CollabController {
     });
 
     const okCount = results.filter((r) => r.accepted).length;
-    const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
-    const kind = pending.length ? 'approval' : (okCount === results.length ? 'done' : 'partial');
+    // 跳过（上游未通过）不算通过、也不算失败：不进分母，单独报数
+    const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+    const effectiveTotal = results.length - skipped.length;
+    // 等批准的才算「待你批准」；「等上游批准」是依赖没满足，不是等人
+    const pending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
+    const allOk = pending.length === 0 && okCount === effectiveTotal;
+    const kind = pending.length ? 'approval' : (allOk ? 'done' : 'partial');
     await this.notifier.send({
       kind,
-      title: pending.length ? `有 ${pending.length} 个任务待你批准` : `协作完成（${okCount}/${results.length} 通过验收）`,
+      title: pending.length
+        ? `有 ${pending.length} 个任务待你批准`
+        : `协作完成（${okCount}/${effectiveTotal} 通过验收${skipped.length ? `，跳过 ${skipped.length}` : ''}）`,
       text: buildNoticeText({ objective: input.objective, results, summaryPath, session, panelUrl: this.notifier.panelUrl }),
-      meta: { session: session.id, okCount, total: results.length, pending: pending.length },
+      meta: { session: session.id, okCount, total: effectiveTotal, pending: pending.length, skipped: skipped.length },
     });
-    ledger({ step: 'summary.written', path: summaryPath, okCount, total: results.length });
+    ledger({ step: 'summary.written', path: summaryPath, okCount, total: effectiveTotal, skipped: skipped.length });
 
     return {
-      ok: okCount === results.length && pending.length === 0,
+      ok: allOk,
       stage: 'done',
       session,
       discussion,
@@ -312,27 +349,60 @@ export class CollabController {
       if (rec.status === APPROVAL_STATUS.APPROVED) approvedIds.add(task.taskId);
     }
 
-    // 3) 执行已批准的任务
-    for (const task of tasks) {
-      if (!approvedIds.has(task.taskId)) continue;
-      ledger({ step: 'task.approved-run', taskId: task.taskId });
-      const r = await this.#executeOne(task, session, ledger, {
-        approvedTaskIds: approvedIds,
-        pollIntervalMs,
-        hooks: input.hooks,
-        // 续跑时沿用派单时的成员指定（含按任务的位置），否则批准后重跑的任务会换人
-        excludeKinds: input.excludeKinds,
-        driverId: input.driverId,
-      });
-      byId.set(task.taskId, serializeResult(r));
-      this.#afterTask(r, session, ledger, input);
+    // 3) 执行已批准的任务：仍按依赖就绪来，上游没通过就跳过而不是硬跑
+    const statusOf = (id) => (byId.has(id) ? byId.get(id).status : 'waiting');
+    const markSkipped = (task, reason, upstreamId) => {
+      ledger({ step: 'task.skipped', taskId: task.taskId, upstreamId, reason });
+      this.onEvent({ type: 'task.skipped', taskId: task.taskId, upstreamId, reason, sessionId: session.id });
+      return {
+        taskId: task.taskId, title: task.title,
+        status: TASK_STATUS.SKIPPED, accepted: false,
+        reason, skippedReason: reason, driverId: null,
+      };
+    };
+
+    let progressed = true;
+    while (progressed) {
+      progressed = false;
+      for (const task of tasks) {
+        const existing = byId.get(task.taskId);
+        if (existing && existing.status !== TASK_STATUS.PENDING) continue; // 已有终态，不重复跑
+        const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+        const depStatuses = deps.map(statusOf);
+        if (depStatuses.some((s) => s === 'waiting')) continue; // 上游还没轮到
+        const failed = deps.find((d, i) => isFailedStatus(depStatuses[i]));
+        if (failed && task.onUpstreamFail !== 'continue') {
+          byId.set(task.taskId, markSkipped(task, `上游 ${failed} 未通过`, failed));
+          progressed = true;
+          continue;
+        }
+        if (depStatuses.some((s) => s === 'pending')) continue; // 上游还在等批准
+        if (!approvedIds.has(task.taskId)) continue;
+
+        ledger({ step: 'task.approved-run', taskId: task.taskId });
+        const r = await this.#executeOne(task, session, ledger, {
+          approvedTaskIds: approvedIds,
+          pollIntervalMs,
+          hooks: input.hooks,
+          // 续跑时沿用派单时的成员指定（含按任务的位置），否则批准后重跑的任务会换人
+          excludeKinds: input.excludeKinds,
+          driverId: input.driverId,
+        });
+        byId.set(task.taskId, serializeResult(r));
+        this.#afterTask(r, session, ledger, input);
+        progressed = true;
+      }
     }
 
     // 4) 合并结果、重写汇总
     const results = tasks.map((task) => {
       const r = byId.get(task.taskId);
-      return r ? { ...r, task } : {
-        task, status: TASK_STATUS.PENDING, accepted: false, reason: '仍未批准', driverId: null,
+      if (r) return { ...r, task };
+      const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+      const waiting = deps.filter((d) => statusOf(d) === 'pending');
+      return {
+        task, status: TASK_STATUS.PENDING, accepted: false, driverId: null,
+        reason: waiting.length ? `等上游批准：${waiting.join('、')}` : '仍未批准',
       };
     });
     writeFileSync(prevPath, JSON.stringify(results.map(serializeResult), null, 2), 'utf8');
@@ -350,17 +420,20 @@ export class CollabController {
     });
 
     const okCount = results.filter((r) => r.accepted).length;
-    const stillPending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+    const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+    const effectiveTotal = results.length - skipped.length;
+    const stillPending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
+    const allOk = stillPending.length === 0 && okCount === effectiveTotal;
     await this.notifier.send({
-      kind: stillPending.length ? 'approval' : (okCount === results.length ? 'done' : 'partial'),
-      title: `续跑完成（${okCount}/${results.length} 通过验收）`,
+      kind: stillPending.length ? 'approval' : (allOk ? 'done' : 'partial'),
+      title: `续跑完成（${okCount}/${effectiveTotal} 通过验收${skipped.length ? `，跳过 ${skipped.length}` : ''}）`,
       text: buildNoticeText({ objective: meta.objective ?? '', results, summaryPath, session, panelUrl: this.notifier.panelUrl }),
-      meta: { session: session.id, okCount, total: results.length, pending: stillPending.length },
+      meta: { session: session.id, okCount, total: effectiveTotal, pending: stillPending.length, skipped: skipped.length },
     });
-    ledger({ step: 'resume.done', okCount, total: results.length, pending: stillPending.length });
+    ledger({ step: 'resume.done', okCount, total: effectiveTotal, pending: stillPending.length, skipped: skipped.length });
 
     return {
-      ok: okCount === results.length && stillPending.length === 0,
+      ok: allOk,
       stage: 'resumed',
       session,
       tasks,
@@ -607,7 +680,7 @@ export class CollabController {
   }
 
   /** 只做打分不派单，供 CLI/面板预览「这次会派给谁」。 */
-  previewRoute(task, excludeKinds = [], preferDriverId = null) {
+  previewRoute(task, excludeKinds = [], preferDriverId = null, excludeDriverIds = []) {
     return rankCandidates({
       task,
       drivers: this.drivers,
@@ -616,6 +689,7 @@ export class CollabController {
       inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
       policy: this.routePolicy,
       excludeKinds,
+      excludeDriverIds,
       preferDriverId,
       circuitOf: (id) => this.circuit.stateOf(id),
     });
@@ -725,6 +799,7 @@ export function serializeResult(r) {
     status: r.status,
     accepted: Boolean(r.accepted),
     reason: r.reason ?? null,
+    skippedReason: typeof r.skippedReason === 'string' && r.skippedReason ? r.skippedReason : null,
     reply: typeof r.reply === 'string' && r.reply ? r.reply : null,
     driverId: r.driverId ?? r.handle?.driverId ?? null,
     approvalId: r.approvalId ?? null,
@@ -838,7 +913,7 @@ function renderSummary({ objective, discussion, results, session }) {
     lines.push(`| ${i + 1} | ${r.task.title} | ${member} | ${score} | ${r.status} | ${accepted} |`);
   });
 
-  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
   if (pending.length) {
     lines.push('', '## 待人工批准', '',
       '以下任务涉及不可逆动作，未批准前不会执行：', '');
@@ -848,6 +923,15 @@ function renderSummary({ objective, discussion, results, session }) {
     lines.push('',
       '批准：`node src/cli.mjs approve <会话目录> <taskId>`',
       '拒绝：`node src/cli.mjs reject <会话目录> <taskId>`');
+  }
+
+  const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+  if (skipped.length) {
+    lines.push('', '## 跳过（上游未通过）', '',
+      '这些任务没有执行，也不算失败：', '');
+    for (const s of skipped) {
+      lines.push(`- \`${s.task.taskId}\` ${s.task.title} — ${s.skippedReason ?? s.reason ?? '上游未通过'}`);
+    }
   }
 
   const blocked = results.filter((r) => r.status === TASK_STATUS.BLOCKED);
@@ -862,7 +946,8 @@ function renderSummary({ objective, discussion, results, session }) {
   lines.push('', '## 产物', '');
   for (const r of results) {
     const note = r.accepted ? ''
-      : (r.status === TASK_STATUS.BLOCKED ? '（阻塞）' : '（未通过验收）');
+      : (r.status === TASK_STATUS.SKIPPED ? '（跳过，未执行）'
+        : r.status === TASK_STATUS.BLOCKED ? '（阻塞）' : '（未通过验收）');
     lines.push(`- \`${r.task.outputPath}\`${note}`);
   }
 
@@ -874,8 +959,10 @@ function renderSummary({ objective, discussion, results, session }) {
 
 function buildNoticeText({ objective, results, summaryPath, session, panelUrl }) {
   const ok = results.filter((r) => r.accepted).length;
-  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
-  const lines = [`目标：${objective}`, `验收通过：${ok}/${results.length}`];
+  const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+  const total = results.length - skipped.length;
+  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
+  const lines = [`目标：${objective}`, `验收通过：${ok}/${total}${skipped.length ? `，跳过 ${skipped.length}` : ''}`];
   if (pending.length) {
     lines.push(`待批准（${pending.length}）：${pending.map((p) => p.task.title).join('、')}`);
     // 有面板就给能点的入口，没有才退化成命令行 —— 通知的第一用途是让人立刻动手
@@ -886,8 +973,10 @@ function buildNoticeText({ objective, results, summaryPath, session, panelUrl })
       lines.push(`批准入口：${session.dir}（cli approve / reject）`);
     }
   }
-  const failed = results.filter((r) => !r.accepted && r.status !== TASK_STATUS.PENDING);
+  const failed = results.filter((r) => !r.accepted
+    && r.status !== TASK_STATUS.PENDING && r.status !== TASK_STATUS.SKIPPED);
   if (failed.length) lines.push(`未通过：${failed.map((f) => `${f.task.title}（${f.reason}）`).join('、')}`);
+  if (skipped.length) lines.push(`跳过：${skipped.map((s) => s.task.title).join('、')}`);
   lines.push(`总结：${summaryPath}`);
   return lines.join('\n');
 }

@@ -6,6 +6,12 @@
     "maxConcurrent": 1,
     "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }
   },
+  "scheduler": {
+    "parallel": false,
+    "cliMax": 2,
+    "guiMax": 1,
+    "$comment": "parallel=false 时逐条串行（旧行为）。开了以后：GUI 成员固定 1 个（抢真人桌面），CLI 成员最多 cliMax 个；同一改动目录的写任务仍然串行。"
+  },
   "panel": {
     "port": 7788,
     "host": "127.0.0.1",

@@ -111,6 +111,7 @@ export function rankCandidates(opts) {
     inFlightOf = () => 0,
     policy = {},
     excludeKinds = [],
+    excludeDriverIds = [],
     preferDriverId = null,
     circuitOf = () => null,
   } = opts;
@@ -126,10 +127,16 @@ export function rankCandidates(opts) {
   // 硬约束 0：调用方显式排除的成员类型（真实派单排除 mock，只有链路测试才放开）。
   // 放在最前面：被排除的成员连「候选」都不算，不进打分，也不抢 minCost 基准。
   const excluded = Array.isArray(excludeKinds) ? excludeKinds : [];
+  const excludedIds = Array.isArray(excludeDriverIds) ? excludeDriverIds : [];
 
   for (const driver of drivers) {
     if (excluded.length && excluded.includes(driver.kind)) {
       rejected.push({ driverId: driver.id, reason: `已排除：kind=${driver.kind}` });
+      continue;
+    }
+    // 并行调度用：这一轮已经被别的任务占住的成员，不能再被挑一次
+    if (excludedIds.includes(driver.id)) {
+      rejected.push({ driverId: driver.id, reason: '本轮已占用（并行调度）' });
       continue;
     }
     const caps = normalizeCapabilities(driver.capabilities);

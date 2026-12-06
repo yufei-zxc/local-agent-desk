@@ -56,8 +56,36 @@ function normalizeTask(input, opts = {}) {
     workspace: normalizeWorkspace(input.workspace),
     allowedPaths: normalizeAllowedPaths(input.allowedPaths),
     // 由哪个位置做（例如 execute / review）：可选。有哪些位置、每个位置是哪个成员，由方案决定。
-    role: normalizeRole(input.role)
+    role: normalizeRole(input.role),
+    // 依赖：同批次内先做哪几条。不写就是独立任务，行为与以前完全一致。
+    dependsOn: normalizeDependsOn(input.dependsOn),
+    // 上游没通过时怎么办：skip（默认，直接跳过）或 continue（照跑，适合收尾/汇总类）
+    onUpstreamFail: normalizeOnUpstreamFail(input.onUpstreamFail)
   };
+}
+function normalizeDependsOn(raw) {
+  if (raw === void 0 || raw === null || raw === "") return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  if (list.length > 20) throw new TaskProtocolError("dependsOn \u6700\u591A 20 \u6761", "dependsOn");
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== "string") throw new TaskProtocolError("dependsOn \u6BCF\u4E00\u9879\u90FD\u5FC5\u987B\u662F\u5B57\u7B26\u4E32\uFF08\u540C\u6279\u6B21\u7684 taskId\uFF09", "dependsOn");
+    const value = item.trim();
+    if (!value) continue;
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(value)) {
+      throw new TaskProtocolError(`dependsOn \u91CC\u7684\u4EFB\u52A1\u7F16\u53F7\u4E0D\u5408\u6CD5\uFF1A${value}`, "dependsOn");
+    }
+    if (!out.includes(value)) out.push(value);
+  }
+  return out;
+}
+function normalizeOnUpstreamFail(raw) {
+  if (raw === void 0 || raw === null || raw === "") return "skip";
+  const value = String(raw).trim();
+  if (value !== "skip" && value !== "continue") {
+    throw new TaskProtocolError(`onUpstreamFail \u53EA\u80FD\u662F skip \u6216 continue\uFF1A${value}`, "onUpstreamFail");
+  }
+  return value;
 }
 function normalizeRole(raw) {
   if (raw === void 0 || raw === null || raw === "") return null;
@@ -149,6 +177,81 @@ function isInside(child, root) {
 function needsHumanApproval(task) {
   return PERMISSION_LEVELS[task.permissionNeeded] >= PERMISSION_LEVELS.irreversible;
 }
+function validateTaskGraph(tasks) {
+  if (!Array.isArray(tasks) || tasks.length === 0) return tasks;
+  const indexById = /* @__PURE__ */ new Map();
+  tasks.forEach((t, i) => {
+    const id = String(t.taskId);
+    if (indexById.has(id)) {
+      throw new TaskProtocolError(`\u4EFB\u52A1\u7F16\u53F7\u91CD\u590D\uFF1A${id}`, "taskId", i);
+    }
+    indexById.set(id, i);
+  });
+  for (let i = 0; i < tasks.length; i++) {
+    const deps = Array.isArray(tasks[i].dependsOn) ? tasks[i].dependsOn : [];
+    for (const dep of deps) {
+      if (dep === tasks[i].taskId) {
+        throw new TaskProtocolError(`\u4EFB\u52A1\u4E0D\u80FD\u4F9D\u8D56\u81EA\u5DF1\uFF1A${dep}`, "dependsOn", i);
+      }
+      if (!indexById.has(dep)) {
+        throw new TaskProtocolError(`\u4EFB\u52A1 ${tasks[i].taskId} \u4F9D\u8D56\u7684 ${dep} \u4E0D\u5B58\u5728`, "dependsOn", i);
+      }
+    }
+  }
+  const indeg = tasks.map((t) => Array.isArray(t.dependsOn) ? t.dependsOn.length : 0);
+  const next = /* @__PURE__ */ new Map();
+  tasks.forEach((t) => {
+    for (const dep of Array.isArray(t.dependsOn) ? t.dependsOn : []) {
+      if (!next.has(dep)) next.set(dep, []);
+      next.get(dep).push(t.taskId);
+    }
+  });
+  const queue = tasks.filter((_, i) => indeg[i] === 0).map((t) => t.taskId);
+  let seen = 0;
+  while (queue.length) {
+    const id = queue.shift();
+    seen++;
+    for (const n of next.get(id) ?? []) {
+      const j = indexById.get(n);
+      indeg[j]--;
+      if (indeg[j] === 0) queue.push(n);
+    }
+  }
+  if (seen !== tasks.length) {
+    const cycle = findCycle(tasks, indexById);
+    throw new TaskProtocolError(`\u4F9D\u8D56\u6210\u73AF\uFF1A${cycle.join(" \u2192 ")}`, "dependsOn", indexById.get(cycle[0]) ?? 0);
+  }
+  return tasks;
+}
+function findCycle(tasks, indexById) {
+  const state = /* @__PURE__ */ new Map();
+  const stack = [];
+  const visit = (id) => {
+    state.set(id, 1);
+    stack.push(id);
+    for (const dep of tasks[indexById.get(id)]?.dependsOn ?? []) {
+      const s = state.get(dep) ?? 0;
+      if (s === 1) {
+        const at = stack.indexOf(dep);
+        return [...stack.slice(at), dep];
+      }
+      if (s === 0) {
+        const found = visit(dep);
+        if (found) return found;
+      }
+    }
+    stack.pop();
+    state.set(id, 2);
+    return null;
+  };
+  for (const t of tasks) {
+    if ((state.get(t.taskId) ?? 0) === 0) {
+      const found = visit(t.taskId);
+      if (found) return found;
+    }
+  }
+  return ["(\u65E0\u6CD5\u5B9A\u4F4D)"];
+}
 var PERMISSION_LEVELS, TASK_STATUS, TaskProtocolError;
 var init_task = __esm({
   "src/protocol/task.mjs"() {
@@ -162,14 +265,17 @@ var init_task = __esm({
       ABORTED: "aborted",
       REJECTED: "rejected",
       // 验收不通过
-      BLOCKED: "blocked"
+      BLOCKED: "blocked",
       // 成员主动声明卡住（产物含 BLOCKED:），不是失败、不触发额度熔断
+      SKIPPED: "skipped"
+      // 上游未通过/被拒 → 这条没执行；不算失败，也不进通过率分母
     };
     TaskProtocolError = class extends Error {
-      constructor(message, field) {
+      constructor(message, field, index = null) {
         super(message);
         this.name = "TaskProtocolError";
         this.field = field;
+        this.index = index;
       }
     };
   }
@@ -2303,6 +2409,7 @@ function rankCandidates(opts) {
     inFlightOf = () => 0,
     policy = {},
     excludeKinds = [],
+    excludeDriverIds = [],
     preferDriverId = null,
     circuitOf = () => null
   } = opts;
@@ -2313,9 +2420,14 @@ function rankCandidates(opts) {
   const rejected = [];
   const candidates = [];
   const excluded = Array.isArray(excludeKinds) ? excludeKinds : [];
+  const excludedIds = Array.isArray(excludeDriverIds) ? excludeDriverIds : [];
   for (const driver of drivers) {
     if (excluded.length && excluded.includes(driver.kind)) {
       rejected.push({ driverId: driver.id, reason: `\u5DF2\u6392\u9664\uFF1Akind=${driver.kind}` });
+      continue;
+    }
+    if (excludedIds.includes(driver.id)) {
+      rejected.push({ driverId: driver.id, reason: "\u672C\u8F6E\u5DF2\u5360\u7528\uFF08\u5E76\u884C\u8C03\u5EA6\uFF09" });
       continue;
     }
     const caps = normalizeCapabilities(driver.capabilities);
@@ -2663,6 +2775,149 @@ var init_approvals = __esm({
   }
 });
 
+// src/controller/Scheduler.mjs
+function poolOfDriver(driver) {
+  if (!driver) return null;
+  if (driver.pool === POOL.GUI || driver.pool === POOL.CLI) return driver.pool;
+  const kind = driver.kind;
+  return kind === "mock" || kind === "workbuddy-cli" ? POOL.CLI : POOL.GUI;
+}
+function isFailedStatus(status) {
+  return status === "failed" || status === "rejected" || status === "aborted" || status === "blocked" || status === "skipped";
+}
+var POOL, TaskScheduler;
+var init_Scheduler = __esm({
+  "src/controller/Scheduler.mjs"() {
+    POOL = { GUI: "gui", CLI: "cli" };
+    TaskScheduler = class {
+      /**
+       * @param {object} opts
+       * @param {Array} opts.tasks 已规范化的任务
+       * @param {(task: object, ctx: {driverId: string|null}) => Promise<object>} opts.execute
+       * @param {(task: object) => ({driverId: string|null, pool: string}|null)} opts.preview 路由预览
+       * @param {{parallel?: boolean, cliMax?: number, guiMax?: number}} [opts.limits]
+       * @param {(task: object, reason: string, upstreamId: string) => object} opts.onSkip 生成 skipped 结果
+       * @param {(task: object, waitingFor: string[]) => object} [opts.onWait] 生成「等上游批准」结果
+       * @param {(result: object) => void} [opts.onSettled] 每条任务结束后的回调（不等待）
+       * @param {(task: object) => boolean} [opts.isWrite] 是否写任务（决定同目录串行）
+       * @param {(task: object) => string|null} [opts.workspaceOf]
+       */
+      constructor(opts) {
+        this.tasks = opts.tasks;
+        this.execute = opts.execute;
+        this.preview = opts.preview;
+        this.limits = {
+          parallel: opts.limits?.parallel === true,
+          cliMax: Math.max(1, Number(opts.limits?.cliMax) || 2),
+          guiMax: Math.max(1, Number(opts.limits?.guiMax) || 1)
+        };
+        this.onSkip = opts.onSkip;
+        this.onWait = opts.onWait ?? ((task, waitingFor) => ({
+          task,
+          status: "pending",
+          accepted: false,
+          reason: `\u7B49\u4E0A\u6E38\u6279\u51C6\uFF1A${waitingFor.join("\u3001")}`
+        }));
+        this.onSettled = opts.onSettled ?? (() => {
+        });
+        this.isWrite = opts.isWrite ?? ((task) => task.permissionNeeded !== "read");
+        this.workspaceOf = opts.workspaceOf ?? ((task) => task.workspace ?? null);
+      }
+      async run() {
+        const tasks = this.tasks;
+        const n = tasks.length;
+        const results = new Array(n).fill(null);
+        const indexById = new Map(tasks.map((t, i) => [t.taskId, i]));
+        const running = /* @__PURE__ */ new Map();
+        const slots = { [POOL.CLI]: 0, [POOL.GUI]: 0 };
+        const workspaceUsers = /* @__PURE__ */ new Map();
+        const busyDrivers = /* @__PURE__ */ new Set();
+        const maxTotal = this.limits.parallel ? this.limits.cliMax + this.limits.guiMax : 1;
+        const settledCount = () => results.reduce((s, r) => s + (r ? 1 : 0), 0);
+        const depStatus = (id) => {
+          const i = indexById.get(id);
+          if (i === void 0) return "missing";
+          return results[i] ? results[i].status : "waiting";
+        };
+        outer:
+          while (settledCount() < n) {
+            let changed = true;
+            while (changed) {
+              changed = false;
+              for (let i = 0; i < n; i++) {
+                if (results[i]) continue;
+                const deps = Array.isArray(tasks[i].dependsOn) ? tasks[i].dependsOn : [];
+                if (!deps.length) continue;
+                const statuses = deps.map((d) => ({ id: d, status: depStatus(d) }));
+                if (statuses.some((s) => s.status === "waiting")) continue;
+                const failed = statuses.find((s) => isFailedStatus(s.status));
+                if (failed && tasks[i].onUpstreamFail !== "continue") {
+                  results[i] = this.onSkip(tasks[i], `\u4E0A\u6E38 ${failed.id} \u672A\u901A\u8FC7`, failed.id);
+                  this.onSettled(results[i]);
+                  changed = true;
+                }
+              }
+            }
+            const forced = running.size === 0 && settledCount() < n;
+            let started = 0;
+            for (let i = 0; i < n; i++) {
+              if (results[i] || running.has(i)) continue;
+              if (running.size >= maxTotal) break;
+              const deps = Array.isArray(tasks[i].dependsOn) ? tasks[i].dependsOn : [];
+              const depStates = deps.map(depStatus);
+              if (depStates.some((s) => s === "waiting")) continue;
+              const notDone = depStates.find((s) => s !== "done");
+              if (notDone === "pending") continue;
+              if (notDone && tasks[i].onUpstreamFail !== "continue") continue;
+              const pv = this.preview ? this.preview(tasks[i], { busyDriverIds: [...busyDrivers] }) : null;
+              if (!pv && running.size > 0) continue;
+              const pool = pv?.pool === POOL.GUI ? POOL.GUI : POOL.CLI;
+              const cap = pool === POOL.GUI ? this.limits.guiMax : this.limits.cliMax;
+              if (slots[pool] >= cap) continue;
+              const ws = this.workspaceOf(tasks[i]);
+              const write = this.isWrite(tasks[i]);
+              if (write && ws && (workspaceUsers.get(ws) ?? 0) > 0) continue;
+              slots[pool] += 1;
+              if (write && ws) workspaceUsers.set(ws, (workspaceUsers.get(ws) ?? 0) + 1);
+              if (pv?.driverId) busyDrivers.add(pv.driverId);
+              started += 1;
+              const task = tasks[i];
+              const p = Promise.resolve().then(() => this.execute(task, { driverId: pv?.driverId ?? null })).catch((error) => ({
+                task,
+                status: "failed",
+                accepted: false,
+                reason: `\u6267\u884C\u5F02\u5E38\uFF1A${error?.message ?? String(error)}`,
+                driverId: null
+              })).then((r) => {
+                results[i] = r;
+                this.onSettled(r);
+              }).finally(() => {
+                slots[pool] -= 1;
+                if (write && ws) workspaceUsers.set(ws, Math.max(0, (workspaceUsers.get(ws) ?? 1) - 1));
+                if (pv?.driverId) busyDrivers.delete(pv.driverId);
+                running.delete(i);
+              });
+              running.set(i, p);
+            }
+            if (running.size === 0) {
+              if (started === 0) break outer;
+              continue;
+            }
+            await Promise.race([...running.values()]);
+          }
+        for (let i = 0; i < n; i++) {
+          if (results[i]) continue;
+          const deps = Array.isArray(tasks[i].dependsOn) ? tasks[i].dependsOn : [];
+          const waitingFor = deps.filter((d) => depStatus(d) === "pending");
+          results[i] = this.onWait(tasks[i], waitingFor.length ? waitingFor : deps);
+          this.onSettled(results[i]);
+        }
+        return results;
+      }
+    };
+  }
+});
+
 // src/controller/CollabController.mjs
 import { appendFileSync as appendFileSync2, existsSync as existsSync7, mkdirSync as mkdirSync5, readFileSync as readFileSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename, join as join6 } from "node:path";
@@ -2679,6 +2934,7 @@ function serializeResult(r) {
     status: r.status,
     accepted: Boolean(r.accepted),
     reason: r.reason ?? null,
+    skippedReason: typeof r.skippedReason === "string" && r.skippedReason ? r.skippedReason : null,
     reply: typeof r.reply === "string" && r.reply ? r.reply : null,
     driverId: r.driverId ?? r.handle?.driverId ?? null,
     approvalId: r.approvalId ?? null,
@@ -2773,7 +3029,7 @@ function renderSummary({ objective, discussion, results, session }) {
     const accepted = r.accepted ? "\u901A\u8FC7" : r.reason ?? "\u672A\u901A\u8FC7";
     lines.push(`| ${i + 1} | ${r.task.title} | ${member} | ${score} | ${r.status} | ${accepted} |`);
   });
-  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
   if (pending.length) {
     lines.push(
       "",
@@ -2791,6 +3047,19 @@ function renderSummary({ objective, discussion, results, session }) {
       "\u62D2\u7EDD\uFF1A`node src/cli.mjs reject <\u4F1A\u8BDD\u76EE\u5F55> <taskId>`"
     );
   }
+  const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+  if (skipped.length) {
+    lines.push(
+      "",
+      "## \u8DF3\u8FC7\uFF08\u4E0A\u6E38\u672A\u901A\u8FC7\uFF09",
+      "",
+      "\u8FD9\u4E9B\u4EFB\u52A1\u6CA1\u6709\u6267\u884C\uFF0C\u4E5F\u4E0D\u7B97\u5931\u8D25\uFF1A",
+      ""
+    );
+    for (const s of skipped) {
+      lines.push(`- \`${s.task.taskId}\` ${s.task.title} \u2014 ${s.skippedReason ?? s.reason ?? "\u4E0A\u6E38\u672A\u901A\u8FC7"}`);
+    }
+  }
   const blocked = results.filter((r) => r.status === TASK_STATUS.BLOCKED);
   if (blocked.length) {
     lines.push(
@@ -2806,7 +3075,7 @@ function renderSummary({ objective, discussion, results, session }) {
   }
   lines.push("", "## \u4EA7\u7269", "");
   for (const r of results) {
-    const note = r.accepted ? "" : r.status === TASK_STATUS.BLOCKED ? "\uFF08\u963B\u585E\uFF09" : "\uFF08\u672A\u901A\u8FC7\u9A8C\u6536\uFF09";
+    const note = r.accepted ? "" : r.status === TASK_STATUS.SKIPPED ? "\uFF08\u8DF3\u8FC7\uFF0C\u672A\u6267\u884C\uFF09" : r.status === TASK_STATUS.BLOCKED ? "\uFF08\u963B\u585E\uFF09" : "\uFF08\u672A\u901A\u8FC7\u9A8C\u6536\uFF09";
     lines.push(`- \`${r.task.outputPath}\`${note}`);
   }
   if (discussion?.plan) {
@@ -2816,8 +3085,10 @@ function renderSummary({ objective, discussion, results, session }) {
 }
 function buildNoticeText({ objective, results, summaryPath, session, panelUrl }) {
   const ok = results.filter((r) => r.accepted).length;
-  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
-  const lines = [`\u76EE\u6807\uFF1A${objective}`, `\u9A8C\u6536\u901A\u8FC7\uFF1A${ok}/${results.length}`];
+  const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+  const total = results.length - skipped.length;
+  const pending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
+  const lines = [`\u76EE\u6807\uFF1A${objective}`, `\u9A8C\u6536\u901A\u8FC7\uFF1A${ok}/${total}${skipped.length ? `\uFF0C\u8DF3\u8FC7 ${skipped.length}` : ""}`];
   if (pending.length) {
     lines.push(`\u5F85\u6279\u51C6\uFF08${pending.length}\uFF09\uFF1A${pending.map((p) => p.task.title).join("\u3001")}`);
     if (panelUrl) {
@@ -2827,8 +3098,9 @@ function buildNoticeText({ objective, results, summaryPath, session, panelUrl })
       lines.push(`\u6279\u51C6\u5165\u53E3\uFF1A${session.dir}\uFF08cli approve / reject\uFF09`);
     }
   }
-  const failed = results.filter((r) => !r.accepted && r.status !== TASK_STATUS.PENDING);
+  const failed = results.filter((r) => !r.accepted && r.status !== TASK_STATUS.PENDING && r.status !== TASK_STATUS.SKIPPED);
   if (failed.length) lines.push(`\u672A\u901A\u8FC7\uFF1A${failed.map((f) => `${f.task.title}\uFF08${f.reason}\uFF09`).join("\u3001")}`);
+  if (skipped.length) lines.push(`\u8DF3\u8FC7\uFF1A${skipped.map((s) => s.task.title).join("\u3001")}`);
   lines.push(`\u603B\u7ED3\uFF1A${summaryPath}`);
   return lines.join("\n");
 }
@@ -2843,6 +3115,7 @@ var init_CollabController = __esm({
     init_router();
     init_circuitBreaker();
     init_approvals();
+    init_Scheduler();
     CollabController = class {
       /**
        * @param {object} opts
@@ -2866,6 +3139,11 @@ ${problems.join("\n")}`);
         this.onEvent = opts.onEvent ?? (() => {
         });
         this.routePolicy = { maxConcurrent: 1, ...opts.routePolicy ?? {} };
+        this.schedulerLimits = {
+          parallel: opts.scheduler?.parallel === true,
+          cliMax: Math.max(1, Number(opts.scheduler?.cliMax) || 2),
+          guiMax: Math.max(1, Number(opts.scheduler?.guiMax) || 1)
+        };
         this.circuit = opts.circuit ?? new CircuitBreaker({
           cooldownMs: this.routePolicy.circuitCooldownMs ?? opts.circuitCooldownMs
         });
@@ -2975,14 +3253,43 @@ ${problems.join("\n")}`);
           const withPath = t.outputPath ? { ...t, taskId } : { ...t, taskId, outputPath: join6(session.dir, "artifacts", `${taskId}.md`) };
           return normalizeTask(withPath, { workspaceRoot: session.dir, strictAbsolute: true });
         });
+        validateTaskGraph(tasks);
         writeFileSync4(join6(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
         ledger({ step: "tasks.decomposed", count: tasks.length });
-        const results = [];
-        for (const task of tasks) {
-          const r = await this.#executeOne(task, session, ledger, input);
-          results.push(r);
-          this.#afterTask(r, session, ledger, input);
-        }
+        const preferOf = (task) => (typeof input.driverId === "function" ? input.driverId(task) : input.driverId) ?? null;
+        const results = await new TaskScheduler({
+          tasks,
+          limits: this.schedulerLimits,
+          preview: (task, ctx = {}) => {
+            const d = this.previewRoute(task, input.excludeKinds, preferOf(task), ctx.busyDriverIds ?? []);
+            return { driverId: d.picked?.driver?.id ?? null, pool: poolOfDriver(d.picked?.driver) ?? "cli" };
+          },
+          execute: (task, ctx) => this.#executeOne(task, session, ledger, {
+            ...input,
+            // 预览已经算过会派给谁：锁住它，避免并行时同一成员被两条任务同时挑中
+            driverId: ctx.driverId ?? preferOf(task)
+          }),
+          onSkip: (task, reason, upstreamId) => {
+            ledger({ step: "task.skipped", taskId: task.taskId, upstreamId, reason });
+            this.onEvent({ type: "task.skipped", taskId: task.taskId, upstreamId, reason, sessionId: session.id });
+            return {
+              task,
+              status: TASK_STATUS.SKIPPED,
+              accepted: false,
+              reason,
+              skippedReason: reason,
+              driverId: null
+            };
+          },
+          onWait: (task, waitingFor) => ({
+            task,
+            status: TASK_STATUS.PENDING,
+            accepted: false,
+            reason: `\u7B49\u4E0A\u6E38\u6279\u51C6\uFF1A${waitingFor.join("\u3001")}`,
+            driverId: null
+          }),
+          onSettled: (r) => this.#afterTask(r, session, ledger, input)
+        }).run();
         writeFileSync4(
           join6(session.dir, "results.json"),
           JSON.stringify(results.map(serializeResult), null, 2),
@@ -2994,17 +3301,20 @@ ${problems.join("\n")}`);
           results
         });
         const okCount = results.filter((r) => r.accepted).length;
-        const pending = results.filter((r) => r.status === TASK_STATUS.PENDING);
-        const kind = pending.length ? "approval" : okCount === results.length ? "done" : "partial";
+        const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+        const effectiveTotal = results.length - skipped.length;
+        const pending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
+        const allOk = pending.length === 0 && okCount === effectiveTotal;
+        const kind = pending.length ? "approval" : allOk ? "done" : "partial";
         await this.notifier.send({
           kind,
-          title: pending.length ? `\u6709 ${pending.length} \u4E2A\u4EFB\u52A1\u5F85\u4F60\u6279\u51C6` : `\u534F\u4F5C\u5B8C\u6210\uFF08${okCount}/${results.length} \u901A\u8FC7\u9A8C\u6536\uFF09`,
+          title: pending.length ? `\u6709 ${pending.length} \u4E2A\u4EFB\u52A1\u5F85\u4F60\u6279\u51C6` : `\u534F\u4F5C\u5B8C\u6210\uFF08${okCount}/${effectiveTotal} \u901A\u8FC7\u9A8C\u6536${skipped.length ? `\uFF0C\u8DF3\u8FC7 ${skipped.length}` : ""}\uFF09`,
           text: buildNoticeText({ objective: input.objective, results, summaryPath, session, panelUrl: this.notifier.panelUrl }),
-          meta: { session: session.id, okCount, total: results.length, pending: pending.length }
+          meta: { session: session.id, okCount, total: effectiveTotal, pending: pending.length, skipped: skipped.length }
         });
-        ledger({ step: "summary.written", path: summaryPath, okCount, total: results.length });
+        ledger({ step: "summary.written", path: summaryPath, okCount, total: effectiveTotal, skipped: skipped.length });
         return {
-          ok: okCount === results.length && pending.length === 0,
+          ok: allOk,
           stage: "done",
           session,
           discussion,
@@ -3093,28 +3403,62 @@ ${problems.join("\n")}`);
           }
           if (rec.status === APPROVAL_STATUS.APPROVED) approvedIds.add(task.taskId);
         }
-        for (const task of tasks) {
-          if (!approvedIds.has(task.taskId)) continue;
-          ledger({ step: "task.approved-run", taskId: task.taskId });
-          const r = await this.#executeOne(task, session, ledger, {
-            approvedTaskIds: approvedIds,
-            pollIntervalMs,
-            hooks: input.hooks,
-            // 续跑时沿用派单时的成员指定（含按任务的位置），否则批准后重跑的任务会换人
-            excludeKinds: input.excludeKinds,
-            driverId: input.driverId
-          });
-          byId.set(task.taskId, serializeResult(r));
-          this.#afterTask(r, session, ledger, input);
+        const statusOf = (id) => byId.has(id) ? byId.get(id).status : "waiting";
+        const markSkipped = (task, reason, upstreamId) => {
+          ledger({ step: "task.skipped", taskId: task.taskId, upstreamId, reason });
+          this.onEvent({ type: "task.skipped", taskId: task.taskId, upstreamId, reason, sessionId: session.id });
+          return {
+            taskId: task.taskId,
+            title: task.title,
+            status: TASK_STATUS.SKIPPED,
+            accepted: false,
+            reason,
+            skippedReason: reason,
+            driverId: null
+          };
+        };
+        let progressed = true;
+        while (progressed) {
+          progressed = false;
+          for (const task of tasks) {
+            const existing = byId.get(task.taskId);
+            if (existing && existing.status !== TASK_STATUS.PENDING) continue;
+            const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+            const depStatuses = deps.map(statusOf);
+            if (depStatuses.some((s) => s === "waiting")) continue;
+            const failed = deps.find((d, i) => isFailedStatus(depStatuses[i]));
+            if (failed && task.onUpstreamFail !== "continue") {
+              byId.set(task.taskId, markSkipped(task, `\u4E0A\u6E38 ${failed} \u672A\u901A\u8FC7`, failed));
+              progressed = true;
+              continue;
+            }
+            if (depStatuses.some((s) => s === "pending")) continue;
+            if (!approvedIds.has(task.taskId)) continue;
+            ledger({ step: "task.approved-run", taskId: task.taskId });
+            const r = await this.#executeOne(task, session, ledger, {
+              approvedTaskIds: approvedIds,
+              pollIntervalMs,
+              hooks: input.hooks,
+              // 续跑时沿用派单时的成员指定（含按任务的位置），否则批准后重跑的任务会换人
+              excludeKinds: input.excludeKinds,
+              driverId: input.driverId
+            });
+            byId.set(task.taskId, serializeResult(r));
+            this.#afterTask(r, session, ledger, input);
+            progressed = true;
+          }
         }
         const results = tasks.map((task) => {
           const r = byId.get(task.taskId);
-          return r ? { ...r, task } : {
+          if (r) return { ...r, task };
+          const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+          const waiting = deps.filter((d) => statusOf(d) === "pending");
+          return {
             task,
             status: TASK_STATUS.PENDING,
             accepted: false,
-            reason: "\u4ECD\u672A\u6279\u51C6",
-            driverId: null
+            driverId: null,
+            reason: waiting.length ? `\u7B49\u4E0A\u6E38\u6279\u51C6\uFF1A${waiting.join("\u3001")}` : "\u4ECD\u672A\u6279\u51C6"
           };
         });
         writeFileSync4(prevPath, JSON.stringify(results.map(serializeResult), null, 2), "utf8");
@@ -3128,16 +3472,19 @@ ${problems.join("\n")}`);
           results
         });
         const okCount = results.filter((r) => r.accepted).length;
-        const stillPending = results.filter((r) => r.status === TASK_STATUS.PENDING);
+        const skipped = results.filter((r) => r.status === TASK_STATUS.SKIPPED);
+        const effectiveTotal = results.length - skipped.length;
+        const stillPending = results.filter((r) => r.status === TASK_STATUS.PENDING && r.approvalId);
+        const allOk = stillPending.length === 0 && okCount === effectiveTotal;
         await this.notifier.send({
-          kind: stillPending.length ? "approval" : okCount === results.length ? "done" : "partial",
-          title: `\u7EED\u8DD1\u5B8C\u6210\uFF08${okCount}/${results.length} \u901A\u8FC7\u9A8C\u6536\uFF09`,
+          kind: stillPending.length ? "approval" : allOk ? "done" : "partial",
+          title: `\u7EED\u8DD1\u5B8C\u6210\uFF08${okCount}/${effectiveTotal} \u901A\u8FC7\u9A8C\u6536${skipped.length ? `\uFF0C\u8DF3\u8FC7 ${skipped.length}` : ""}\uFF09`,
           text: buildNoticeText({ objective: meta.objective ?? "", results, summaryPath, session, panelUrl: this.notifier.panelUrl }),
-          meta: { session: session.id, okCount, total: results.length, pending: stillPending.length }
+          meta: { session: session.id, okCount, total: effectiveTotal, pending: stillPending.length, skipped: skipped.length }
         });
-        ledger({ step: "resume.done", okCount, total: results.length, pending: stillPending.length });
+        ledger({ step: "resume.done", okCount, total: effectiveTotal, pending: stillPending.length, skipped: skipped.length });
         return {
-          ok: okCount === results.length && stillPending.length === 0,
+          ok: allOk,
           stage: "resumed",
           session,
           tasks,
@@ -3372,7 +3719,7 @@ ${problems.join("\n")}`);
         return decision;
       }
       /** 只做打分不派单，供 CLI/面板预览「这次会派给谁」。 */
-      previewRoute(task, excludeKinds = [], preferDriverId = null) {
+      previewRoute(task, excludeKinds = [], preferDriverId = null, excludeDriverIds = []) {
         return rankCandidates({
           task,
           drivers: this.drivers,
@@ -3381,6 +3728,7 @@ ${problems.join("\n")}`);
           inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
           policy: this.routePolicy,
           excludeKinds,
+          excludeDriverIds,
           preferDriverId,
           circuitOf: (id) => this.circuit.stateOf(id)
         });
@@ -3465,9 +3813,390 @@ ${problems.join("\n")}`);
   }
 });
 
-// src/panel/workbench.mjs
-import { existsSync as existsSync8, mkdirSync as mkdirSync6, readFileSync as readFileSync6, renameSync as renameSync2, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
-import { basename as basename2, extname, isAbsolute as isAbsolute2, join as join7, resolve as resolve2, sep } from "node:path";
+// src/panel/activity.mjs
+import { appendFileSync as appendFileSync3, existsSync as existsSync8, readFileSync as readFileSync6, readdirSync, statSync as statSync5 } from "node:fs";
+import { createHash as createHash3 } from "node:crypto";
+import { execFile } from "node:child_process";
+import { join as join7, relative, resolve as resolve2 } from "node:path";
+import { promisify } from "node:util";
+function hhmm(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--:--";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function appendActivity(sessionDir, record) {
+  if (!sessionDir || typeof sessionDir !== "string") throw new Error("appendActivity \u9700\u8981\u4F1A\u8BDD\u76EE\u5F55");
+  if (!record || typeof record !== "object" || !KINDS.has(record.kind)) {
+    throw new Error(`\u672A\u77E5\u7684\u52A8\u6001\u7C7B\u578B\uFF1A${record?.kind ?? "(\u7A7A)"}`);
+  }
+  const line = JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), ...record }) + "\n";
+  appendFileSync3(join7(sessionDir, ACTIVITY_FILE), line, "utf8");
+  return record;
+}
+function readActivity(sessionDir) {
+  const file = join7(sessionDir, ACTIVITY_FILE);
+  if (!existsSync8(file)) return [];
+  const out = [];
+  for (const line of readFileSync6(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const rec = JSON.parse(line);
+      if (rec && typeof rec === "object") out.push(rec);
+    } catch {
+    }
+  }
+  return out;
+}
+function extractConclusion(text) {
+  if (typeof text !== "string" || !text) return "";
+  const lines = text.split(/\r?\n/);
+  let inside2 = false;
+  for (const line of lines) {
+    if (/^#{1,6}\s*回报/.test(line.trim())) {
+      inside2 = true;
+      continue;
+    }
+    if (inside2 && /^#{1,6}\s/.test(line.trim())) break;
+    if (!inside2) continue;
+    const m = line.match(/^\s*(?:[-*]\s*)?(?:\*\*)?结论(?:\*\*)?\s*[:：]\s*(.+)$/);
+    if (m) return m[1].trim().replace(/\*\*/g, "").slice(0, 200);
+  }
+  return "";
+}
+function scopeOf(task, sessionDir) {
+  const workspace = task?.workspace ? resolve2(task.workspace) : join7(sessionDir, "artifacts");
+  const allowedPaths = Array.isArray(task?.allowedPaths) ? task.allowedPaths.map(toPosix) : [];
+  const rel = toPosix(relative(workspace, sessionDir));
+  const ignore = rel && !rel.startsWith("..") ? [`${rel.replace(/\/+$/, "")}/`] : [];
+  return { workspace, allowedPaths, ignore, explicit: Boolean(task?.workspace) };
+}
+function isIgnored(path, ignore) {
+  return ignore.some((pre) => path === pre || path.startsWith(pre));
+}
+function countLines(buf) {
+  if (buf.length === 0) return 0;
+  if (buf.subarray(0, 8e3).includes(0)) return null;
+  let lines = 0;
+  for (let i = 0; i < buf.length; i++) if (buf[i] === 10) lines++;
+  return buf[buf.length - 1] === 10 ? lines : lines + 1;
+}
+function readSmall(abs, budget) {
+  const st = statSync5(abs, { throwIfNoEntry: false });
+  if (!st || !st.isFile()) return null;
+  if (st.size > MAX_HASH_BYTES || budget.left <= 0) {
+    return { hash: `size:${st.size}`, lines: null };
+  }
+  try {
+    const buf = readFileSync6(abs);
+    budget.left -= buf.length;
+    return { hash: createHash3("sha1").update(buf).digest("hex"), lines: countLines(buf) };
+  } catch {
+    return null;
+  }
+}
+async function snapshotGit(scope) {
+  const { workspace } = scope;
+  let top = scope.repo?.top;
+  let prefix = scope.repo?.prefix;
+  if (top === void 0) {
+    const out = (await execFileAsync("git", ["-C", workspace, "rev-parse", "--show-toplevel", "--show-prefix"], GIT_OPTS)).stdout.split(/\r?\n/);
+    top = toPosix((out[0] ?? "").trim());
+    prefix = toPosix((out[1] ?? "").trim());
+  }
+  const run = (args) => execFileAsync("git", ["-c", "core.quotepath=false", "-C", top, ...args], GIT_OPTS);
+  const pathspec = prefix ? [prefix.replace(/\/$/, "")] : ["."];
+  const toRel = (raw) => {
+    const p = toPosix(raw.trim());
+    if (prefix && !p.startsWith(prefix)) return null;
+    return prefix ? p.slice(prefix.length) : p;
+  };
+  const statusOf = (xy) => {
+    const [x, y] = xy;
+    if (y === "D") return "D";
+    if (x === "?" || y === "?") return "?";
+    if (x === "A" || y === "A") return "A";
+    if (x === "D") return "D";
+    return "M";
+  };
+  const files = /* @__PURE__ */ new Map();
+  const renames = /* @__PURE__ */ new Map();
+  let truncated = false;
+  let commit = null;
+  let trackedChanged = false;
+  const { stdout: statusOut } = await run(["status", "--porcelain=v2", "--branch", "-uall", "--", ...pathspec]);
+  for (const line of statusOut.split(/\r?\n/)) {
+    if (!line) continue;
+    const kind = line[0];
+    if (kind === "#") {
+      if (line.startsWith("# branch.oid ")) {
+        const oid = line.slice("# branch.oid ".length).trim();
+        commit = oid && oid !== "(initial)" ? oid.slice(0, 7) : null;
+      }
+      continue;
+    }
+    let status;
+    let raw;
+    let renamedFrom = null;
+    if (kind === "?") {
+      status = "?";
+      raw = line.slice(2);
+    } else if (kind === "1" || kind === "u") {
+      const parts = line.split(" ");
+      status = statusOf(parts[1] ?? "");
+      raw = parts.slice(kind === "1" ? 8 : 10).join(" ");
+    } else if (kind === "2") {
+      const rest2 = line.split(" ").slice(9).join(" ");
+      const tab = rest2.indexOf("	");
+      status = statusOf(line.split(" ")[1] ?? "");
+      raw = tab < 0 ? rest2 : rest2.slice(0, tab);
+      renamedFrom = tab < 0 ? null : toRel(rest2.slice(tab + 1));
+    } else {
+      continue;
+    }
+    const path = toRel(raw);
+    if (!path || isIgnored(path, scope.ignore)) continue;
+    if (files.size >= MAX_SNAPSHOT_FILES) {
+      truncated = true;
+      break;
+    }
+    if (status !== "?") trackedChanged = true;
+    files.set(path, { status, added: null, deleted: null, lines: null });
+    if (renamedFrom) renames.set(path, renamedFrom);
+  }
+  if (trackedChanged) {
+    try {
+      const { stdout: numOut } = await run(["diff", "--numstat", "HEAD", "--", ...pathspec]);
+      for (const line of numOut.split(/\r?\n/)) {
+        const [a, d, raw] = line.split("	");
+        if (raw === void 0) continue;
+        const moved = /^(.*)\{.* => (.*)\}(.*)$/.exec(raw);
+        const p = moved ? `${moved[1]}${moved[2]}${moved[3]}` : raw;
+        const entry = files.get(toRel(p));
+        if (!entry) continue;
+        if (a === "-" || d === "-") {
+          entry.binary = true;
+          continue;
+        }
+        entry.added = Number(a) || 0;
+        entry.deleted = Number(d) || 0;
+      }
+    } catch {
+    }
+  }
+  const budget = { left: MAX_TOTAL_HASH_BYTES };
+  for (const [path, entry] of files) {
+    if (entry.status !== "?") continue;
+    const info = readSmall(join7(workspace, path), budget);
+    if (info) entry.lines = info.lines;
+  }
+  return { mode: "git", root: top, prefix, files, renames, commit, truncated, error: null };
+}
+function snapshotHash(scope) {
+  const { workspace } = scope;
+  const files = /* @__PURE__ */ new Map();
+  const budget = { left: MAX_TOTAL_HASH_BYTES };
+  let truncated = false;
+  let visited = 0;
+  const add = (rel, abs) => {
+    const info = readSmall(abs, budget);
+    if (!info) return true;
+    if (files.size >= MAX_SNAPSHOT_FILES) {
+      truncated = true;
+      return false;
+    }
+    files.set(rel, { status: "?", hash: info.hash, lines: info.lines });
+    return true;
+  };
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (++visited > MAX_WALK_ENTRIES) {
+        truncated = true;
+        return;
+      }
+      if (ent.isSymbolicLink()) continue;
+      const abs = join7(dir, ent.name);
+      const rel = toPosix(relative(workspace, abs));
+      if (isIgnored(rel, scope.ignore)) continue;
+      if (ent.isDirectory()) {
+        if (!SKIP_DIRS.has(ent.name)) walk(abs);
+        continue;
+      }
+      if (!add(rel, abs)) return;
+    }
+  };
+  walk(workspace);
+  return { mode: "hash", root: workspace, files, commit: null, truncated, error: null };
+}
+async function takeSnapshot(scope) {
+  const { workspace } = scope;
+  let st = null;
+  try {
+    st = statSync5(workspace, { throwIfNoEntry: false });
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isDirectory()) {
+    return { mode: null, root: workspace, files: /* @__PURE__ */ new Map(), commit: null, truncated: false, error: `\u6539\u52A8\u76EE\u5F55\u4E0D\u5B58\u5728\u6216\u4E0D\u662F\u76EE\u5F55\uFF1A${workspace}` };
+  }
+  try {
+    return await snapshotGit(scope);
+  } catch (gitError) {
+    const fallbackReason = gitError?.code === "ENOENT" ? "\u672C\u673A\u6CA1\u6709 git\uFF0C\u6539\u7528\u6587\u4EF6\u54C8\u5E0C" : `\u6539\u52A8\u76EE\u5F55\u6309 git \u8BFB\u53D6\u5931\u8D25\uFF08${String(gitError?.stderr ?? gitError?.message ?? "").trim().split("\n")[0].slice(0, 120)}\uFF09\uFF0C\u6539\u7528\u6587\u4EF6\u54C8\u5E0C`;
+    try {
+      return { ...snapshotHash(scope), fallbackReason };
+    } catch (error) {
+      return { mode: null, root: workspace, files: /* @__PURE__ */ new Map(), commit: null, truncated: false, error: `${fallbackReason}\uFF1B\u54C8\u5E0C\u91C7\u96C6\u4E5F\u5931\u8D25\uFF1A${error?.message ?? String(error)}` };
+    }
+  }
+}
+function inScope(path, allowedPaths) {
+  if (!allowedPaths?.length) return true;
+  return allowedPaths.some((p) => path === p || path.startsWith(`${p}/`));
+}
+function diffSnapshots(before, after, allowedPaths = []) {
+  const files = [];
+  const outOfScope = [];
+  const renamedFrom = new Map(after?.renames ?? []);
+  const renamedAway = new Set(renamedFrom.values());
+  const linesOf = (e) => e.added ?? e.lines ?? 0;
+  const live = (e) => e.status !== "D";
+  const keys = /* @__PURE__ */ new Set([...before?.files?.keys() ?? [], ...after?.files?.keys() ?? []]);
+  for (const path of keys) {
+    const b = before?.files?.get(path) ?? null;
+    const a = after?.files?.get(path) ?? null;
+    let change = null;
+    if (b && !a) {
+      if (after?.mode === "git") {
+        if (renamedAway.has(path)) continue;
+        change = { path, status: "reverted", added: 0, deleted: 0 };
+      } else {
+        change = { path, status: "deleted", added: 0, deleted: b.lines ?? 0 };
+      }
+    } else if (!b && a) {
+      if (!live(a)) change = { path, status: "deleted", added: 0, deleted: 0 };
+      else if (renamedFrom.has(path)) change = { path, status: "renamed", from: renamedFrom.get(path), added: a.added ?? 0, deleted: a.deleted ?? 0 };
+      else change = { path, status: a.status === "A" || a.status === "?" ? "added" : "modified", added: a.added ?? a.lines ?? 0, deleted: a.deleted ?? 0 };
+    } else if (b && a) {
+      if (after?.mode === "git") {
+        if (live(b) !== live(a) || linesOf(a) !== linesOf(b) || (a.deleted ?? 0) !== (b.deleted ?? 0)) {
+          if (!live(a)) change = { path, status: "deleted", added: 0, deleted: 0 };
+          else if (!live(b)) change = { path, status: "added", added: linesOf(a), deleted: 0 };
+          else change = { path, status: "modified", added: Math.max(0, linesOf(a) - linesOf(b)), deleted: Math.max(0, (a.deleted ?? 0) - (b.deleted ?? 0)) };
+        }
+      } else if (b.hash !== a.hash) {
+        change = {
+          path,
+          status: "modified",
+          added: Math.max(0, (a.lines ?? 0) - (b.lines ?? 0)),
+          deleted: Math.max(0, (b.lines ?? 0) - (a.lines ?? 0))
+        };
+      }
+    }
+    if (!change) continue;
+    if (inScope(path, allowedPaths)) files.push(change);
+    else outOfScope.push(path);
+  }
+  const byPath = (x, y) => x.path.localeCompare(y.path);
+  files.sort(byPath);
+  outOfScope.sort((x, y) => x.localeCompare(y));
+  return { files, outOfScope };
+}
+function formatChange(change) {
+  const name = change.path;
+  if (change.status === "added") return `${name}\uFF08\u65B0\u589E${change.added ? ` ${change.added} \u884C` : ""}\uFF09`;
+  if (change.status === "deleted") return `${name}\uFF08\u5220\u9664\uFF09`;
+  if (change.status === "reverted") return `${name}\uFF08\u5DF2\u8FD8\u539F\uFF09`;
+  if (change.status === "renamed") {
+    return `${name}\uFF08\u7531 ${change.from} \u6539\u540D${change.added || change.deleted ? `\uFF0C\u53E6\u6709\u4FEE\u6539 +${change.added} \u2212${change.deleted}` : ""}\uFF09`;
+  }
+  return `${name}\uFF08\u4FEE\u6539 +${change.added} \u2212${change.deleted}\uFF09`;
+}
+function withSummary(task, summary) {
+  if (!summary) return task;
+  return { ...task, brief: `${summary}
+
+---
+
+${task.brief}` };
+}
+function renderTaskBlock({ task, rec }, { foldFiles, withConclusion }) {
+  const label = rec.kind === "change" ? rec.acceptance === "passed" ? "\u9A8C\u6536\u901A\u8FC7" : "\u9A8C\u6536\u4E0D\u901A\u8FC7" : rec.kind === "blocked" ? `\u53D7\u963B\uFF1A${rec.summary ?? "\u672A\u5199\u539F\u56E0"}` : `\u5931\u8D25\uFF1A${rec.summary ?? "\u672A\u5199\u539F\u56E0"}`;
+  const lines = [`- ${task.taskId} ${task.title}\uFF08${rec.actor ?? "\u65E0\u6210\u5458"}\uFF0C${hhmm(rec.at)}\uFF0C${label}\uFF09`];
+  if (rec.collectError) lines.push("  \u6539\u52A8\uFF1A\u91C7\u96C6\u5931\u8D25\uFF1A" + rec.collectError);
+  else if (rec.files?.length) {
+    lines.push(`  \u6539\u52A8\uFF1A${foldFiles && rec.files.length > 5 ? `\u5171 ${rec.files.length} \u4E2A\u6587\u4EF6\uFF0C\u524D 5 \u4E2A\uFF1A${rec.files.slice(0, 5).map(formatChange).join("\u3001")}` : rec.files.map(formatChange).join("\u3001")}`);
+  }
+  if (rec.outOfScope?.length) lines.push(`  \u26A0 \u6539\u4E86\u5141\u8BB8\u8303\u56F4\u4E4B\u5916\u7684\u6587\u4EF6\uFF1A${rec.outOfScope.join("\u3001")}`);
+  if (withConclusion && rec.kind === "change") lines.push(`  \u7ED3\u8BBA\uFF1A${rec.summary || "\u672A\u63D0\u4F9B\u8BF4\u660E"}`);
+  if (withConclusion && rec.reportPath) lines.push(`  \u62A5\u544A\uFF1A${rec.reportPath}`);
+  return lines.join("\n");
+}
+function buildSummary({ objective, tasks = [], activity = [], currentTaskId = null }) {
+  const settled = /* @__PURE__ */ new Map();
+  const notes = [];
+  for (const rec of activity) {
+    if (rec.kind === "change" || rec.kind === "blocked" || rec.kind === "failed") settled.set(rec.taskId, rec);
+    else if (rec.kind === "decision" && rec.decision === "reject") {
+      settled.set(rec.taskId, { kind: "failed", at: rec.at, actor: rec.actor, summary: `\u4EBA\u5DE5\u62D2\u7EDD${rec.summary ? `\uFF1A${rec.summary}` : ""}` });
+    } else if (rec.kind === "note") notes.push(rec);
+  }
+  const done = [];
+  const problems = [];
+  for (const task of tasks) {
+    const rec = settled.get(task.taskId);
+    if (!rec) continue;
+    (rec.kind === "change" ? done : problems).push({ task, rec });
+  }
+  const rest2 = tasks.filter((t) => !settled.has(t.taskId));
+  const approved = new Set(activity.filter((r) => r.kind === "decision" && r.decision === "approve").map((r) => r.taskId));
+  const current = tasks.find((t) => t.taskId === currentTaskId) ?? null;
+  if (!done.length && !problems.length && !notes.length && !current?.workspace && !current?.allowedPaths?.length) return "";
+  const render = ({ foldFiles, withConclusion }) => {
+    const lines = [SUMMARY_HEAD, `\u4F1A\u8BDD\u76EE\u6807\uFF1A${objective || "\uFF08\u672A\u8BB0\u5F55\uFF09"}`];
+    lines.push("\u5DF2\u5B8C\u6210\uFF1A");
+    if (!done.length) lines.push("\uFF08\u8FD8\u6CA1\u6709\uFF09");
+    for (const item of done) lines.push(renderTaskBlock(item, { foldFiles, withConclusion }));
+    if (problems.length) {
+      lines.push("\u53D7\u963B\u6216\u5931\u8D25\uFF1A");
+      for (const item of problems) lines.push(renderTaskBlock(item, { foldFiles, withConclusion }));
+    }
+    const parts = [];
+    for (const t of rest2) {
+      let tag = "\u672A\u6D3E";
+      if (t.taskId === currentTaskId) tag = "\u672C\u6B21\u6D3E\u7ED9\u4F60";
+      else if (approved.has(t.taskId)) tag = "\u5DF2\u6279\u51C6\uFF0C\u5F85\u7EED\u8DD1";
+      parts.push(`${t.taskId} ${t.title}\uFF08${tag}\uFF09`);
+    }
+    if (parts.length) lines.push(`\u672A\u5B8C\u6210\uFF1A${parts.join("\u3001")}`);
+    if (notes.length) {
+      lines.push("\u4EBA\u5DE5\u7559\u8A00\uFF1A");
+      for (const n of notes.slice(-10)) lines.push(`- ${n.summary}\uFF08${n.actor ?? "\u672A\u7F72\u540D"}\uFF0C${hhmm(n.at)}\uFF09`);
+    }
+    const currentTask = tasks.find((t) => t.taskId === currentTaskId) ?? null;
+    if (currentTask?.workspace) lines.push(`\u6539\u52A8\u76EE\u5F55\uFF1A${currentTask.workspace}`);
+    if (currentTask?.allowedPaths?.length) {
+      lines.push(`\u672C\u6B21\u5141\u8BB8\u6539\u52A8\u7684\u8303\u56F4\uFF1A${currentTask.allowedPaths.join("\u3001")}\u3002\u8303\u56F4\u4E4B\u5916\u7684\u6539\u52A8\u4F1A\u88AB\u8BB0\u5F55\u5E76\u6807\u51FA\u6765\uFF0C\u6CA1\u6709\u5FC5\u8981\u7684\u4E0D\u8981\u6539\u3002`);
+    } else if (currentTask?.workspace) {
+      lines.push(`\u672C\u6B21\u5141\u8BB8\u6539\u52A8\u7684\u8303\u56F4\uFF1A${currentTask.workspace} \u4E0B\u7684\u4EFB\u4F55\u6587\u4EF6\u3002`);
+    }
+    return lines.join("\n");
+  };
+  let text = render({ foldFiles: false, withConclusion: true });
+  if (text.length > MAX_SUMMARY_CHARS) text = render({ foldFiles: true, withConclusion: true });
+  if (text.length > MAX_SUMMARY_CHARS) text = render({ foldFiles: true, withConclusion: false });
+  if (text.length > MAX_SUMMARY_CHARS) {
+    text = `${text.slice(0, MAX_SUMMARY_CHARS - 40)}
+\u2026\uFF08\u6458\u8981\u8FC7\u957F\u5DF2\u622A\u65AD\uFF0C\u5B8C\u6574\u8BB0\u5F55\u89C1\u4F1A\u8BDD\u76EE\u5F55\u7684 ${ACTIVITY_FILE}\uFF09`;
+  }
+  return text;
+}
 function readJsonSafe(path, fallback = null) {
   if (!existsSync8(path)) return fallback;
   try {
@@ -3476,9 +4205,150 @@ function readJsonSafe(path, fallback = null) {
     return fallback;
   }
 }
+var execFileAsync, ACTIVITY_FILE, MAX_SUMMARY_CHARS, MAX_SNAPSHOT_FILES, MAX_WALK_ENTRIES, MAX_HASH_BYTES, MAX_TOTAL_HASH_BYTES, SKIP_DIRS, ACTIVITY_KINDS, KINDS, GIT_OPTS, SUMMARY_HEAD, toPosix, ActivityTracker;
+var init_activity = __esm({
+  "src/panel/activity.mjs"() {
+    execFileAsync = promisify(execFile);
+    ACTIVITY_FILE = "activity.jsonl";
+    MAX_SUMMARY_CHARS = 4e3;
+    MAX_SNAPSHOT_FILES = 2e3;
+    MAX_WALK_ENTRIES = 2e4;
+    MAX_HASH_BYTES = 2 * 1024 * 1024;
+    MAX_TOTAL_HASH_BYTES = 64 * 1024 * 1024;
+    SKIP_DIRS = /* @__PURE__ */ new Set([".git", "node_modules"]);
+    ACTIVITY_KINDS = ["assigned", "change", "blocked", "failed", "note", "decision"];
+    KINDS = new Set(ACTIVITY_KINDS);
+    GIT_OPTS = { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 3e4 };
+    SUMMARY_HEAD = "\u3010\u8FDB\u5EA6\u5171\u4EAB\uFF5C\u5F00\u59CB\u524D\u5148\u8BFB\u3011";
+    toPosix = (p) => String(p).replace(/\\/g, "/");
+    ActivityTracker = class {
+      constructor({ log = () => {
+      } } = {}) {
+        this.log = log;
+        this.#baselines = /* @__PURE__ */ new Map();
+        this.#queue = Promise.resolve();
+      }
+      #baselines;
+      #queue;
+      /** 改动目录 → {top, prefix}。git 仓库的位置在一次派单里不会变，不必每条任务都查。 */
+      #repos = /* @__PURE__ */ new Map();
+      /** 所有快照排同一条队列：先后顺序清楚了，前后两次相减才有意义。 */
+      #enqueue(fn) {
+        const next = this.#queue.then(fn, fn);
+        this.#queue = next.catch(() => {
+        });
+        return next;
+      }
+      /**
+       * 等已经排队的快照全部做完。收尾之后要读改动记录的调用方（例如自动派审查单）先等它，
+       * 否则执行会话刚结束时改动记录可能还没写完，读到的清单会是空的。
+       */
+      idle() {
+        return this.#queue.then(() => void 0, () => void 0);
+      }
+      #warn(action, error, task) {
+        try {
+          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action, taskId: task?.taskId ?? null, error: error?.message ?? String(error) });
+        } catch {
+        }
+      }
+      /**
+       * 成员接单前：记一条分派、做第一次快照、返回进度摘要。
+       * 任何一步出错都返回空串，调用方照常派单。
+       * @returns {Promise<string>} 进度摘要；拿不到时为空串
+       */
+      async beforeAssign({ task, driver, session }) {
+        try {
+          try {
+            appendActivity(session.dir, { kind: "assigned", taskId: task.taskId, actor: driver?.id ?? null });
+          } catch (error) {
+            this.#warn("activity-assigned-failed", error, task);
+          }
+          const scope = scopeOf(task, session.dir);
+          scope.repo = this.#repos.get(scope.workspace) ?? null;
+          const snap = await this.#enqueue(() => takeSnapshot(scope));
+          if (snap.mode === "git" && !scope.repo) this.#repos.set(scope.workspace, { top: snap.root, prefix: snap.prefix });
+          this.#baselines.set(task.taskId, { snap, scope, sessionDir: session.dir });
+          return buildSummary({
+            objective: readJsonSafe(join7(session.dir, "meta.json"), {})?.objective ?? "",
+            tasks: readJsonSafe(join7(session.dir, "tasks.json"), []) ?? [],
+            activity: readActivity(session.dir),
+            currentTaskId: task.taskId
+          });
+        } catch (error) {
+          this.#warn("activity-before-assign-failed", error, task);
+          return "";
+        }
+      }
+      /**
+       * 任务结束后：排队补一次快照，和第一次相减，落一条改动记录。不等待。
+       * 待批准的任务没有执行，不记。
+       */
+      settle({ task, result, session }) {
+        if (!result || result.status === "pending") return Promise.resolve();
+        const base = this.#baselines.get(task.taskId) ?? null;
+        this.#baselines.delete(task.taskId);
+        const snapshot = {
+          taskId: task.taskId,
+          title: task.title,
+          actor: result.driverId ?? null,
+          reason: result.reason ?? null,
+          ran: Boolean(base)
+        };
+        return this.#enqueue(async () => {
+          let files = [];
+          let outOfScope = [];
+          let collectError = null;
+          let commit = null;
+          try {
+            if (base) {
+              const after = await takeSnapshot(base.scope);
+              if (base.snap.error || after.error) collectError = base.snap.error ?? after.error;
+              else ({ files, outOfScope } = diffSnapshots(base.snap, after, base.scope.allowedPaths));
+              if (base.snap.commit) commit = { before: base.snap.commit, after: after.commit ?? null };
+            }
+            let summary = "";
+            if (result.verification && existsSync8(task.outputPath)) {
+              summary = extractConclusion(readFileSync6(task.outputPath, "utf8"));
+            }
+            const blocked = result.status === "blocked";
+            appendActivity(session.dir, {
+              kind: blocked ? "blocked" : result.verification ? "change" : "failed",
+              taskId: snapshot.taskId,
+              actor: snapshot.actor,
+              summary: summary || (snapshot.reason ?? "\u672A\u63D0\u4F9B\u8BF4\u660E"),
+              files,
+              outOfScope,
+              commit,
+              reportPath: result.verification ? task.outputPath : null,
+              acceptance: blocked ? "blocked" : result.accepted ? "passed" : "failed",
+              collectError
+            });
+          } catch (error) {
+            this.#warn("activity-settle-failed", error, task);
+          }
+        });
+      }
+    };
+  }
+});
+
+// src/panel/workbench.mjs
+import { existsSync as existsSync9, mkdirSync as mkdirSync6, readFileSync as readFileSync7, renameSync as renameSync2, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { basename as basename2, extname, isAbsolute as isAbsolute2, join as join8, relative as relative2, resolve as resolve3, sep } from "node:path";
+import { execFile as execFile2 } from "node:child_process";
+import { promisify as promisify2 } from "node:util";
+function readJsonSafe2(path, fallback = null) {
+  if (!existsSync9(path)) return fallback;
+  try {
+    return JSON.parse(readFileSync7(path, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
 function inside(child, root) {
-  const c = resolve2(child);
-  const r = resolve2(root);
+  const c = resolve3(child);
+  const r = resolve3(root);
   return c === r || c.startsWith(r + sep);
 }
 function capabilityEligible(driver, task) {
@@ -3502,7 +4372,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   const objective = String(body.objective ?? "").trim() || "\u5DE5\u4F5C\u53F0\u6D3E\u5355";
   const label = typeof body.sessionLabel === "string" && body.sessionLabel.trim() ? body.sessionLabel.trim().slice(0, 20) : "workbench";
   const session = createSessionDir(sessionsRoot, label, { create: false });
-  const artifactsDir = join7(session.dir, "artifacts");
+  const artifactsDir = join8(session.dir, "artifacts");
   const tasks = [];
   for (let i = 0; i < body.tasks.length; i++) {
     const raw = body.tasks[i];
@@ -3519,12 +4389,12 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
     }
     let outputPath = String(raw.outputPath ?? "").trim();
     if (!outputPath) {
-      outputPath = join7(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
+      outputPath = join8(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
     } else if (!isAbsolute2(outputPath)) {
       if (outputPath.includes(":")) {
         return { status: 400, payload: { error: `tasks[${i}].outputPath \u76F8\u5BF9\u8DEF\u5F84\u4E0D\u80FD\u5E26\u76D8\u7B26\uFF1A${outputPath}`, field: "outputPath", index: i } };
       }
-      const resolved = resolve2(artifactsDir, outputPath);
+      const resolved = resolve3(artifactsDir, outputPath);
       if (!inside(resolved, artifactsDir)) {
         return { status: 400, payload: { error: `tasks[${i}].outputPath \u76F8\u5BF9\u8DEF\u5F84\u8D8A\u754C\uFF1A${outputPath}`, field: "outputPath", index: i } };
       }
@@ -3542,6 +4412,17 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
       }
       throw error;
     }
+  }
+  try {
+    validateTaskGraph(tasks);
+  } catch (error) {
+    if (error instanceof TaskProtocolError) {
+      return {
+        status: 400,
+        payload: { error: error.message, field: error.field ?? "dependsOn", index: error.index ?? null }
+      };
+    }
+    throw error;
   }
   const excludeKinds = body.excludeMocks === false ? [] : ["mock"];
   const preferDriverId = body.driverId ? String(body.driverId) : null;
@@ -3603,7 +4484,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   };
   try {
     mkdirSync6(artifactsDir, { recursive: true });
-    writeFileSync5(join7(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
+    writeFileSync5(join8(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
     jobs.start({
       sessionId: session.id,
       dir: session.dir,
@@ -3640,7 +4521,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   const review = body.autoReview;
   if (review && typeof review === "object" && review.driverId) {
     try {
-      writeFileSync5(join7(session.dir, "auto-review.json"), JSON.stringify({
+      writeFileSync5(join8(session.dir, "auto-review.json"), JSON.stringify({
         state: "pending",
         driverId: String(review.driverId).slice(0, 80),
         duty: typeof review.duty === "string" ? review.duty.slice(0, 600) : "",
@@ -3757,21 +4638,21 @@ function readArtifactFile(sessionDir, taskId) {
   if (typeof taskId !== "string" || !taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
-  const tasks = readJsonSafe(join7(sessionDir, "tasks.json")) ?? [];
+  const tasks = readJsonSafe2(join8(sessionDir, "tasks.json")) ?? [];
   const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename2(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!raw) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
-  const file = resolve2(String(raw.outputPath ?? ""));
+  const file = resolve3(String(raw.outputPath ?? ""));
   if (!inside(file, sessionDir)) {
     return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${raw.outputPath}`, code: "path-escape" } };
   }
-  if (!existsSync8(file) || !statSync5(file).isFile()) {
+  if (!existsSync9(file) || !statSync6(file).isFile()) {
     return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${raw.outputPath}` } };
   }
   const ext = extname(file).toLowerCase();
   if (BINARY_EXTS.has(ext)) {
     return { status: 415, payload: { error: `\u4E8C\u8FDB\u5236\u4EA7\u7269\uFF08${ext}\uFF09\u672C\u9636\u6BB5\u4E0D\u652F\u6301\u5728\u7EBF\u8BFB\u53D6`, code: "binary-unsupported" } };
   }
-  const buf = readFileSync6(file);
+  const buf = readFileSync7(file);
   if (buf.subarray(0, 8192).includes(0)) {
     return { status: 415, payload: { error: "\u4EA7\u7269\u542B NUL \u5B57\u8282\uFF0C\u5224\u4E3A\u4E8C\u8FDB\u5236\uFF0C\u672C\u9636\u6BB5\u4E0D\u652F\u6301\u5728\u7EBF\u8BFB\u53D6", code: "binary-unsupported" } };
   }
@@ -3786,13 +4667,80 @@ function readArtifactFile(sessionDir, taskId) {
     body: buf.subarray(0, ARTIFACT_LIMIT).toString("utf8")
   };
 }
-var GUI_KINDS, ARTIFACT_LIMIT, BINARY_EXTS, GuiLock, SseHub, JobRegistry;
+async function readTaskDiff(sessionDir, taskId) {
+  if (typeof taskId !== "string" || !taskId) {
+    return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
+  }
+  const tasks = readJsonSafe2(join8(sessionDir, "tasks.json")) ?? [];
+  const task = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename2(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
+  if (!task) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
+  if (!task.workspace) {
+    return { status: 200, payload: { base: null, files: [], reason: "no-workspace", message: "\u8FD9\u6761\u4EFB\u52A1\u6CA1\u6709\u586B\u6539\u52A8\u76EE\u5F55\uFF0C\u53EA\u6709\u4F1A\u8BDD\u4EA7\u7269\uFF0C\u6CA1\u6709 git \u57FA\u7EBF" } };
+  }
+  const workspace = resolve3(String(task.workspace));
+  if (!existsSync9(workspace) || !statSync6(workspace).isDirectory()) {
+    return { status: 200, payload: { base: null, files: [], reason: "no-workspace", message: `\u6539\u52A8\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${task.workspace}` } };
+  }
+  const changes = readActivity(sessionDir).filter((r) => r.kind === "change" && r.taskId === taskId).sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
+  const last = changes[changes.length - 1];
+  const changed = Array.isArray(last?.files) ? last.files : [];
+  if (!changed.length) {
+    return { status: 200, payload: { base: "git HEAD", files: [], reason: "no-changes", message: "\u52A8\u6001\u91CC\u6CA1\u6709\u6539\u52A8\u6587\u4EF6\u8BB0\u5F55" } };
+  }
+  let top;
+  try {
+    const out = await execFileAsync2("git", ["-C", workspace, "rev-parse", "--show-toplevel"], GIT_DIFF_OPTS);
+    top = String(out.stdout ?? "").trim();
+  } catch (error) {
+    const hint = error?.code === "ENOENT" ? "\u672C\u673A\u6CA1\u6709 git" : "\u6539\u52A8\u76EE\u5F55\u4E0D\u662F git \u4ED3\u5E93";
+    return { status: 200, payload: { base: null, files: [], reason: "not-a-git-repo", message: `${hint}\uFF0C\u6CA1\u6709\u57FA\u7EBF\u53EF\u5BF9\u6BD4` } };
+  }
+  if (!top) return { status: 200, payload: { base: null, files: [], reason: "not-a-git-repo", message: "\u53D6\u4E0D\u5230\u4ED3\u5E93\u6839\u76EE\u5F55" } };
+  const paths = changed.slice(0, 40).map((f) => relative2(top, resolve3(workspace, String(f.path ?? ""))).replace(/\\/g, "/")).filter((p) => p && !p.startsWith("..") && !isAbsolute2(p));
+  if (!paths.length) {
+    return { status: 200, payload: { base: "git HEAD", files: [], reason: "no-changes", message: "\u6539\u52A8\u6587\u4EF6\u90FD\u5728\u4ED3\u5E93\u5916\uFF0C\u65E0\u6CD5\u5BF9\u6BD4" } };
+  }
+  let diff = "";
+  try {
+    const out = await execFileAsync2("git", ["-c", "core.quotepath=false", "-C", top, "diff", "--no-color", "HEAD", "--", ...paths], GIT_DIFF_OPTS);
+    diff = String(out.stdout ?? "");
+  } catch (error) {
+    return { status: 200, payload: { base: "git HEAD", files: [], reason: "git-failed", message: `git diff \u5931\u8D25\uFF1A${error?.message ?? String(error)}`.slice(0, 300) } };
+  }
+  const blocks = diff.split(/^(?=diff --git )/m).filter((b) => b.trim());
+  const files = blocks.map((block) => {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(block);
+    return { path: (m?.[2] ?? "?").replace(/\\/g, "/"), diff: block };
+  });
+  if (!files.length) {
+    return { status: 200, payload: { base: "git HEAD", files: [], reason: "no-diff", message: "\u5DE5\u4F5C\u533A\u4E0E HEAD \u65E0\u5DEE\u5F02\uFF08\u53EF\u80FD\u5DF2\u63D0\u4EA4\u6216\u5DF2\u8FD8\u539F\uFF09" } };
+  }
+  let truncated = false;
+  let used = 0;
+  const capped = [];
+  for (const f of files) {
+    if (used + f.diff.length > DIFF_LIMIT) {
+      truncated = true;
+      const left = Math.max(0, DIFF_LIMIT - used);
+      if (left > 200) capped.push({ path: f.path, diff: f.diff.slice(0, left) });
+      break;
+    }
+    used += f.diff.length;
+    capped.push(f);
+  }
+  return { status: 200, payload: { base: "git HEAD", files: capped, truncated, reason: null } };
+}
+var GUI_KINDS, ARTIFACT_LIMIT, DIFF_LIMIT, GIT_DIFF_OPTS, execFileAsync2, BINARY_EXTS, GuiLock, SseHub, JobRegistry;
 var init_workbench = __esm({
   "src/panel/workbench.mjs"() {
     init_task();
     init_CollabController();
+    init_activity();
     GUI_KINDS = /* @__PURE__ */ new Set(["doubao", "workbuddy", "dsh"]);
     ARTIFACT_LIMIT = 256 * 1024;
+    DIFF_LIMIT = 200 * 1024;
+    GIT_DIFF_OPTS = { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 15e3 };
+    execFileAsync2 = promisify2(execFile2);
     BINARY_EXTS = /* @__PURE__ */ new Set([
       ".png",
       ".jpg",
@@ -3832,7 +4780,7 @@ var init_workbench = __esm({
         this.state = null;
       }
       init() {
-        const saved = readJsonSafe(this.lockPath);
+        const saved = readJsonSafe2(this.lockPath);
         if (!saved || typeof saved !== "object") return;
         if (saved.pid === this.pid) {
           this.state = null;
@@ -4076,8 +5024,8 @@ data: ${JSON.stringify(payload)}
 });
 
 // src/panel/presets.mjs
-import { existsSync as existsSync9, mkdirSync as mkdirSync7, readFileSync as readFileSync7, renameSync as renameSync3, writeFileSync as writeFileSync6, copyFileSync } from "node:fs";
-import { dirname as dirname6, isAbsolute as isAbsolute3, join as join8 } from "node:path";
+import { existsSync as existsSync10, mkdirSync as mkdirSync7, readFileSync as readFileSync8, renameSync as renameSync3, writeFileSync as writeFileSync6, copyFileSync } from "node:fs";
+import { dirname as dirname6, isAbsolute as isAbsolute3, join as join9 } from "node:path";
 function builtinThreeRoles() {
   return {
     id: "builtin-three-roles",
@@ -4414,9 +5362,9 @@ var init_presets = __esm({
         this.load();
       }
       load() {
-        if (!existsSync9(this.path)) return this.data;
+        if (!existsSync10(this.path)) return this.data;
         try {
-          const raw = JSON.parse(readFileSync7(this.path, "utf8"));
+          const raw = JSON.parse(readFileSync8(this.path, "utf8"));
           this.data = {
             version: 1,
             teams: Array.isArray(raw.teams) ? raw.teams : [],
@@ -4436,7 +5384,7 @@ var init_presets = __esm({
       /** 原子写：先写 .tmp 再 rename，覆盖前留 .bak。 */
       save() {
         mkdirSync7(dirname6(this.path), { recursive: true });
-        if (existsSync9(this.path)) {
+        if (existsSync10(this.path)) {
           try {
             copyFileSync(this.path, `${this.path}.bak`);
           } catch {
@@ -4555,7 +5503,7 @@ var init_presets = __esm({
 });
 
 // src/panel/agentTasks.mjs
-import { existsSync as existsSync10, mkdirSync as mkdirSync8, readFileSync as readFileSync8, renameSync as renameSync4, writeFileSync as writeFileSync7, copyFileSync as copyFileSync2 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync8, readFileSync as readFileSync9, renameSync as renameSync4, writeFileSync as writeFileSync7, copyFileSync as copyFileSync2 } from "node:fs";
 import { dirname as dirname7 } from "node:path";
 function normalizeStatus2(s) {
   const v = str2(s, 20);
@@ -4607,9 +5555,9 @@ var init_agentTasks = __esm({
         this.load();
       }
       load() {
-        if (!existsSync10(this.path)) return this.data;
+        if (!existsSync11(this.path)) return this.data;
         try {
-          const raw = JSON.parse(readFileSync8(this.path, "utf8"));
+          const raw = JSON.parse(readFileSync9(this.path, "utf8"));
           this.data = { version: 1, runs: Array.isArray(raw.runs) ? raw.runs : [] };
         } catch (error) {
           try {
@@ -4623,7 +5571,7 @@ var init_agentTasks = __esm({
       }
       save() {
         mkdirSync8(dirname7(this.path), { recursive: true });
-        if (existsSync10(this.path)) {
+        if (existsSync11(this.path)) {
           try {
             copyFileSync2(this.path, `${this.path}.bak`);
           } catch {
@@ -4721,526 +5669,6 @@ var init_agentTasks = __esm({
         this.#merge(existing, tasks ?? []);
         this.#emit(existing);
         return this.decorate(existing);
-      }
-    };
-  }
-});
-
-// src/panel/activity.mjs
-import { appendFileSync as appendFileSync3, existsSync as existsSync11, readFileSync as readFileSync9, readdirSync, statSync as statSync6 } from "node:fs";
-import { createHash as createHash3 } from "node:crypto";
-import { execFile } from "node:child_process";
-import { join as join9, relative, resolve as resolve3 } from "node:path";
-import { promisify } from "node:util";
-function hhmm(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "--:--";
-  const p = (n) => String(n).padStart(2, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-function appendActivity(sessionDir, record) {
-  if (!sessionDir || typeof sessionDir !== "string") throw new Error("appendActivity \u9700\u8981\u4F1A\u8BDD\u76EE\u5F55");
-  if (!record || typeof record !== "object" || !KINDS.has(record.kind)) {
-    throw new Error(`\u672A\u77E5\u7684\u52A8\u6001\u7C7B\u578B\uFF1A${record?.kind ?? "(\u7A7A)"}`);
-  }
-  const line = JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), ...record }) + "\n";
-  appendFileSync3(join9(sessionDir, ACTIVITY_FILE), line, "utf8");
-  return record;
-}
-function readActivity(sessionDir) {
-  const file = join9(sessionDir, ACTIVITY_FILE);
-  if (!existsSync11(file)) return [];
-  const out = [];
-  for (const line of readFileSync9(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const rec = JSON.parse(line);
-      if (rec && typeof rec === "object") out.push(rec);
-    } catch {
-    }
-  }
-  return out;
-}
-function extractConclusion(text) {
-  if (typeof text !== "string" || !text) return "";
-  const lines = text.split(/\r?\n/);
-  let inside2 = false;
-  for (const line of lines) {
-    if (/^#{1,6}\s*回报/.test(line.trim())) {
-      inside2 = true;
-      continue;
-    }
-    if (inside2 && /^#{1,6}\s/.test(line.trim())) break;
-    if (!inside2) continue;
-    const m = line.match(/^\s*(?:[-*]\s*)?(?:\*\*)?结论(?:\*\*)?\s*[:：]\s*(.+)$/);
-    if (m) return m[1].trim().replace(/\*\*/g, "").slice(0, 200);
-  }
-  return "";
-}
-function scopeOf(task, sessionDir) {
-  const workspace = task?.workspace ? resolve3(task.workspace) : join9(sessionDir, "artifacts");
-  const allowedPaths = Array.isArray(task?.allowedPaths) ? task.allowedPaths.map(toPosix) : [];
-  const rel = toPosix(relative(workspace, sessionDir));
-  const ignore = rel && !rel.startsWith("..") ? [`${rel.replace(/\/+$/, "")}/`] : [];
-  return { workspace, allowedPaths, ignore, explicit: Boolean(task?.workspace) };
-}
-function isIgnored(path, ignore) {
-  return ignore.some((pre) => path === pre || path.startsWith(pre));
-}
-function countLines(buf) {
-  if (buf.length === 0) return 0;
-  if (buf.subarray(0, 8e3).includes(0)) return null;
-  let lines = 0;
-  for (let i = 0; i < buf.length; i++) if (buf[i] === 10) lines++;
-  return buf[buf.length - 1] === 10 ? lines : lines + 1;
-}
-function readSmall(abs, budget) {
-  const st = statSync6(abs, { throwIfNoEntry: false });
-  if (!st || !st.isFile()) return null;
-  if (st.size > MAX_HASH_BYTES || budget.left <= 0) {
-    return { hash: `size:${st.size}`, lines: null };
-  }
-  try {
-    const buf = readFileSync9(abs);
-    budget.left -= buf.length;
-    return { hash: createHash3("sha1").update(buf).digest("hex"), lines: countLines(buf) };
-  } catch {
-    return null;
-  }
-}
-async function snapshotGit(scope) {
-  const { workspace } = scope;
-  let top = scope.repo?.top;
-  let prefix = scope.repo?.prefix;
-  if (top === void 0) {
-    const out = (await execFileAsync("git", ["-C", workspace, "rev-parse", "--show-toplevel", "--show-prefix"], GIT_OPTS)).stdout.split(/\r?\n/);
-    top = toPosix((out[0] ?? "").trim());
-    prefix = toPosix((out[1] ?? "").trim());
-  }
-  const run = (args) => execFileAsync("git", ["-c", "core.quotepath=false", "-C", top, ...args], GIT_OPTS);
-  const pathspec = prefix ? [prefix.replace(/\/$/, "")] : ["."];
-  const toRel = (raw) => {
-    const p = toPosix(raw.trim());
-    if (prefix && !p.startsWith(prefix)) return null;
-    return prefix ? p.slice(prefix.length) : p;
-  };
-  const statusOf = (xy) => {
-    const [x, y] = xy;
-    if (y === "D") return "D";
-    if (x === "?" || y === "?") return "?";
-    if (x === "A" || y === "A") return "A";
-    if (x === "D") return "D";
-    return "M";
-  };
-  const files = /* @__PURE__ */ new Map();
-  const renames = /* @__PURE__ */ new Map();
-  let truncated = false;
-  let commit = null;
-  let trackedChanged = false;
-  const { stdout: statusOut } = await run(["status", "--porcelain=v2", "--branch", "-uall", "--", ...pathspec]);
-  for (const line of statusOut.split(/\r?\n/)) {
-    if (!line) continue;
-    const kind = line[0];
-    if (kind === "#") {
-      if (line.startsWith("# branch.oid ")) {
-        const oid = line.slice("# branch.oid ".length).trim();
-        commit = oid && oid !== "(initial)" ? oid.slice(0, 7) : null;
-      }
-      continue;
-    }
-    let status;
-    let raw;
-    let renamedFrom = null;
-    if (kind === "?") {
-      status = "?";
-      raw = line.slice(2);
-    } else if (kind === "1" || kind === "u") {
-      const parts = line.split(" ");
-      status = statusOf(parts[1] ?? "");
-      raw = parts.slice(kind === "1" ? 8 : 10).join(" ");
-    } else if (kind === "2") {
-      const rest2 = line.split(" ").slice(9).join(" ");
-      const tab = rest2.indexOf("	");
-      status = statusOf(line.split(" ")[1] ?? "");
-      raw = tab < 0 ? rest2 : rest2.slice(0, tab);
-      renamedFrom = tab < 0 ? null : toRel(rest2.slice(tab + 1));
-    } else {
-      continue;
-    }
-    const path = toRel(raw);
-    if (!path || isIgnored(path, scope.ignore)) continue;
-    if (files.size >= MAX_SNAPSHOT_FILES) {
-      truncated = true;
-      break;
-    }
-    if (status !== "?") trackedChanged = true;
-    files.set(path, { status, added: null, deleted: null, lines: null });
-    if (renamedFrom) renames.set(path, renamedFrom);
-  }
-  if (trackedChanged) {
-    try {
-      const { stdout: numOut } = await run(["diff", "--numstat", "HEAD", "--", ...pathspec]);
-      for (const line of numOut.split(/\r?\n/)) {
-        const [a, d, raw] = line.split("	");
-        if (raw === void 0) continue;
-        const moved = /^(.*)\{.* => (.*)\}(.*)$/.exec(raw);
-        const p = moved ? `${moved[1]}${moved[2]}${moved[3]}` : raw;
-        const entry = files.get(toRel(p));
-        if (!entry) continue;
-        if (a === "-" || d === "-") {
-          entry.binary = true;
-          continue;
-        }
-        entry.added = Number(a) || 0;
-        entry.deleted = Number(d) || 0;
-      }
-    } catch {
-    }
-  }
-  const budget = { left: MAX_TOTAL_HASH_BYTES };
-  for (const [path, entry] of files) {
-    if (entry.status !== "?") continue;
-    const info = readSmall(join9(workspace, path), budget);
-    if (info) entry.lines = info.lines;
-  }
-  return { mode: "git", root: top, prefix, files, renames, commit, truncated, error: null };
-}
-function snapshotHash(scope) {
-  const { workspace } = scope;
-  const files = /* @__PURE__ */ new Map();
-  const budget = { left: MAX_TOTAL_HASH_BYTES };
-  let truncated = false;
-  let visited = 0;
-  const add = (rel, abs) => {
-    const info = readSmall(abs, budget);
-    if (!info) return true;
-    if (files.size >= MAX_SNAPSHOT_FILES) {
-      truncated = true;
-      return false;
-    }
-    files.set(rel, { status: "?", hash: info.hash, lines: info.lines });
-    return true;
-  };
-  const walk = (dir) => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const ent of entries) {
-      if (++visited > MAX_WALK_ENTRIES) {
-        truncated = true;
-        return;
-      }
-      if (ent.isSymbolicLink()) continue;
-      const abs = join9(dir, ent.name);
-      const rel = toPosix(relative(workspace, abs));
-      if (isIgnored(rel, scope.ignore)) continue;
-      if (ent.isDirectory()) {
-        if (!SKIP_DIRS.has(ent.name)) walk(abs);
-        continue;
-      }
-      if (!add(rel, abs)) return;
-    }
-  };
-  walk(workspace);
-  return { mode: "hash", root: workspace, files, commit: null, truncated, error: null };
-}
-async function takeSnapshot(scope) {
-  const { workspace } = scope;
-  let st = null;
-  try {
-    st = statSync6(workspace, { throwIfNoEntry: false });
-  } catch {
-    st = null;
-  }
-  if (!st || !st.isDirectory()) {
-    return { mode: null, root: workspace, files: /* @__PURE__ */ new Map(), commit: null, truncated: false, error: `\u6539\u52A8\u76EE\u5F55\u4E0D\u5B58\u5728\u6216\u4E0D\u662F\u76EE\u5F55\uFF1A${workspace}` };
-  }
-  try {
-    return await snapshotGit(scope);
-  } catch (gitError) {
-    const fallbackReason = gitError?.code === "ENOENT" ? "\u672C\u673A\u6CA1\u6709 git\uFF0C\u6539\u7528\u6587\u4EF6\u54C8\u5E0C" : `\u6539\u52A8\u76EE\u5F55\u6309 git \u8BFB\u53D6\u5931\u8D25\uFF08${String(gitError?.stderr ?? gitError?.message ?? "").trim().split("\n")[0].slice(0, 120)}\uFF09\uFF0C\u6539\u7528\u6587\u4EF6\u54C8\u5E0C`;
-    try {
-      return { ...snapshotHash(scope), fallbackReason };
-    } catch (error) {
-      return { mode: null, root: workspace, files: /* @__PURE__ */ new Map(), commit: null, truncated: false, error: `${fallbackReason}\uFF1B\u54C8\u5E0C\u91C7\u96C6\u4E5F\u5931\u8D25\uFF1A${error?.message ?? String(error)}` };
-    }
-  }
-}
-function inScope(path, allowedPaths) {
-  if (!allowedPaths?.length) return true;
-  return allowedPaths.some((p) => path === p || path.startsWith(`${p}/`));
-}
-function diffSnapshots(before, after, allowedPaths = []) {
-  const files = [];
-  const outOfScope = [];
-  const renamedFrom = new Map(after?.renames ?? []);
-  const renamedAway = new Set(renamedFrom.values());
-  const linesOf = (e) => e.added ?? e.lines ?? 0;
-  const live = (e) => e.status !== "D";
-  const keys = /* @__PURE__ */ new Set([...before?.files?.keys() ?? [], ...after?.files?.keys() ?? []]);
-  for (const path of keys) {
-    const b = before?.files?.get(path) ?? null;
-    const a = after?.files?.get(path) ?? null;
-    let change = null;
-    if (b && !a) {
-      if (after?.mode === "git") {
-        if (renamedAway.has(path)) continue;
-        change = { path, status: "reverted", added: 0, deleted: 0 };
-      } else {
-        change = { path, status: "deleted", added: 0, deleted: b.lines ?? 0 };
-      }
-    } else if (!b && a) {
-      if (!live(a)) change = { path, status: "deleted", added: 0, deleted: 0 };
-      else if (renamedFrom.has(path)) change = { path, status: "renamed", from: renamedFrom.get(path), added: a.added ?? 0, deleted: a.deleted ?? 0 };
-      else change = { path, status: a.status === "A" || a.status === "?" ? "added" : "modified", added: a.added ?? a.lines ?? 0, deleted: a.deleted ?? 0 };
-    } else if (b && a) {
-      if (after?.mode === "git") {
-        if (live(b) !== live(a) || linesOf(a) !== linesOf(b) || (a.deleted ?? 0) !== (b.deleted ?? 0)) {
-          if (!live(a)) change = { path, status: "deleted", added: 0, deleted: 0 };
-          else if (!live(b)) change = { path, status: "added", added: linesOf(a), deleted: 0 };
-          else change = { path, status: "modified", added: Math.max(0, linesOf(a) - linesOf(b)), deleted: Math.max(0, (a.deleted ?? 0) - (b.deleted ?? 0)) };
-        }
-      } else if (b.hash !== a.hash) {
-        change = {
-          path,
-          status: "modified",
-          added: Math.max(0, (a.lines ?? 0) - (b.lines ?? 0)),
-          deleted: Math.max(0, (b.lines ?? 0) - (a.lines ?? 0))
-        };
-      }
-    }
-    if (!change) continue;
-    if (inScope(path, allowedPaths)) files.push(change);
-    else outOfScope.push(path);
-  }
-  const byPath = (x, y) => x.path.localeCompare(y.path);
-  files.sort(byPath);
-  outOfScope.sort((x, y) => x.localeCompare(y));
-  return { files, outOfScope };
-}
-function formatChange(change) {
-  const name = change.path;
-  if (change.status === "added") return `${name}\uFF08\u65B0\u589E${change.added ? ` ${change.added} \u884C` : ""}\uFF09`;
-  if (change.status === "deleted") return `${name}\uFF08\u5220\u9664\uFF09`;
-  if (change.status === "reverted") return `${name}\uFF08\u5DF2\u8FD8\u539F\uFF09`;
-  if (change.status === "renamed") {
-    return `${name}\uFF08\u7531 ${change.from} \u6539\u540D${change.added || change.deleted ? `\uFF0C\u53E6\u6709\u4FEE\u6539 +${change.added} \u2212${change.deleted}` : ""}\uFF09`;
-  }
-  return `${name}\uFF08\u4FEE\u6539 +${change.added} \u2212${change.deleted}\uFF09`;
-}
-function withSummary(task, summary) {
-  if (!summary) return task;
-  return { ...task, brief: `${summary}
-
----
-
-${task.brief}` };
-}
-function renderTaskBlock({ task, rec }, { foldFiles, withConclusion }) {
-  const label = rec.kind === "change" ? rec.acceptance === "passed" ? "\u9A8C\u6536\u901A\u8FC7" : "\u9A8C\u6536\u4E0D\u901A\u8FC7" : rec.kind === "blocked" ? `\u53D7\u963B\uFF1A${rec.summary ?? "\u672A\u5199\u539F\u56E0"}` : `\u5931\u8D25\uFF1A${rec.summary ?? "\u672A\u5199\u539F\u56E0"}`;
-  const lines = [`- ${task.taskId} ${task.title}\uFF08${rec.actor ?? "\u65E0\u6210\u5458"}\uFF0C${hhmm(rec.at)}\uFF0C${label}\uFF09`];
-  if (rec.collectError) lines.push("  \u6539\u52A8\uFF1A\u91C7\u96C6\u5931\u8D25\uFF1A" + rec.collectError);
-  else if (rec.files?.length) {
-    lines.push(`  \u6539\u52A8\uFF1A${foldFiles && rec.files.length > 5 ? `\u5171 ${rec.files.length} \u4E2A\u6587\u4EF6\uFF0C\u524D 5 \u4E2A\uFF1A${rec.files.slice(0, 5).map(formatChange).join("\u3001")}` : rec.files.map(formatChange).join("\u3001")}`);
-  }
-  if (rec.outOfScope?.length) lines.push(`  \u26A0 \u6539\u4E86\u5141\u8BB8\u8303\u56F4\u4E4B\u5916\u7684\u6587\u4EF6\uFF1A${rec.outOfScope.join("\u3001")}`);
-  if (withConclusion && rec.kind === "change") lines.push(`  \u7ED3\u8BBA\uFF1A${rec.summary || "\u672A\u63D0\u4F9B\u8BF4\u660E"}`);
-  if (withConclusion && rec.reportPath) lines.push(`  \u62A5\u544A\uFF1A${rec.reportPath}`);
-  return lines.join("\n");
-}
-function buildSummary({ objective, tasks = [], activity = [], currentTaskId = null }) {
-  const settled = /* @__PURE__ */ new Map();
-  const notes = [];
-  for (const rec of activity) {
-    if (rec.kind === "change" || rec.kind === "blocked" || rec.kind === "failed") settled.set(rec.taskId, rec);
-    else if (rec.kind === "decision" && rec.decision === "reject") {
-      settled.set(rec.taskId, { kind: "failed", at: rec.at, actor: rec.actor, summary: `\u4EBA\u5DE5\u62D2\u7EDD${rec.summary ? `\uFF1A${rec.summary}` : ""}` });
-    } else if (rec.kind === "note") notes.push(rec);
-  }
-  const done = [];
-  const problems = [];
-  for (const task of tasks) {
-    const rec = settled.get(task.taskId);
-    if (!rec) continue;
-    (rec.kind === "change" ? done : problems).push({ task, rec });
-  }
-  const rest2 = tasks.filter((t) => !settled.has(t.taskId));
-  const approved = new Set(activity.filter((r) => r.kind === "decision" && r.decision === "approve").map((r) => r.taskId));
-  const current = tasks.find((t) => t.taskId === currentTaskId) ?? null;
-  if (!done.length && !problems.length && !notes.length && !current?.workspace && !current?.allowedPaths?.length) return "";
-  const render = ({ foldFiles, withConclusion }) => {
-    const lines = [SUMMARY_HEAD, `\u4F1A\u8BDD\u76EE\u6807\uFF1A${objective || "\uFF08\u672A\u8BB0\u5F55\uFF09"}`];
-    lines.push("\u5DF2\u5B8C\u6210\uFF1A");
-    if (!done.length) lines.push("\uFF08\u8FD8\u6CA1\u6709\uFF09");
-    for (const item of done) lines.push(renderTaskBlock(item, { foldFiles, withConclusion }));
-    if (problems.length) {
-      lines.push("\u53D7\u963B\u6216\u5931\u8D25\uFF1A");
-      for (const item of problems) lines.push(renderTaskBlock(item, { foldFiles, withConclusion }));
-    }
-    const parts = [];
-    for (const t of rest2) {
-      let tag = "\u672A\u6D3E";
-      if (t.taskId === currentTaskId) tag = "\u672C\u6B21\u6D3E\u7ED9\u4F60";
-      else if (approved.has(t.taskId)) tag = "\u5DF2\u6279\u51C6\uFF0C\u5F85\u7EED\u8DD1";
-      parts.push(`${t.taskId} ${t.title}\uFF08${tag}\uFF09`);
-    }
-    if (parts.length) lines.push(`\u672A\u5B8C\u6210\uFF1A${parts.join("\u3001")}`);
-    if (notes.length) {
-      lines.push("\u4EBA\u5DE5\u7559\u8A00\uFF1A");
-      for (const n of notes.slice(-10)) lines.push(`- ${n.summary}\uFF08${n.actor ?? "\u672A\u7F72\u540D"}\uFF0C${hhmm(n.at)}\uFF09`);
-    }
-    const currentTask = tasks.find((t) => t.taskId === currentTaskId) ?? null;
-    if (currentTask?.workspace) lines.push(`\u6539\u52A8\u76EE\u5F55\uFF1A${currentTask.workspace}`);
-    if (currentTask?.allowedPaths?.length) {
-      lines.push(`\u672C\u6B21\u5141\u8BB8\u6539\u52A8\u7684\u8303\u56F4\uFF1A${currentTask.allowedPaths.join("\u3001")}\u3002\u8303\u56F4\u4E4B\u5916\u7684\u6539\u52A8\u4F1A\u88AB\u8BB0\u5F55\u5E76\u6807\u51FA\u6765\uFF0C\u6CA1\u6709\u5FC5\u8981\u7684\u4E0D\u8981\u6539\u3002`);
-    } else if (currentTask?.workspace) {
-      lines.push(`\u672C\u6B21\u5141\u8BB8\u6539\u52A8\u7684\u8303\u56F4\uFF1A${currentTask.workspace} \u4E0B\u7684\u4EFB\u4F55\u6587\u4EF6\u3002`);
-    }
-    return lines.join("\n");
-  };
-  let text = render({ foldFiles: false, withConclusion: true });
-  if (text.length > MAX_SUMMARY_CHARS) text = render({ foldFiles: true, withConclusion: true });
-  if (text.length > MAX_SUMMARY_CHARS) text = render({ foldFiles: true, withConclusion: false });
-  if (text.length > MAX_SUMMARY_CHARS) {
-    text = `${text.slice(0, MAX_SUMMARY_CHARS - 40)}
-\u2026\uFF08\u6458\u8981\u8FC7\u957F\u5DF2\u622A\u65AD\uFF0C\u5B8C\u6574\u8BB0\u5F55\u89C1\u4F1A\u8BDD\u76EE\u5F55\u7684 ${ACTIVITY_FILE}\uFF09`;
-  }
-  return text;
-}
-function readJsonSafe2(path, fallback = null) {
-  if (!existsSync11(path)) return fallback;
-  try {
-    return JSON.parse(readFileSync9(path, "utf8"));
-  } catch {
-    return fallback;
-  }
-}
-var execFileAsync, ACTIVITY_FILE, MAX_SUMMARY_CHARS, MAX_SNAPSHOT_FILES, MAX_WALK_ENTRIES, MAX_HASH_BYTES, MAX_TOTAL_HASH_BYTES, SKIP_DIRS, ACTIVITY_KINDS, KINDS, GIT_OPTS, SUMMARY_HEAD, toPosix, ActivityTracker;
-var init_activity = __esm({
-  "src/panel/activity.mjs"() {
-    execFileAsync = promisify(execFile);
-    ACTIVITY_FILE = "activity.jsonl";
-    MAX_SUMMARY_CHARS = 4e3;
-    MAX_SNAPSHOT_FILES = 2e3;
-    MAX_WALK_ENTRIES = 2e4;
-    MAX_HASH_BYTES = 2 * 1024 * 1024;
-    MAX_TOTAL_HASH_BYTES = 64 * 1024 * 1024;
-    SKIP_DIRS = /* @__PURE__ */ new Set([".git", "node_modules"]);
-    ACTIVITY_KINDS = ["assigned", "change", "blocked", "failed", "note", "decision"];
-    KINDS = new Set(ACTIVITY_KINDS);
-    GIT_OPTS = { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 3e4 };
-    SUMMARY_HEAD = "\u3010\u8FDB\u5EA6\u5171\u4EAB\uFF5C\u5F00\u59CB\u524D\u5148\u8BFB\u3011";
-    toPosix = (p) => String(p).replace(/\\/g, "/");
-    ActivityTracker = class {
-      constructor({ log = () => {
-      } } = {}) {
-        this.log = log;
-        this.#baselines = /* @__PURE__ */ new Map();
-        this.#queue = Promise.resolve();
-      }
-      #baselines;
-      #queue;
-      /** 改动目录 → {top, prefix}。git 仓库的位置在一次派单里不会变，不必每条任务都查。 */
-      #repos = /* @__PURE__ */ new Map();
-      /** 所有快照排同一条队列：先后顺序清楚了，前后两次相减才有意义。 */
-      #enqueue(fn) {
-        const next = this.#queue.then(fn, fn);
-        this.#queue = next.catch(() => {
-        });
-        return next;
-      }
-      /**
-       * 等已经排队的快照全部做完。收尾之后要读改动记录的调用方（例如自动派审查单）先等它，
-       * 否则执行会话刚结束时改动记录可能还没写完，读到的清单会是空的。
-       */
-      idle() {
-        return this.#queue.then(() => void 0, () => void 0);
-      }
-      #warn(action, error, task) {
-        try {
-          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action, taskId: task?.taskId ?? null, error: error?.message ?? String(error) });
-        } catch {
-        }
-      }
-      /**
-       * 成员接单前：记一条分派、做第一次快照、返回进度摘要。
-       * 任何一步出错都返回空串，调用方照常派单。
-       * @returns {Promise<string>} 进度摘要；拿不到时为空串
-       */
-      async beforeAssign({ task, driver, session }) {
-        try {
-          try {
-            appendActivity(session.dir, { kind: "assigned", taskId: task.taskId, actor: driver?.id ?? null });
-          } catch (error) {
-            this.#warn("activity-assigned-failed", error, task);
-          }
-          const scope = scopeOf(task, session.dir);
-          scope.repo = this.#repos.get(scope.workspace) ?? null;
-          const snap = await this.#enqueue(() => takeSnapshot(scope));
-          if (snap.mode === "git" && !scope.repo) this.#repos.set(scope.workspace, { top: snap.root, prefix: snap.prefix });
-          this.#baselines.set(task.taskId, { snap, scope, sessionDir: session.dir });
-          return buildSummary({
-            objective: readJsonSafe2(join9(session.dir, "meta.json"), {})?.objective ?? "",
-            tasks: readJsonSafe2(join9(session.dir, "tasks.json"), []) ?? [],
-            activity: readActivity(session.dir),
-            currentTaskId: task.taskId
-          });
-        } catch (error) {
-          this.#warn("activity-before-assign-failed", error, task);
-          return "";
-        }
-      }
-      /**
-       * 任务结束后：排队补一次快照，和第一次相减，落一条改动记录。不等待。
-       * 待批准的任务没有执行，不记。
-       */
-      settle({ task, result, session }) {
-        if (!result || result.status === "pending") return Promise.resolve();
-        const base = this.#baselines.get(task.taskId) ?? null;
-        this.#baselines.delete(task.taskId);
-        const snapshot = {
-          taskId: task.taskId,
-          title: task.title,
-          actor: result.driverId ?? null,
-          reason: result.reason ?? null,
-          ran: Boolean(base)
-        };
-        return this.#enqueue(async () => {
-          let files = [];
-          let outOfScope = [];
-          let collectError = null;
-          let commit = null;
-          try {
-            if (base) {
-              const after = await takeSnapshot(base.scope);
-              if (base.snap.error || after.error) collectError = base.snap.error ?? after.error;
-              else ({ files, outOfScope } = diffSnapshots(base.snap, after, base.scope.allowedPaths));
-              if (base.snap.commit) commit = { before: base.snap.commit, after: after.commit ?? null };
-            }
-            let summary = "";
-            if (result.verification && existsSync11(task.outputPath)) {
-              summary = extractConclusion(readFileSync9(task.outputPath, "utf8"));
-            }
-            const blocked = result.status === "blocked";
-            appendActivity(session.dir, {
-              kind: blocked ? "blocked" : result.verification ? "change" : "failed",
-              taskId: snapshot.taskId,
-              actor: snapshot.actor,
-              summary: summary || (snapshot.reason ?? "\u672A\u63D0\u4F9B\u8BF4\u660E"),
-              files,
-              outOfScope,
-              commit,
-              reportPath: result.verification ? task.outputPath : null,
-              acceptance: blocked ? "blocked" : result.accepted ? "passed" : "failed",
-              collectError
-            });
-          } catch (error) {
-            this.#warn("activity-settle-failed", error, task);
-          }
-        });
       }
     };
   }
@@ -5751,6 +6179,10 @@ function createPanelServer(opts) {
     }
     if (req.method === "GET" && pathname === "/api/artifact") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
+      if (q.get("mode") === "diff") {
+        const r2 = await readTaskDiff(dir, q.get("taskId"));
+        return sendJson(res, r2.status, r2.payload);
+      }
       const r = readArtifactFile(dir, q.get("taskId"));
       if (r.headers) {
         res.writeHead(r.status, r.headers);
@@ -5926,10 +6358,13 @@ function createPanelServer(opts) {
       const meta = readJsonSafe3(join11(dir, "meta.json")) ?? {};
       const store = new ApprovalStore(dir);
       const approvals = store.list();
+      const tasks = readJsonSafe3(join11(dir, "tasks.json")) ?? [];
       return sendJson(res, 200, {
         ...summarizeSession(dir),
         meta,
-        tasks: readJsonSafe3(join11(dir, "tasks.json")) ?? [],
+        tasks,
+        // 依赖边由 tasks.json 现算，不另存文件：老会话没有 dependsOn 就是空数组
+        dependencies: tasks.flatMap((t) => (Array.isArray(t.dependsOn) ? t.dependsOn : []).map((from) => ({ from, to: t.taskId }))),
         results: readJsonSafe3(join11(dir, "results.json")) ?? [],
         approvals,
         pending: approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING),
@@ -6185,7 +6620,7 @@ var init_server = __esm({
       { method: "POST", path: "/api/drivers/circuit", body: ["driverId", "action", "reason", "cooldownMs"], desc: "\u624B\u52A8\u7194\u65AD\u6216\u89E3\u9664\u67D0\u4E2A\u6210\u5458\u3002action \u53D6 trip\uFF08\u7194\u65AD\uFF09\u6216 reset\uFF08\u89E3\u9664\uFF09" },
       { method: "GET", path: "/api/lock", desc: "\u684C\u9762\u5360\u7528\u60C5\u51B5" },
       { method: "GET", path: "/api/stream", desc: "\u4E8B\u4EF6\u6D41\uFF08SSE\uFF09\uFF1Aledger.append\u3001job.phase\u3001session.updated\u3001agentTasks.updated" },
-      { method: "GET", path: "/api/artifact", query: ["id", "taskId"], desc: "\u8BFB\u53D6\u4EFB\u52A1\u4EA7\u7269\u7684\u6587\u672C" },
+      { method: "GET", path: "/api/artifact", query: ["id", "taskId", "mode"], desc: "\u8BFB\u53D6\u4EFB\u52A1\u4EA7\u7269\u7684\u6587\u672C\uFF08256KB \u622A\u65AD\uFF09\uFF1Bmode=diff \u65F6\u8FD4\u56DE\u8BE5\u4EFB\u52A1\u6539\u52A8\u76F8\u5BF9 git HEAD \u7684\u7EDF\u4E00 diff\uFF08\u975E git \u76EE\u5F55\u660E\u786E\u8FD4\u56DE\u65E0\u57FA\u7EBF\uFF09" },
       { method: "POST", path: "/api/dispatch", body: ["objective", "tasks", "planId", "teamId", "sessionLabel", "driverId", "excludeMocks", "skipDiscussion", "workspace", "allowedPaths", "autoReview"], desc: "\u6D3E\u5355\u3002\u8BF7\u6C42\u8FD4\u56DE\u65F6\u6267\u884C\u5DF2\u5728\u540E\u53F0\u5F00\u59CB\uFF0C\u8FDB\u5EA6\u7528 /api/job \u67E5\u3002\u9ED8\u8BA4\u4E0D\u6D3E\u7ED9\u6A21\u62DF\u6210\u5458\uFF0C\u6F14\u7EC3\u65F6\u4F20 excludeMocks:false\u3002workspace \u662F\u8981\u6539\u7684\u9879\u76EE\u76EE\u5F55\uFF08\u7EDD\u5BF9\u8DEF\u5F84\uFF09\uFF0CallowedPaths \u662F\u5141\u8BB8\u6539\u52A8\u7684\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u4E24\u8005\u90FD\u53EF\u5199\u5728\u5355\u6761\u4EFB\u52A1\u91CC\uFF1B\u4EFB\u52A1\u7ED3\u675F\u540E\u4F1A\u8BB0\u5F55\u6539\u4E86\u54EA\u4E9B\u6587\u4EF6\u3002\u5355\u6761\u4EFB\u52A1\u53EF\u4EE5\u5199 role\uFF08\u7531\u54EA\u4E2A\u4F4D\u7F6E\u505A\uFF1Adecide\u3001execute\u3001review\uFF09\uFF0C\u4F4D\u7F6E\u5BF9\u5E94\u7684\u6210\u5458\u53D6\u81EA\u6240\u9009\u65B9\u6848\u3002\u9009\u4E86\u65B9\u6848\u4E14\u65B9\u6848\u6709\u5BA1\u67E5\u6210\u5458\u65F6\uFF0C\u6267\u884C\u5168\u90E8\u901A\u8FC7\u540E\u81EA\u52A8\u53E6\u53D1\u4E00\u5F20\u5BA1\u67E5\u5355\uFF1B\u4F20 autoReview:false \u5173\u95ED" },
       { method: "POST", path: "/api/decide", body: ["sessionId", "taskIds", "decision", "decidedBy", "note", "resume"], desc: "\u6279\u51C6\u6216\u62D2\u7EDD\u4EFB\u52A1\u3002resume \u4E0D\u662F false \u65F6\uFF0C\u7B49\u540E\u7EED\u8DD1\u7ED3\u675F\u624D\u8FD4\u56DE\uFF1B\u540C\u4E00\u4F1A\u8BDD\u5DF2\u6709\u7EED\u8DD1\u5728\u6267\u884C\u65F6\u8FD4\u56DE 409\uFF0Ccode \u4E3A resume-in-progress" },
       { method: "GET", path: "/api/agent-tasks", query: ["id"], desc: "\u52A9\u624B\u81EA\u5DF1\u7684\u4EFB\u52A1\u62C6\u89E3\u4E0E\u8FDB\u5EA6" },
@@ -6330,11 +6765,13 @@ var init_configSchema = __esm({
       // workbuddy-cli
     ];
     SCHEMA = {
-      _keys: ["$comment", "version", "sessionsRoot", "routePolicy", "panel", "notify", "drivers"],
+      _keys: ["$comment", "version", "sessionsRoot", "routePolicy", "scheduler", "panel", "notify", "drivers"],
       routePolicy: {
         _keys: ["$comment", "maxConcurrent", "weights"],
         weights: { _keys: ["fit", "availability", "cost"] }
       },
+      // 调度：parallel=false 时逐条串行；cliMax/guiMax 是分池并发上限
+      scheduler: { _keys: ["$comment", "parallel", "cliMax", "guiMax"] },
       panel: { _keys: ["$comment", "port", "host", "enabled"] },
       notify: {
         _keys: ["$comment", "channels"],
@@ -6407,6 +6844,8 @@ function buildController(config, { verbose = true } = {}) {
     sessionsRoot: config.sessionsRoot,
     notifier,
     routePolicy: config.routePolicy,
+    // 调度开关：不配就是串行（与旧行为一致）
+    scheduler: config.scheduler,
     onEvent: verbose ? (evt) => {
       if (evt.type === "discussion.done") console.log(`  \u8BA8\u8BBA\u5B8C\u6210\uFF1A${evt.rounds} \u8F6E`);
       if (evt.type === "task.assigned") console.log(`  \u6D3E\u5355 \u2192 ${evt.driver}\uFF08${evt.taskId}\uFF0C\u5F97\u5206 ${evt.score}\uFF09`);
@@ -6859,7 +7298,7 @@ var init_cli = __esm({
 });
 
 // single-entry.mjs
-globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    },\r\n    {\r\n      "id": "dsh",\r\n      "kind": "dsh",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },\r\n      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/dsh-selectors.json",\r\n      "endpoint": "http://127.0.0.1:9224",\r\n      "$comment": "\u5BA1\u67E5/\u65B9\u6848\u6210\u5458\u3002WorkBuddy \u79EF\u5206\u8017\u5C3D\u540E\u7531 DSH \u63A5\u624B\u8BBE\u8BA1\u4E0E\u4EE3\u7801\u5BA1\u67E5\u3002doc-gen 0.95 \u9AD8\u4E8E workbuddy-ui \u7684 0.9\uFF0C\u65B9\u6848\u7C7B\u4EFB\u52A1\u4F18\u5148\u8DEF\u7531\u5230\u5B83\u3002\u590D\u7528 WorkBuddyDriver\uFF08DSH \u4E5F\u662F Electron\uFF0C\u4E14\u65E0 CLI\uFF09\u3002\u524D\u7F6E\uFF1ADSH \u4EE5 --remote-debugging-port=9224 \u542F\u52A8\uFF08\u684C\u9762\u300C\u542F\u52A8DSH\uFF08\u534F\u4F5C\uFF09\u300D\uFF09\uFF0C\u4E14 dsh-selectors.json \u5FC5\u987B calibrated\u2014\u2014\u672A\u6821\u51C6\u65F6 health \u8FD4\u56DE false\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\uFF0C\u4E0D\u4F1A\u8BEF\u6D3E\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_reverified": "2026-12-05 \u5728 5.12.3 \u4E0A\u91CD\u63A2\uFF08scripts/probe-ui.mjs --port 9223\uFF09\uFF1A\u53EF\u7F16\u8F91\u5143\u7D20\u6574\u9875\u4ECD 1 \u4E2A\u3001\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u3001aria-label=\u53D1\u9001\u3001data-testid \u4ECD\u53EA\u6709 titlebar-row\uFF0C\u951A\u70B9\u5168\u90E8\u6CBF\u7528\uFF0C\u672A\u6539\u9009\u62E9\u5668\u3002\u6CE8\u610F 5.12.3 \u8D77\u771F\u5B9E\u4E3B\u7A0B\u5E8F\u662F versions/<ver>/WorkBuddy-app.exe\uFF0C\u9876\u5C42 WorkBuddy.exe \u53EA\u662F\u542F\u52A8\u58F3\u3001\u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\u3002",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": false\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
+globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "scheduler": {\r\n    "parallel": false,\r\n    "cliMax": 2,\r\n    "guiMax": 1,\r\n    "$comment": "parallel=false \u65F6\u9010\u6761\u4E32\u884C\uFF08\u65E7\u884C\u4E3A\uFF09\u3002\u5F00\u4E86\u4EE5\u540E\uFF1AGUI \u6210\u5458\u56FA\u5B9A 1 \u4E2A\uFF08\u62A2\u771F\u4EBA\u684C\u9762\uFF09\uFF0CCLI \u6210\u5458\u6700\u591A cliMax \u4E2A\uFF1B\u540C\u4E00\u6539\u52A8\u76EE\u5F55\u7684\u5199\u4EFB\u52A1\u4ECD\u7136\u4E32\u884C\u3002"\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    },\r\n    {\r\n      "id": "dsh",\r\n      "kind": "dsh",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },\r\n      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/dsh-selectors.json",\r\n      "endpoint": "http://127.0.0.1:9224",\r\n      "$comment": "\u5BA1\u67E5/\u65B9\u6848\u6210\u5458\u3002WorkBuddy \u79EF\u5206\u8017\u5C3D\u540E\u7531 DSH \u63A5\u624B\u8BBE\u8BA1\u4E0E\u4EE3\u7801\u5BA1\u67E5\u3002doc-gen 0.95 \u9AD8\u4E8E workbuddy-ui \u7684 0.9\uFF0C\u65B9\u6848\u7C7B\u4EFB\u52A1\u4F18\u5148\u8DEF\u7531\u5230\u5B83\u3002\u590D\u7528 WorkBuddyDriver\uFF08DSH \u4E5F\u662F Electron\uFF0C\u4E14\u65E0 CLI\uFF09\u3002\u524D\u7F6E\uFF1ADSH \u4EE5 --remote-debugging-port=9224 \u542F\u52A8\uFF08\u684C\u9762\u300C\u542F\u52A8DSH\uFF08\u534F\u4F5C\uFF09\u300D\uFF09\uFF0C\u4E14 dsh-selectors.json \u5FC5\u987B calibrated\u2014\u2014\u672A\u6821\u51C6\u65F6 health \u8FD4\u56DE false\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\uFF0C\u4E0D\u4F1A\u8BEF\u6D3E\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_reverified": "2026-12-05 \u5728 5.12.3 \u4E0A\u91CD\u63A2\uFF08scripts/probe-ui.mjs --port 9223\uFF09\uFF1A\u53EF\u7F16\u8F91\u5143\u7D20\u6574\u9875\u4ECD 1 \u4E2A\u3001\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u3001aria-label=\u53D1\u9001\u3001data-testid \u4ECD\u53EA\u6709 titlebar-row\uFF0C\u951A\u70B9\u5168\u90E8\u6CBF\u7528\uFF0C\u672A\u6539\u9009\u62E9\u5668\u3002\u6CE8\u610F 5.12.3 \u8D77\u771F\u5B9E\u4E3B\u7A0B\u5E8F\u662F versions/<ver>/WorkBuddy-app.exe\uFF0C\u9876\u5C42 WorkBuddy.exe \u53EA\u662F\u542F\u52A8\u58F3\u3001\u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\u3002",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": false\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -7110,6 +7549,37 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
     white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto;
     font-family: var(--mono); font-size: 12px; color: #c2c8d0;
   }
+
+  /* ---- \u4EA7\u7269 / \u6539\u52A8\uFF08M3\uFF09 ---- */
+  #drawer .art-tabs { display: flex; gap: 6px; margin: 2px 0 8px; }
+  #drawer .art-tabs .tab {
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px;
+    background: transparent; color: var(--muted); font-size: 12px; cursor: pointer;
+  }
+  #drawer .art-tabs .tab.on { background: var(--panel-2); color: var(--text); }
+  #drawer .md-body {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    padding: 10px 12px; font-size: 12.5px; line-height: 1.6; max-height: 420px; overflow: auto;
+  }
+  #drawer .md-body h3, #drawer .md-body h4, #drawer .md-body h5, #drawer .md-body h6 {
+    margin: 10px 0 6px; font-size: 13px; color: var(--text); text-transform: none; letter-spacing: 0;
+  }
+  #drawer .md-body p { margin: 6px 0; }
+  #drawer .md-body ul, #drawer .md-body ol { margin: 6px 0; padding-left: 18px; }
+  #drawer .md-body code { background: rgba(110, 118, 129, .22); padding: 0 4px; border-radius: 3px; }
+  #drawer .md-body pre.code { background: #0d1117; padding: 8px; border-radius: 6px; overflow: auto; }
+  #drawer .md-body a { color: #58a6ff; }
+  #drawer .diff {
+    margin: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    max-height: 420px; overflow: auto; font-family: var(--mono); font-size: 11.5px;
+  }
+  #drawer .diff span { display: block; white-space: pre-wrap; word-break: break-word; padding: 0 6px; }
+  #drawer .diff .add { background: rgba(46, 160, 67, .16); color: #7ee787; }
+  #drawer .diff .del { background: rgba(248, 81, 73, .14); color: #ffa198; }
+  #drawer .diff .hunk { color: #79c0ff; }
+  #drawer details { margin: 6px 0; }
+  #drawer details summary { cursor: pointer; color: var(--muted); font-size: 11.5px; padding: 2px 0; }
+  #drawer .link { background: none; border: 0; color: #58a6ff; cursor: pointer; padding: 0 2px; font: inherit; }
 
   /* ---- \u8BE6\u60C5 ---- */
   .detail-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
@@ -7545,6 +8015,8 @@ const statusPill = (r) => {
   if (r.status === 'pending') return '<span class="pill warn">\u5F85\u6279\u51C6</span>';
   // blocked \u662F\u6210\u5458\u4E3B\u52A8\u8BF4\u300C\u5361\u4F4F\u4E86\u300D\uFF0C\u4E0D\u662F\u505A\u574F\u4E86\uFF1A\u9EC4\u8272\u8B66\u62A5\uFF0C\u4E0D\u662F\u7EA2\u8272\u5931\u8D25\uFF08\u670D\u52A1\u7AEF\u4E5F\u4E0D\u6263\u7194\u65AD\uFF09
   if (r.status === 'blocked') return '<span class="pill warn">\u53D7\u963B</span>';
+  // \u8DF3\u8FC7\u662F\u300C\u4E0A\u6E38\u6CA1\u901A\u8FC7\u300D\uFF0C\u4E0D\u662F\u8FD9\u6761\u505A\u9519\u4E86\uFF1A\u7070\u8272\uFF0C\u4E0D\u8FDB\u5931\u8D25\u7EDF\u8BA1
+  if (r.status === 'skipped') return '<span class="pill">\u5DF2\u8DF3\u8FC7</span>';
   if (r.status === 'done') return '<span class="pill ok">\u5B8C\u6210</span>';
   if (r.status === 'aborted') return '<span class="pill bad">\u5DF2\u62D2\u7EDD</span>';
   return '<span class="pill bad">' + esc(r.status) + '</span>';
@@ -7916,6 +8388,7 @@ function renderBoard() {
   const results = new Map((detailData.results ?? []).map((r) => [r.taskId, r]));
   const liveMap = liveFor(current);
   const changes = changesByTask(detailData.activity);
+  const statusById = new Map([...results].map(([id, r]) => [id, r.status]));
   const buckets = { todo: [], run: [], await: [], done: [] };
   for (const t of detailData.tasks) {
     const r = results.get(t.taskId);
@@ -7925,13 +8398,20 @@ function renderBoard() {
   box.innerHTML = cols.map(([k, label]) => \`
     <div class="bcol"><h3>\${label}<span class="count">\${buckets[k].length}</span></h3>
       <div class="body">\${buckets[k].map(({ t, r, live }) => {
-        const cls = r ? (r.accepted ? 'good' : (r.status === 'pending' || r.status === 'blocked' ? 'await' : 'bad'))
+        const cls = r ? (r.accepted ? 'good' : (r.status === 'skipped' ? '' : (r.status === 'pending' || r.status === 'blocked' ? 'await' : 'bad')))
           : (live?.phase === 'running' || live?.phase === 'verifying' ? 'run' : (live?.phase === 'approval' ? 'await' : ''));
         const pill = r ? statusPill(r)
           : live?.phase === 'running' ? '<span class="pill">\u6267\u884C\u4E2D</span>'
           : live?.phase === 'verifying' ? '<span class="pill warn">\u5F85\u9A8C\u6536</span>'
           : live?.phase === 'approval' ? '<span class="pill warn">\u5F85\u6279\u51C6</span>'
           : '<span class="pill">\u5F85\u6D3E</span>';
+        // \u4F9D\u8D56\uFF1A\u8FD8\u6CA1\u7ED3\u675F\u7684\u4E0A\u6E38\u76F4\u63A5\u5199\u5728\u5361\u7247\u4E0A\uFF0C\u4E0D\u7528\u70B9\u8FDB\u62BD\u5C49\u624D\u77E5\u9053\u5728\u7B49\u8C01
+        const depList = Array.isArray(t.dependsOn) ? t.dependsOn : [];
+        const depChip = depList.length
+          ? \`<span class="pill" title="\u4F9D\u8D56\uFF1A\${esc(depList.join('\u3001'))}">\u4F9D\u8D56 \${depList.length}</span>\` : '';
+        const waitingOn = r ? [] : depList.filter((id) => statusById.get(id) !== 'done');
+        const waitChip = waitingOn.length
+          ? \`<span class="pill" title="\u4E0A\u6E38\u8FD8\u6CA1\u7ED3\u675F">\u7B49 \${esc(waitingOn.join('\u3001'))}</span>\` : '';
         // \u6539\u52A8\u6587\u4EF6\u6570\u6765\u81EA\u4EFB\u52A1\u7ED3\u675F\u65F6\u91C7\u96C6\u7684\u8BB0\u5F55\uFF1B\u6539\u4E86\u5141\u8BB8\u8303\u56F4\u4E4B\u5916\u7684\u6587\u4EF6\u65F6\u7528\u9EC4\u8272\u6807\u51FA\u6765
         const c = changes.get(t.taskId);
         const changed = c ? (c.collectError
@@ -7939,7 +8419,7 @@ function renderBoard() {
           : \`\${c.files?.length ? \`<span class="chg">\u6539\u52A8 \${c.files.length} \u4E2A\u6587\u4EF6</span>\` : ''}\${c.outOfScope?.length ? \`<span class="pill warn" title="\${esc(c.outOfScope.slice(0, 20).join('\u3001'))}">\u8303\u56F4\u5916 \${c.outOfScope.length}</span>\` : ''}\`) : '';
         return \`<div class="tcard \${cls}" data-task="\${esc(t.taskId)}">
           <div class="t">\${esc(t.title)}</div>
-          <div class="s"><span class="mono">\${esc(t.taskId)}</span>\${pill}
+          <div class="s"><span class="mono">\${esc(t.taskId)}</span>\${pill}\${depChip}\${waitChip}
             \${r?.driverId || live?.driverId ? \`<span class="mono">\${esc(r?.driverId || live?.driverId)}</span>\` : ''}\${changed}</div>
         </div>\`;
       }).join('') || '<div class="empty" style="padding:14px">\u2014</div>'}</div>
@@ -7953,6 +8433,68 @@ $('board').addEventListener('click', (ev) => {
 });
 
 // ---------------------------------------------------------------- S1 \u4EA7\u7269\u62BD\u5C49
+
+// ---------------------------------------------------------------- \u4EA7\u7269\u6E32\u67D3\uFF08M3\uFF09
+
+/**
+ * \u6781\u7B80 Markdown\uFF1A\u5148\u8F6C\u4E49\u518D\u66FF\u6362\uFF0C\u7981\u539F\u59CB HTML\uFF1B\u94FE\u63A5\u5F3A\u5236\u65B0\u7A97\u53E3 + noopener\u3002
+ * \u53EA\u652F\u6301\u6807\u9898\u3001\u5217\u8868\u3001\u4EE3\u7801\u5757\u3001\u884C\u5185\u4EE3\u7801\u3001\u7C97\u4F53\u3001\u94FE\u63A5\u2014\u2014\u591F\u770B\u62A5\u544A\uFF0C\u4E0D\u8FFD\u6C42\u5B8C\u6574\u8BED\u6CD5\u3002
+ */
+function renderMarkdown(src) {
+  const inline = (s) => esc(s)
+    .replace(/\`([^\`]+)\`/g, '<code>$1</code>')
+    .replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>')
+    .replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  const lines = String(src ?? '').replace(/\\r\\n/g, '\\n').split('\\n');
+  const out = [];
+  let inCode = false;
+  let list = null; // 'ul' | 'ol'
+  const closeList = () => { if (list) { out.push(\`</\${list}>\`); list = null; } };
+  for (const line of lines) {
+    if (/^\`\`\`/.test(line.trim())) {
+      closeList();
+      if (inCode) { out.push('</code></pre>'); inCode = false; } else { out.push('<pre class="code"><code>'); inCode = true; }
+      continue;
+    }
+    if (inCode) { out.push(esc(line)); continue; }
+    const h = /^(#{1,4})\\s+(.*)$/.exec(line);
+    if (h) { closeList(); const n = h[1].length + 2; out.push(\`<h\${n}>\${inline(h[2])}</h\${n}>\`); continue; }
+    const ul = /^\\s*[-*]\\s+(.*)$/.exec(line);
+    const ol = /^\\s*\\d+[.)]\\s+(.*)$/.exec(line);
+    if (ul || ol) {
+      const kind = ul ? 'ul' : 'ol';
+      if (list !== kind) { closeList(); out.push(\`<\${kind}>\`); list = kind; }
+      out.push(\`<li>\${inline((ul ?? ol)[1])}</li>\`);
+      continue;
+    }
+    closeList();
+    if (!line.trim()) continue;
+    out.push(\`<p>\${inline(line)}</p>\`);
+  }
+  closeList();
+  if (inCode) out.push('</code></pre>');
+  return out.join('\\n');
+}
+
+/** \u7EDF\u4E00 diff\uFF1A\u6309\u884C\u7740\u8272\uFF0C<details> \u6309\u6587\u4EF6\u6298\u53E0\u3002 */
+function renderDiff(payload) {
+  if (!payload || payload.reason) {
+    return \`<div class="empty" style="padding:10px">\${esc(payload?.message || payload?.reason || '\u6CA1\u6709\u53EF\u663E\u793A\u7684 diff')}</div>\`;
+  }
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  const body = files.map((f) => {
+    const lines = String(f.diff ?? '').split('\\n').map((line) => {
+      let cls = '';
+      if (line.startsWith('@@')) cls = 'hunk';
+      else if (line.startsWith('+') && !line.startsWith('+++')) cls = 'add';
+      else if (line.startsWith('-') && !line.startsWith('---')) cls = 'del';
+      return \`<span class="\${cls}">\${esc(line) || ' '}</span>\`;
+    }).join('');
+    return \`<details open><summary class="mono">\${esc(f.path)}</summary><pre class="diff">\${lines}</pre></details>\`;
+  }).join('');
+  const note = payload.truncated ? '<div class="sub" style="color:#e3b341">diff \u5DF2\u622A\u65AD\u5230 200KB</div>' : '';
+  return \`<div class="sub" style="color:#8b929e;margin-bottom:4px">\u57FA\u7EBF\uFF1A\${esc(payload.base || 'git HEAD')}</div>\${body}\${note}\`;
+}
 
 async function openDrawer(taskId) {
   const d = detailData;
@@ -7969,13 +8511,29 @@ async function openDrawer(taskId) {
   const replyBlock = result?.reply
     ? '<h4>\u6210\u5458\u56DE\u590D</h4><pre class="art">' + esc(result.reply) + '</pre>'
     : '';
+  // \u4E0A\u4E0B\u6E38\uFF1A\u76F4\u63A5\u7ED9\u53EF\u70B9\u7684\u4EFB\u52A1\u53F7\uFF0C\u7701\u5F97\u81EA\u5DF1\u5728\u770B\u677F\u91CC\u627E
+  const deps = Array.isArray(task?.dependsOn) ? task.dependsOn : [];
+  const downstream = (d?.tasks ?? [])
+    .filter((t) => Array.isArray(t.dependsOn) && t.dependsOn.includes(taskId))
+    .map((t) => t.taskId);
+  const jump = (id) => \`<button class="link" data-jump="\${esc(id)}">\${esc(id)}</button>\`;
+  const relBlock = (deps.length || downstream.length)
+    ? \`<h4>\u4E0A\u4E0B\u6E38</h4><div class="sub">\u4E0A\u6E38\uFF1A\${deps.length ? deps.map(jump).join('\u3001') : '\u65E0'}\u3000\u4E0B\u6E38\uFF1A\${downstream.length ? downstream.map(jump).join('\u3001') : '\u65E0'}</div>\`
+    : '';
   body.innerHTML = \`
     <h4>\u9A8C\u6536\u660E\u7EC6</h4>
     \${checks ? \`<ul class="checks">\${checks}</ul>\` : '<div class="empty" style="padding:10px">\u5C1A\u672A\u9A8C\u6536\uFF08\u6267\u884C\u4E2D\u6216\u4E2D\u65AD\uFF09</div>'}
     \${result?.reason ? \`<div class="sub" style="color:#8b929e;margin-top:6px">\${esc(result.reason)}</div>\` : ''}
     \${replyBlock}
+    \${relBlock}
     <h4>\u52A8\u6001</h4><div class="sub" style="margin-bottom:4px">\u8FD9\u6761\u4EFB\u52A1\u7684\u5206\u6D3E\u3001\u6539\u52A8\u548C\u7559\u8A00\uFF0C\u65B0\u7684\u5728\u4E0A\u3002\u6574\u4E2A\u4F1A\u8BDD\u7684\u52A8\u6001\u5728\u4F1A\u8BDD\u8BE6\u60C5\u7684\u300C\u52A8\u6001\u300D\u6807\u7B7E\u9875</div>\${renderTimeline(records)}
-    <h4>\u4EA7\u7269\u6B63\u6587</h4><div id="art-slot"><div class="empty" style="padding:10px">\u8BFB\u53D6\u4E2D\u2026</div></div>
+    <h4>\u4EA7\u7269 / \u6539\u52A8</h4>
+    <div class="art-tabs">
+      <button class="tab on" data-art="body">\u6B63\u6587</button>
+      <button class="tab" data-art="diff">\u6539\u52A8 diff</button>
+    </div>
+    <div id="art-slot"><div class="empty" style="padding:10px">\u8BFB\u53D6\u4E2D\u2026</div></div>
+    <div id="diff-slot" hidden><div class="empty" style="padding:10px">\u8BFB\u53D6\u4E2D\u2026</div></div>
     <h4>\u8DEF\u7531\u7B97\u5F0F</h4><div id="route-slot"><div class="empty" style="padding:10px">\u8BA1\u7B97\u4E2D\u2026</div></div>\`;
   const [art, route] = await Promise.allSettled([
     fetch(\`/api/artifact?id=\${encodeURIComponent(current)}&taskId=\${encodeURIComponent(taskId)}\`).then(async (res) => {
@@ -8002,8 +8560,12 @@ async function openDrawer(taskId) {
   const artSlot = $('art-slot');
   const routeSlot = $('route-slot');
   if (artSlot) {
+    const isMd = /\\.md$/i.test(task?.outputPath ?? '');
     artSlot.innerHTML = art.status === 'fulfilled'
-      ? \`<pre class="art">\${esc(art.value.text)}</pre>\${art.value.truncated ? '<div class="sub" style="color:#e3b341">\u5DF2\u622A\u65AD\u5230 256KB\uFF08X-Truncated: 1\uFF09</div>' : ''}\`
+      ? (isMd
+        ? \`<div class="md-body">\${renderMarkdown(art.value.text)}</div>\`
+        : \`<pre class="art">\${esc(art.value.text)}</pre>\`)
+        + (art.value.truncated ? '<div class="sub" style="color:#e3b341">\u5DF2\u622A\u65AD\u5230 256KB\uFF08X-Truncated: 1\uFF09</div>' : '')
       : \`<div class="empty" style="padding:10px;color:#ffb4ae">\${esc(art.reason?.message ?? art.reason)}</div>\`;
   }
   if (routeSlot) {
@@ -8011,6 +8573,32 @@ async function openDrawer(taskId) {
       ? \`<div class="route-box">\${renderRoute(route.value)}</div>\${route.value.frozen ? '' : '<div class="sub" style="color:#8b929e">\u5B9E\u65F6\u9884\u89C8\uFF1A\u8BE5\u4EFB\u52A1\u5C1A\u65E0\u7ED3\u679C\uFF0C\u7B97\u5F0F\u968F\u5F53\u524D\u8D1F\u8F7D\u53D8\u5316</div>'}\`
       : \`<div class="empty" style="padding:10px;color:#ffb4ae">\${esc(route.reason?.message ?? route.reason)}</div>\`;
   }
+
+  // \u4EA7\u7269\u4E24\u4E2A\u6807\u7B7E\uFF1A\u6B63\u6587 / \u6539\u52A8 diff\u3002diff \u61D2\u52A0\u8F7D\uFF0C\u6CA1\u70B9\u5C31\u4E0D\u8DD1 git\u3002
+  const artTabs = body.querySelectorAll('[data-art]');
+  const diffSlot = $('diff-slot');
+  let diffLoaded = false;
+  artTabs.forEach((btn) => {
+    btn.onclick = async () => {
+      const toDiff = btn.dataset.art === 'diff';
+      artTabs.forEach((b) => b.classList.toggle('on', b === btn));
+      if (artSlot) artSlot.hidden = toDiff;
+      if (diffSlot) diffSlot.hidden = !toDiff;
+      if (!toDiff || diffLoaded) return;
+      diffLoaded = true;
+      diffSlot.innerHTML = '<div class="empty" style="padding:10px">\u8BFB\u53D6\u4E2D\u2026</div>';
+      try {
+        const data = await api(\`/api/artifact?id=\${encodeURIComponent(current)}&taskId=\${encodeURIComponent(taskId)}&mode=diff\`);
+        diffSlot.innerHTML = renderDiff(data);
+      } catch (error) {
+        diffSlot.innerHTML = \`<div class="empty" style="padding:10px;color:#ffb4ae">\${esc(error.message)}</div>\`;
+      }
+    };
+  });
+  // \u4E0A\u4E0B\u6E38\u8DF3\u8F6C
+  body.querySelectorAll('[data-jump]').forEach((el) => {
+    el.onclick = () => openDrawer(el.dataset.jump);
+  });
 }
 
 function setDrawer(open) {

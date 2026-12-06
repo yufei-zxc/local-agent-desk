@@ -250,6 +250,37 @@
     font-family: var(--mono); font-size: 12px; color: #c2c8d0;
   }
 
+  /* ---- 产物 / 改动（M3） ---- */
+  #drawer .art-tabs { display: flex; gap: 6px; margin: 2px 0 8px; }
+  #drawer .art-tabs .tab {
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px;
+    background: transparent; color: var(--muted); font-size: 12px; cursor: pointer;
+  }
+  #drawer .art-tabs .tab.on { background: var(--panel-2); color: var(--text); }
+  #drawer .md-body {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    padding: 10px 12px; font-size: 12.5px; line-height: 1.6; max-height: 420px; overflow: auto;
+  }
+  #drawer .md-body h3, #drawer .md-body h4, #drawer .md-body h5, #drawer .md-body h6 {
+    margin: 10px 0 6px; font-size: 13px; color: var(--text); text-transform: none; letter-spacing: 0;
+  }
+  #drawer .md-body p { margin: 6px 0; }
+  #drawer .md-body ul, #drawer .md-body ol { margin: 6px 0; padding-left: 18px; }
+  #drawer .md-body code { background: rgba(110, 118, 129, .22); padding: 0 4px; border-radius: 3px; }
+  #drawer .md-body pre.code { background: #0d1117; padding: 8px; border-radius: 6px; overflow: auto; }
+  #drawer .md-body a { color: #58a6ff; }
+  #drawer .diff {
+    margin: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    max-height: 420px; overflow: auto; font-family: var(--mono); font-size: 11.5px;
+  }
+  #drawer .diff span { display: block; white-space: pre-wrap; word-break: break-word; padding: 0 6px; }
+  #drawer .diff .add { background: rgba(46, 160, 67, .16); color: #7ee787; }
+  #drawer .diff .del { background: rgba(248, 81, 73, .14); color: #ffa198; }
+  #drawer .diff .hunk { color: #79c0ff; }
+  #drawer details { margin: 6px 0; }
+  #drawer details summary { cursor: pointer; color: var(--muted); font-size: 11.5px; padding: 2px 0; }
+  #drawer .link { background: none; border: 0; color: #58a6ff; cursor: pointer; padding: 0 2px; font: inherit; }
+
   /* ---- 详情 ---- */
   .detail-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
   .detail-head .obj { font-weight: 600; flex: 1; }
@@ -684,6 +715,8 @@ const statusPill = (r) => {
   if (r.status === 'pending') return '<span class="pill warn">待批准</span>';
   // blocked 是成员主动说「卡住了」，不是做坏了：黄色警报，不是红色失败（服务端也不扣熔断）
   if (r.status === 'blocked') return '<span class="pill warn">受阻</span>';
+  // 跳过是「上游没通过」，不是这条做错了：灰色，不进失败统计
+  if (r.status === 'skipped') return '<span class="pill">已跳过</span>';
   if (r.status === 'done') return '<span class="pill ok">完成</span>';
   if (r.status === 'aborted') return '<span class="pill bad">已拒绝</span>';
   return '<span class="pill bad">' + esc(r.status) + '</span>';
@@ -1055,6 +1088,7 @@ function renderBoard() {
   const results = new Map((detailData.results ?? []).map((r) => [r.taskId, r]));
   const liveMap = liveFor(current);
   const changes = changesByTask(detailData.activity);
+  const statusById = new Map([...results].map(([id, r]) => [id, r.status]));
   const buckets = { todo: [], run: [], await: [], done: [] };
   for (const t of detailData.tasks) {
     const r = results.get(t.taskId);
@@ -1064,13 +1098,20 @@ function renderBoard() {
   box.innerHTML = cols.map(([k, label]) => `
     <div class="bcol"><h3>${label}<span class="count">${buckets[k].length}</span></h3>
       <div class="body">${buckets[k].map(({ t, r, live }) => {
-        const cls = r ? (r.accepted ? 'good' : (r.status === 'pending' || r.status === 'blocked' ? 'await' : 'bad'))
+        const cls = r ? (r.accepted ? 'good' : (r.status === 'skipped' ? '' : (r.status === 'pending' || r.status === 'blocked' ? 'await' : 'bad')))
           : (live?.phase === 'running' || live?.phase === 'verifying' ? 'run' : (live?.phase === 'approval' ? 'await' : ''));
         const pill = r ? statusPill(r)
           : live?.phase === 'running' ? '<span class="pill">执行中</span>'
           : live?.phase === 'verifying' ? '<span class="pill warn">待验收</span>'
           : live?.phase === 'approval' ? '<span class="pill warn">待批准</span>'
           : '<span class="pill">待派</span>';
+        // 依赖：还没结束的上游直接写在卡片上，不用点进抽屉才知道在等谁
+        const depList = Array.isArray(t.dependsOn) ? t.dependsOn : [];
+        const depChip = depList.length
+          ? `<span class="pill" title="依赖：${esc(depList.join('、'))}">依赖 ${depList.length}</span>` : '';
+        const waitingOn = r ? [] : depList.filter((id) => statusById.get(id) !== 'done');
+        const waitChip = waitingOn.length
+          ? `<span class="pill" title="上游还没结束">等 ${esc(waitingOn.join('、'))}</span>` : '';
         // 改动文件数来自任务结束时采集的记录；改了允许范围之外的文件时用黄色标出来
         const c = changes.get(t.taskId);
         const changed = c ? (c.collectError
@@ -1078,7 +1119,7 @@ function renderBoard() {
           : `${c.files?.length ? `<span class="chg">改动 ${c.files.length} 个文件</span>` : ''}${c.outOfScope?.length ? `<span class="pill warn" title="${esc(c.outOfScope.slice(0, 20).join('、'))}">范围外 ${c.outOfScope.length}</span>` : ''}`) : '';
         return `<div class="tcard ${cls}" data-task="${esc(t.taskId)}">
           <div class="t">${esc(t.title)}</div>
-          <div class="s"><span class="mono">${esc(t.taskId)}</span>${pill}
+          <div class="s"><span class="mono">${esc(t.taskId)}</span>${pill}${depChip}${waitChip}
             ${r?.driverId || live?.driverId ? `<span class="mono">${esc(r?.driverId || live?.driverId)}</span>` : ''}${changed}</div>
         </div>`;
       }).join('') || '<div class="empty" style="padding:14px">—</div>'}</div>
@@ -1092,6 +1133,68 @@ $('board').addEventListener('click', (ev) => {
 });
 
 // ---------------------------------------------------------------- S1 产物抽屉
+
+// ---------------------------------------------------------------- 产物渲染（M3）
+
+/**
+ * 极简 Markdown：先转义再替换，禁原始 HTML；链接强制新窗口 + noopener。
+ * 只支持标题、列表、代码块、行内代码、粗体、链接——够看报告，不追求完整语法。
+ */
+function renderMarkdown(src) {
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  const lines = String(src ?? '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inCode = false;
+  let list = null; // 'ul' | 'ol'
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) {
+      closeList();
+      if (inCode) { out.push('</code></pre>'); inCode = false; } else { out.push('<pre class="code"><code>'); inCode = true; }
+      continue;
+    }
+    if (inCode) { out.push(esc(line)); continue; }
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (h) { closeList(); const n = h[1].length + 2; out.push(`<h${n}>${inline(h[2])}</h${n}>`); continue; }
+    const ul = /^\s*[-*]\s+(.*)$/.exec(line);
+    const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    if (ul || ol) {
+      const kind = ul ? 'ul' : 'ol';
+      if (list !== kind) { closeList(); out.push(`<${kind}>`); list = kind; }
+      out.push(`<li>${inline((ul ?? ol)[1])}</li>`);
+      continue;
+    }
+    closeList();
+    if (!line.trim()) continue;
+    out.push(`<p>${inline(line)}</p>`);
+  }
+  closeList();
+  if (inCode) out.push('</code></pre>');
+  return out.join('\n');
+}
+
+/** 统一 diff：按行着色，<details> 按文件折叠。 */
+function renderDiff(payload) {
+  if (!payload || payload.reason) {
+    return `<div class="empty" style="padding:10px">${esc(payload?.message || payload?.reason || '没有可显示的 diff')}</div>`;
+  }
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  const body = files.map((f) => {
+    const lines = String(f.diff ?? '').split('\n').map((line) => {
+      let cls = '';
+      if (line.startsWith('@@')) cls = 'hunk';
+      else if (line.startsWith('+') && !line.startsWith('+++')) cls = 'add';
+      else if (line.startsWith('-') && !line.startsWith('---')) cls = 'del';
+      return `<span class="${cls}">${esc(line) || ' '}</span>`;
+    }).join('');
+    return `<details open><summary class="mono">${esc(f.path)}</summary><pre class="diff">${lines}</pre></details>`;
+  }).join('');
+  const note = payload.truncated ? '<div class="sub" style="color:#e3b341">diff 已截断到 200KB</div>' : '';
+  return `<div class="sub" style="color:#8b929e;margin-bottom:4px">基线：${esc(payload.base || 'git HEAD')}</div>${body}${note}`;
+}
 
 async function openDrawer(taskId) {
   const d = detailData;
@@ -1108,13 +1211,29 @@ async function openDrawer(taskId) {
   const replyBlock = result?.reply
     ? '<h4>成员回复</h4><pre class="art">' + esc(result.reply) + '</pre>'
     : '';
+  // 上下游：直接给可点的任务号，省得自己在看板里找
+  const deps = Array.isArray(task?.dependsOn) ? task.dependsOn : [];
+  const downstream = (d?.tasks ?? [])
+    .filter((t) => Array.isArray(t.dependsOn) && t.dependsOn.includes(taskId))
+    .map((t) => t.taskId);
+  const jump = (id) => `<button class="link" data-jump="${esc(id)}">${esc(id)}</button>`;
+  const relBlock = (deps.length || downstream.length)
+    ? `<h4>上下游</h4><div class="sub">上游：${deps.length ? deps.map(jump).join('、') : '无'}　下游：${downstream.length ? downstream.map(jump).join('、') : '无'}</div>`
+    : '';
   body.innerHTML = `
     <h4>验收明细</h4>
     ${checks ? `<ul class="checks">${checks}</ul>` : '<div class="empty" style="padding:10px">尚未验收（执行中或中断）</div>'}
     ${result?.reason ? `<div class="sub" style="color:#8b929e;margin-top:6px">${esc(result.reason)}</div>` : ''}
     ${replyBlock}
+    ${relBlock}
     <h4>动态</h4><div class="sub" style="margin-bottom:4px">这条任务的分派、改动和留言，新的在上。整个会话的动态在会话详情的「动态」标签页</div>${renderTimeline(records)}
-    <h4>产物正文</h4><div id="art-slot"><div class="empty" style="padding:10px">读取中…</div></div>
+    <h4>产物 / 改动</h4>
+    <div class="art-tabs">
+      <button class="tab on" data-art="body">正文</button>
+      <button class="tab" data-art="diff">改动 diff</button>
+    </div>
+    <div id="art-slot"><div class="empty" style="padding:10px">读取中…</div></div>
+    <div id="diff-slot" hidden><div class="empty" style="padding:10px">读取中…</div></div>
     <h4>路由算式</h4><div id="route-slot"><div class="empty" style="padding:10px">计算中…</div></div>`;
   const [art, route] = await Promise.allSettled([
     fetch(`/api/artifact?id=${encodeURIComponent(current)}&taskId=${encodeURIComponent(taskId)}`).then(async (res) => {
@@ -1141,8 +1260,12 @@ async function openDrawer(taskId) {
   const artSlot = $('art-slot');
   const routeSlot = $('route-slot');
   if (artSlot) {
+    const isMd = /\.md$/i.test(task?.outputPath ?? '');
     artSlot.innerHTML = art.status === 'fulfilled'
-      ? `<pre class="art">${esc(art.value.text)}</pre>${art.value.truncated ? '<div class="sub" style="color:#e3b341">已截断到 256KB（X-Truncated: 1）</div>' : ''}`
+      ? (isMd
+        ? `<div class="md-body">${renderMarkdown(art.value.text)}</div>`
+        : `<pre class="art">${esc(art.value.text)}</pre>`)
+        + (art.value.truncated ? '<div class="sub" style="color:#e3b341">已截断到 256KB（X-Truncated: 1）</div>' : '')
       : `<div class="empty" style="padding:10px;color:#ffb4ae">${esc(art.reason?.message ?? art.reason)}</div>`;
   }
   if (routeSlot) {
@@ -1150,6 +1273,32 @@ async function openDrawer(taskId) {
       ? `<div class="route-box">${renderRoute(route.value)}</div>${route.value.frozen ? '' : '<div class="sub" style="color:#8b929e">实时预览：该任务尚无结果，算式随当前负载变化</div>'}`
       : `<div class="empty" style="padding:10px;color:#ffb4ae">${esc(route.reason?.message ?? route.reason)}</div>`;
   }
+
+  // 产物两个标签：正文 / 改动 diff。diff 懒加载，没点就不跑 git。
+  const artTabs = body.querySelectorAll('[data-art]');
+  const diffSlot = $('diff-slot');
+  let diffLoaded = false;
+  artTabs.forEach((btn) => {
+    btn.onclick = async () => {
+      const toDiff = btn.dataset.art === 'diff';
+      artTabs.forEach((b) => b.classList.toggle('on', b === btn));
+      if (artSlot) artSlot.hidden = toDiff;
+      if (diffSlot) diffSlot.hidden = !toDiff;
+      if (!toDiff || diffLoaded) return;
+      diffLoaded = true;
+      diffSlot.innerHTML = '<div class="empty" style="padding:10px">读取中…</div>';
+      try {
+        const data = await api(`/api/artifact?id=${encodeURIComponent(current)}&taskId=${encodeURIComponent(taskId)}&mode=diff`);
+        diffSlot.innerHTML = renderDiff(data);
+      } catch (error) {
+        diffSlot.innerHTML = `<div class="empty" style="padding:10px;color:#ffb4ae">${esc(error.message)}</div>`;
+      }
+    };
+  });
+  // 上下游跳转
+  body.querySelectorAll('[data-jump]').forEach((el) => {
+    el.onclick = () => openDrawer(el.dataset.jump);
+  });
 }
 
 function setDrawer(open) {

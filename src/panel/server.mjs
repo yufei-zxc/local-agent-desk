@@ -24,7 +24,7 @@ import { TASK_STATUS } from '../protocol/task.mjs';
 import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
-import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile, rolePreferenceOfTask } from './workbench.mjs';
+import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile, readTaskDiff, rolePreferenceOfTask } from './workbench.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
@@ -53,7 +53,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/drivers/circuit', body: ['driverId', 'action', 'reason', 'cooldownMs'], desc: '手动熔断或解除某个成员。action 取 trip（熔断）或 reset（解除）' },
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
   { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
-  { method: 'GET', path: '/api/artifact', query: ['id', 'taskId'], desc: '读取任务产物的文本' },
+  { method: 'GET', path: '/api/artifact', query: ['id', 'taskId', 'mode'], desc: '读取任务产物的文本（256KB 截断）；mode=diff 时返回该任务改动相对 git HEAD 的统一 diff（非 git 目录明确返回无基线）' },
   { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion', 'workspace', 'allowedPaths', 'autoReview'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false。workspace 是要改的项目目录（绝对路径），allowedPaths 是允许改动的相对路径，两者都可写在单条任务里；任务结束后会记录改了哪些文件。单条任务可以写 role（由哪个位置做：decide、execute、review），位置对应的成员取自所选方案。选了方案且方案有审查成员时，执行全部通过后自动另发一张审查单；传 autoReview:false 关闭' },
   { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回；同一会话已有续跑在执行时返回 409，code 为 resume-in-progress' },
   { method: 'GET', path: '/api/agent-tasks', query: ['id'], desc: '助手自己的任务拆解与进度' },
@@ -435,6 +435,10 @@ export function createPanelServer(opts) {
 
     if (req.method === 'GET' && pathname === '/api/artifact') {
       const dir = resolveSessionDir(sessionsRoot, q.get('id'));
+      if (q.get('mode') === 'diff') {
+        const r = await readTaskDiff(dir, q.get('taskId'));
+        return sendJson(res, r.status, r.payload);
+      }
       const r = readArtifactFile(dir, q.get('taskId'));
       if (r.headers) {
         res.writeHead(r.status, r.headers);
@@ -624,10 +628,14 @@ export function createPanelServer(opts) {
       const meta = readJsonSafe(join(dir, 'meta.json')) ?? {};
       const store = new ApprovalStore(dir);
       const approvals = store.list();
+      const tasks = readJsonSafe(join(dir, 'tasks.json')) ?? [];
       return sendJson(res, 200, {
         ...summarizeSession(dir),
         meta,
-        tasks: readJsonSafe(join(dir, 'tasks.json')) ?? [],
+        tasks,
+        // 依赖边由 tasks.json 现算，不另存文件：老会话没有 dependsOn 就是空数组
+        dependencies: tasks.flatMap((t) => (Array.isArray(t.dependsOn) ? t.dependsOn : [])
+          .map((from) => ({ from, to: t.taskId }))),
         results: readJsonSafe(join(dir, 'results.json')) ?? [],
         approvals,
         pending: approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING),

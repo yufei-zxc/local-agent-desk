@@ -17,11 +17,13 @@ const DRIVER_KEYS = [
 ];
 
 const SCHEMA = {
-  _keys: ['$comment', 'version', 'sessionsRoot', 'routePolicy', 'panel', 'notify', 'drivers'],
+  _keys: ['$comment', 'version', 'sessionsRoot', 'routePolicy', 'scheduler', 'panel', 'notify', 'drivers'],
   routePolicy: {
     _keys: ['$comment', 'maxConcurrent', 'weights'],
     weights: { _keys: ['fit', 'availability', 'cost'] },
   },
+  // 调度：parallel=false 时逐条串行；cliMax/guiMax 是分池并发上限
+  scheduler: { _keys: ['$comment', 'parallel', 'cliMax', 'guiMax'] },
   panel: { _keys: ['$comment', 'port', 'host', 'enabled'] },
   notify: {
     _keys: ['$comment', 'channels'],
