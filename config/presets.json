@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "teams": [
+    {
+      "id": "team-main",
+      "name": "主力团队（豆包做 / WorkBuddy 审）",
+      "note": "",
+      "members": [
+        {
+          "driverId": "doubao",
+          "model": "Doubao-默认",
+          "role": null,
+          "enabled": true
+        },
+        {
+          "driverId": "workbuddy-ui",
+          "model": "WorkBuddy-默认",
+          "role": null,
+          "enabled": true
+        }
+      ],
+      "updatedAt": "2026-12-06T06:42:31.396Z"
+    }
+  ],
+  "plans": [
+    {
+      "id": "plan-roles-main",
+      "name": "三位置分工（当前过渡期）",
+      "builtin": false,
+      "note": "来自 docs/新方案-角色分工-20261206.md。人退到最后一环只看结论；三个位置不兼任。",
+      "objective": "",
+      "roles": {
+        "decide": {
+          "driverId": null,
+          "model": "",
+          "suggest": "",
+          "duty": "",
+          "forbid": ""
+        },
+        "execute": {
+          "driverId": "doubao",
+          "model": "Doubao-默认",
+          "suggest": "",
+          "duty": "",
+          "forbid": ""
+        },
+        "review": {
+          "driverId": "workbuddy-ui",
+          "model": "WorkBuddy-默认",
+          "suggest": "",
+          "duty": "",
+          "forbid": ""
+        }
+      },
+      "allowFallbackReview": true,
+      "gates": [
+        {
+          "id": "doubao-ready",
+          "label": "豆包：9222 通 + 工作模式能接单",
+          "how": "派一条最小活（读目录写报告），产物落盘且能被机器验收",
+          "driverId": "doubao",
+          "kind": "health",
+          "onFail": "不切"
+        },
+        {
+          "id": "workbuddy-credit",
+          "label": "WorkBuddy：9223 通 + 积分余额 > 0",
+          "how": "health() 只查端口和输入框，查不出积分，必须人工确认",
+          "driverId": "workbuddy-ui",
+          "kind": "manual",
+          "onFail": "审查位空缺，裁决方兜底"
+        },
+        {
+          "id": "dsh-ready",
+          "label": "DSH：能读写项目目录 + 能调 /api/dispatch",
+          "how": "调一次接口，看会话真建起来",
+          "driverId": "dsh",
+          "kind": "manual",
+          "onFail": "不切"
+        }
+      ],
+      "rules": [
+        "三个位置不兼任，尤其执行者不能同时是审查者——那是自己给自己盖章。",
+        "合入权只在裁决方：执行方说「做完了」不算，审查方说「可以」也不算，裁决方核过才算。",
+        "契约定了不改；中途要改范围，回到出契约那一步重出，不能口头加码。",
+        "需修改 → 回到执行，同一份契约内循环，不算新任务。",
+        "三条就绪门槛有一条不通，就不切新方案。",
+        "防自指：DSH 要么只当控制器（不进 drivers、不进路由），要么当执行成员但控制器必须是人。两者不能同时成立。",
+        "审查断档超过 3 天记进风险清单，不许默认「没问题」。",
+        "豆包不可用时任务挂起，不换人重做（换人等于丢上下文）。"
+      ],
+      "handoff": {
+        "execute": [
+          "diff（原文，不是转述）",
+          "测试命令 + 原始输出（不许写「全部通过」代替输出）",
+          "自验记录：跑了什么、看到什么",
+          "如实清单：没验证的部分显式标注「未验证」"
+        ],
+        "review": [
+          "结论：可合 / 需修改 / 打回",
+          "每条问题：位置 + 证据 + 最小改法",
+          "复核方式：别人怎么自己验一遍"
+        ]
+      },
+      "fallback": [
+        {
+          "when": "WorkBuddy 没积分",
+          "then": "审查位空缺，裁决方临时兼审查；不许跳过审查直接合"
+        },
+        {
+          "when": "豆包不可用",
+          "then": "任务挂起，不换人重做"
+        },
+        {
+          "when": "桌面被占用",
+          "then": "走已有 GUI 锁，排队不抢占"
+        },
+        {
+          "when": "审查断档超过 3 天",
+          "then": "记进风险清单，不许默认「没问题」"
+        }
+      ],
+      "tasks": [],
+      "teamId": "team-main",
+      "updatedAt": "2026-12-06T06:48:07.075Z"
+    }
+  ]
+}

@@ -225,6 +225,25 @@
   }
   #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
   #toast.err { border-color: #5a2626; background: #2a1616; color: #ffb4ae; }
+  /* ---- 方案 / 团队预设 ---- */
+  #presets-sec .card { padding: 12px 14px; margin-bottom: 10px; }
+  #presets-sec .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  #presets-sec .row > label { color: var(--muted); font-size: 12px; }
+  .pgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .pbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px; background: var(--panel-2); }
+  .pbox > h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .prow { display: grid; grid-template-columns: 22px 1fr 1fr; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .prow.role { grid-template-columns: 92px 1fr 1fr; }
+  .prow label { color: var(--dim); font-size: 11px; }
+  .prow input[type=text], .prow select { width: 100%; }
+  .pnote { color: var(--dim); font-size: 11px; margin: 6px 0 0; line-height: 1.6; }
+  .pfield { margin-bottom: 8px; }
+  .pfield > label { display: block; color: var(--dim); font-size: 11px; margin-bottom: 2px; }
+  .pfield input, .pfield select, .pfield textarea { width: 100%; }
+  .pfield textarea { min-height: 60px; resize: vertical; font-family: var(--mono); font-size: 12px; }
+  .ro-badge { color: #e3b341; border: 1px solid #4a3a12; background: #241d0c; border-radius: 10px; padding: 1px 8px; font-size: 11px; }
+  #preset-err { color: #ffb4ae; font-size: 12px; min-height: 16px; margin-top: 6px; white-space: pre-wrap; }
+  #dispatch-card .plan-row { border-top: 1px solid var(--line); padding-top: 10px; }
 </style>
 </head>
 <body>
@@ -236,11 +255,72 @@
   <span class="spacer"></span>
   <span class="meta" id="drivers"></span>
   <button class="primary" data-act="new-dispatch">新建协作</button>
+  <button class="ghost" data-act="toggle-presets">方案 / 团队</button>
   <button class="ghost" id="refresh">刷新</button>
 </header>
 <div id="gui-banner" hidden></div>
 
 <main>
+  <section id="presets-sec" hidden>
+    <h2>方案与团队 <span class="count" id="preset-count">0</span></h2>
+
+    <div class="card" id="team-card">
+      <div class="row">
+        <label>团队</label>
+        <select id="team-pick"></select>
+        <button class="ghost" data-pact="team-new">+ 新建团队</button>
+        <span style="flex:1"></span>
+        <button class="ghost danger" data-pact="team-del">删除</button>
+        <button class="primary" data-pact="team-save">保存团队</button>
+      </div>
+      <div class="pfield"><label>团队名称</label><input type="text" id="team-name" placeholder="例如：主力团队"></div>
+      <div class="pbox">
+        <h4>选产品与模型（模型仅作标注显示，系统不代为切换）</h4>
+        <div id="team-members"></div>
+        <p class="pnote">勾选本次要用到的产品，右侧填该成员使用的模型名。GUI 成员没有模型切换接口，这里只记录与显示，派单时随任务一起留档。</p>
+      </div>
+    </div>
+
+    <div class="card" id="plan-card">
+      <div class="row">
+        <label>方案</label>
+        <select id="plan-pick"></select>
+        <span id="plan-ro"></span>
+        <button class="ghost" data-pact="plan-clone">复制为自定义</button>
+        <button class="ghost" data-pact="plan-new">+ 新建方案</button>
+        <span style="flex:1"></span>
+        <button class="ghost" data-pact="plan-preview">预览下发内容</button>
+        <button class="ghost danger" data-pact="plan-del">删除</button>
+        <button class="primary" data-pact="plan-save">保存方案</button>
+      </div>
+      <div class="pgrid">
+        <div>
+          <div class="pfield"><label>方案名称</label><input type="text" id="plan-name"></div>
+          <div class="pfield"><label>默认目标（派单时没填目标就用它）</label><input type="text" id="plan-objective"></div>
+          <div class="pfield"><label>绑定团队</label><select id="plan-team"></select></div>
+          <div class="pbox">
+            <h4>三个位置（快捷选已配置成员与模型）</h4>
+            <div id="plan-roles"></div>
+            <label class="chk" style="margin-top:6px"><input type="checkbox" id="plan-fallback"> 审查位空缺时，允许裁决方临时兜底审查</label>
+            <p class="pnote">执行与审查不能是同一个人，裁决与执行也不能是同一个人 —— 这两条服务端强制，存不进去。</p>
+          </div>
+        </div>
+        <div>
+          <div class="pfield"><label>铁律（一行一条，会写进每条任务指令）</label><textarea id="plan-rules" spellcheck="false"></textarea></div>
+          <div class="pfield"><label>执行方交接（一行一条）</label><textarea id="plan-handoff-e" spellcheck="false"></textarea></div>
+          <div class="pfield"><label>审查方交接（一行一条）</label><textarea id="plan-handoff-r" spellcheck="false"></textarea></div>
+        </div>
+      </div>
+      <div class="pbox" style="margin-top:10px">
+        <h4>任务模板（派单时可直接套用）</h4>
+        <div id="plan-tasks"></div>
+        <button class="ghost" data-pact="plan-add-task" style="margin-top:6px">+ 加一个模板任务</button>
+      </div>
+      <div id="preset-err"></div>
+      <div id="plan-preview-out"></div>
+    </div>
+  </section>
+
   <section id="workbench-sec">
     <h2>工作台 <span class="count" id="job-count">0</span></h2>
     <div class="card" id="dispatch-card" hidden>
@@ -250,6 +330,14 @@
         <label class="chk"><input type="checkbox" id="f-skip" checked> 跳过讨论</label>
         <button class="ghost" data-act="mode-form" id="btn-mode-form">表单模式</button>
         <button class="ghost" data-act="mode-json" id="btn-mode-json">JSON 模式</button>
+      </div>
+      <div class="row plan-row">
+        <label>用方案</label>
+        <select id="f-plan"></select>
+        <label>团队</label>
+        <select id="f-team"></select>
+        <button class="ghost" data-act="apply-plan">套用方案模板</button>
+        <span class="sub" id="f-plan-hint" style="color:var(--dim);font-size:11px"></span>
       </div>
       <div id="form-mode">
         <div id="form-rows"></div>
@@ -800,6 +888,9 @@ function buildPayload() {
     objective: $('f-objective').value.trim(),
     skipDiscussion: $('f-skip').checked,
     tasks,
+    // 选了方案就带上，服务端负责注入铁律与交接格式（前端不重复注入）
+    ...($('f-plan').value ? { planId: $('f-plan').value } : {}),
+    ...($('f-team').value ? { teamId: $('f-team').value } : {}),
   };
 }
 
@@ -912,17 +1003,364 @@ $('dispatch-card').addEventListener('click', (ev) => {
     renderFormRows();
     return;
   }
+  if (act === 'apply-plan') { applyPlanTemplate(); return; }
   if (act === 'submit') submitDispatch();
 });
 
+$('f-plan').addEventListener('change', updatePlanHint);
+
 document.querySelector('header').addEventListener('click', (ev) => {
+  const t = ev.target.closest('button[data-act="toggle-presets"]');
+  if (t) {
+    const sec = $('presets-sec');
+    sec.hidden = !sec.hidden;
+    if (!sec.hidden) { loadPresets(); sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+    return;
+  }
   const btn = ev.target.closest('button[data-act="new-dispatch"]');
   if (!btn) return;
   const card = $('dispatch-card');
   card.hidden = !card.hidden;
   if (!card.hidden) {
     renderFormRows();
+    renderDispatchPickers();
     card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+});
+
+// ---------------------------------------------------------------- 方案 / 团队预设
+
+let presetsData = { teams: [], plans: [], products: [], roles: ['decide', 'execute', 'review'] };
+let teamDraft = null;
+let planDraft = null;
+const ROLE_CN = { decide: '裁决 / 派发', execute: '执行', review: '审查' };
+const uid = (p) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+
+function presetError(msg) { $('preset-err').textContent = msg || ''; }
+
+async function loadPresets() {
+  try {
+    presetsData = await api('/api/presets');
+  } catch (e) { presetError('预设读取失败：' + e.message); return; }
+  $('preset-count').textContent = presetsData.teams.length + presetsData.plans.length;
+  if (!teamDraft) teamDraft = presetsData.teams[0] ? structuredClone(presetsData.teams[0]) : newTeamDraft();
+  if (!planDraft) planDraft = presetsData.plans[0] ? structuredClone(presetsData.plans[0]) : newPlanDraft();
+  renderPresets();
+  renderDispatchPickers();
+}
+
+function newTeamDraft() {
+  return { id: uid('team'), name: '', members: [], _new: true };
+}
+function newPlanDraft() {
+  return {
+    id: uid('plan'), name: '', objective: '', builtin: false, teamId: null, allowFallbackReview: false,
+    roles: { decide: { driverId: '', model: '' }, execute: { driverId: '', model: '' }, review: { driverId: '', model: '' } },
+    rules: [], handoff: { execute: [], review: [] }, gates: [], fallback: [], tasks: [], _new: true,
+  };
+}
+
+/** 团队里已配置的模型，供方案设置快捷选择。 */
+function teamModels() {
+  const t = presetsData.teams.find((x) => x.id === (planDraft?.teamId || teamDraft?.id));
+  const set = new Set();
+  for (const m of t?.members ?? []) if (m.model) set.add(m.model);
+  return [...set];
+}
+function teamMemberIds() {
+  const t = presetsData.teams.find((x) => x.id === planDraft?.teamId);
+  return t ? t.members.filter((m) => m.enabled !== false).map((m) => m.driverId) : null;
+}
+
+function renderPresets() {
+  // 团队下拉
+  const tOpts = presetsData.teams.map((t) => `<option value="${esc(t.id)}"${t.id === teamDraft.id ? ' selected' : ''}>${esc(t.name)}</option>`);
+  if (teamDraft._new) tOpts.unshift(`<option value="${esc(teamDraft.id)}" selected>（新建团队）</option>`);
+  $('team-pick').innerHTML = tOpts.join('') || '<option value="">（还没有团队）</option>';
+  $('team-name').value = teamDraft.name ?? '';
+
+  // 产品 + 模型：只列真实注册的成员
+  $('team-members').innerHTML = presetsData.products.map((p) => {
+    const m = teamDraft.members.find((x) => x.driverId === p.id);
+    return `<div class="prow" data-driver="${esc(p.id)}">
+      <input type="checkbox" data-tk="enabled"${m ? ' checked' : ''}>
+      <span style="font-size:12px">${esc(p.id)} <span style="color:var(--dim)">(${esc(p.kind)})</span></span>
+      <input type="text" data-tk="model" placeholder="模型名（仅标注）" value="${esc(m?.model ?? '')}">
+    </div>`;
+  }).join('') || '<div class="empty">没有可用产品</div>';
+
+  // 方案下拉
+  const pOpts = presetsData.plans.map((p) => `<option value="${esc(p.id)}"${p.id === planDraft.id ? ' selected' : ''}>${esc(p.name)}${p.builtin ? '（内置）' : ''}</option>`);
+  if (planDraft._new) pOpts.unshift(`<option value="${esc(planDraft.id)}" selected>（新建方案）</option>`);
+  $('plan-pick').innerHTML = pOpts.join('');
+  $('plan-ro').innerHTML = planDraft.builtin ? '<span class="ro-badge">内置只读 · 复制后可改</span>' : '';
+  $('plan-name').value = planDraft.name ?? '';
+  $('plan-objective').value = planDraft.objective ?? '';
+  $('plan-fallback').checked = planDraft.allowFallbackReview === true;
+  $('plan-team').innerHTML = ['<option value="">（不绑定）</option>']
+    .concat(presetsData.teams.map((t) => `<option value="${esc(t.id)}"${t.id === planDraft.teamId ? ' selected' : ''}>${esc(t.name)}</option>`)).join('');
+  $('plan-rules').value = (planDraft.rules ?? []).join('\n');
+  $('plan-handoff-e').value = (planDraft.handoff?.execute ?? []).join('\n');
+  $('plan-handoff-r').value = (planDraft.handoff?.review ?? []).join('\n');
+
+  // 角色位：成员优先来自绑定团队；模型用 datalist 快捷选
+  const allowed = teamMemberIds();
+  const pool = allowed ?? presetsData.products.map((p) => p.id);
+  const models = teamModels();
+  const dl = `<datalist id="dl-models">${models.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>`;
+  $('plan-roles').innerHTML = presetsData.roles.map((k) => {
+    const r = planDraft.roles?.[k] ?? { driverId: '', model: '' };
+    const opts = ['<option value="">（未指定）</option>']
+      .concat(pool.map((id) => `<option value="${esc(id)}"${id === r.driverId ? ' selected' : ''}>${esc(id)}</option>`));
+    // 已选但不在团队里的成员要保留，否则一渲染就被抹掉
+    if (r.driverId && !pool.includes(r.driverId)) opts.push(`<option value="${esc(r.driverId)}" selected>${esc(r.driverId)}（不在该团队）</option>`);
+    return `<div class="prow role" data-role="${k}">
+      <label>${ROLE_CN[k]}</label>
+      <select data-rk="driverId">${opts.join('')}</select>
+      <input type="text" list="dl-models" data-rk="model" placeholder="模型（快捷选）" value="${esc(r.model ?? '')}">
+    </div>`;
+  }).join('') + dl + (allowed ? '' : '<p class="pnote">未绑定团队，成员候选为全部已注册产品。</p>');
+
+  renderPlanTasks();
+  // 内置只读：禁用编辑控件，避免用户白填一遍再被服务端拒
+  const ro = planDraft.builtin === true;
+  $('plan-card').querySelectorAll('input,select,textarea').forEach((el) => {
+    if (el.id === 'plan-pick') return;
+    el.disabled = ro;
+  });
+  $('plan-card').querySelectorAll('button[data-pact]').forEach((b) => {
+    const a = b.dataset.pact;
+    b.disabled = (ro && (a === 'plan-save' || a === 'plan-del' || a === 'plan-add-task'));
+  });
+}
+
+function renderPlanTasks() {
+  const ts = planDraft.tasks ?? [];
+  $('plan-tasks').innerHTML = ts.map((t, i) => `<div class="ftask" data-pidx="${i}">
+    <div class="head"><span class="n">模板任务 ${i + 1}</span>
+      <button class="ghost danger" data-pact="plan-del-task">删除</button></div>
+    <div class="grid">
+      <div><label>标题</label><input type="text" data-pk="title" value="${esc(t.title)}"></div>
+      <div><label>能力（逗号分隔）</label><input type="text" data-pk="caps" value="${esc((t.caps ?? []).join(', '))}"></div>
+      <div class="full"><label>指令 brief</label><textarea data-pk="brief">${esc(t.brief)}</textarea></div>
+      <div><label>最小字节</label><input type="text" data-pk="minBytes" value="${esc(t.minBytes ?? 1)}"></div>
+      <div><label>必须包含（逗号分隔）</label><input type="text" data-pk="mustContain" value="${esc((t.mustContain ?? []).join(', '))}"></div>
+    </div>
+  </div>`).join('') || '<div class="empty" style="padding:12px">还没有模板任务，派单时手填也可以</div>';
+}
+
+/** 派单卡片里的方案 / 团队下拉。 */
+function renderDispatchPickers() {
+  const cur = $('f-plan').value;
+  $('f-plan').innerHTML = ['<option value="">（不用方案）</option>']
+    .concat(presetsData.plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.builtin ? '（内置）' : ''}</option>`)).join('');
+  if (cur) $('f-plan').value = cur;
+  const curT = $('f-team').value;
+  $('f-team').innerHTML = ['<option value="">（跟随方案）</option>']
+    .concat(presetsData.teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`)).join('');
+  if (curT) $('f-team').value = curT;
+  updatePlanHint();
+}
+
+function updatePlanHint() {
+  const p = presetsData.plans.find((x) => x.id === $('f-plan').value);
+  $('f-plan-hint').textContent = p
+    ? `将注入 ${p.rules?.length ?? 0} 条铁律与交接格式${p.tasks?.length ? `，含 ${p.tasks.length} 个模板任务` : '（无模板任务，需手填）'}`
+    : '';
+}
+
+/** 套用模板：只填原始模板，不填展开后的 brief —— 展开由服务端做，避免铁律注入两遍。 */
+function applyPlanTemplate() {
+  const p = presetsData.plans.find((x) => x.id === $('f-plan').value);
+  if (!p) { toast('先选一个方案', true); return; }
+  if (!$('f-objective').value.trim() && p.objective) $('f-objective').value = p.objective;
+  if (p.tasks?.length) {
+    formTasks = p.tasks.map((t) => ({
+      title: t.title ?? '', brief: t.brief ?? '',
+      caps: (t.caps ?? []).join(', '), permission: t.permission ?? 'write',
+      output: t.output ?? '', minBytes: String(t.minBytes ?? 1),
+      mustContain: (t.mustContain ?? []).join(', '),
+    }));
+    renderFormRows();
+    toast(`已套用「${p.name}」的 ${p.tasks.length} 个模板任务`);
+  } else {
+    toast(`「${p.name}」没有模板任务，请手填任务；铁律与交接会在派单时自动注入`);
+  }
+}
+
+async function saveTeam() {
+  const members = [];
+  $('team-members').querySelectorAll('.prow').forEach((row) => {
+    const on = row.querySelector('[data-tk="enabled"]').checked;
+    if (!on) return;
+    members.push({ driverId: row.dataset.driver, model: row.querySelector('[data-tk="model"]').value.trim() });
+  });
+  const payload = { id: teamDraft.id, name: $('team-name').value.trim(), members };
+  try {
+    const r = await api('/api/teams', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    presetError('');
+    toast(`团队「${r.team.name}」已保存`);
+    teamDraft = structuredClone(r.team);
+    await loadPresets();
+  } catch (e) { presetError(e.message); toast(e.message, true); }
+}
+
+function collectPlanDraft() {
+  const roles = {};
+  $('plan-roles').querySelectorAll('.prow.role').forEach((row) => {
+    roles[row.dataset.role] = {
+      driverId: row.querySelector('[data-rk="driverId"]').value || null,
+      model: row.querySelector('[data-rk="model"]').value.trim(),
+    };
+  });
+  const lines = (v) => v.split('\n').map((s) => s.trim()).filter(Boolean);
+  return {
+    ...planDraft,
+    name: $('plan-name').value.trim(),
+    objective: $('plan-objective').value.trim(),
+    teamId: $('plan-team').value || null,
+    allowFallbackReview: $('plan-fallback').checked,
+    roles,
+    rules: lines($('plan-rules').value),
+    handoff: { execute: lines($('plan-handoff-e').value), review: lines($('plan-handoff-r').value) },
+    tasks: planDraft.tasks ?? [],
+  };
+}
+
+async function savePlan() {
+  const payload = collectPlanDraft();
+  try {
+    const r = await api('/api/plans', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    presetError('');
+    toast(`方案「${r.plan.name}」已保存`);
+    planDraft = structuredClone(r.plan);
+    await loadPresets();
+  } catch (e) { presetError(e.message); toast(e.message, true); }
+}
+
+$('presets-sec').addEventListener('input', (ev) => {
+  const el = ev.target;
+  // 所有可编辑字段都必须即时写回 draft。
+  // 不写回会真丢数据：切「绑定团队」等操作会触发 renderPresets 重绘，
+  // 重绘是从 draft 取值的，只在保存时读 DOM 等于把中途输入全抹掉（真机实测 lost=true）。
+  const lines = (v) => v.split('\n').map((s) => s.trim()).filter(Boolean);
+  if (el.id === 'team-name') { teamDraft.name = el.value; return; }
+  if (el.id === 'plan-name') { planDraft.name = el.value; return; }
+  if (el.id === 'plan-objective') { planDraft.objective = el.value; return; }
+  if (el.id === 'plan-rules') { planDraft.rules = lines(el.value); return; }
+  if (el.id === 'plan-handoff-e') { planDraft.handoff.execute = lines(el.value); return; }
+  if (el.id === 'plan-handoff-r') { planDraft.handoff.review = lines(el.value); return; }
+  const rRow = el.closest('.prow.role');
+  if (rRow && el.dataset.rk === 'model') {
+    const k = rRow.dataset.role;
+    planDraft.roles[k] = { ...(planDraft.roles[k] ?? {}), model: el.value };
+    return;
+  }
+  const tRow = el.closest('.prow[data-driver]');
+  if (tRow && el.dataset.tk === 'model') {
+    const id = tRow.dataset.driver;
+    const m = teamDraft.members.find((x) => x.driverId === id);
+    if (m) m.model = el.value;
+    return;
+  }
+  const pTask = el.closest('.ftask[data-pidx]');
+  if (pTask && el.dataset.pk) {
+    const t = planDraft.tasks[Number(pTask.dataset.pidx)];
+    const k = el.dataset.pk;
+    if (k === 'caps' || k === 'mustContain') t[k] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
+    else if (k === 'minBytes') t[k] = Number(el.value) || 1;
+    else t[k] = el.value;
+  }
+});
+
+$('presets-sec').addEventListener('change', (ev) => {
+  const el = ev.target;
+  if (el.id === 'team-pick') {
+    const t = presetsData.teams.find((x) => x.id === el.value);
+    teamDraft = t ? structuredClone(t) : newTeamDraft();
+    renderPresets();
+    return;
+  }
+  if (el.id === 'plan-pick') {
+    const p = presetsData.plans.find((x) => x.id === el.value);
+    planDraft = p ? structuredClone(p) : newPlanDraft();
+    $('plan-preview-out').innerHTML = '';
+    presetError('');
+    renderPresets();
+    return;
+  }
+  if (el.id === 'plan-team') { planDraft.teamId = el.value || null; renderPresets(); return; }
+  if (el.id === 'plan-fallback') { planDraft.allowFallbackReview = el.checked; return; }
+  const tRow = el.closest('.prow[data-driver]');
+  if (tRow && el.dataset.tk === 'enabled') {
+    const id = tRow.dataset.driver;
+    if (el.checked) {
+      if (!teamDraft.members.some((x) => x.driverId === id)) teamDraft.members.push({ driverId: id, model: '' });
+    } else {
+      teamDraft.members = teamDraft.members.filter((x) => x.driverId !== id);
+    }
+    return;
+  }
+  const rRow = el.closest('.prow.role');
+  if (rRow && el.dataset.rk === 'driverId') {
+    planDraft.roles[rRow.dataset.role] = { ...(planDraft.roles[rRow.dataset.role] ?? {}), driverId: el.value || null };
+  }
+});
+
+$('presets-sec').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-pact]');
+  if (!btn) return;
+  const act = btn.dataset.pact;
+  if (act === 'team-new') { teamDraft = newTeamDraft(); renderPresets(); return; }
+  if (act === 'team-save') { await saveTeam(); return; }
+  if (act === 'team-del') {
+    try {
+      await api('/api/teams?id=' + encodeURIComponent(teamDraft.id), { method: 'DELETE' });
+      toast('团队已删除'); teamDraft = null; await loadPresets();
+    } catch (e) { presetError(e.message); toast(e.message, true); }
+    return;
+  }
+  if (act === 'plan-new') { planDraft = newPlanDraft(); presetError(''); renderPresets(); return; }
+  if (act === 'plan-save') { await savePlan(); return; }
+  if (act === 'plan-del') {
+    try {
+      await api('/api/plans?id=' + encodeURIComponent(planDraft.id), { method: 'DELETE' });
+      toast('方案已删除'); planDraft = null; await loadPresets();
+    } catch (e) { presetError(e.message); toast(e.message, true); }
+    return;
+  }
+  if (act === 'plan-clone') {
+    const id = uid('plan');
+    try {
+      const r = await api('/api/plans/clone', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ srcId: planDraft.id, id, name: `${planDraft.name}（副本）` }),
+      });
+      toast('已复制为自定义方案，可以改了');
+      planDraft = structuredClone(r.plan);
+      await loadPresets();
+    } catch (e) { presetError(e.message); toast(e.message, true); }
+    return;
+  }
+  if (act === 'plan-add-task') {
+    planDraft.tasks = planDraft.tasks ?? [];
+    planDraft.tasks.push({ title: '', brief: '', caps: ['file-write'], permission: 'write', output: '', minBytes: 1, mustContain: [] });
+    renderPlanTasks();
+    return;
+  }
+  if (act === 'plan-del-task') {
+    const row = btn.closest('.ftask[data-pidx]');
+    planDraft.tasks.splice(Number(row.dataset.pidx), 1);
+    renderPlanTasks();
+    return;
+  }
+  if (act === 'plan-preview') {
+    try {
+      const d = await api('/api/plan-preview?id=' + encodeURIComponent(planDraft.id));
+      $('plan-preview-out').innerHTML = `<div class="pbox" style="margin-top:10px">
+        <h4>下发预览（${d.tasks.length} 个任务，不会建会话）${d.sample ? ' · 该方案无模板任务，下面用示例任务演示注入内容' : ''}</h4>
+        <pre class="art">${esc(d.tasks[0]?.brief ?? '')}</pre></div>`;
+    } catch (e) { presetError(e.message); toast(e.message, true); }
   }
 });
 
@@ -1027,7 +1465,7 @@ function applyHash() {
 }
 window.addEventListener('hashchange', applyHash);
 
-refreshAll().then(() => { applyHash(); connectSSE(); });
+refreshAll().then(() => { applyHash(); connectSSE(); loadPresets(); });
 // 5s 轮询兜底：SSE 在线时只补探活/锁（事件已驱动刷新），SSE 掉了全量轮询。
 timer = setInterval(() => {
   if (busy || document.visibilityState !== 'visible') return;

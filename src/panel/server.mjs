@@ -24,6 +24,7 @@ import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
 import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile } from './workbench.mjs';
+import { PresetStore, PresetError, expandPlan, ROLES } from './presets.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
@@ -181,6 +182,10 @@ export function createPanelServer(opts) {
   /** 同一会话的 resume 串行锁：双击「批准并续跑」不能跑两遍。 */
   const locks = new Map();
 
+  // ---- 方案 / 团队预设。落盘位置默认跟会话根走，CLI 会显式指到 config/presets.json。
+  const driverKindOf = (id) => controller.drivers.find((d) => d.id === id)?.kind ?? null;
+  const presets = new PresetStore(opts.presetsPath ?? join(sessionsRoot, '.presets.json'), { log, driverKindOf });
+
   // ---- S1 工作台：GUI 派单锁 / SSE bus / 后台任务登记（编排核心零改动）
   const hub = new SseHub({ pingMs: opts.ssePingMs ?? 15000, log });
   const lock = new GuiLock(join(sessionsRoot, '.gui-lock.json'), {
@@ -232,8 +237,86 @@ export function createPanelServer(opts) {
       return sendJson(res, r.status, r.payload);
     }
 
-    if (req.method === 'POST' && pathname === '/api/dispatch') {
+    // ---- 方案 / 团队预设 -------------------------------------------------
+    if (req.method === 'GET' && pathname === '/api/presets') {
+      return sendJson(res, 200, {
+        teams: presets.listTeams(),
+        plans: presets.listPlans(),
+        roles: ROLES,
+        // 前端「选产品」下拉的可选项：只列真实注册进来的成员，不硬编码
+        products: controller.drivers.map((d) => ({ id: d.id, kind: d.kind })),
+        presetsPath: presets.path,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/teams') {
+      return sendJson(res, 200, { teams: presets.listTeams() });
+    }
+    if (req.method === 'POST' && pathname === '/api/teams') {
       const body = await readBody(req);
+      const team = presets.upsertTeam(body);
+      log({ at: new Date().toISOString(), action: 'team-saved', teamId: team.id });
+      return sendJson(res, 200, { ok: true, team });
+    }
+    if (req.method === 'DELETE' && pathname === '/api/teams') {
+      const gone = presets.deleteTeam(q.get('id'));
+      if (!gone) return sendJson(res, 404, { error: `团队不存在：${q.get('id')}` });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/plans') {
+      return sendJson(res, 200, { plans: presets.listPlans() });
+    }
+    if (req.method === 'POST' && pathname === '/api/plans') {
+      const body = await readBody(req);
+      const plan = presets.upsertPlan(body);
+      log({ at: new Date().toISOString(), action: 'plan-saved', planId: plan.id });
+      return sendJson(res, 200, { ok: true, plan });
+    }
+    if (req.method === 'DELETE' && pathname === '/api/plans') {
+      const gone = presets.deletePlan(q.get('id'));
+      if (!gone) return sendJson(res, 404, { error: `方案不存在：${q.get('id')}` });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && pathname === '/api/plans/clone') {
+      const body = await readBody(req);
+      const plan = presets.clonePlan(String(body.srcId ?? ''), String(body.id ?? ''), body.name);
+      return sendJson(res, 200, { ok: true, plan });
+    }
+
+    /** 展开预览：让人在派单前看清「这份方案会下发成什么」，不建会话、不派单。 */
+    if (req.method === 'GET' && pathname === '/api/plan-preview') {
+      const plan = presets.getPlan(q.get('id'));
+      if (!plan) return sendJson(res, 404, { error: `方案不存在：${q.get('id')}` });
+      const team = plan.teamId ? presets.getTeam(plan.teamId) : null;
+      // 没有模板任务时也要能预览：用户点预览就是想看「会注入什么」，
+      // 这时候报错等于把唯一想看的东西藏起来。用一条示例任务兜底并显式标注。
+      const sample = !plan.tasks?.length;
+      const seed = sample
+        ? { tasks: [{ title: '（示例任务）', brief: '（这里换成你派单时填的指令）' }] }
+        : {};
+      const out = expandPlan(plan, team, seed, { driverKindOf });
+      return sendJson(res, 200, { planId: plan.id, teamId: team?.id ?? null, sample, ...out });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/dispatch') {
+      let body = await readBody(req);
+      // 选了方案就先展开成任务契约，再走原有派单链路。
+      // 展开在这里做而不是塞进 workbench.dispatch：派单核心一行不改，减少与待合并修复的冲突面。
+      if (body && typeof body === 'object' && body.planId) {
+        const plan = presets.getPlan(String(body.planId));
+        if (!plan) return sendJson(res, 404, { error: `方案不存在：${body.planId}`, field: 'planId' });
+        const teamId = body.teamId ?? plan.teamId;
+        const team = teamId ? presets.getTeam(String(teamId)) : null;
+        if (teamId && !team) return sendJson(res, 404, { error: `团队不存在：${teamId}`, field: 'teamId' });
+        try {
+          body = { ...expandPlan(plan, team, body, { driverKindOf }), sessionLabel: body.sessionLabel };
+        } catch (error) {
+          if (error instanceof PresetError) return sendJson(res, 400, { error: error.message, field: error.field });
+          throw error;
+        }
+        log({ at: new Date().toISOString(), action: 'dispatch-plan', planId: plan.id, teamId: team?.id ?? null });
+      }
       const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body);
       return sendJson(res, r.status, r.payload);
     }
@@ -360,7 +443,7 @@ export function createPanelServer(opts) {
     } catch (error) {
       const status = error.status ?? 500;
       if (status >= 500) log({ at: new Date().toISOString(), error: error.message, path: url.pathname });
-      return sendJson(res, status, { error: error.message, code: error.code ?? null });
+      return sendJson(res, status, { error: error.message, code: error.code ?? null, field: error.field ?? null });
     }
   });
 
@@ -387,7 +470,7 @@ export function createPanelServer(opts) {
     server,
     sessionsRoot,
     /** S1 工作台组件暴露给测试/冒烟：锁快照、SSE 连接数、后台任务登记。 */
-    workbench: { hub, lock, jobs },
+    workbench: { hub, lock, jobs, presets },
     /** @param {number} [port] 0 表示随机端口（测试用） */
     listen(port = 7788, host = '127.0.0.1') {
       return new Promise((ok, fail) => {

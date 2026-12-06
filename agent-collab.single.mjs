@@ -968,7 +968,9 @@ var init_WorkBuddyDriver = __esm({
       constructor(spec = {}) {
         super({
           id: spec.id ?? "workbuddy",
-          kind: "workbuddy",
+          // kind 可覆盖：同一套 CDP 驱动逻辑也用于其它 Electron 应用（如 dsh），
+          // 换的是选择器文件与端口，不是驱动实现。
+          kind: spec.kind ?? "workbuddy",
           capabilities: spec.capabilities ?? {
             "file-write": 0.95,
             "local-exec": 0.95,
@@ -1824,7 +1826,10 @@ var init_factory = __esm({
       doubao: (spec) => new DoubaoDriver(spec),
       // 两条通往同一个应用的路：workbuddy = CDP 驱动界面；workbuddy-cli = 内置 CLI（推荐）
       workbuddy: (spec) => new WorkBuddyDriver(spec),
-      "workbuddy-cli": (spec) => new WorkBuddyCliDriver(spec)
+      "workbuddy-cli": (spec) => new WorkBuddyCliDriver(spec),
+      // DSH 也是 Electron，复用同一套 CDP 驱动，只换选择器文件与端口（9224）。
+      // 没有 CLI：app.asar.unpacked 里只有 libreoffice-kit 与日志导出，主程序在 app.asar 内。
+      dsh: (spec) => new WorkBuddyDriver({ ...spec, kind: "dsh" })
     };
   }
 });
@@ -1907,8 +1912,8 @@ function verify(task) {
   };
 }
 function truncate(s, n = 24) {
-  const str = String(s);
-  return str.length > n ? str.slice(0, n) + "\u2026" : str;
+  const str2 = String(s);
+  return str2.length > n ? str2.slice(0, n) + "\u2026" : str2;
 }
 var init_verifier = __esm({
   "src/protocol/verifier.mjs"() {
@@ -3290,7 +3295,7 @@ var init_workbench = __esm({
   "src/panel/workbench.mjs"() {
     init_task();
     init_CollabController();
-    GUI_KINDS = /* @__PURE__ */ new Set(["doubao", "workbuddy"]);
+    GUI_KINDS = /* @__PURE__ */ new Set(["doubao", "workbuddy", "dsh"]);
     ARTIFACT_LIMIT = 256 * 1024;
     BINARY_EXTS = /* @__PURE__ */ new Set([
       ".png",
@@ -3502,10 +3507,394 @@ data: ${JSON.stringify(payload)}
   }
 });
 
+// src/panel/presets.mjs
+import { existsSync as existsSync9, mkdirSync as mkdirSync7, readFileSync as readFileSync7, renameSync as renameSync3, writeFileSync as writeFileSync6, copyFileSync } from "node:fs";
+import { dirname as dirname6, join as join8 } from "node:path";
+function builtinThreeRoles() {
+  return {
+    id: "builtin-three-roles",
+    name: "\u4E09\u4F4D\u7F6E\u5206\u5DE5\uFF08\u4E00\u4E2A\u6279\u3001\u4E00\u4E2A\u505A\u3001\u4E00\u4E2A\u67E5\uFF09",
+    builtin: true,
+    note: "\u6765\u81EA docs/\u65B0\u65B9\u6848-\u89D2\u8272\u5206\u5DE5-20261206.md\u3002\u4EBA\u9000\u5230\u6700\u540E\u4E00\u73AF\u53EA\u770B\u7ED3\u8BBA\uFF1B\u4E09\u4E2A\u4F4D\u7F6E\u4E0D\u517C\u4EFB\u3002",
+    objective: "",
+    // 角色位默认留空由团队填；这里只声明「谁该站哪个位置」的语义与建议成员。
+    roles: {
+      decide: { driverId: null, model: "", suggest: "\u4EBA\u5DE5\uFF08\u54E5\u54E5\uFF09\uFF1B\u6210\u719F\u540E DSH\uFF08\u5C0F\u9C7C\u513F\uFF09", duty: "\u5B9A\u65B9\u6848\u3001\u780D\u8303\u56F4\u3001\u6D3E\u5355\u3001\u6838\u9A8C\u540E\u5408\u5165", forbid: "\u4E0D\u4EB2\u624B\u5199\u4EE3\u7801\u2014\u2014\u5199\u4E86\u5C31\u6CA1\u6CD5\u5BA1\u81EA\u5DF1" },
+      execute: { driverId: null, model: "", suggest: "doubao", duty: "\u6309\u5951\u7EA6\u5199\u4EE3\u7801\u3001\u8DD1\u6D4B\u8BD5\u3001\u81EA\u9A8C", forbid: "\u4E0D\u81EA\u5DF1\u5BA3\u5E03\u300C\u53EF\u4EE5\u5408\u4E86\u300D" },
+      review: { driverId: null, model: "", suggest: "workbuddy-ui", duty: "\u8BFB diff\u3001\u8DD1\u771F\u673A\u3001\u6311\u6BDB\u75C5\u3001\u7ED9\u6700\u5C0F\u6539\u6CD5", forbid: "\u4E0D\u52A8\u4E00\u884C\u4EE3\u7801\uFF0C\u53EA\u51FA\u610F\u89C1" }
+    },
+    allowFallbackReview: true,
+    // 过渡期：审查位空缺时裁决方兜底，但必须记风险
+    gates: [
+      { id: "doubao-ready", label: "\u8C46\u5305\uFF1A9222 \u901A + \u5DE5\u4F5C\u6A21\u5F0F\u80FD\u63A5\u5355", how: "\u6D3E\u4E00\u6761\u6700\u5C0F\u6D3B\uFF08\u8BFB\u76EE\u5F55\u5199\u62A5\u544A\uFF09\uFF0C\u4EA7\u7269\u843D\u76D8\u4E14\u80FD\u88AB\u673A\u5668\u9A8C\u6536", driverId: "doubao", kind: "health", onFail: "\u4E0D\u5207" },
+      { id: "workbuddy-credit", label: "WorkBuddy\uFF1A9223 \u901A + \u79EF\u5206\u4F59\u989D > 0", how: "health() \u53EA\u67E5\u7AEF\u53E3\u548C\u8F93\u5165\u6846\uFF0C\u67E5\u4E0D\u51FA\u79EF\u5206\uFF0C\u5FC5\u987B\u4EBA\u5DE5\u786E\u8BA4", driverId: "workbuddy-ui", kind: "manual", onFail: "\u5BA1\u67E5\u4F4D\u7A7A\u7F3A\uFF0C\u88C1\u51B3\u65B9\u515C\u5E95" },
+      { id: "dsh-ready", label: "DSH\uFF1A\u80FD\u8BFB\u5199\u9879\u76EE\u76EE\u5F55 + \u80FD\u8C03 /api/dispatch", how: "\u8C03\u4E00\u6B21\u63A5\u53E3\uFF0C\u770B\u4F1A\u8BDD\u771F\u5EFA\u8D77\u6765", driverId: "dsh", kind: "manual", onFail: "\u4E0D\u5207" }
+    ],
+    rules: [
+      "\u4E09\u4E2A\u4F4D\u7F6E\u4E0D\u517C\u4EFB\uFF0C\u5C24\u5176\u6267\u884C\u8005\u4E0D\u80FD\u540C\u65F6\u662F\u5BA1\u67E5\u8005\u2014\u2014\u90A3\u662F\u81EA\u5DF1\u7ED9\u81EA\u5DF1\u76D6\u7AE0\u3002",
+      "\u5408\u5165\u6743\u53EA\u5728\u88C1\u51B3\u65B9\uFF1A\u6267\u884C\u65B9\u8BF4\u300C\u505A\u5B8C\u4E86\u300D\u4E0D\u7B97\uFF0C\u5BA1\u67E5\u65B9\u8BF4\u300C\u53EF\u4EE5\u300D\u4E5F\u4E0D\u7B97\uFF0C\u88C1\u51B3\u65B9\u6838\u8FC7\u624D\u7B97\u3002",
+      "\u5951\u7EA6\u5B9A\u4E86\u4E0D\u6539\uFF1B\u4E2D\u9014\u8981\u6539\u8303\u56F4\uFF0C\u56DE\u5230\u51FA\u5951\u7EA6\u90A3\u4E00\u6B65\u91CD\u51FA\uFF0C\u4E0D\u80FD\u53E3\u5934\u52A0\u7801\u3002",
+      "\u9700\u4FEE\u6539 \u2192 \u56DE\u5230\u6267\u884C\uFF0C\u540C\u4E00\u4EFD\u5951\u7EA6\u5185\u5FAA\u73AF\uFF0C\u4E0D\u7B97\u65B0\u4EFB\u52A1\u3002",
+      "\u4E09\u6761\u5C31\u7EEA\u95E8\u69DB\u6709\u4E00\u6761\u4E0D\u901A\uFF0C\u5C31\u4E0D\u5207\u65B0\u65B9\u6848\u3002",
+      "\u9632\u81EA\u6307\uFF1ADSH \u8981\u4E48\u53EA\u5F53\u63A7\u5236\u5668\uFF08\u4E0D\u8FDB drivers\u3001\u4E0D\u8FDB\u8DEF\u7531\uFF09\uFF0C\u8981\u4E48\u5F53\u6267\u884C\u6210\u5458\u4F46\u63A7\u5236\u5668\u5FC5\u987B\u662F\u4EBA\u3002\u4E24\u8005\u4E0D\u80FD\u540C\u65F6\u6210\u7ACB\u3002",
+      "\u5BA1\u67E5\u65AD\u6863\u8D85\u8FC7 3 \u5929\u8BB0\u8FDB\u98CE\u9669\u6E05\u5355\uFF0C\u4E0D\u8BB8\u9ED8\u8BA4\u300C\u6CA1\u95EE\u9898\u300D\u3002",
+      "\u8C46\u5305\u4E0D\u53EF\u7528\u65F6\u4EFB\u52A1\u6302\u8D77\uFF0C\u4E0D\u6362\u4EBA\u91CD\u505A\uFF08\u6362\u4EBA\u7B49\u4E8E\u4E22\u4E0A\u4E0B\u6587\uFF09\u3002"
+    ],
+    handoff: {
+      execute: [
+        "diff\uFF08\u539F\u6587\uFF0C\u4E0D\u662F\u8F6C\u8FF0\uFF09",
+        "\u6D4B\u8BD5\u547D\u4EE4 + \u539F\u59CB\u8F93\u51FA\uFF08\u4E0D\u8BB8\u5199\u300C\u5168\u90E8\u901A\u8FC7\u300D\u4EE3\u66FF\u8F93\u51FA\uFF09",
+        "\u81EA\u9A8C\u8BB0\u5F55\uFF1A\u8DD1\u4E86\u4EC0\u4E48\u3001\u770B\u5230\u4EC0\u4E48",
+        "\u5982\u5B9E\u6E05\u5355\uFF1A\u6CA1\u9A8C\u8BC1\u7684\u90E8\u5206\u663E\u5F0F\u6807\u6CE8\u300C\u672A\u9A8C\u8BC1\u300D"
+      ],
+      review: [
+        "\u7ED3\u8BBA\uFF1A\u53EF\u5408 / \u9700\u4FEE\u6539 / \u6253\u56DE",
+        "\u6BCF\u6761\u95EE\u9898\uFF1A\u4F4D\u7F6E + \u8BC1\u636E + \u6700\u5C0F\u6539\u6CD5",
+        "\u590D\u6838\u65B9\u5F0F\uFF1A\u522B\u4EBA\u600E\u4E48\u81EA\u5DF1\u9A8C\u4E00\u904D"
+      ]
+    },
+    fallback: [
+      { when: "WorkBuddy \u6CA1\u79EF\u5206", then: "\u5BA1\u67E5\u4F4D\u7A7A\u7F3A\uFF0C\u88C1\u51B3\u65B9\u4E34\u65F6\u517C\u5BA1\u67E5\uFF1B\u4E0D\u8BB8\u8DF3\u8FC7\u5BA1\u67E5\u76F4\u63A5\u5408" },
+      { when: "\u8C46\u5305\u4E0D\u53EF\u7528", then: "\u4EFB\u52A1\u6302\u8D77\uFF0C\u4E0D\u6362\u4EBA\u91CD\u505A" },
+      { when: "\u684C\u9762\u88AB\u5360\u7528", then: "\u8D70\u5DF2\u6709 GUI \u9501\uFF0C\u6392\u961F\u4E0D\u62A2\u5360" },
+      { when: "\u5BA1\u67E5\u65AD\u6863\u8D85\u8FC7 3 \u5929", then: "\u8BB0\u8FDB\u98CE\u9669\u6E05\u5355\uFF0C\u4E0D\u8BB8\u9ED8\u8BA4\u300C\u6CA1\u95EE\u9898\u300D" }
+    ],
+    tasks: [],
+    teamId: null,
+    updatedAt: null
+  };
+}
+function str(v, max = 4e3) {
+  return String(v ?? "").trim().slice(0, max);
+}
+function strArray(v, max = 40) {
+  if (!Array.isArray(v)) return [];
+  return v.map((s) => str(s, 600)).filter(Boolean).slice(0, max);
+}
+function modelEnforceable(driverKind) {
+  return MODEL_ENFORCEABLE_KINDS.has(String(driverKind ?? ""));
+}
+function normalizeMember(raw, field) {
+  if (!raw || typeof raw !== "object") throw new PresetError(`${field} \u5FC5\u987B\u662F\u5BF9\u8C61`, field);
+  const driverId = str(raw.driverId, 80);
+  if (!driverId) throw new PresetError(`${field}.driverId \u4E0D\u80FD\u4E3A\u7A7A`, `${field}.driverId`);
+  return {
+    driverId,
+    model: str(raw.model, 120),
+    role: ROLES.includes(raw.role) ? raw.role : null,
+    enabled: raw.enabled !== false
+  };
+}
+function normalizeTeam(raw) {
+  if (!raw || typeof raw !== "object") throw new PresetError("\u56E2\u961F\u5FC5\u987B\u662F\u5BF9\u8C61", "root");
+  const id = str(raw.id, 64);
+  if (!PRESET_ID.test(id)) throw new PresetError(`\u56E2\u961F id \u975E\u6CD5\uFF1A${id}\uFF08\u5B57\u6BCD\u5F00\u5934\uFF0C\u4EC5\u5B57\u6BCD\u6570\u5B57_-\uFF09`, "id");
+  const name = str(raw.name, 80);
+  if (!name) throw new PresetError("\u56E2\u961F\u7F3A\u5C11\u540D\u79F0", "name");
+  const members = Array.isArray(raw.members) ? raw.members.map((m, i) => normalizeMember(m, `members[${i}]`)) : [];
+  if (!members.length) throw new PresetError("\u56E2\u961F\u81F3\u5C11\u8981\u9009\u4E00\u4E2A\u4EA7\u54C1\uFF08\u6210\u5458\uFF09", "members");
+  const seen = /* @__PURE__ */ new Set();
+  for (const m of members) {
+    if (seen.has(m.driverId)) throw new PresetError(`\u540C\u4E00\u4E2A\u4EA7\u54C1\u4E0D\u80FD\u9009\u4E24\u6B21\uFF1A${m.driverId}`, "members");
+    seen.add(m.driverId);
+  }
+  return { id, name, note: str(raw.note, 600), members, updatedAt: raw.updatedAt ?? null };
+}
+function normalizeRole(raw, key) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  return {
+    driverId: str(r.driverId, 80) || null,
+    model: str(r.model, 120),
+    suggest: str(r.suggest, 200),
+    duty: str(r.duty, 400),
+    forbid: str(r.forbid, 400)
+  };
+}
+function normalizeTaskTemplate(raw, i) {
+  if (!raw || typeof raw !== "object") throw new PresetError(`tasks[${i}] \u5FC5\u987B\u662F\u5BF9\u8C61`, `tasks[${i}]`);
+  const title = str(raw.title, 200);
+  if (!title) throw new PresetError(`tasks[${i}] \u7F3A\u6807\u9898`, `tasks[${i}].title`);
+  return {
+    title,
+    brief: str(raw.brief, 8e3),
+    caps: strArray(raw.caps, 12),
+    permission: ["read", "write", "irreversible"].includes(raw.permission) ? raw.permission : "write",
+    output: str(raw.output, 300),
+    minBytes: Number.isFinite(Number(raw.minBytes)) && Number(raw.minBytes) > 0 ? Number(raw.minBytes) : 1,
+    mustContain: strArray(raw.mustContain, 20)
+  };
+}
+function normalizePlan(raw) {
+  if (!raw || typeof raw !== "object") throw new PresetError("\u65B9\u6848\u5FC5\u987B\u662F\u5BF9\u8C61", "root");
+  const id = str(raw.id, 64);
+  if (!PRESET_ID.test(id)) throw new PresetError(`\u65B9\u6848 id \u975E\u6CD5\uFF1A${id}\uFF08\u5B57\u6BCD\u5F00\u5934\uFF0C\u4EC5\u5B57\u6BCD\u6570\u5B57_-\uFF09`, "id");
+  const name = str(raw.name, 80);
+  if (!name) throw new PresetError("\u65B9\u6848\u7F3A\u5C11\u540D\u79F0", "name");
+  const rolesRaw = raw.roles && typeof raw.roles === "object" ? raw.roles : {};
+  const roles = {};
+  for (const k of ROLES) roles[k] = normalizeRole(rolesRaw[k], k);
+  const plan = {
+    id,
+    name,
+    builtin: false,
+    note: str(raw.note, 1200),
+    objective: str(raw.objective, 600),
+    roles,
+    allowFallbackReview: raw.allowFallbackReview === true,
+    gates: Array.isArray(raw.gates) ? raw.gates.slice(0, 20).map((g, i) => ({
+      id: str(g?.id, 64) || `gate-${i + 1}`,
+      label: str(g?.label, 300),
+      how: str(g?.how, 600),
+      driverId: str(g?.driverId, 80) || null,
+      kind: g?.kind === "health" ? "health" : "manual",
+      onFail: str(g?.onFail, 200)
+    })) : [],
+    rules: strArray(raw.rules, 30),
+    handoff: {
+      execute: strArray(raw.handoff?.execute, 12),
+      review: strArray(raw.handoff?.review, 12)
+    },
+    fallback: Array.isArray(raw.fallback) ? raw.fallback.slice(0, 20).map((f) => ({
+      when: str(f?.when, 200),
+      then: str(f?.then, 400)
+    })) : [],
+    tasks: Array.isArray(raw.tasks) ? raw.tasks.slice(0, 20).map(normalizeTaskTemplate) : [],
+    teamId: str(raw.teamId, 64) || null,
+    updatedAt: raw.updatedAt ?? null
+  };
+  const v = validatePlanRoles(plan);
+  if (v) throw new PresetError(v.message, v.field);
+  return plan;
+}
+function validatePlanRoles(plan) {
+  const d = plan.roles?.decide?.driverId;
+  const e = plan.roles?.execute?.driverId;
+  const r = plan.roles?.review?.driverId;
+  if (e && r && e === r) {
+    return { field: "roles.review", message: `\u94C1\u5F8B\uFF1A\u6267\u884C\u4E0E\u5BA1\u67E5\u4E0D\u80FD\u662F\u540C\u4E00\u4E2A\u4EBA\uFF08${e}\uFF09\u3002\u81EA\u5DF1\u7ED9\u81EA\u5DF1\u76D6\u7AE0\u4E0D\u7B97\u5BA1\u67E5\u3002` };
+  }
+  if (d && e && d === e) {
+    return { field: "roles.decide", message: `\u94C1\u5F8B\uFF1A\u88C1\u51B3\u4E0E\u6267\u884C\u4E0D\u80FD\u662F\u540C\u4E00\u4E2A\u4EBA\uFF08${d}\uFF09\u3002\u5199\u4E86\u5C31\u6CA1\u6CD5\u5BA1\u81EA\u5DF1\u3002` };
+  }
+  if (d && r && d === r && !plan.allowFallbackReview) {
+    return { field: "roles.review", message: `\u88C1\u51B3\u4E0E\u5BA1\u67E5\u540C\u4E3A ${d}\uFF1A\u53EA\u6709\u5F00\u542F\u300C\u5BA1\u67E5\u4F4D\u7A7A\u7F3A\u65F6\u88C1\u51B3\u65B9\u515C\u5E95\u300D\u624D\u5141\u8BB8\uFF0C\u4E14\u5FC5\u987B\u8BB0\u98CE\u9669\u3002` };
+  }
+  return null;
+}
+function expandPlan(plan, team, body = {}, opts = {}) {
+  void opts;
+  const roleLines = [];
+  const modelNotes = [];
+  for (const key of ROLES) {
+    const role = plan.roles?.[key];
+    if (!role?.driverId) continue;
+    const label = ROLE_LABELS[key];
+    roleLines.push(`- ${label}\uFF1A${role.driverId}${role.model ? `\uFF08\u6A21\u578B ${role.model}\uFF09` : ""}`);
+    if (role.duty) roleLines.push(`  \u804C\u8D23\uFF1A${role.duty}`);
+    if (role.forbid) roleLines.push(`  \u7981\u6B62\uFF1A${role.forbid}`);
+    if (role.model) modelNotes.push(`${label} ${role.driverId}\uFF1A${role.model}`);
+  }
+  const handoffLines = [];
+  if (plan.handoff?.execute?.length) {
+    handoffLines.push("\u6267\u884C\u65B9\u4EA4\u4ED8\u5FC5\u987B\u5305\u542B\u56DB\u6837\uFF1A");
+    plan.handoff.execute.forEach((s, i) => handoffLines.push(`${i + 1}. ${s}`));
+  }
+  if (plan.handoff?.review?.length) {
+    handoffLines.push("\u5BA1\u67E5\u65B9\u56DE\u590D\u5FC5\u987B\u5305\u542B\u4E09\u6837\uFF1A");
+    plan.handoff.review.forEach((s, i) => handoffLines.push(`${i + 1}. ${s}`));
+  }
+  const preamble = [
+    plan.rules?.length ? `\u3010\u94C1\u5F8B\u3011
+${plan.rules.map((r) => `- ${r}`).join("\n")}` : "",
+    roleLines.length ? `\u3010\u89D2\u8272\u5206\u5DE5\u3011
+${roleLines.join("\n")}` : "",
+    modelNotes.length ? `\u3010\u6A21\u578B\u6807\u6CE8\u3011\uFF08\u4EC5\u8BB0\u5F55\u4E0E\u663E\u793A\uFF0C\u7CFB\u7EDF\u4E0D\u4EE3\u4E3A\u5207\u6362\uFF09
+${modelNotes.map((s) => `- ${s}`).join("\n")}` : "",
+    handoffLines.length ? `\u3010\u4EA4\u63A5\u683C\u5F0F\u3011
+${handoffLines.join("\n")}` : ""
+  ].filter(Boolean).join("\n\n");
+  const srcTasks = Array.isArray(body.tasks) && body.tasks.length ? body.tasks : (plan.tasks ?? []).map((t) => ({
+    title: t.title,
+    brief: t.brief,
+    requiredCapabilities: t.caps,
+    permissionNeeded: t.permission,
+    ...t.output ? { outputPath: t.output } : {},
+    acceptance: { minBytes: t.minBytes, mustContain: t.mustContain }
+  }));
+  if (!srcTasks.length) {
+    throw new PresetError("\u8BE5\u65B9\u6848\u6CA1\u6709\u4EFB\u52A1\u6A21\u677F\uFF0C\u8BF7\u5728\u6D3E\u5355\u8868\u5355\u91CC\u81F3\u5C11\u586B\u4E00\u4E2A\u4EFB\u52A1", "tasks");
+  }
+  const tasks = srcTasks.map((t, i) => {
+    const brief = [preamble, String(t.brief ?? "").trim()].filter(Boolean).join("\n\n---\n\n");
+    const acceptance = { ...t.acceptance ?? {} };
+    const anchors = [];
+    if (plan.handoff?.execute?.length) anchors.push("diff", "\u539F\u59CB\u8F93\u51FA", "\u672A\u9A8C\u8BC1");
+    const must = Array.isArray(acceptance.mustContain) ? acceptance.mustContain.slice() : [];
+    for (const a of anchors) if (!must.includes(a)) must.push(a);
+    if (must.length) acceptance.mustContain = must;
+    return {
+      ...t,
+      brief,
+      acceptance,
+      meta: {
+        ...t.meta ?? {},
+        planId: plan.id,
+        planName: plan.name,
+        teamId: team?.id ?? null,
+        roles: Object.fromEntries(ROLES.map((k) => [k, plan.roles?.[k]?.driverId ?? null])),
+        models: Object.fromEntries(ROLES.map((k) => [k, plan.roles?.[k]?.model || null])),
+        index: i
+      }
+    };
+  });
+  const objective = String(body.objective ?? "").trim() || plan.objective || plan.name;
+  return { objective, tasks, skipDiscussion: body.skipDiscussion ?? true, planId: plan.id, teamId: team?.id ?? null };
+}
+var PRESET_ID, ROLES, ROLE_LABELS, MODEL_ENFORCEABLE_KINDS, PresetError, BUILTIN_PLANS, PresetStore;
+var init_presets = __esm({
+  "src/panel/presets.mjs"() {
+    PRESET_ID = /^[A-Za-z][0-9A-Za-z_-]{0,63}$/;
+    ROLES = ["decide", "execute", "review"];
+    ROLE_LABELS = { decide: "\u88C1\u51B3 / \u6D3E\u53D1", execute: "\u6267\u884C", review: "\u5BA1\u67E5" };
+    MODEL_ENFORCEABLE_KINDS = /* @__PURE__ */ new Set(["workbuddy-cli"]);
+    PresetError = class extends Error {
+      constructor(message, field) {
+        super(message);
+        this.name = "PresetError";
+        this.field = field ?? "root";
+        this.status = 400;
+      }
+    };
+    BUILTIN_PLANS = [builtinThreeRoles];
+    PresetStore = class {
+      /**
+       * @param {string} path presets.json 绝对路径
+       * @param {{log?: Function, driverKindOf?: (id:string)=>string|null}} [opts]
+       */
+      constructor(path, opts = {}) {
+        this.path = path;
+        this.log = opts.log ?? (() => {
+        });
+        this.driverKindOf = opts.driverKindOf ?? (() => null);
+        this.data = { version: 1, teams: [], plans: [] };
+        this.load();
+      }
+      load() {
+        if (!existsSync9(this.path)) return this.data;
+        try {
+          const raw = JSON.parse(readFileSync7(this.path, "utf8"));
+          this.data = {
+            version: 1,
+            teams: Array.isArray(raw.teams) ? raw.teams : [],
+            plans: Array.isArray(raw.plans) ? raw.plans : []
+          };
+        } catch (error) {
+          try {
+            copyFileSync(this.path, `${this.path}.corrupt-${Date.now()}`);
+          } catch {
+          }
+          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "presets-load-failed", error: error.message, path: this.path });
+          this.data = { version: 1, teams: [], plans: [] };
+        }
+        return this.data;
+      }
+      /** 原子写：先写 .tmp 再 rename，覆盖前留 .bak。 */
+      save() {
+        mkdirSync7(dirname6(this.path), { recursive: true });
+        if (existsSync9(this.path)) {
+          try {
+            copyFileSync(this.path, `${this.path}.bak`);
+          } catch {
+          }
+        }
+        const tmp = `${this.path}.tmp`;
+        writeFileSync6(tmp, JSON.stringify(this.data, null, 2), "utf8");
+        renameSync3(tmp, this.path);
+        return this.data;
+      }
+      // ---- 团队
+      listTeams() {
+        return this.data.teams.map((t) => this.decorateTeam(t));
+      }
+      getTeam(id) {
+        const t = this.data.teams.find((x) => x.id === id);
+        return t ? this.decorateTeam(t) : null;
+      }
+      decorateTeam(t) {
+        return {
+          ...t,
+          members: t.members.map((m) => ({
+            ...m,
+            kind: this.driverKindOf(m.driverId),
+            modelEnforceable: modelEnforceable(this.driverKindOf(m.driverId))
+          }))
+        };
+      }
+      upsertTeam(raw) {
+        const team = normalizeTeam(raw);
+        team.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        const i = this.data.teams.findIndex((t) => t.id === team.id);
+        if (i >= 0) this.data.teams[i] = team;
+        else this.data.teams.push(team);
+        this.save();
+        return this.decorateTeam(team);
+      }
+      deleteTeam(id) {
+        const i = this.data.teams.findIndex((t) => t.id === id);
+        if (i < 0) return false;
+        const used = this.data.plans.filter((p) => p.teamId === id).map((p) => p.id);
+        if (used.length) throw new PresetError(`\u56E2\u961F\u88AB\u65B9\u6848\u5F15\u7528\uFF0C\u4E0D\u80FD\u5220\uFF1A${used.join(", ")}`, "teamId");
+        this.data.teams.splice(i, 1);
+        this.save();
+        return true;
+      }
+      // ---- 方案（内置只读）
+      listPlans() {
+        return [...BUILTIN_PLANS.map((f) => f()), ...this.data.plans];
+      }
+      getPlan(id) {
+        const b = BUILTIN_PLANS.map((f) => f()).find((p) => p.id === id);
+        if (b) return b;
+        return this.data.plans.find((p) => p.id === id) ?? null;
+      }
+      upsertPlan(raw) {
+        const id = str(raw?.id, 64);
+        if (BUILTIN_PLANS.some((f) => f().id === id)) {
+          throw new PresetError("\u5185\u7F6E\u65B9\u6848\u53EA\u8BFB\uFF0C\u8BF7\u7528\u300C\u590D\u5236\u4E3A\u81EA\u5B9A\u4E49\u300D\u518D\u6539", "id");
+        }
+        const plan = normalizePlan(raw);
+        if (plan.teamId && !this.data.teams.some((t) => t.id === plan.teamId)) {
+          throw new PresetError(`\u7ED1\u5B9A\u7684\u56E2\u961F\u4E0D\u5B58\u5728\uFF1A${plan.teamId}`, "teamId");
+        }
+        plan.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        const i = this.data.plans.findIndex((p) => p.id === plan.id);
+        if (i >= 0) this.data.plans[i] = plan;
+        else this.data.plans.push(plan);
+        this.save();
+        return plan;
+      }
+      deletePlan(id) {
+        if (BUILTIN_PLANS.some((f) => f().id === id)) throw new PresetError("\u5185\u7F6E\u65B9\u6848\u4E0D\u53EF\u5220\u9664", "id");
+        const i = this.data.plans.findIndex((p) => p.id === id);
+        if (i < 0) return false;
+        this.data.plans.splice(i, 1);
+        this.save();
+        return true;
+      }
+      /** 复制内置（或任意）方案为可编辑的自定义方案。 */
+      clonePlan(srcId, newId, newName) {
+        const src = this.getPlan(srcId);
+        if (!src) throw new PresetError(`\u6E90\u65B9\u6848\u4E0D\u5B58\u5728\uFF1A${srcId}`, "id");
+        return this.upsertPlan({ ...src, id: newId, name: newName ?? `${src.name}\uFF08\u526F\u672C\uFF09`, builtin: false });
+      }
+    };
+  }
+});
+
 // src/panel/server.mjs
-import { createReadStream, existsSync as existsSync9, readFileSync as readFileSync7, readdirSync, statSync as statSync6 } from "node:fs";
+import { createReadStream, existsSync as existsSync10, readFileSync as readFileSync8, readdirSync, statSync as statSync6 } from "node:fs";
 import { createServer } from "node:http";
-import { extname as extname2, join as join8, resolve as resolve3, sep as sep2 } from "node:path";
+import { extname as extname2, join as join9, resolve as resolve3, sep as sep2 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 function resolveSessionDir(sessionsRoot, id) {
   if (typeof id !== "string" || !ID_PATTERN.test(id)) {
@@ -3522,7 +3911,7 @@ function resolveSessionDir(sessionsRoot, id) {
     err.code = "path-escape";
     throw err;
   }
-  if (!existsSync9(dir) || !statSync6(dir).isDirectory()) {
+  if (!existsSync10(dir) || !statSync6(dir).isDirectory()) {
     const err = new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${id}`);
     err.status = 404;
     err.code = "not-found";
@@ -3531,17 +3920,17 @@ function resolveSessionDir(sessionsRoot, id) {
   return dir;
 }
 function readJsonSafe2(path, fallback = null) {
-  if (!existsSync9(path)) return fallback;
+  if (!existsSync10(path)) return fallback;
   try {
-    return JSON.parse(readFileSync7(path, "utf8"));
+    return JSON.parse(readFileSync8(path, "utf8"));
   } catch {
     return fallback;
   }
 }
 function readLedgerTail(dir, limit = 80) {
-  const path = join8(dir, "ledger.jsonl");
-  if (!existsSync9(path)) return [];
-  const text = readFileSync7(path, "utf8");
+  const path = join9(dir, "ledger.jsonl");
+  if (!existsSync10(path)) return [];
+  const text = readFileSync8(path, "utf8");
   const lines = text.split("\n").filter(Boolean);
   return lines.slice(-limit).map((line) => {
     try {
@@ -3552,9 +3941,9 @@ function readLedgerTail(dir, limit = 80) {
   });
 }
 function summarizeSession(dir) {
-  const meta = readJsonSafe2(join8(dir, "meta.json")) ?? {};
-  const results = readJsonSafe2(join8(dir, "results.json")) ?? [];
-  const approvals = readJsonSafe2(join8(dir, "approvals.json")) ?? [];
+  const meta = readJsonSafe2(join9(dir, "meta.json")) ?? {};
+  const results = readJsonSafe2(join9(dir, "results.json")) ?? [];
+  const approvals = readJsonSafe2(join9(dir, "approvals.json")) ?? [];
   const counts = {
     total: results.length,
     accepted: results.filter((r) => r.accepted).length,
@@ -3571,14 +3960,14 @@ function summarizeSession(dir) {
     discussion: meta.discussion ?? null,
     counts,
     pendingApprovals: pending.length,
-    hasSummary: existsSync9(join8(dir, "summary.md")),
+    hasSummary: existsSync10(join9(dir, "summary.md")),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0
   };
 }
 function listSessions(sessionsRoot) {
-  if (!existsSync9(sessionsRoot)) return [];
-  return readdirSync(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN.test(d.name)).map((d) => join8(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
+  if (!existsSync10(sessionsRoot)) return [];
+  return readdirSync(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN.test(d.name)).map((d) => join9(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
 }
 function listPendingApprovals(sessionsRoot) {
   const out = [];
@@ -3630,8 +4019,10 @@ function createPanelServer(opts) {
   const log = opts.log ?? (() => {
   });
   const locks = /* @__PURE__ */ new Map();
+  const driverKindOf = (id) => controller.drivers.find((d) => d.id === id)?.kind ?? null;
+  const presets = new PresetStore(opts.presetsPath ?? join9(sessionsRoot, ".presets.json"), { log, driverKindOf });
   const hub = new SseHub({ pingMs: opts.ssePingMs ?? 15e3, log });
-  const lock = new GuiLock(join8(sessionsRoot, ".gui-lock.json"), {
+  const lock = new GuiLock(join9(sessionsRoot, ".gui-lock.json"), {
     log,
     onChange: (snap) => hub.broadcast("job.phase", { sessionId: snap.sessionId ?? null, phase: snap.busy ? "lock" : "unlock", lock: snap })
   });
@@ -3672,8 +4063,74 @@ function createPanelServer(opts) {
       }
       return sendJson(res, r.status, r.payload);
     }
-    if (req.method === "POST" && pathname === "/api/dispatch") {
+    if (req.method === "GET" && pathname === "/api/presets") {
+      return sendJson(res, 200, {
+        teams: presets.listTeams(),
+        plans: presets.listPlans(),
+        roles: ROLES,
+        // 前端「选产品」下拉的可选项：只列真实注册进来的成员，不硬编码
+        products: controller.drivers.map((d) => ({ id: d.id, kind: d.kind })),
+        presetsPath: presets.path
+      });
+    }
+    if (req.method === "GET" && pathname === "/api/teams") {
+      return sendJson(res, 200, { teams: presets.listTeams() });
+    }
+    if (req.method === "POST" && pathname === "/api/teams") {
       const body = await readBody(req);
+      const team = presets.upsertTeam(body);
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "team-saved", teamId: team.id });
+      return sendJson(res, 200, { ok: true, team });
+    }
+    if (req.method === "DELETE" && pathname === "/api/teams") {
+      const gone = presets.deleteTeam(q.get("id"));
+      if (!gone) return sendJson(res, 404, { error: `\u56E2\u961F\u4E0D\u5B58\u5728\uFF1A${q.get("id")}` });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === "GET" && pathname === "/api/plans") {
+      return sendJson(res, 200, { plans: presets.listPlans() });
+    }
+    if (req.method === "POST" && pathname === "/api/plans") {
+      const body = await readBody(req);
+      const plan = presets.upsertPlan(body);
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "plan-saved", planId: plan.id });
+      return sendJson(res, 200, { ok: true, plan });
+    }
+    if (req.method === "DELETE" && pathname === "/api/plans") {
+      const gone = presets.deletePlan(q.get("id"));
+      if (!gone) return sendJson(res, 404, { error: `\u65B9\u6848\u4E0D\u5B58\u5728\uFF1A${q.get("id")}` });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/plans/clone") {
+      const body = await readBody(req);
+      const plan = presets.clonePlan(String(body.srcId ?? ""), String(body.id ?? ""), body.name);
+      return sendJson(res, 200, { ok: true, plan });
+    }
+    if (req.method === "GET" && pathname === "/api/plan-preview") {
+      const plan = presets.getPlan(q.get("id"));
+      if (!plan) return sendJson(res, 404, { error: `\u65B9\u6848\u4E0D\u5B58\u5728\uFF1A${q.get("id")}` });
+      const team = plan.teamId ? presets.getTeam(plan.teamId) : null;
+      const sample = !plan.tasks?.length;
+      const seed = sample ? { tasks: [{ title: "\uFF08\u793A\u4F8B\u4EFB\u52A1\uFF09", brief: "\uFF08\u8FD9\u91CC\u6362\u6210\u4F60\u6D3E\u5355\u65F6\u586B\u7684\u6307\u4EE4\uFF09" }] } : {};
+      const out = expandPlan(plan, team, seed, { driverKindOf });
+      return sendJson(res, 200, { planId: plan.id, teamId: team?.id ?? null, sample, ...out });
+    }
+    if (req.method === "POST" && pathname === "/api/dispatch") {
+      let body = await readBody(req);
+      if (body && typeof body === "object" && body.planId) {
+        const plan = presets.getPlan(String(body.planId));
+        if (!plan) return sendJson(res, 404, { error: `\u65B9\u6848\u4E0D\u5B58\u5728\uFF1A${body.planId}`, field: "planId" });
+        const teamId = body.teamId ?? plan.teamId;
+        const team = teamId ? presets.getTeam(String(teamId)) : null;
+        if (teamId && !team) return sendJson(res, 404, { error: `\u56E2\u961F\u4E0D\u5B58\u5728\uFF1A${teamId}`, field: "teamId" });
+        try {
+          body = { ...expandPlan(plan, team, body, { driverKindOf }), sessionLabel: body.sessionLabel };
+        } catch (error) {
+          if (error instanceof PresetError) return sendJson(res, 400, { error: error.message, field: error.field });
+          throw error;
+        }
+        log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch-plan", planId: plan.id, teamId: team?.id ?? null });
+      }
       const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body);
       return sendJson(res, r.status, r.payload);
     }
@@ -3689,25 +4146,25 @@ function createPanelServer(opts) {
     }
     if (req.method === "GET" && pathname === "/api/session") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
-      const meta = readJsonSafe2(join8(dir, "meta.json")) ?? {};
+      const meta = readJsonSafe2(join9(dir, "meta.json")) ?? {};
       const store = new ApprovalStore(dir);
       const approvals = store.list();
       return sendJson(res, 200, {
         ...summarizeSession(dir),
         meta,
-        tasks: readJsonSafe2(join8(dir, "tasks.json")) ?? [],
-        results: readJsonSafe2(join8(dir, "results.json")) ?? [],
+        tasks: readJsonSafe2(join9(dir, "tasks.json")) ?? [],
+        results: readJsonSafe2(join9(dir, "results.json")) ?? [],
         approvals,
         pending: approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING),
         ledger: readLedgerTail(dir, Number(q.get("tail") ?? 80)),
-        summary: readTextSafe(join8(dir, "summary.md")),
-        plan: readTextSafe(join8(dir, "plan.md"))
+        summary: readTextSafe(join9(dir, "summary.md")),
+        plan: readTextSafe(join9(dir, "plan.md"))
       });
     }
     if (req.method === "GET" && pathname === "/api/route") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
       const taskId = q.get("taskId");
-      const tasks = readJsonSafe2(join8(dir, "tasks.json")) ?? [];
+      const tasks = readJsonSafe2(join9(dir, "tasks.json")) ?? [];
       const raw = tasks.find((t) => t.taskId === taskId);
       if (!raw) return sendJson(res, 404, { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` });
       const task = normalizeTask(raw, { workspaceRoot: dir, strictAbsolute: true });
@@ -3735,7 +4192,7 @@ function createPanelServer(opts) {
       if (!taskIds.length) return sendJson(res, 400, { error: "\u9700\u8981\u81F3\u5C11\u4E00\u4E2A taskId" });
       if (body.resume === false) {
         const store = new ApprovalStore(dir);
-        const tasks = readJsonSafe2(join8(dir, "tasks.json")) ?? [];
+        const tasks = readJsonSafe2(join9(dir, "tasks.json")) ?? [];
         const applied = [];
         for (const taskId of taskIds) {
           const task = tasks.find((t) => t.taskId === taskId);
@@ -3786,7 +4243,7 @@ function createPanelServer(opts) {
     } catch (error) {
       const status = error.status ?? 500;
       if (status >= 500) log({ at: (/* @__PURE__ */ new Date()).toISOString(), error: error.message, path: url.pathname });
-      return sendJson(res, status, { error: error.message, code: error.code ?? null });
+      return sendJson(res, status, { error: error.message, code: error.code ?? null, field: error.field ?? null });
     }
   });
   async function serveStatic(req, res, url) {
@@ -3794,9 +4251,9 @@ function createPanelServer(opts) {
     if (!/^[\w.-]+$/.test(name)) {
       return sendJson(res, 400, { error: "\u975E\u6CD5\u8DEF\u5F84" });
     }
-    const file = join8(HERE, name);
+    const file = join9(HERE, name);
     const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname2(name)] ?? "application/octet-stream";
-    if (!file.startsWith(resolve3(HERE)) || !existsSync9(file) || !statSync6(file).isFile()) {
+    if (!file.startsWith(resolve3(HERE)) || !existsSync10(file) || !statSync6(file).isFile()) {
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `\u672A\u627E\u5230 ${name}` });
       res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
@@ -3809,7 +4266,7 @@ function createPanelServer(opts) {
     server,
     sessionsRoot,
     /** S1 工作台组件暴露给测试/冒烟：锁快照、SSE 连接数、后台任务登记。 */
-    workbench: { hub, lock, jobs },
+    workbench: { hub, lock, jobs, presets },
     /** @param {number} [port] 0 表示随机端口（测试用） */
     listen(port = 7788, host = "127.0.0.1") {
       return new Promise((ok, fail) => {
@@ -3831,9 +4288,9 @@ function createPanelServer(opts) {
   };
 }
 function readTextSafe(path) {
-  if (!existsSync9(path)) return "";
+  if (!existsSync10(path)) return "";
   try {
-    return readFileSync7(path, "utf8");
+    return readFileSync8(path, "utf8");
   } catch {
     return "";
   }
@@ -3846,6 +4303,7 @@ var init_server = __esm({
     init_task();
     init_assets();
     init_workbench();
+    init_presets();
     HERE = fileURLToPath4(new URL(".", import.meta.url));
     ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
     MAX_BODY = 1024 * 1024;
@@ -3998,23 +4456,23 @@ var init_configSchema = __esm({
 
 // src/cli.mjs
 var cli_exports = {};
-import { existsSync as existsSync10, readFileSync as readFileSync8 } from "node:fs";
+import { existsSync as existsSync11, readFileSync as readFileSync9 } from "node:fs";
 import { createServer as createNetServer } from "node:net";
-import { dirname as dirname6, join as join9, resolve as resolve4 } from "node:path";
+import { dirname as dirname7, join as join10, resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 function loadConfig() {
   const candidates = [
     process.env.AGENT_COLLAB_CONFIG,
-    join9(ROOT, "config", "collab.json"),
-    join9(process.cwd(), "config", "collab.json")
+    join10(ROOT, "config", "collab.json"),
+    join10(process.cwd(), "config", "collab.json")
   ].filter(Boolean);
   let rawText = null;
-  let configDir = join9(ROOT, "config");
+  let configDir = join10(ROOT, "config");
   let embedded = false;
   for (const p of candidates) {
-    if (existsSync10(p)) {
-      rawText = readFileSync8(p, "utf8");
-      configDir = dirname6(resolve4(p));
+    if (existsSync11(p)) {
+      rawText = readFileSync9(p, "utf8");
+      configDir = dirname7(resolve4(p));
       break;
     }
   }
@@ -4030,6 +4488,9 @@ function loadConfig() {
 ${formatConfigErrors(errs)}`);
   return {
     ...raw,
+    // 配置目录要带出来：方案/团队预设落在 config/presets.json，与 collab.json 同处，
+    // 单文件分发时 configDir 就是产物所在目录，不会写到用户 cwd 里去。
+    configDir,
     sessionsRoot: process.env.AGENT_COLLAB_SESSIONS ?? resolve4(configDir, raw.sessionsRoot ?? (embedded ? "./sessions" : "../sessions")),
     panel: { port: 7788, host: "127.0.0.1", ...raw.panel ?? {} }
   };
@@ -4040,7 +4501,7 @@ function buildController(config, { verbose = true } = {}) {
     console.log("\u5DF2\u8DF3\u8FC7\u6210\u5458\uFF1A");
     for (const s of skipped) console.log(`  - ${s.id}\uFF1A${s.reason}`);
   }
-  const outbox = join9(config.sessionsRoot, "outbox.jsonl");
+  const outbox = join10(config.sessionsRoot, "outbox.jsonl");
   const panelUrl = config.panel?.enabled === false ? null : `http://${config.panel.host}:${config.panel.port}`;
   const channels = (config.notify?.channels ?? [{ type: "json" }]).filter((c) => c.enabled !== false).map((c) => c.type === "json" ? { ...c, path: outbox } : c);
   const notifier = new Notifier({ channels, outboxPath: outbox, panelUrl });
@@ -4196,7 +4657,7 @@ async function cmdRun(argv) {
   }
   let spec;
   try {
-    spec = JSON.parse(readFileSync8(resolve4(tasksPath), "utf8"));
+    spec = JSON.parse(readFileSync9(resolve4(tasksPath), "utf8"));
   } catch (error) {
     console.error(`\u8BFB\u53D6\u4EFB\u52A1\u6587\u4EF6\u5931\u8D25\uFF1A${error.message}`);
     process.exitCode = 1;
@@ -4226,7 +4687,7 @@ async function cmdRun(argv) {
   }
   printResults(result);
   console.log(`
-\u8D26\u672C\uFF1A${join9(result.session.dir, "ledger.jsonl")}`);
+\u8D26\u672C\uFF1A${join10(result.session.dir, "ledger.jsonl")}`);
   console.log(`\u603B\u7ED3\uFF1A${result.summaryPath}`);
   console.log(`\u901A\u77E5\uFF1A${outbox}`);
   if (result.pendingApprovals?.length) {
@@ -4329,6 +4790,7 @@ async function startPanel(config, port) {
   const panel = createPanelServer({
     controller,
     sessionsRoot: config.sessionsRoot,
+    presetsPath: join10(config.configDir ?? join10(ROOT, "config"), "presets.json"),
     log: (entry) => {
       if (entry.error) console.error(`[panel] ${entry.error}`);
     }
@@ -4402,7 +4864,7 @@ var init_cli = __esm({
     init_server();
     init_configSchema();
     init_assets();
-    HERE2 = dirname6(fileURLToPath5(import.meta.url));
+    HERE2 = dirname7(fileURLToPath5(import.meta.url));
     ROOT = resolve4(HERE2, "..");
     MOCK_TASKS = [
       {
@@ -4486,7 +4948,7 @@ var init_cli = __esm({
 });
 
 // single-entry.mjs
-globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
+globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    },\r\n    {\r\n      "id": "dsh",\r\n      "kind": "dsh",\r\n      "enabled": true,\r\n      "cost": 2,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },\r\n      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/dsh-selectors.json",\r\n      "endpoint": "http://127.0.0.1:9224",\r\n      "$comment": "\u5BA1\u67E5/\u65B9\u6848\u6210\u5458\u3002WorkBuddy \u79EF\u5206\u8017\u5C3D\u540E\u7531 DSH \u63A5\u624B\u8BBE\u8BA1\u4E0E\u4EE3\u7801\u5BA1\u67E5\u3002doc-gen 0.95 \u9AD8\u4E8E workbuddy-ui \u7684 0.9\uFF0C\u65B9\u6848\u7C7B\u4EFB\u52A1\u4F18\u5148\u8DEF\u7531\u5230\u5B83\u3002\u590D\u7528 WorkBuddyDriver\uFF08DSH \u4E5F\u662F Electron\uFF0C\u4E14\u65E0 CLI\uFF09\u3002\u524D\u7F6E\uFF1ADSH \u4EE5 --remote-debugging-port=9224 \u542F\u52A8\uFF08\u684C\u9762\u300C\u542F\u52A8DSH\uFF08\u534F\u4F5C\uFF09\u300D\uFF09\uFF0C\u4E14 dsh-selectors.json \u5FC5\u987B calibrated\u2014\u2014\u672A\u6821\u51C6\u65F6 health \u8FD4\u56DE false\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\uFF0C\u4E0D\u4F1A\u8BEF\u6D3E\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_reverified": "2026-12-05 \u5728 5.12.3 \u4E0A\u91CD\u63A2\uFF08scripts/probe-ui.mjs --port 9223\uFF09\uFF1A\u53EF\u7F16\u8F91\u5143\u7D20\u6574\u9875\u4ECD 1 \u4E2A\u3001\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u3001aria-label=\u53D1\u9001\u3001data-testid \u4ECD\u53EA\u6709 titlebar-row\uFF0C\u951A\u70B9\u5168\u90E8\u6CBF\u7528\uFF0C\u672A\u6539\u9009\u62E9\u5668\u3002\u6CE8\u610F 5.12.3 \u8D77\u771F\u5B9E\u4E3B\u7A0B\u5E8F\u662F versions/<ver>/WorkBuddy-app.exe\uFF0C\u9876\u5C42 WorkBuddy.exe \u53EA\u662F\u542F\u52A8\u58F3\u3001\u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\u3002",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -4713,6 +5175,25 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
   }
   #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
   #toast.err { border-color: #5a2626; background: #2a1616; color: #ffb4ae; }
+  /* ---- \u65B9\u6848 / \u56E2\u961F\u9884\u8BBE ---- */
+  #presets-sec .card { padding: 12px 14px; margin-bottom: 10px; }
+  #presets-sec .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  #presets-sec .row > label { color: var(--muted); font-size: 12px; }
+  .pgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .pbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px; background: var(--panel-2); }
+  .pbox > h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .prow { display: grid; grid-template-columns: 22px 1fr 1fr; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .prow.role { grid-template-columns: 92px 1fr 1fr; }
+  .prow label { color: var(--dim); font-size: 11px; }
+  .prow input[type=text], .prow select { width: 100%; }
+  .pnote { color: var(--dim); font-size: 11px; margin: 6px 0 0; line-height: 1.6; }
+  .pfield { margin-bottom: 8px; }
+  .pfield > label { display: block; color: var(--dim); font-size: 11px; margin-bottom: 2px; }
+  .pfield input, .pfield select, .pfield textarea { width: 100%; }
+  .pfield textarea { min-height: 60px; resize: vertical; font-family: var(--mono); font-size: 12px; }
+  .ro-badge { color: #e3b341; border: 1px solid #4a3a12; background: #241d0c; border-radius: 10px; padding: 1px 8px; font-size: 11px; }
+  #preset-err { color: #ffb4ae; font-size: 12px; min-height: 16px; margin-top: 6px; white-space: pre-wrap; }
+  #dispatch-card .plan-row { border-top: 1px solid var(--line); padding-top: 10px; }
 </style>
 </head>
 <body>
@@ -4724,11 +5205,72 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
   <span class="spacer"></span>
   <span class="meta" id="drivers"></span>
   <button class="primary" data-act="new-dispatch">\u65B0\u5EFA\u534F\u4F5C</button>
+  <button class="ghost" data-act="toggle-presets">\u65B9\u6848 / \u56E2\u961F</button>
   <button class="ghost" id="refresh">\u5237\u65B0</button>
 </header>
 <div id="gui-banner" hidden></div>
 
 <main>
+  <section id="presets-sec" hidden>
+    <h2>\u65B9\u6848\u4E0E\u56E2\u961F <span class="count" id="preset-count">0</span></h2>
+
+    <div class="card" id="team-card">
+      <div class="row">
+        <label>\u56E2\u961F</label>
+        <select id="team-pick"></select>
+        <button class="ghost" data-pact="team-new">+ \u65B0\u5EFA\u56E2\u961F</button>
+        <span style="flex:1"></span>
+        <button class="ghost danger" data-pact="team-del">\u5220\u9664</button>
+        <button class="primary" data-pact="team-save">\u4FDD\u5B58\u56E2\u961F</button>
+      </div>
+      <div class="pfield"><label>\u56E2\u961F\u540D\u79F0</label><input type="text" id="team-name" placeholder="\u4F8B\u5982\uFF1A\u4E3B\u529B\u56E2\u961F"></div>
+      <div class="pbox">
+        <h4>\u9009\u4EA7\u54C1\u4E0E\u6A21\u578B\uFF08\u6A21\u578B\u4EC5\u4F5C\u6807\u6CE8\u663E\u793A\uFF0C\u7CFB\u7EDF\u4E0D\u4EE3\u4E3A\u5207\u6362\uFF09</h4>
+        <div id="team-members"></div>
+        <p class="pnote">\u52FE\u9009\u672C\u6B21\u8981\u7528\u5230\u7684\u4EA7\u54C1\uFF0C\u53F3\u4FA7\u586B\u8BE5\u6210\u5458\u4F7F\u7528\u7684\u6A21\u578B\u540D\u3002GUI \u6210\u5458\u6CA1\u6709\u6A21\u578B\u5207\u6362\u63A5\u53E3\uFF0C\u8FD9\u91CC\u53EA\u8BB0\u5F55\u4E0E\u663E\u793A\uFF0C\u6D3E\u5355\u65F6\u968F\u4EFB\u52A1\u4E00\u8D77\u7559\u6863\u3002</p>
+      </div>
+    </div>
+
+    <div class="card" id="plan-card">
+      <div class="row">
+        <label>\u65B9\u6848</label>
+        <select id="plan-pick"></select>
+        <span id="plan-ro"></span>
+        <button class="ghost" data-pact="plan-clone">\u590D\u5236\u4E3A\u81EA\u5B9A\u4E49</button>
+        <button class="ghost" data-pact="plan-new">+ \u65B0\u5EFA\u65B9\u6848</button>
+        <span style="flex:1"></span>
+        <button class="ghost" data-pact="plan-preview">\u9884\u89C8\u4E0B\u53D1\u5185\u5BB9</button>
+        <button class="ghost danger" data-pact="plan-del">\u5220\u9664</button>
+        <button class="primary" data-pact="plan-save">\u4FDD\u5B58\u65B9\u6848</button>
+      </div>
+      <div class="pgrid">
+        <div>
+          <div class="pfield"><label>\u65B9\u6848\u540D\u79F0</label><input type="text" id="plan-name"></div>
+          <div class="pfield"><label>\u9ED8\u8BA4\u76EE\u6807\uFF08\u6D3E\u5355\u65F6\u6CA1\u586B\u76EE\u6807\u5C31\u7528\u5B83\uFF09</label><input type="text" id="plan-objective"></div>
+          <div class="pfield"><label>\u7ED1\u5B9A\u56E2\u961F</label><select id="plan-team"></select></div>
+          <div class="pbox">
+            <h4>\u4E09\u4E2A\u4F4D\u7F6E\uFF08\u5FEB\u6377\u9009\u5DF2\u914D\u7F6E\u6210\u5458\u4E0E\u6A21\u578B\uFF09</h4>
+            <div id="plan-roles"></div>
+            <label class="chk" style="margin-top:6px"><input type="checkbox" id="plan-fallback"> \u5BA1\u67E5\u4F4D\u7A7A\u7F3A\u65F6\uFF0C\u5141\u8BB8\u88C1\u51B3\u65B9\u4E34\u65F6\u515C\u5E95\u5BA1\u67E5</label>
+            <p class="pnote">\u6267\u884C\u4E0E\u5BA1\u67E5\u4E0D\u80FD\u662F\u540C\u4E00\u4E2A\u4EBA\uFF0C\u88C1\u51B3\u4E0E\u6267\u884C\u4E5F\u4E0D\u80FD\u662F\u540C\u4E00\u4E2A\u4EBA \u2014\u2014 \u8FD9\u4E24\u6761\u670D\u52A1\u7AEF\u5F3A\u5236\uFF0C\u5B58\u4E0D\u8FDB\u53BB\u3002</p>
+          </div>
+        </div>
+        <div>
+          <div class="pfield"><label>\u94C1\u5F8B\uFF08\u4E00\u884C\u4E00\u6761\uFF0C\u4F1A\u5199\u8FDB\u6BCF\u6761\u4EFB\u52A1\u6307\u4EE4\uFF09</label><textarea id="plan-rules" spellcheck="false"></textarea></div>
+          <div class="pfield"><label>\u6267\u884C\u65B9\u4EA4\u63A5\uFF08\u4E00\u884C\u4E00\u6761\uFF09</label><textarea id="plan-handoff-e" spellcheck="false"></textarea></div>
+          <div class="pfield"><label>\u5BA1\u67E5\u65B9\u4EA4\u63A5\uFF08\u4E00\u884C\u4E00\u6761\uFF09</label><textarea id="plan-handoff-r" spellcheck="false"></textarea></div>
+        </div>
+      </div>
+      <div class="pbox" style="margin-top:10px">
+        <h4>\u4EFB\u52A1\u6A21\u677F\uFF08\u6D3E\u5355\u65F6\u53EF\u76F4\u63A5\u5957\u7528\uFF09</h4>
+        <div id="plan-tasks"></div>
+        <button class="ghost" data-pact="plan-add-task" style="margin-top:6px">+ \u52A0\u4E00\u4E2A\u6A21\u677F\u4EFB\u52A1</button>
+      </div>
+      <div id="preset-err"></div>
+      <div id="plan-preview-out"></div>
+    </div>
+  </section>
+
   <section id="workbench-sec">
     <h2>\u5DE5\u4F5C\u53F0 <span class="count" id="job-count">0</span></h2>
     <div class="card" id="dispatch-card" hidden>
@@ -4738,6 +5280,14 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
         <label class="chk"><input type="checkbox" id="f-skip" checked> \u8DF3\u8FC7\u8BA8\u8BBA</label>
         <button class="ghost" data-act="mode-form" id="btn-mode-form">\u8868\u5355\u6A21\u5F0F</button>
         <button class="ghost" data-act="mode-json" id="btn-mode-json">JSON \u6A21\u5F0F</button>
+      </div>
+      <div class="row plan-row">
+        <label>\u7528\u65B9\u6848</label>
+        <select id="f-plan"></select>
+        <label>\u56E2\u961F</label>
+        <select id="f-team"></select>
+        <button class="ghost" data-act="apply-plan">\u5957\u7528\u65B9\u6848\u6A21\u677F</button>
+        <span class="sub" id="f-plan-hint" style="color:var(--dim);font-size:11px"></span>
       </div>
       <div id="form-mode">
         <div id="form-rows"></div>
@@ -5288,6 +5838,9 @@ function buildPayload() {
     objective: $('f-objective').value.trim(),
     skipDiscussion: $('f-skip').checked,
     tasks,
+    // \u9009\u4E86\u65B9\u6848\u5C31\u5E26\u4E0A\uFF0C\u670D\u52A1\u7AEF\u8D1F\u8D23\u6CE8\u5165\u94C1\u5F8B\u4E0E\u4EA4\u63A5\u683C\u5F0F\uFF08\u524D\u7AEF\u4E0D\u91CD\u590D\u6CE8\u5165\uFF09
+    ...($('f-plan').value ? { planId: $('f-plan').value } : {}),
+    ...($('f-team').value ? { teamId: $('f-team').value } : {}),
   };
 }
 
@@ -5400,17 +5953,364 @@ $('dispatch-card').addEventListener('click', (ev) => {
     renderFormRows();
     return;
   }
+  if (act === 'apply-plan') { applyPlanTemplate(); return; }
   if (act === 'submit') submitDispatch();
 });
 
+$('f-plan').addEventListener('change', updatePlanHint);
+
 document.querySelector('header').addEventListener('click', (ev) => {
+  const t = ev.target.closest('button[data-act="toggle-presets"]');
+  if (t) {
+    const sec = $('presets-sec');
+    sec.hidden = !sec.hidden;
+    if (!sec.hidden) { loadPresets(); sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+    return;
+  }
   const btn = ev.target.closest('button[data-act="new-dispatch"]');
   if (!btn) return;
   const card = $('dispatch-card');
   card.hidden = !card.hidden;
   if (!card.hidden) {
     renderFormRows();
+    renderDispatchPickers();
     card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+});
+
+// ---------------------------------------------------------------- \u65B9\u6848 / \u56E2\u961F\u9884\u8BBE
+
+let presetsData = { teams: [], plans: [], products: [], roles: ['decide', 'execute', 'review'] };
+let teamDraft = null;
+let planDraft = null;
+const ROLE_CN = { decide: '\u88C1\u51B3 / \u6D3E\u53D1', execute: '\u6267\u884C', review: '\u5BA1\u67E5' };
+const uid = (p) => \`\${p}-\${Date.now().toString(36)}\${Math.random().toString(36).slice(2, 5)}\`;
+
+function presetError(msg) { $('preset-err').textContent = msg || ''; }
+
+async function loadPresets() {
+  try {
+    presetsData = await api('/api/presets');
+  } catch (e) { presetError('\u9884\u8BBE\u8BFB\u53D6\u5931\u8D25\uFF1A' + e.message); return; }
+  $('preset-count').textContent = presetsData.teams.length + presetsData.plans.length;
+  if (!teamDraft) teamDraft = presetsData.teams[0] ? structuredClone(presetsData.teams[0]) : newTeamDraft();
+  if (!planDraft) planDraft = presetsData.plans[0] ? structuredClone(presetsData.plans[0]) : newPlanDraft();
+  renderPresets();
+  renderDispatchPickers();
+}
+
+function newTeamDraft() {
+  return { id: uid('team'), name: '', members: [], _new: true };
+}
+function newPlanDraft() {
+  return {
+    id: uid('plan'), name: '', objective: '', builtin: false, teamId: null, allowFallbackReview: false,
+    roles: { decide: { driverId: '', model: '' }, execute: { driverId: '', model: '' }, review: { driverId: '', model: '' } },
+    rules: [], handoff: { execute: [], review: [] }, gates: [], fallback: [], tasks: [], _new: true,
+  };
+}
+
+/** \u56E2\u961F\u91CC\u5DF2\u914D\u7F6E\u7684\u6A21\u578B\uFF0C\u4F9B\u65B9\u6848\u8BBE\u7F6E\u5FEB\u6377\u9009\u62E9\u3002 */
+function teamModels() {
+  const t = presetsData.teams.find((x) => x.id === (planDraft?.teamId || teamDraft?.id));
+  const set = new Set();
+  for (const m of t?.members ?? []) if (m.model) set.add(m.model);
+  return [...set];
+}
+function teamMemberIds() {
+  const t = presetsData.teams.find((x) => x.id === planDraft?.teamId);
+  return t ? t.members.filter((m) => m.enabled !== false).map((m) => m.driverId) : null;
+}
+
+function renderPresets() {
+  // \u56E2\u961F\u4E0B\u62C9
+  const tOpts = presetsData.teams.map((t) => \`<option value="\${esc(t.id)}"\${t.id === teamDraft.id ? ' selected' : ''}>\${esc(t.name)}</option>\`);
+  if (teamDraft._new) tOpts.unshift(\`<option value="\${esc(teamDraft.id)}" selected>\uFF08\u65B0\u5EFA\u56E2\u961F\uFF09</option>\`);
+  $('team-pick').innerHTML = tOpts.join('') || '<option value="">\uFF08\u8FD8\u6CA1\u6709\u56E2\u961F\uFF09</option>';
+  $('team-name').value = teamDraft.name ?? '';
+
+  // \u4EA7\u54C1 + \u6A21\u578B\uFF1A\u53EA\u5217\u771F\u5B9E\u6CE8\u518C\u7684\u6210\u5458
+  $('team-members').innerHTML = presetsData.products.map((p) => {
+    const m = teamDraft.members.find((x) => x.driverId === p.id);
+    return \`<div class="prow" data-driver="\${esc(p.id)}">
+      <input type="checkbox" data-tk="enabled"\${m ? ' checked' : ''}>
+      <span style="font-size:12px">\${esc(p.id)} <span style="color:var(--dim)">(\${esc(p.kind)})</span></span>
+      <input type="text" data-tk="model" placeholder="\u6A21\u578B\u540D\uFF08\u4EC5\u6807\u6CE8\uFF09" value="\${esc(m?.model ?? '')}">
+    </div>\`;
+  }).join('') || '<div class="empty">\u6CA1\u6709\u53EF\u7528\u4EA7\u54C1</div>';
+
+  // \u65B9\u6848\u4E0B\u62C9
+  const pOpts = presetsData.plans.map((p) => \`<option value="\${esc(p.id)}"\${p.id === planDraft.id ? ' selected' : ''}>\${esc(p.name)}\${p.builtin ? '\uFF08\u5185\u7F6E\uFF09' : ''}</option>\`);
+  if (planDraft._new) pOpts.unshift(\`<option value="\${esc(planDraft.id)}" selected>\uFF08\u65B0\u5EFA\u65B9\u6848\uFF09</option>\`);
+  $('plan-pick').innerHTML = pOpts.join('');
+  $('plan-ro').innerHTML = planDraft.builtin ? '<span class="ro-badge">\u5185\u7F6E\u53EA\u8BFB \xB7 \u590D\u5236\u540E\u53EF\u6539</span>' : '';
+  $('plan-name').value = planDraft.name ?? '';
+  $('plan-objective').value = planDraft.objective ?? '';
+  $('plan-fallback').checked = planDraft.allowFallbackReview === true;
+  $('plan-team').innerHTML = ['<option value="">\uFF08\u4E0D\u7ED1\u5B9A\uFF09</option>']
+    .concat(presetsData.teams.map((t) => \`<option value="\${esc(t.id)}"\${t.id === planDraft.teamId ? ' selected' : ''}>\${esc(t.name)}</option>\`)).join('');
+  $('plan-rules').value = (planDraft.rules ?? []).join('\\n');
+  $('plan-handoff-e').value = (planDraft.handoff?.execute ?? []).join('\\n');
+  $('plan-handoff-r').value = (planDraft.handoff?.review ?? []).join('\\n');
+
+  // \u89D2\u8272\u4F4D\uFF1A\u6210\u5458\u4F18\u5148\u6765\u81EA\u7ED1\u5B9A\u56E2\u961F\uFF1B\u6A21\u578B\u7528 datalist \u5FEB\u6377\u9009
+  const allowed = teamMemberIds();
+  const pool = allowed ?? presetsData.products.map((p) => p.id);
+  const models = teamModels();
+  const dl = \`<datalist id="dl-models">\${models.map((m) => \`<option value="\${esc(m)}">\`).join('')}</datalist>\`;
+  $('plan-roles').innerHTML = presetsData.roles.map((k) => {
+    const r = planDraft.roles?.[k] ?? { driverId: '', model: '' };
+    const opts = ['<option value="">\uFF08\u672A\u6307\u5B9A\uFF09</option>']
+      .concat(pool.map((id) => \`<option value="\${esc(id)}"\${id === r.driverId ? ' selected' : ''}>\${esc(id)}</option>\`));
+    // \u5DF2\u9009\u4F46\u4E0D\u5728\u56E2\u961F\u91CC\u7684\u6210\u5458\u8981\u4FDD\u7559\uFF0C\u5426\u5219\u4E00\u6E32\u67D3\u5C31\u88AB\u62B9\u6389
+    if (r.driverId && !pool.includes(r.driverId)) opts.push(\`<option value="\${esc(r.driverId)}" selected>\${esc(r.driverId)}\uFF08\u4E0D\u5728\u8BE5\u56E2\u961F\uFF09</option>\`);
+    return \`<div class="prow role" data-role="\${k}">
+      <label>\${ROLE_CN[k]}</label>
+      <select data-rk="driverId">\${opts.join('')}</select>
+      <input type="text" list="dl-models" data-rk="model" placeholder="\u6A21\u578B\uFF08\u5FEB\u6377\u9009\uFF09" value="\${esc(r.model ?? '')}">
+    </div>\`;
+  }).join('') + dl + (allowed ? '' : '<p class="pnote">\u672A\u7ED1\u5B9A\u56E2\u961F\uFF0C\u6210\u5458\u5019\u9009\u4E3A\u5168\u90E8\u5DF2\u6CE8\u518C\u4EA7\u54C1\u3002</p>');
+
+  renderPlanTasks();
+  // \u5185\u7F6E\u53EA\u8BFB\uFF1A\u7981\u7528\u7F16\u8F91\u63A7\u4EF6\uFF0C\u907F\u514D\u7528\u6237\u767D\u586B\u4E00\u904D\u518D\u88AB\u670D\u52A1\u7AEF\u62D2
+  const ro = planDraft.builtin === true;
+  $('plan-card').querySelectorAll('input,select,textarea').forEach((el) => {
+    if (el.id === 'plan-pick') return;
+    el.disabled = ro;
+  });
+  $('plan-card').querySelectorAll('button[data-pact]').forEach((b) => {
+    const a = b.dataset.pact;
+    b.disabled = (ro && (a === 'plan-save' || a === 'plan-del' || a === 'plan-add-task'));
+  });
+}
+
+function renderPlanTasks() {
+  const ts = planDraft.tasks ?? [];
+  $('plan-tasks').innerHTML = ts.map((t, i) => \`<div class="ftask" data-pidx="\${i}">
+    <div class="head"><span class="n">\u6A21\u677F\u4EFB\u52A1 \${i + 1}</span>
+      <button class="ghost danger" data-pact="plan-del-task">\u5220\u9664</button></div>
+    <div class="grid">
+      <div><label>\u6807\u9898</label><input type="text" data-pk="title" value="\${esc(t.title)}"></div>
+      <div><label>\u80FD\u529B\uFF08\u9017\u53F7\u5206\u9694\uFF09</label><input type="text" data-pk="caps" value="\${esc((t.caps ?? []).join(', '))}"></div>
+      <div class="full"><label>\u6307\u4EE4 brief</label><textarea data-pk="brief">\${esc(t.brief)}</textarea></div>
+      <div><label>\u6700\u5C0F\u5B57\u8282</label><input type="text" data-pk="minBytes" value="\${esc(t.minBytes ?? 1)}"></div>
+      <div><label>\u5FC5\u987B\u5305\u542B\uFF08\u9017\u53F7\u5206\u9694\uFF09</label><input type="text" data-pk="mustContain" value="\${esc((t.mustContain ?? []).join(', '))}"></div>
+    </div>
+  </div>\`).join('') || '<div class="empty" style="padding:12px">\u8FD8\u6CA1\u6709\u6A21\u677F\u4EFB\u52A1\uFF0C\u6D3E\u5355\u65F6\u624B\u586B\u4E5F\u53EF\u4EE5</div>';
+}
+
+/** \u6D3E\u5355\u5361\u7247\u91CC\u7684\u65B9\u6848 / \u56E2\u961F\u4E0B\u62C9\u3002 */
+function renderDispatchPickers() {
+  const cur = $('f-plan').value;
+  $('f-plan').innerHTML = ['<option value="">\uFF08\u4E0D\u7528\u65B9\u6848\uFF09</option>']
+    .concat(presetsData.plans.map((p) => \`<option value="\${esc(p.id)}">\${esc(p.name)}\${p.builtin ? '\uFF08\u5185\u7F6E\uFF09' : ''}</option>\`)).join('');
+  if (cur) $('f-plan').value = cur;
+  const curT = $('f-team').value;
+  $('f-team').innerHTML = ['<option value="">\uFF08\u8DDF\u968F\u65B9\u6848\uFF09</option>']
+    .concat(presetsData.teams.map((t) => \`<option value="\${esc(t.id)}">\${esc(t.name)}</option>\`)).join('');
+  if (curT) $('f-team').value = curT;
+  updatePlanHint();
+}
+
+function updatePlanHint() {
+  const p = presetsData.plans.find((x) => x.id === $('f-plan').value);
+  $('f-plan-hint').textContent = p
+    ? \`\u5C06\u6CE8\u5165 \${p.rules?.length ?? 0} \u6761\u94C1\u5F8B\u4E0E\u4EA4\u63A5\u683C\u5F0F\${p.tasks?.length ? \`\uFF0C\u542B \${p.tasks.length} \u4E2A\u6A21\u677F\u4EFB\u52A1\` : '\uFF08\u65E0\u6A21\u677F\u4EFB\u52A1\uFF0C\u9700\u624B\u586B\uFF09'}\`
+    : '';
+}
+
+/** \u5957\u7528\u6A21\u677F\uFF1A\u53EA\u586B\u539F\u59CB\u6A21\u677F\uFF0C\u4E0D\u586B\u5C55\u5F00\u540E\u7684 brief \u2014\u2014 \u5C55\u5F00\u7531\u670D\u52A1\u7AEF\u505A\uFF0C\u907F\u514D\u94C1\u5F8B\u6CE8\u5165\u4E24\u904D\u3002 */
+function applyPlanTemplate() {
+  const p = presetsData.plans.find((x) => x.id === $('f-plan').value);
+  if (!p) { toast('\u5148\u9009\u4E00\u4E2A\u65B9\u6848', true); return; }
+  if (!$('f-objective').value.trim() && p.objective) $('f-objective').value = p.objective;
+  if (p.tasks?.length) {
+    formTasks = p.tasks.map((t) => ({
+      title: t.title ?? '', brief: t.brief ?? '',
+      caps: (t.caps ?? []).join(', '), permission: t.permission ?? 'write',
+      output: t.output ?? '', minBytes: String(t.minBytes ?? 1),
+      mustContain: (t.mustContain ?? []).join(', '),
+    }));
+    renderFormRows();
+    toast(\`\u5DF2\u5957\u7528\u300C\${p.name}\u300D\u7684 \${p.tasks.length} \u4E2A\u6A21\u677F\u4EFB\u52A1\`);
+  } else {
+    toast(\`\u300C\${p.name}\u300D\u6CA1\u6709\u6A21\u677F\u4EFB\u52A1\uFF0C\u8BF7\u624B\u586B\u4EFB\u52A1\uFF1B\u94C1\u5F8B\u4E0E\u4EA4\u63A5\u4F1A\u5728\u6D3E\u5355\u65F6\u81EA\u52A8\u6CE8\u5165\`);
+  }
+}
+
+async function saveTeam() {
+  const members = [];
+  $('team-members').querySelectorAll('.prow').forEach((row) => {
+    const on = row.querySelector('[data-tk="enabled"]').checked;
+    if (!on) return;
+    members.push({ driverId: row.dataset.driver, model: row.querySelector('[data-tk="model"]').value.trim() });
+  });
+  const payload = { id: teamDraft.id, name: $('team-name').value.trim(), members };
+  try {
+    const r = await api('/api/teams', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    presetError('');
+    toast(\`\u56E2\u961F\u300C\${r.team.name}\u300D\u5DF2\u4FDD\u5B58\`);
+    teamDraft = structuredClone(r.team);
+    await loadPresets();
+  } catch (e) { presetError(e.message); toast(e.message, true); }
+}
+
+function collectPlanDraft() {
+  const roles = {};
+  $('plan-roles').querySelectorAll('.prow.role').forEach((row) => {
+    roles[row.dataset.role] = {
+      driverId: row.querySelector('[data-rk="driverId"]').value || null,
+      model: row.querySelector('[data-rk="model"]').value.trim(),
+    };
+  });
+  const lines = (v) => v.split('\\n').map((s) => s.trim()).filter(Boolean);
+  return {
+    ...planDraft,
+    name: $('plan-name').value.trim(),
+    objective: $('plan-objective').value.trim(),
+    teamId: $('plan-team').value || null,
+    allowFallbackReview: $('plan-fallback').checked,
+    roles,
+    rules: lines($('plan-rules').value),
+    handoff: { execute: lines($('plan-handoff-e').value), review: lines($('plan-handoff-r').value) },
+    tasks: planDraft.tasks ?? [],
+  };
+}
+
+async function savePlan() {
+  const payload = collectPlanDraft();
+  try {
+    const r = await api('/api/plans', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    presetError('');
+    toast(\`\u65B9\u6848\u300C\${r.plan.name}\u300D\u5DF2\u4FDD\u5B58\`);
+    planDraft = structuredClone(r.plan);
+    await loadPresets();
+  } catch (e) { presetError(e.message); toast(e.message, true); }
+}
+
+$('presets-sec').addEventListener('input', (ev) => {
+  const el = ev.target;
+  // \u6240\u6709\u53EF\u7F16\u8F91\u5B57\u6BB5\u90FD\u5FC5\u987B\u5373\u65F6\u5199\u56DE draft\u3002
+  // \u4E0D\u5199\u56DE\u4F1A\u771F\u4E22\u6570\u636E\uFF1A\u5207\u300C\u7ED1\u5B9A\u56E2\u961F\u300D\u7B49\u64CD\u4F5C\u4F1A\u89E6\u53D1 renderPresets \u91CD\u7ED8\uFF0C
+  // \u91CD\u7ED8\u662F\u4ECE draft \u53D6\u503C\u7684\uFF0C\u53EA\u5728\u4FDD\u5B58\u65F6\u8BFB DOM \u7B49\u4E8E\u628A\u4E2D\u9014\u8F93\u5165\u5168\u62B9\u6389\uFF08\u771F\u673A\u5B9E\u6D4B lost=true\uFF09\u3002
+  const lines = (v) => v.split('\\n').map((s) => s.trim()).filter(Boolean);
+  if (el.id === 'team-name') { teamDraft.name = el.value; return; }
+  if (el.id === 'plan-name') { planDraft.name = el.value; return; }
+  if (el.id === 'plan-objective') { planDraft.objective = el.value; return; }
+  if (el.id === 'plan-rules') { planDraft.rules = lines(el.value); return; }
+  if (el.id === 'plan-handoff-e') { planDraft.handoff.execute = lines(el.value); return; }
+  if (el.id === 'plan-handoff-r') { planDraft.handoff.review = lines(el.value); return; }
+  const rRow = el.closest('.prow.role');
+  if (rRow && el.dataset.rk === 'model') {
+    const k = rRow.dataset.role;
+    planDraft.roles[k] = { ...(planDraft.roles[k] ?? {}), model: el.value };
+    return;
+  }
+  const tRow = el.closest('.prow[data-driver]');
+  if (tRow && el.dataset.tk === 'model') {
+    const id = tRow.dataset.driver;
+    const m = teamDraft.members.find((x) => x.driverId === id);
+    if (m) m.model = el.value;
+    return;
+  }
+  const pTask = el.closest('.ftask[data-pidx]');
+  if (pTask && el.dataset.pk) {
+    const t = planDraft.tasks[Number(pTask.dataset.pidx)];
+    const k = el.dataset.pk;
+    if (k === 'caps' || k === 'mustContain') t[k] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
+    else if (k === 'minBytes') t[k] = Number(el.value) || 1;
+    else t[k] = el.value;
+  }
+});
+
+$('presets-sec').addEventListener('change', (ev) => {
+  const el = ev.target;
+  if (el.id === 'team-pick') {
+    const t = presetsData.teams.find((x) => x.id === el.value);
+    teamDraft = t ? structuredClone(t) : newTeamDraft();
+    renderPresets();
+    return;
+  }
+  if (el.id === 'plan-pick') {
+    const p = presetsData.plans.find((x) => x.id === el.value);
+    planDraft = p ? structuredClone(p) : newPlanDraft();
+    $('plan-preview-out').innerHTML = '';
+    presetError('');
+    renderPresets();
+    return;
+  }
+  if (el.id === 'plan-team') { planDraft.teamId = el.value || null; renderPresets(); return; }
+  if (el.id === 'plan-fallback') { planDraft.allowFallbackReview = el.checked; return; }
+  const tRow = el.closest('.prow[data-driver]');
+  if (tRow && el.dataset.tk === 'enabled') {
+    const id = tRow.dataset.driver;
+    if (el.checked) {
+      if (!teamDraft.members.some((x) => x.driverId === id)) teamDraft.members.push({ driverId: id, model: '' });
+    } else {
+      teamDraft.members = teamDraft.members.filter((x) => x.driverId !== id);
+    }
+    return;
+  }
+  const rRow = el.closest('.prow.role');
+  if (rRow && el.dataset.rk === 'driverId') {
+    planDraft.roles[rRow.dataset.role] = { ...(planDraft.roles[rRow.dataset.role] ?? {}), driverId: el.value || null };
+  }
+});
+
+$('presets-sec').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-pact]');
+  if (!btn) return;
+  const act = btn.dataset.pact;
+  if (act === 'team-new') { teamDraft = newTeamDraft(); renderPresets(); return; }
+  if (act === 'team-save') { await saveTeam(); return; }
+  if (act === 'team-del') {
+    try {
+      await api('/api/teams?id=' + encodeURIComponent(teamDraft.id), { method: 'DELETE' });
+      toast('\u56E2\u961F\u5DF2\u5220\u9664'); teamDraft = null; await loadPresets();
+    } catch (e) { presetError(e.message); toast(e.message, true); }
+    return;
+  }
+  if (act === 'plan-new') { planDraft = newPlanDraft(); presetError(''); renderPresets(); return; }
+  if (act === 'plan-save') { await savePlan(); return; }
+  if (act === 'plan-del') {
+    try {
+      await api('/api/plans?id=' + encodeURIComponent(planDraft.id), { method: 'DELETE' });
+      toast('\u65B9\u6848\u5DF2\u5220\u9664'); planDraft = null; await loadPresets();
+    } catch (e) { presetError(e.message); toast(e.message, true); }
+    return;
+  }
+  if (act === 'plan-clone') {
+    const id = uid('plan');
+    try {
+      const r = await api('/api/plans/clone', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ srcId: planDraft.id, id, name: \`\${planDraft.name}\uFF08\u526F\u672C\uFF09\` }),
+      });
+      toast('\u5DF2\u590D\u5236\u4E3A\u81EA\u5B9A\u4E49\u65B9\u6848\uFF0C\u53EF\u4EE5\u6539\u4E86');
+      planDraft = structuredClone(r.plan);
+      await loadPresets();
+    } catch (e) { presetError(e.message); toast(e.message, true); }
+    return;
+  }
+  if (act === 'plan-add-task') {
+    planDraft.tasks = planDraft.tasks ?? [];
+    planDraft.tasks.push({ title: '', brief: '', caps: ['file-write'], permission: 'write', output: '', minBytes: 1, mustContain: [] });
+    renderPlanTasks();
+    return;
+  }
+  if (act === 'plan-del-task') {
+    const row = btn.closest('.ftask[data-pidx]');
+    planDraft.tasks.splice(Number(row.dataset.pidx), 1);
+    renderPlanTasks();
+    return;
+  }
+  if (act === 'plan-preview') {
+    try {
+      const d = await api('/api/plan-preview?id=' + encodeURIComponent(planDraft.id));
+      $('plan-preview-out').innerHTML = \`<div class="pbox" style="margin-top:10px">
+        <h4>\u4E0B\u53D1\u9884\u89C8\uFF08\${d.tasks.length} \u4E2A\u4EFB\u52A1\uFF0C\u4E0D\u4F1A\u5EFA\u4F1A\u8BDD\uFF09\${d.sample ? ' \xB7 \u8BE5\u65B9\u6848\u65E0\u6A21\u677F\u4EFB\u52A1\uFF0C\u4E0B\u9762\u7528\u793A\u4F8B\u4EFB\u52A1\u6F14\u793A\u6CE8\u5165\u5185\u5BB9' : ''}</h4>
+        <pre class="art">\${esc(d.tasks[0]?.brief ?? '')}</pre></div>\`;
+    } catch (e) { presetError(e.message); toast(e.message, true); }
   }
 });
 
@@ -5515,7 +6415,7 @@ function applyHash() {
 }
 window.addEventListener('hashchange', applyHash);
 
-refreshAll().then(() => { applyHash(); connectSSE(); });
+refreshAll().then(() => { applyHash(); connectSSE(); loadPresets(); });
 // 5s \u8F6E\u8BE2\u515C\u5E95\uFF1ASSE \u5728\u7EBF\u65F6\u53EA\u8865\u63A2\u6D3B/\u9501\uFF08\u4E8B\u4EF6\u5DF2\u9A71\u52A8\u5237\u65B0\uFF09\uFF0CSSE \u6389\u4E86\u5168\u91CF\u8F6E\u8BE2\u3002
 timer = setInterval(() => {
   if (busy || document.visibilityState !== 'visible') return;

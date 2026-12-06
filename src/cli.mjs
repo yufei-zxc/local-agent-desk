@@ -57,6 +57,9 @@ function loadConfig() {
   if (errs.length) throw new Error(`配置 schema 校验失败：\n${formatConfigErrors(errs)}`);
   return {
     ...raw,
+    // 配置目录要带出来：方案/团队预设落在 config/presets.json，与 collab.json 同处，
+    // 单文件分发时 configDir 就是产物所在目录，不会写到用户 cwd 里去。
+    configDir,
     sessionsRoot: process.env.AGENT_COLLAB_SESSIONS
       ?? resolve(configDir, raw.sessionsRoot ?? (embedded ? './sessions' : '../sessions')),
     panel: { port: 7788, host: '127.0.0.1', ...(raw.panel ?? {}) },
@@ -419,6 +422,7 @@ async function startPanel(config, port) {
   const panel = createPanelServer({
     controller,
     sessionsRoot: config.sessionsRoot,
+    presetsPath: join(config.configDir ?? join(ROOT, 'config'), 'presets.json'),
     log: (entry) => {
       if (entry.error) console.error(`[panel] ${entry.error}`);
     },
