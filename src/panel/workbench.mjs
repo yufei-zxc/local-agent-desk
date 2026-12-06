@@ -455,22 +455,35 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     settle(opts);
   };
 
-  controller.run({
-    objective,
-    tasks,
-    session,
-    skipDiscussion: body.skipDiscussion ?? true,
-    approveIrreversible: false,
-  }).then(
-    (result) => {
-      settleSafe(() => ({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 }));
-    },
-    (error) => {
-      settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
-      safeLog('dispatch-run-failed', error);
-    },
-    // 尾部不再空吞：残余异常必须留痕，否则故障现场彻底消失（复审 Q7-A）。
-  ).catch((error) => { safeLog('dispatch-tail-failed', error); });
+  // run 的返回值形状也必须防：直接对返回值调 .then，遇到 undefined / 普通对象 /
+  // 同步抛错 / then getter 抛错，都会抛在这一行 —— 此时 settle 从未被调用，
+  // 锁与记录双双僵尸，异常还穿出 dispatch（探针 probe-run-shape 实测 4/4 漏锁）。
+  // Promise.resolve 统一收编 thenable 与普通值，外面再包 try 接住同步抛错。
+  let pending = null;
+  try {
+    pending = Promise.resolve(controller.run({
+      objective,
+      tasks,
+      session,
+      skipDiscussion: body.skipDiscussion ?? true,
+      approveIrreversible: false,
+    }));
+  } catch (error) {
+    settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
+    safeLog('dispatch-run-failed', error);
+  }
+  if (pending) {
+    pending.then(
+      (result) => {
+        settleSafe(() => ({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 }));
+      },
+      (error) => {
+        settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
+        safeLog('dispatch-run-failed', error);
+      },
+      // 尾部不再空吞：残余异常必须留痕，否则故障现场彻底消失（复审 Q7-A）。
+    ).catch((error) => { safeLog('dispatch-tail-failed', error); });
+  }
 
   return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
 }
@@ -503,7 +516,10 @@ export function forwardEvent(evt, { controller, jobs, hub, lock, log }) {
   }
   const sessioned = ['task.verified', 'task.pending', 'task.rejected', 'task.failed', 'approval.decided'];
   if (sessioned.includes(evt.type)) {
-    const sessionId = jobs.sessionOfTask(evt.taskId);
+    // 事件自带 sessionId 时优先用它：taskIndex 以 taskId 为键，跨会话重名会错投，
+    // 且 finish 有意不清索引，会话结束后的迟到事件也会投错（复审 Q7-B / 收敛复审 R4）。
+    // 索引只作为老事件（不带 sessionId）的兜底。
+    const sessionId = evt.sessionId ?? jobs.sessionOfTask(evt.taskId);
     if (sessionId) hub.broadcast('session.updated', { sessionId });
   }
 }

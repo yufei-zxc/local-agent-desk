@@ -12,7 +12,10 @@
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dispatch, GuiLock, JobRegistry, readArtifactFile } from '../src/panel/workbench.mjs';
+import { dispatch, GuiLock, JobRegistry, readArtifactFile, forwardEvent } from '../src/panel/workbench.mjs';
+import { CollabController } from '../src/controller/CollabController.mjs';
+import { MockDriver } from '../src/drivers/MockDriver.mjs';
+import { Notifier } from '../src/notify/channels.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -283,6 +286,84 @@ console.log('\n[10] 收敛复审 R8-A：生产接线必须把 log 传进 JobRegi
     !/if \(entry\.error\) console\.error/.test(cli), '仍写着 if (entry.error)');
   ok('cli 接收端会输出无 error 的告警',
     /entry\.error \?\? JSON\.stringify\(entry\)/.test(cli), '未找到兜底输出');
+}
+
+console.log('\n[11] 已知缺陷：run 返回非 Promise / 同步抛错也必须收尾');
+for (const [name, run, wantPhase, wantLog] of [
+  // Promise.resolve 会把普通值收编成 fulfilled，所以 {ok:true} 是正常成功单，不该有失败日志
+  ['返回 undefined', () => undefined, 'failed', 'dispatch-settle-prepare-failed'],
+  ['返回普通对象', () => ({ ok: true }), 'done', null],
+  ['同步抛错', () => { throw new Error('run 同步炸了'); }, 'failed', 'dispatch-run-failed'],
+  ['then getter 抛错', () => ({ get then() { throw new Error('then getter 炸了'); } }), 'failed', 'dispatch-run-failed'],
+]) {
+  const e = env({ run });
+  let threw = null;
+  try { dispatch(e.deps, body('shape')); } catch (err) { threw = err?.message ?? String(err); }
+  await sleep(150);
+  const rec = e.jobs.list()[0];
+  ok(`${name}：不再把异常抛出 dispatch`, threw === null, String(threw));
+  ok(`${name}：记录已终结为 ${wantPhase}`, rec?.phase === wantPhase && rec?.endedAt, `${rec?.phase}/${rec?.endedAt}`);
+  ok(`${name}：锁已释放`, e.lock.snapshot().busy === false);
+  if (wantLog) {
+    ok(`${name}：留下 ${wantLog}`, e.logs.some((l) => l.action === wantLog),
+      JSON.stringify(e.logs.map((l) => l.action)));
+  } else {
+    ok(`${name}：正常收编不产生失败日志`, !e.logs.some((l) => String(l.action).includes('failed')),
+      JSON.stringify(e.logs.map((l) => l.action)));
+  }
+}
+
+console.log('\n[12] 已知缺陷：task.* 事件自带 sessionId，转发不再靠索引猜');
+{
+  // 真实 CollabController + MockDriver，跑一个必然验收失败的任务，捕获真实事件
+  const dir = mkdtempSync(join(TMP, 'evt-'));
+  const evts = [];
+  const notifier = new Notifier({
+    channels: [{ type: 'json', path: join(dir, 'outbox.jsonl') }],
+    outboxPath: join(dir, 'outbox.jsonl'),
+  });
+  const ctl = new CollabController({
+    drivers: [new MockDriver({ id: 'm-evt', latencyMs: 1 })],
+    sessionsRoot: dir,
+    notifier,
+    onEvent: (e) => evts.push(e),
+  });
+  const out = await ctl.run({
+    objective: '事件 sessionId 验收',
+    sessionLabel: 'evt',
+    skipDiscussion: true,
+    tasks: [{
+      taskId: 'dup', title: 'x', brief: 'x',
+      requiredCapabilities: ['file-write'], permissionNeeded: 'write',
+      acceptance: { minBytes: 999999 },
+    }],
+  });
+  const taskEvts = evts.filter((e) => String(e.type).startsWith('task.'));
+  ok('真的产生了 task.* 事件', taskEvts.length > 0, String(taskEvts.length));
+  ok('每条 task.* 都带 sessionId', taskEvts.every((e) => typeof e.sessionId === 'string' && e.sessionId),
+    JSON.stringify(taskEvts.map((e) => [e.type, e.sessionId])));
+  const realId = out.sessionId ?? out.session?.id;
+  ok('sessionId 与实际会话一致', taskEvts.every((e) => e.sessionId === realId), String(realId));
+}
+{
+  // 索引指向 A，但事件自称 B —— 必须听事件的，不能听索引
+  const e = env({ driver: MOCK, run: () => new Promise(() => {}) });
+  const t = [{ taskId: 'dup', title: 'x', brief: 'x', outputPath: 'o.md', requiredCapabilities: ['local-exec'] }];
+  const a = dispatch(e.deps, body('fwdA', t));
+  const seen = [];
+  const hub = { broadcast: (evt, payload) => seen.push([evt, payload]) };
+  forwardEvent({ type: 'task.verified', taskId: 'dup', ok: true, sessionId: 'sess-B' }, {
+    controller: e.controller, jobs: e.jobs, hub, lock: e.lock, log: () => {},
+  });
+  ok('优先用事件自带的 sessionId', seen.some(([ev, p]) => ev === 'session.updated' && p.sessionId === 'sess-B'),
+    JSON.stringify(seen));
+  ok('没有错投给索引里的 A', !seen.some(([ev, p]) => p.sessionId === a.payload.sessionId));
+  seen.length = 0;
+  forwardEvent({ type: 'task.verified', taskId: 'dup', ok: true }, {
+    controller: e.controller, jobs: e.jobs, hub, lock: e.lock, log: () => {},
+  });
+  ok('老事件不带 sessionId 时仍回退索引',
+    seen.some(([ev, p]) => ev === 'session.updated' && p.sessionId === a.payload.sessionId), JSON.stringify(seen));
 }
 
 rmSync(TMP, { recursive: true, force: true });

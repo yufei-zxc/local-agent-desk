@@ -2815,7 +2815,7 @@ ${problems.join("\n")}`);
             note: rec.note,
             fingerprint: rec.fingerprint
           });
-          this.onEvent({ type: "approval.decided", taskId: rec.taskId, status: rec.status });
+          this.onEvent({ type: "approval.decided", taskId: rec.taskId, status: rec.status, sessionId: session.id });
         }
         const prevPath = join6(sessionDir, "results.json");
         const prev = readJson(prevPath) ?? [];
@@ -2839,7 +2839,7 @@ ${problems.join("\n")}`);
               settledAt: (/* @__PURE__ */ new Date()).toISOString()
             });
             ledger({ step: "task.rejected-by-human", taskId: task.taskId, by: rec.decidedBy });
-            this.onEvent({ type: "task.rejected", taskId: task.taskId });
+            this.onEvent({ type: "task.rejected", taskId: task.taskId, sessionId: session.id });
             continue;
           }
           if (rec.status === APPROVAL_STATUS.APPROVED) approvedIds.add(task.taskId);
@@ -2907,7 +2907,7 @@ ${problems.join("\n")}`);
             approvalId: rec.approvalId,
             fingerprint: rec.fingerprint
           });
-          this.onEvent({ type: "task.pending", taskId: task.taskId, approvalId: rec.approvalId });
+          this.onEvent({ type: "task.pending", taskId: task.taskId, approvalId: rec.approvalId, sessionId: session.id });
           return {
             task,
             status: TASK_STATUS.PENDING,
@@ -2947,7 +2947,7 @@ ${problems.join("\n")}`);
           ranked: decision.ranked,
           rejected: decision.rejected
         });
-        this.onEvent({ type: "task.assigned", taskId: task.taskId, driver: driver.id, score: decision.picked.score });
+        this.onEvent({ type: "task.assigned", taskId: task.taskId, driver: driver.id, score: decision.picked.score, sessionId: session.id });
         const routing = {
           driverId: driver.id,
           score: decision.picked.score,
@@ -2976,12 +2976,12 @@ ${problems.join("\n")}`);
           const poll = await waitForResult(driver, handle, {
             timeoutMs: task.deadlineMs,
             intervalMs: input.pollIntervalMs ?? 500,
-            onTick: (r, elapsed) => this.onEvent({ type: "task.tick", taskId: task.taskId, elapsed, status: r?.status })
+            onTick: (r, elapsed) => this.onEvent({ type: "task.tick", taskId: task.taskId, elapsed, status: r?.status, sessionId: session.id })
           });
           const status = normalizeStatus(poll?.status);
           if (status !== "done") {
             ledger({ step: "task.failed", taskId: task.taskId, detail: poll?.message, timeout: Boolean(poll?.timeout), ...costFields(driver, poll) });
-            this.onEvent({ type: "task.failed", taskId: task.taskId });
+            this.onEvent({ type: "task.failed", taskId: task.taskId, sessionId: session.id });
             return {
               task,
               status: TASK_STATUS.FAILED,
@@ -3001,7 +3001,7 @@ ${problems.join("\n")}`);
             checks: check.checks,
             ...costFields(driver, poll)
           });
-          this.onEvent({ type: "task.verified", taskId: task.taskId, ok: check.ok });
+          this.onEvent({ type: "task.verified", taskId: task.taskId, ok: check.ok, sessionId: session.id });
           return {
             task,
             status: check.ok ? TASK_STATUS.DONE : TASK_STATUS.REJECTED,
@@ -3266,24 +3266,33 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
     }
     settle(opts);
   };
-  controller.run({
-    objective,
-    tasks,
-    session,
-    skipDiscussion: body.skipDiscussion ?? true,
-    approveIrreversible: false
-  }).then(
-    (result) => {
-      settleSafe(() => ({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 }));
-    },
-    (error) => {
-      settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
-      safeLog("dispatch-run-failed", error);
-    }
-    // 尾部不再空吞：残余异常必须留痕，否则故障现场彻底消失（复审 Q7-A）。
-  ).catch((error) => {
-    safeLog("dispatch-tail-failed", error);
-  });
+  let pending = null;
+  try {
+    pending = Promise.resolve(controller.run({
+      objective,
+      tasks,
+      session,
+      skipDiscussion: body.skipDiscussion ?? true,
+      approveIrreversible: false
+    }));
+  } catch (error) {
+    settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
+    safeLog("dispatch-run-failed", error);
+  }
+  if (pending) {
+    pending.then(
+      (result) => {
+        settleSafe(() => ({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 }));
+      },
+      (error) => {
+        settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
+        safeLog("dispatch-run-failed", error);
+      }
+      // 尾部不再空吞：残余异常必须留痕，否则故障现场彻底消失（复审 Q7-A）。
+    ).catch((error) => {
+      safeLog("dispatch-tail-failed", error);
+    });
+  }
   return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
 }
 function forwardEvent(evt, { controller, jobs, hub, lock, log }) {
@@ -3312,7 +3321,7 @@ function forwardEvent(evt, { controller, jobs, hub, lock, log }) {
   }
   const sessioned = ["task.verified", "task.pending", "task.rejected", "task.failed", "approval.decided"];
   if (sessioned.includes(evt.type)) {
-    const sessionId = jobs.sessionOfTask(evt.taskId);
+    const sessionId = evt.sessionId ?? jobs.sessionOfTask(evt.taskId);
     if (sessionId) hub.broadcast("session.updated", { sessionId });
   }
 }

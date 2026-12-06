@@ -264,7 +264,7 @@ export class CollabController {
         note: rec.note,
         fingerprint: rec.fingerprint,
       });
-      this.onEvent({ type: 'approval.decided', taskId: rec.taskId, status: rec.status });
+      this.onEvent({ type: 'approval.decided', taskId: rec.taskId, status: rec.status, sessionId: session.id });
     }
 
     // 2) 载入既有结果，只补跑「仍是 pending 且已有决定」的任务
@@ -292,7 +292,7 @@ export class CollabController {
           settledAt: new Date().toISOString(),
         });
         ledger({ step: 'task.rejected-by-human', taskId: task.taskId, by: rec.decidedBy });
-        this.onEvent({ type: 'task.rejected', taskId: task.taskId });
+        this.onEvent({ type: 'task.rejected', taskId: task.taskId, sessionId: session.id });
         continue;
       }
       if (rec.status === APPROVAL_STATUS.APPROVED) approvedIds.add(task.taskId);
@@ -369,7 +369,7 @@ export class CollabController {
         approvalId: rec.approvalId,
         fingerprint: rec.fingerprint,
       });
-      this.onEvent({ type: 'task.pending', taskId: task.taskId, approvalId: rec.approvalId });
+      this.onEvent({ type: 'task.pending', taskId: task.taskId, approvalId: rec.approvalId, sessionId: session.id });
       return {
         task,
         status: TASK_STATUS.PENDING,
@@ -411,7 +411,7 @@ export class CollabController {
       ranked: decision.ranked,
       rejected: decision.rejected,
     });
-    this.onEvent({ type: 'task.assigned', taskId: task.taskId, driver: driver.id, score: decision.picked.score });
+    this.onEvent({ type: 'task.assigned', taskId: task.taskId, driver: driver.id, score: decision.picked.score, sessionId: session.id });
 
     const routing = {
       driverId: driver.id,
@@ -439,13 +439,13 @@ export class CollabController {
       const poll = await waitForResult(driver, handle, {
         timeoutMs: task.deadlineMs,
         intervalMs: input.pollIntervalMs ?? 500,
-        onTick: (r, elapsed) => this.onEvent({ type: 'task.tick', taskId: task.taskId, elapsed, status: r?.status }),
+        onTick: (r, elapsed) => this.onEvent({ type: 'task.tick', taskId: task.taskId, elapsed, status: r?.status, sessionId: session.id }),
       });
 
       const status = normalizeStatus(poll?.status);
       if (status !== 'done') {
         ledger({ step: 'task.failed', taskId: task.taskId, detail: poll?.message, timeout: Boolean(poll?.timeout), ...costFields(driver, poll) });
-        this.onEvent({ type: 'task.failed', taskId: task.taskId });
+        this.onEvent({ type: 'task.failed', taskId: task.taskId, sessionId: session.id });
         return {
           task, status: TASK_STATUS.FAILED, accepted: false,
           reason: poll?.message ?? '执行失败', handle, driverId: driver.id, routing,
@@ -459,7 +459,7 @@ export class CollabController {
         verdict: check.verdict, checks: check.checks,
         ...costFields(driver, poll),
       });
-      this.onEvent({ type: 'task.verified', taskId: task.taskId, ok: check.ok });
+      this.onEvent({ type: 'task.verified', taskId: task.taskId, ok: check.ok, sessionId: session.id });
 
       return {
         task,
