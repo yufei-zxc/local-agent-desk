@@ -24,10 +24,11 @@ import { TASK_STATUS } from '../protocol/task.mjs';
 import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
-import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile } from './workbench.mjs';
+import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile, rolePreferenceOfTask } from './workbench.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
+import { AutoReviewer } from './autoReview.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
@@ -43,7 +44,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api', desc: '接口清单（就是本响应）。query、body 列出该接口用到的参数名' },
   { method: 'GET', path: '/api/health', desc: '存活探测：进程号、会话根目录、桌面锁快照' },
   { method: 'GET', path: '/api/sessions', desc: '会话摘要列表。每条带 job：本面板进程登记过的执行阶段，没有则为 null' },
-  { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿、动态 activity（谁分派、谁改了哪些文件、受阻或失败、留言、人工决定）' },
+  { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿、动态 activity（谁分派、谁改了哪些文件、受阻或失败、留言、人工决定）、autoReview（执行通过后自动派审查单的状态，没有要求自动审查时为 null）' },
   { method: 'POST', path: '/api/session/notes', body: ['sessionId', 'text', 'by', 'taskId'], desc: '给会话写一条留言。人和 agent 都能写；署名只是提示，不代表身份。下一位成员接单时会在指令开头看到' },
   { method: 'GET', path: '/api/job', query: ['id'], desc: '一张单跑到哪一步。phase 取 running、done、failed、interrupted 之一；pendingApprovals 是等待人工批准的数量' },
   { method: 'GET', path: '/api/approvals', desc: '所有会话里等待批准的任务' },
@@ -53,7 +54,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
   { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
   { method: 'GET', path: '/api/artifact', query: ['id', 'taskId'], desc: '读取任务产物的文本' },
-  { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion', 'workspace', 'allowedPaths'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false。workspace 是要改的项目目录（绝对路径），allowedPaths 是允许改动的相对路径，两者都可写在单条任务里；任务结束后会记录改了哪些文件' },
+  { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion', 'workspace', 'allowedPaths', 'autoReview'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false。workspace 是要改的项目目录（绝对路径），allowedPaths 是允许改动的相对路径，两者都可写在单条任务里；任务结束后会记录改了哪些文件。单条任务可以写 role（由哪个位置做：decide、execute、review），位置对应的成员取自所选方案。选了方案且方案有审查成员时，执行全部通过后自动另发一张审查单；传 autoReview:false 关闭' },
   { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回；同一会话已有续跑在执行时返回 409，code 为 resume-in-progress' },
   { method: 'GET', path: '/api/agent-tasks', query: ['id'], desc: '助手自己的任务拆解与进度' },
   { method: 'POST', path: '/api/agent-tasks', body: ['id', 'title', 'note', 'tasks'], desc: '新建或合并一个进度批次' },
@@ -371,12 +372,44 @@ export function createPanelServer(opts) {
    */
   function activityHooks() {
     const tracker = new ActivityTracker({ log });
-    return {
+    const hooks = {
       beforeAssign: async (ctx) => withSummary(ctx.task, await tracker.beforeAssign(ctx)),
       // 控制核心不等待这个挂钩，这里的拒绝必须在内部接住，不能变成未处理拒绝
       afterTask: (ctx) => { tracker.settle(ctx).catch((error) => log({ at: new Date().toISOString(), action: 'activity-settle-failed', error: error?.message ?? String(error) })); },
     };
+    // 采集器挂在挂钩上：收尾后要读改动记录的调用方（自动派审查单）用它等快照做完
+    hooks.tracker = tracker;
+    return hooks;
   }
+
+  /**
+   * 执行通过后自动派审查单。审查单是另一个会话，在执行会话收尾、桌面锁释放之后才派，
+   * 所以挂在 dispatch 的 onSettled 上，不在任务事件里派（那时桌面锁还没释放，会被 409 挡住）。
+   */
+  const autoReview = new AutoReviewer({
+    dispatch: async (body) => {
+      await controller.probeDrivers();
+      return dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks }, body, activityHooks());
+    },
+    pickPreview: (task, driverId) => controller.previewRoute(task, ['mock'], driverId)?.picked?.driver?.id ?? null,
+    readSession: (sessionId) => {
+      const dir = resolveSessionDir(sessionsRoot, sessionId);
+      if (!existsSync(join(dir, 'tasks.json'))) return null;
+      const file = join(dir, 'auto-review.json');
+      let config = null;
+      try { config = JSON.parse(readFileSync(file, 'utf8')); } catch { /* 没有要求自动审查 */ }
+      return {
+        dir,
+        objective: (readJsonSafe(join(dir, 'meta.json')) ?? {}).objective ?? '',
+        tasks: readJsonSafe(join(dir, 'tasks.json')) ?? [],
+        results: readJsonSafe(join(dir, 'results.json')) ?? [],
+        activity: readActivity(dir),
+        autoReview: config,
+      };
+    },
+    note: (dir, record) => appendActivity(dir, record),
+    log,
+  });
 
   async function handleApi(req, res, url) {
     const { pathname } = url;
@@ -535,7 +568,11 @@ export function createPanelServer(opts) {
       // cost 最低的未校准成员仍会胜出（2026-12-06 实测 dsh 跑一半报选择器未校准）。
       // 这里先探活，让不合格成员落到「探活失败」硬约束上被真淘汰。
       await controller.probeDrivers();
-      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks }, body, activityHooks());
+      const hooks = activityHooks();
+      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks }, body, {
+        ...hooks,
+        onSettled: (sessionId, opts) => { autoReview.onSettled(sessionId, opts, { tracker: hooks.tracker }); },
+      });
       return sendJson(res, r.status, r.payload);
     }
 
@@ -598,6 +635,7 @@ export function createPanelServer(opts) {
         summary: readTextSafe(join(dir, 'summary.md')),
         plan: readTextSafe(join(dir, 'plan.md')),
         activity: readActivity(dir),
+        autoReview: readJsonSafe(join(dir, 'auto-review.json')),
       });
     }
 
@@ -698,6 +736,10 @@ export function createPanelServer(opts) {
       try {
         // 续跑也登记为一次执行，/api/job 才看得到「批准之后又在跑」
         jobs.start({ sessionId: resumeSessionId, dir, taskCount: taskIds.length, taskIds, gui: null, driverId: null });
+        // 任务写了「由哪个位置做」时，续跑沿用派单时的位置对应关系，批准后重跑不换人
+        const sessionTasks = readJsonSafe(join(dir, 'tasks.json')) ?? [];
+        const hasRole = sessionTasks.some((t) => t?.role);
+        const resumeHooks = activityHooks();
         const result = await withLock(dir, () => controller.resume({
           sessionDir: dir,
           decisions: taskIds.map((taskId) => ({
@@ -706,7 +748,8 @@ export function createPanelServer(opts) {
             decidedBy: body.decidedBy ?? 'panel',
             note: body.note ?? null,
           })),
-          hooks: activityHooks(),
+          hooks: resumeHooks,
+          ...(hasRole ? { driverId: rolePreferenceOfTask } : {}),
         }));
         // 决定落定之后再记：续跑抛错时有没有生效说不清，不能先记成「已批准」
         for (const taskId of taskIds) {
@@ -720,6 +763,8 @@ export function createPanelServer(opts) {
 
         const pendingApprovals = result.pendingApprovals?.length ?? 0;
         jobs.finish(resumeSessionId, { ok: result.ok, pendingApprovals });
+        // 续跑后全部通过的，同样走「自动派审查单」。不等待：它的重试可能要一分钟
+        autoReview.onSettled(resumeSessionId, { ok: result.ok, pendingApprovals }, { tracker: resumeHooks.tracker });
         return sendJson(res, 200, {
           ok: result.ok,
           resumed: true,

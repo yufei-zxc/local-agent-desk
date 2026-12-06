@@ -18,6 +18,19 @@
     --bad: #f85149;
     --accent: #4c8dff;
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+    /* ---- v3 设计稿：从散落字面量提取的变量 ---- */
+    --row-hover: #22262e;
+    --row-active: #1a1f2a;
+    --line-2: #3a4050;
+    --ok-bg: #12210f;  --ok-line: #23482c;    --ok-text: #7ee787;
+    --warn-bg: #241d0c; --warn-line: #4a3a12; --warn-text: #e3b341;
+    --bad-bg: #2a1414;  --bad-line: #4a2020;  --bad-text: #ff7b72;
+    --accent-bg: #1f3a63; --accent-line: #2d5590; --accent-text: #cfe2ff;
+    --font-ui: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    --fs-body: 13px; --fs-h1: 14px; --fs-sec: 12px; --fs-mono: 12px; --fs-pill: 11px; --fs-table: 11.5px;
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
+    --radius: 6px; --radius-card: 8px;
+    --header-h: 48px;
   }
   * { box-sizing: border-box; }
   /* hidden 属性必须压过组件自己的 display（banner/drawer 是 flex），否则空横幅常显挡点击 */
@@ -25,8 +38,9 @@
   html, body { margin: 0; height: 100%; }
   body {
     background: var(--bg); color: var(--text);
-    font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font: var(--fs-body)/1.6 var(--font-ui);
     -webkit-font-smoothing: antialiased;
+    display: flex; flex-direction: column; overflow: hidden;
   }
   a { color: var(--accent); text-decoration: none; }
   button {
@@ -34,9 +48,9 @@
     background: var(--panel-2); border: 1px solid var(--line);
     border-radius: 6px; padding: 5px 11px; transition: .15s;
   }
-  button:hover:not(:disabled) { border-color: #3a4050; background: #22262e; }
+  button:hover:not(:disabled) { border-color: var(--line-2); background: var(--row-hover); }
   button:disabled { opacity: .45; cursor: not-allowed; }
-  button.primary { background: #1f3a63; border-color: #2d5590; color: #cfe2ff; }
+  button.primary { background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent-text); }
   button.primary:hover:not(:disabled) { background: #26477a; }
   button.danger { color: #ffb4ae; border-color: #4a2a2a; }
   button.danger:hover:not(:disabled) { background: #2c1c1c; }
@@ -51,23 +65,30 @@
   label.chk { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 
   header {
-    position: sticky; top: 0; z-index: 10;
-    display: flex; align-items: center; gap: 14px;
-    padding: 12px 20px; background: rgba(15,17,21,.92);
+    flex: none; height: var(--header-h); z-index: 10;
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; background: rgba(15,17,21,.94);
     border-bottom: 1px solid var(--line); backdrop-filter: blur(8px);
   }
-  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .3px; }
+  header h1 { margin: 0; font-size: var(--fs-h1); font-weight: 600; letter-spacing: .3px; }
   header .sep { color: var(--dim); }
-  header .meta { color: var(--muted); font-size: 12px; }
+  header .meta { color: var(--muted); font-size: var(--fs-sec); }
   header .spacer { flex: 1; }
+  /* 成员探活摘要：窄窗口下不能把按钮挤出可视区 */
+  header #drivers { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: 1px; }
   .dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(63,185,80,.6); }
   .dot.bad { background: var(--bad); }
   .dot.warn { background: var(--warn); }
   #drivers .tripped { color: var(--warn); }
-  #members-sec { margin: 4px 0 2px; }
-  #members-sec > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-  #members-sec > table { margin-top: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  /* 右栏成员状态：卡片而不是表格，360px 内能一行读完 id 与状态 */
+  .mcard { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  .mcard:last-child { border-bottom: 0; }
+  .mcard .m1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .mcard .m1 b { font-weight: 600; font-size: 12.5px; }
+  .mcard .m2 { color: var(--dim); font-size: var(--fs-pill); margin-top: 2px; word-break: break-word; }
+  .mcard .m3 { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .mcard .m3 .fp { flex: 1; min-width: 0; }
   .prow.gate { grid-template-columns: 16px 1fr auto; margin-bottom: 8px; }
   .prow.gate .dot { margin: 0; margin-top: 5px; }
 
@@ -81,17 +102,61 @@
   #conn-mode.warn { color: #e3b341; border-color: #4a3a12; background: #241d0c; }
   #conn-mode.bad { color: #ff7b72; border-color: #4a2020; background: #2a1414; }
 
-  main { padding: 18px 20px 60px; max-width: 1180px; margin: 0 auto; }
-  section { margin-bottom: 22px; }
-  section > h2 {
-    margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--muted);
+  /* ---- v3 三栏布局：顶栏之下整页不滚，滚动只发生在各栏内部 ---- */
+  #stage {
+    flex: 1; min-height: 0; display: grid; overflow: auto;
+    grid-template-columns: 280px minmax(560px, 1fr) 360px;
+    gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
+  }
+  .col { min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  .col-head {
+    display: flex; align-items: center; gap: 8px; flex: none; margin: 0;
+    font-size: var(--fs-sec); font-weight: 600; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .8px;
+  }
+  .count {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 0 7px; font-size: var(--fs-pill); color: var(--text);
+    letter-spacing: 0; text-transform: none; font-weight: 400;
+  }
+  .pane {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card);
+    min-height: 0; display: flex; flex-direction: column;
+  }
+  .pane > .pane-head {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+    font-size: var(--fs-sec); font-weight: 600; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .6px; border-bottom: 1px solid var(--line);
+  }
+  .pane > .pane-body { flex: 1; min-height: 0; overflow: auto; }
+  .pane.grow { flex: 1; }
+  #agent-sec { flex: none; }
+  #agent-sec details > summary {
+    cursor: pointer; color: var(--muted); font-size: var(--fs-sec); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .8px;
+    display: flex; align-items: center; gap: 8px; padding: 2px 0 6px;
+  }
+  #agent-sec details[open] > summary { margin-bottom: 8px; }
+  #agent-run-card { padding: 12px 14px; }
+  .mid .board-pane { flex: 0 0 auto; max-height: 46%; }
+  .mid .detail-pane { flex: 1; }
+  .mid .detail-pane > .pane-body { overflow: hidden; }
+  #detail { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+  #detail .detail-head, #detail .tabs { flex: none; }
+  #detail .tab-body { flex: 1; min-height: 0; overflow: auto; }
+  .right .approvals-pane { flex: 1; }
+  .right #members-sec { flex: 0 0 auto; max-height: 56%; }
+
+  /* 派单 / 方案面板：从顶栏唤出时占满内容区替代三栏，返回即回到三栏 */
+  #panel-zone { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-4) var(--sp-4) 40px; }
+  #panel-zone > section { max-width: 1180px; margin: 0 auto 22px; }
+  #panel-zone section > h2 {
+    margin: 0 0 10px; font-size: var(--fs-sec); font-weight: 600; color: var(--muted);
     text-transform: uppercase; letter-spacing: .8px;
     display: flex; align-items: center; gap: 8px;
   }
-  section > h2 .count {
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
-    padding: 0 7px; font-size: 11px; color: var(--text); letter-spacing: 0;
-  }
+  #panel-zone section > h2 .count { font-size: var(--fs-pill); }
+  #panel-zone .back { margin-left: auto; }
 
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
   .empty { padding: 22px; text-align: center; color: var(--dim); }
@@ -109,16 +174,16 @@
   .approval .acts { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
   .fp { font-family: var(--mono); font-size: 11px; color: var(--dim); }
 
-  /* ---- 会话列表 ---- */
-  .session {
-    display: flex; align-items: center; gap: 12px; padding: 10px 14px;
-    border-bottom: 1px solid var(--line); cursor: pointer;
-  }
+  /* ---- 会话列表（左栏卡片） ---- */
+  .session { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .session:last-child { border-bottom: 0; }
-  .session:hover { background: var(--panel-2); }
-  .session.active { background: #1a1f2a; box-shadow: inset 2px 0 0 var(--accent); }
-  .session .obj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .session .time { color: var(--dim); font-family: var(--mono); font-size: 11px; }
+  .session:hover { background: var(--row-hover); }
+  .session.active { background: var(--row-active); box-shadow: inset 2px 0 0 var(--accent); }
+  .session .obj { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session .s2 { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .session .s3 { display: flex; gap: 8px; margin-top: 3px; color: var(--dim); font-size: var(--fs-pill); }
+  .session .time { font-family: var(--mono); white-space: nowrap; }
+  .session .sid { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pill {
     font-size: 11px; padding: 1px 7px; border-radius: 9px;
     border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
@@ -144,7 +209,7 @@
   #json-mode { width: 100%; min-height: 220px; font-family: var(--mono); font-size: 12px; }
 
   /* ---- S1：任务看板 ---- */
-  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 10px; }
   .bcol { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-height: 120px; }
   .bcol > h3 {
     margin: 0; padding: 8px 12px; font-size: 11px; font-weight: 600; color: var(--muted);
@@ -167,7 +232,7 @@
 
   /* ---- S1：产物抽屉 ---- */
   #drawer {
-    position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 92vw); z-index: 40;
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 94vw); z-index: 40;
     background: var(--panel); border-left: 1px solid var(--line);
     box-shadow: -12px 0 32px rgba(0,0,0,.45); display: flex; flex-direction: column;
   }
@@ -209,6 +274,24 @@
   .ledger div:last-child { border-bottom: 0; }
   .ledger .t { color: var(--dim); margin-right: 8px; }
   .ledger .s { color: #7aa2f7; }
+
+  /* ---- 任务动态：时间线（任务抽屉里只看这一条任务的，会话详情里看整个会话的） ---- */
+  .timeline { max-height: 420px; overflow: auto; }
+  .tl { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px dashed #1f2228; }
+  .tl:last-child { border-bottom: 0; }
+  .tl .when { flex: none; width: 58px; color: var(--dim); font-family: var(--mono); font-size: 11px; padding-top: 3px; }
+  .tl .what { flex: 1; min-width: 0; }
+  .tl .l1 { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tl .who { color: var(--muted); font-size: 12px; }
+  .tl .sum { color: #c2c8d0; font-size: 12px; margin-top: 2px; white-space: pre-wrap; word-break: break-word; }
+  .tl .files, .tl .oos, .tl .err { color: var(--muted); font-size: 11.5px; margin-top: 2px; word-break: break-word; }
+  .tl .oos { color: #e3b341; }
+  .tl .err { color: #ff7b72; }
+  .tcard .chg { color: var(--muted); font-size: 11px; }
+  select.invalid { border-color: var(--bad); }
+  .note-box { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .note-box input[type="text"] { flex: 1; min-width: 220px; }
+  .note-box input#note-by { flex: none; width: 150px; }
 
   .route-box { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-top: 8px; }
   .route-row { display: flex; gap: 10px; padding: 3px 0; font-family: var(--mono); font-size: 11.5px; }
@@ -293,19 +376,94 @@
 </header>
 <div id="gui-banner" hidden></div>
 
-<details id="members-sec">
-  <summary>成员状态（探活与熔断）</summary>
-  <div id="members-body"></div>
-</details>
+<div id="stage">
+  <aside class="col left">
+    <div class="col-head">会话 <span class="count" id="session-count">0</span></div>
+    <div class="pane grow">
+      <div class="pane-body" id="sessions"><div class="empty">加载中…</div></div>
+    </div>
+  </aside>
 
-<main>
-  <section id="agent-sec">
-    <h2>任务执行 <span class="count" id="agent-percent">—</span></h2>
-    <div class="card" id="agent-run-card"><div class="empty">还没有执行批次</div></div>
+  <section class="col mid">
+    <section id="agent-sec">
+      <details id="agent-fold">
+        <summary>任务执行 <span class="count" id="agent-percent">—</span></summary>
+        <div class="card" id="agent-run-card"><div class="empty">还没有执行批次</div></div>
+      </details>
+    </section>
+
+    <div class="pane board-pane">
+      <div class="pane-head">任务看板 <span class="count" id="board-session">未选会话</span><span class="count" id="job-count">0</span></div>
+      <div class="pane-body"><div class="board" id="board"></div></div>
+    </div>
+
+    <div class="pane detail-pane" id="detail-section" hidden>
+      <div class="pane-body"><div id="detail"></div></div>
+    </div>
   </section>
 
-  <section id="presets-sec" hidden>
-    <h2>方案与团队 <span class="count" id="preset-count">0</span></h2>
+  <aside class="col right">
+    <div class="pane" id="members-sec">
+      <div class="pane-head">成员状态（探活与熔断）</div>
+      <div class="pane-body" id="members-body"></div>
+    </div>
+    <div class="pane approvals-pane">
+      <div class="pane-head">待审批 <span class="count" id="pending-count">0</span></div>
+      <div class="pane-body" id="approvals"></div>
+    </div>
+  </aside>
+</div>
+
+<div id="panel-zone" hidden>
+  <section id="dispatch-sec">
+    <h2>新建协作 <button class="ghost back" data-act="close-panel">返回看板</button></h2>
+<div class="card" id="dispatch-card">
+      <div class="row">
+        <label>目标</label>
+        <input type="text" id="f-objective" placeholder="这次协作要达成什么（一句话）">
+        <label class="chk"><input type="checkbox" id="f-skip" checked> 跳过讨论</label>
+        <label class="chk" title="默认不勾选：真实任务不派给模拟成员。只验证链路、不产生真实结果时才勾选"><input type="checkbox" id="f-allow-mock"> 允许模拟成员</label>
+        <button class="ghost" data-act="mode-form" id="btn-mode-form">表单模式</button>
+        <button class="ghost" data-act="mode-json" id="btn-mode-json">JSON 模式</button>
+      </div>
+      <div class="row plan-row">
+        <label>用方案</label>
+        <select id="f-plan"></select>
+        <label>团队</label>
+        <select id="f-team"></select>
+        <button class="ghost" data-act="apply-plan">套用方案模板</button>
+        <span class="sub" id="f-plan-hint" style="color:var(--dim);font-size:11px"></span>
+      </div>
+      <div class="row">
+        <label class="chk" title="选了方案才生效：执行的任务全部验收通过后，面板按方案里审查位置的成员另派一张审查单。审查单等执行结束、桌面占用解除后再派"><input type="checkbox" id="f-auto-review" checked> 执行通过后自动派审查单</label>
+      </div>
+      <div class="row">
+        <label title="要改的项目目录，填绝对路径。填了以后，每条任务结束会记录改了哪些文件，下一位成员接单时能看到这些记录">改动目录</label>
+        <input type="text" id="f-workspace" placeholder="可选。要改的项目目录的绝对路径。不填时只记录会话里新写的产物">
+        <label title="相对改动目录的路径，逗号分隔。改了范围之外的文件会被记录并标出来">允许改动</label>
+        <input type="text" id="f-allowed" placeholder="可选。相对改动目录，逗号分隔，例如 src/, docs/。不填表示整个目录">
+      </div>
+      <div id="form-mode">
+        <div id="form-rows"></div>
+        <div class="row">
+          <button class="ghost" data-act="add-task">+ 加一个任务</button>
+          <span class="spacer" style="flex:1"></span>
+          <button class="primary" data-act="submit">提交派单</button>
+        </div>
+      </div>
+      <div id="json-wrap" hidden>
+        <textarea id="json-mode" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <span class="spacer" style="flex:1"></span>
+          <button class="primary" data-act="submit">提交派单</button>
+        </div>
+      </div>
+      <div id="dispatch-err"></div>
+    </div>
+  </section>
+
+<section id="presets-sec" hidden>
+    <h2>方案与团队 <span class="count" id="preset-count">0</span> <button class="ghost back" data-act="close-panel">返回看板</button></h2>
 
     <div class="card" id="team-card">
       <div class="row">
@@ -368,71 +526,7 @@
       <div id="plan-preview-out"></div>
     </div>
   </section>
-
-  <section id="workbench-sec">
-    <h2>工作台 <span class="count" id="job-count">0</span></h2>
-    <div class="card" id="dispatch-card" hidden>
-      <div class="row">
-        <label>目标</label>
-        <input type="text" id="f-objective" placeholder="这次协作要达成什么（一句话）">
-        <label class="chk"><input type="checkbox" id="f-skip" checked> 跳过讨论</label>
-        <label class="chk" title="默认不勾选：真实任务不派给模拟成员。只验证链路、不产生真实结果时才勾选"><input type="checkbox" id="f-allow-mock"> 允许模拟成员</label>
-        <button class="ghost" data-act="mode-form" id="btn-mode-form">表单模式</button>
-        <button class="ghost" data-act="mode-json" id="btn-mode-json">JSON 模式</button>
-      </div>
-      <div class="row plan-row">
-        <label>用方案</label>
-        <select id="f-plan"></select>
-        <label>团队</label>
-        <select id="f-team"></select>
-        <button class="ghost" data-act="apply-plan">套用方案模板</button>
-        <span class="sub" id="f-plan-hint" style="color:var(--dim);font-size:11px"></span>
-      </div>
-      <div class="row">
-        <label title="要改的项目目录，填绝对路径。填了以后，每条任务结束会记录改了哪些文件，下一位成员接单时能看到这些记录">改动目录</label>
-        <input type="text" id="f-workspace" placeholder="可选。要改的项目目录的绝对路径。不填时只记录会话里新写的产物">
-        <label title="相对改动目录的路径，逗号分隔。改了范围之外的文件会被记录并标出来">允许改动</label>
-        <input type="text" id="f-allowed" placeholder="可选。相对改动目录，逗号分隔，例如 src/, docs/。不填表示整个目录">
-      </div>
-      <div id="form-mode">
-        <div id="form-rows"></div>
-        <div class="row">
-          <button class="ghost" data-act="add-task">+ 加一个任务</button>
-          <span class="spacer" style="flex:1"></span>
-          <button class="primary" data-act="submit">提交派单</button>
-        </div>
-      </div>
-      <div id="json-wrap" hidden>
-        <textarea id="json-mode" spellcheck="false"></textarea>
-        <div class="row" style="margin-top:8px">
-          <span class="spacer" style="flex:1"></span>
-          <button class="primary" data-act="submit">提交派单</button>
-        </div>
-      </div>
-      <div id="dispatch-err"></div>
-    </div>
-  </section>
-
-  <section>
-    <h2>任务看板 <span class="count" id="board-session">未选会话</span></h2>
-    <div class="board" id="board"></div>
-  </section>
-
-  <section>
-    <h2>待审批队列 <span class="count" id="pending-count">0</span></h2>
-    <div id="approvals"></div>
-  </section>
-
-  <section>
-    <h2>会话 <span class="count" id="session-count">0</span></h2>
-    <div class="card" id="sessions"><div class="empty">加载中…</div></div>
-  </section>
-
-  <section id="detail-section" hidden>
-    <h2>会话详情</h2>
-    <div class="card" id="detail"></div>
-  </section>
-</main>
+</div>
 
 <aside id="drawer" hidden>
   <div class="head">
@@ -479,10 +573,85 @@ let esRetry = null;
 let refreshScheduled = false;
 
 function newFormTask() {
-  return { title: '', brief: '', caps: 'file-write', permission: 'write', output: '', minBytes: '1', mustContain: '', workspace: '', allowed: '' };
+  return { title: '', brief: '', caps: 'file-write', permission: 'write', role: 'execute', output: '', minBytes: '1', mustContain: '', workspace: '', allowed: '' };
 }
 /** 逗号或换行分隔的路径清单 → 数组。 */
 const splitPaths = (s) => String(s ?? '').split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
+
+// ---- 任务动态：记录怎么显示
+/** 任务的位置：由方案里的哪个位置做。和 presets.mjs 的 ROLES 一致。 */
+const ROLES = ['decide', 'execute', 'review'];
+const ROLE_LABEL = { decide: '裁决', execute: '执行', review: '审查' };
+const ACTIVITY_KIND = { assigned: ['分派', ''], change: ['改动', ''], blocked: ['受阻', 'warn'], failed: ['失败', 'bad'], note: ['留言', ''], decision: ['人工决定', ''] };
+
+/** 取一天里的时刻（时:分:秒）。账本和动态记录的时间都是 ISO 串，直接显示会对不上本地时间。 */
+const clock = (iso) => fmtTime(iso).slice(6);
+
+/** 每条任务最近一次的改动记录：看板卡片和抽屉都用它。后面的记录覆盖前面的。 */
+function changesByTask(activity) {
+  const map = new Map();
+  for (const r of activity ?? []) if (r.kind === 'change') map.set(r.taskId, r);
+  return map;
+}
+
+/** 时间线，新的在上。每条记录：时间、类型、谁、说明、改了哪些文件、范围外的改动。 */
+function renderTimeline(records) {
+  if (!records?.length) return '<div class="empty" style="padding:14px">还没有动态记录</div>';
+  const rows = records.slice().reverse().map((r) => {
+    const [label, cls] = ACTIVITY_KIND[r.kind] ?? [String(r.kind ?? '未知'), ''];
+    let head = `<span class="pill${cls ? ' ' + cls : ''}">${esc(label)}</span>`;
+    if (r.kind === 'change') {
+      const verdict = r.acceptance === 'passed' ? ['验收通过', 'ok'] : (r.acceptance === 'blocked' ? ['受阻', 'warn'] : ['验收不通过', 'bad']);
+      head = `<span class="pill ${verdict[1]}">${esc(label)} · ${verdict[0]}</span>`;
+    } else if (r.kind === 'decision') {
+      head = `<span class="pill${r.decision === 'reject' ? ' bad' : ' ok'}">${esc(r.decision === 'reject' ? '拒绝' : '批准')}</span>`;
+    }
+    const who = r.kind === 'assigned'
+      ? `<span class="who">派给 <span class="mono">${esc(r.actor ?? '没有成员')}</span></span>`
+      : (r.actor ? `<span class="who"><span class="mono">${esc(r.actor)}</span></span>` : '');
+    const lines = [];
+    if (r.kind === 'note' || r.kind === 'blocked' || r.kind === 'failed') {
+      if (r.summary) lines.push(`<div class="sum">${esc(r.summary)}</div>`);
+    } else if (r.kind === 'decision') {
+      if (r.summary) lines.push(`<div class="sum">${esc(r.summary)}</div>`);
+    } else if (r.kind === 'change') {
+      // 说明只在报告里成员自己写了结论时才是结论；其余情况是验收原因或「未提供说明」，照原样显示，不冠以「结论」
+      if (r.summary) lines.push(`<div class="sum">${esc(r.summary)}</div>`);
+      if (r.collectError) lines.push(`<div class="err">改动：采集失败：${esc(r.collectError)}</div>`);
+      else if (r.files?.length) {
+        const shown = r.files.slice(0, 8).map(formatChange).join('、');
+        lines.push(`<div class="files">改动：${r.files.length > 8 ? `共 ${r.files.length} 个文件，前 8 个：` : ''}${esc(shown)}</div>`);
+      }
+      if (r.outOfScope?.length) lines.push(`<div class="oos">⚠ 改了允许范围之外的文件：${esc(r.outOfScope.slice(0, 20).join('、'))}${r.outOfScope.length > 20 ? ` 等 ${r.outOfScope.length} 个` : ''}</div>`);
+      if (r.commit?.after) lines.push(`<div class="files">任务结束时的提交号：<span class="mono">${esc(String(r.commit.after).slice(0, 12))}</span></div>`);
+      if (r.reportPath) lines.push(`<div class="files">报告：<span class="mono">${esc(r.reportPath)}</span></div>`);
+    }
+    return `<div class="tl"><span class="when">${esc(clock(r.at))}</span>
+      <div class="what"><div class="l1">${head}${who}${r.taskId ? `<span class="mono" style="color:#5f6672">${esc(r.taskId)}</span>` : ''}</div>${lines.join('')}</div></div>`;
+  });
+  return '<div class="timeline">' + rows.join('') + '</div>';
+}
+
+/** 文件清单的显示写法，和 activity.mjs 的 formatChange 保持一致（发给成员的进度摘要用的就是它）。 */
+function formatChange(c) {
+  const name = c.path;
+  if (c.status === 'added') return `${name}（新增${c.added ? ` ${c.added} 行` : ''}）`;
+  if (c.status === 'deleted') return `${name}（删除）`;
+  if (c.status === 'reverted') return `${name}（已还原）`;
+  if (c.status === 'renamed') return `${name}（由 ${c.from} 改名${c.added || c.deleted ? `，另有修改 +${c.added} −${c.deleted}` : ''}）`;
+  return `${name}（修改 +${c.added} −${c.deleted}）`;
+}
+
+/** 自动审查的状态：执行会话的详情头部显示。 */
+function autoReviewPill(ar) {
+  if (!ar) return '';
+  if (ar.state === 'dispatched') {
+    return `<span class="pill ok">已派审查单</span>${ar.reviewSessionId ? `<button class="ghost" data-act="open-review" data-id="${esc(ar.reviewSessionId)}">查看审查会话</button>` : ''}`;
+  }
+  if (ar.state === 'skipped') return `<span class="pill warn" title="${esc(ar.reason ?? '')}">未派审查单</span><span class="fp">${esc(ar.reason ?? '')}</span>`;
+  if (ar.state === 'failed') return `<span class="pill bad" title="${esc(ar.error ?? '')}">审查单没有派成</span><span class="fp">${esc(ar.error ?? '')}</span>`;
+  return '<span class="pill">执行通过后自动派审查单</span>';
+}
 
 function toast(msg, isErr) {
   const el = $('toast');
@@ -643,14 +812,14 @@ async function loadSessions() {
     const c = s.counts || {};
     const pills = [];
     if (s.pendingApprovals) pills.push(`<span class="pill warn">待批 ${s.pendingApprovals}</span>`);
-    if (c.accepted) pills.push(`<span class="pill ok">通过 ${c.accepted}</span>`);
+    if (c.accepted) pills.push(`<span class="pill ok">通过 ${c.accepted}/${c.total ?? c.accepted}</span>`);
     if (c.failed) pills.push(`<span class="pill bad">未过 ${c.failed}</span>`);
+    if (c.blocked) pills.push(`<span class="pill warn">受阻 ${c.blocked}</span>`);
     if (s.running) pills.push('<span class="pill">运行中</span>');
-    return `<div class="session${s.id === current ? ' active' : ''}" data-id="${esc(s.id)}">
-      <span class="time">${fmtTime(s.startedAt)}</span>
+    return `<div class="session${s.id === current ? ' active' : ''}" data-id="${esc(s.id)}" title="${esc(s.dir ?? s.id)}">
       <span class="obj">${esc(s.objective || s.id)}</span>
-      ${pills.join(' ')}
-      <span class="mono" style="color:#5f6672">${esc(s.id)}</span>
+      <span class="s2">${pills.join(' ')}</span>
+      <span class="s3"><span class="time">${fmtTime(s.startedAt)}</span><span class="sid">${esc(s.id)}</span></span>
     </div>`;
   }).join('');
 }
@@ -670,6 +839,16 @@ async function loadDetail() {
   const sec = $('detail-section');
   sec.hidden = false;
   const box = $('detail');
+  // 自动刷新会把详情整块重绘。留言框里没发出去的内容、光标位置和动态列表的滚动位置要留着，
+  // 否则留言打到一半就被清空（真机上每 5 秒刷新一次）。
+  const noteText = $('note-text');
+  const draft = {
+    text: noteText?.value ?? '',
+    by: $('note-by')?.value ?? '',
+    focus: document.activeElement?.id ?? null,
+    caret: noteText?.selectionStart ?? null,
+    scroll: box.querySelector('.timeline')?.scrollTop ?? null,
+  };
   try {
     const d = await api('/api/session?id=' + encodeURIComponent(current));
     detailData = d;
@@ -678,6 +857,17 @@ async function loadDetail() {
       for (const e of d.ledger ?? []) putLive(current, e);
     }
     box.innerHTML = renderDetail(d);
+    if (currentTab !== 'activity') return;
+    if (draft.text || draft.focus === 'note-text' || draft.focus === 'note-by') {
+      if ($('note-text') && draft.text) $('note-text').value = draft.text;
+      if ($('note-by') && draft.by) $('note-by').value = draft.by;
+      const target = draft.focus ? $(draft.focus) : null;
+      if (target) {
+        target.focus();
+        if (draft.focus === 'note-text' && draft.caret != null) { try { target.setSelectionRange(draft.caret, draft.caret); } catch { /* 不是文本框时忽略 */ } }
+      }
+    }
+    if (draft.scroll != null) { const tl = box.querySelector('.timeline'); if (tl) tl.scrollTop = draft.scroll; }
   } catch (e) {
     detailData = null;
     box.innerHTML = `<div class="empty" style="color:#ffb4ae">${esc(e.message)}</div>`;
@@ -687,6 +877,7 @@ async function loadDetail() {
 function renderDetail(d) {
   const tabs = [
     ['tasks', '任务与验收'],
+    ['activity', '动态'],
     ['ledger', '账本'],
     ['approvals', '批准记录'],
     ['plan', '讨论终稿'],
@@ -697,6 +888,7 @@ function renderDetail(d) {
     <span class="mono" style="color:#5f6672">${esc(d.id)}</span>
     ${c.accepted ? `<span class="pill ok">通过 ${c.accepted}/${c.total}</span>` : ''}
     ${d.pending?.length ? `<span class="pill warn">待批 ${d.pending.length}</span>` : ''}
+    ${autoReviewPill(d.autoReview)}
     <button class="ghost" id="reload-detail">重新加载</button>
   </div>
   <div class="tabs">${tabs.map(([k, label]) =>
@@ -706,6 +898,17 @@ function renderDetail(d) {
 }
 
 function renderTab(d) {
+  if (currentTab === 'activity') {
+    // 留言会写进动态，下一位成员接单时随进度摘要收到。署名只是提示，面板分不出是谁写的
+    const noteBox = `<div class="note-box">
+      <input type="text" id="note-text" maxlength="2000" placeholder="给正在执行或接下来接单的成员留言（最多 2000 字）">
+      <input type="text" id="note-by" maxlength="40" placeholder="署名（可不填）" value="${esc(operatorName())}">
+      <button class="primary" data-act="post-note">留言</button>
+    </div>`;
+    const n = (d.activity ?? []).length;
+    return noteBox + `<div class="sub" style="margin-bottom:4px">共 ${n} 条，新的在上。改动清单是面板在每条任务结束时自动采集的</div>` + renderTimeline(d.activity);
+  }
+
   if (currentTab === 'ledger') {
     if (!d.ledger?.length) return '<div class="empty">账本为空</div>';
     return '<div class="ledger">' + d.ledger.map((e) => {
@@ -741,13 +944,14 @@ function renderTab(d) {
   if (!d.results?.length) {
     return `<div class="empty">还没有结果${d.tasks?.length ? '（任务已拆解，执行中或中断）' : ''}</div>`;
   }
+  const roleOf = new Map((d.tasks ?? []).map((t) => [t.taskId, t.role]));
   return `<table><thead><tr><th>#</th><th>任务</th><th>成员</th><th>路由分</th><th>状态</th><th>验收</th></tr></thead><tbody>
     ${d.results.map((r, i) => {
       const checks = (r.verification?.checks || []).map((c) =>
         `<li><span class="${c.ok ? 'y' : 'n'}">${c.ok ? '✓' : '✗'}</span> ${esc(c.name)}：${esc(c.detail)}</li>`).join('');
       return `<tr>
         <td class="mono">${i + 1}</td>
-        <td>${esc(r.title)}<div class="fp">${esc(r.taskId)}</div>
+        <td>${esc(r.title)}<div class="fp">${esc(r.taskId)}${roleOf.get(r.taskId) ? ` · ${ROLE_LABEL[roleOf.get(r.taskId)] ?? ''}` : ''}</div>
           ${checks ? `<ul class="checks">${checks}</ul>` : ''}</td>
         <td class="mono">${esc(r.driverId || '—')}</td>
         <td class="mono">${r.routing?.score != null ? r.routing.score : '—'}</td>
@@ -758,11 +962,36 @@ function renderTab(d) {
   </tbody></table>`;
 }
 
-$('detail').addEventListener('click', (ev) => {
+$('detail').addEventListener('click', async (ev) => {
   const tab = ev.target.closest('.tab');
   if (tab) { currentTab = tab.dataset.tab; loadDetail(); return; }
   if (ev.target.id === 'reload-detail') loadDetail();
+  const review = ev.target.closest('button[data-act="open-review"]');
+  if (review) { current = review.dataset.id; currentTab = 'tasks'; refreshAll(); return; }
+  if (ev.target.closest('button[data-act="post-note"]')) postNote();
 });
+
+/** 往当前会话留一条言。内容和署名原样交给接口，接口负责长度校验和落盘。 */
+async function postNote() {
+  const text = $('note-text')?.value.trim() ?? '';
+  if (!text) { toast('留言内容不能为空', true); return; }
+  const btn = $('detail').querySelector('button[data-act="post-note"]');
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/session/notes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: current, text, by: $('note-by')?.value.trim() || '' }),
+    });
+    toast('已留言，下一位接单的成员会在指令开头看到');
+    // 发出去的内容不再算草稿：先清空输入框，再重绘（重绘会把没发出去的草稿原样放回去）
+    if ($('note-text')) $('note-text').value = '';
+    await loadDetail();
+  } catch (e) {
+    toast('留言失败：' + e.message, true);
+    if (btn) btn.disabled = false;
+  }
+}
 
 // ---------------------------------------------------------------- S1 顶栏：连接模式 / 桌面占用
 
@@ -791,16 +1020,17 @@ async function loadLock() {
 
 // ---------------------------------------------------------------- S1 看板
 
-/** 列归属：results 是终态权威；运行态靠 SSE 账本推的 liveMap。 */
+/** 列归属：results 是终态权威；运行态靠 SSE 账本推的 liveMap。
+ *  设计稿（v3 第 1.3 节）：approval 单独进「待批准」列，「待验收」不再单列，verifying 留在「执行中」。 */
 function columnOf(task, result, live) {
   if (result) {
     if (result.accepted) return 'done';
-    if (result.status === 'pending') return 'await';
-    return 'done'; // failed / rejected / aborted 都进已完成列，用红pill区分
+    if (result.status === 'pending') return 'await'; // 待批准
+    return 'done'; // failed / rejected / aborted 都进已结束列，用红pill区分
   }
   const phase = live?.phase;
-  if (phase === 'running') return 'run';
-  if (phase === 'verifying' || phase === 'approval') return 'await';
+  if (phase === 'approval') return 'await';
+  if (phase === 'running' || phase === 'verifying') return 'run';
   if (phase === 'accepted' || phase === 'rejected' || phase === 'failed' || phase === 'aborted') return 'done';
   return 'todo';
 }
@@ -809,7 +1039,7 @@ function renderBoard() {
   const box = $('board');
   $('board-session').textContent = current ?? '未选会话';
   const cols = [
-    ['todo', '待派'], ['run', '执行中'], ['await', '待验收'], ['done', '已完成'],
+    ['todo', '待派'], ['run', '执行中'], ['await', '待批准'], ['done', '已结束'],
   ];
   if (!detailData?.tasks?.length) {
     box.innerHTML = cols.map(([k, label]) =>
@@ -818,6 +1048,7 @@ function renderBoard() {
   }
   const results = new Map((detailData.results ?? []).map((r) => [r.taskId, r]));
   const liveMap = liveFor(current);
+  const changes = changesByTask(detailData.activity);
   const buckets = { todo: [], run: [], await: [], done: [] };
   for (const t of detailData.tasks) {
     const r = results.get(t.taskId);
@@ -828,16 +1059,21 @@ function renderBoard() {
     <div class="bcol"><h3>${label}<span class="count">${buckets[k].length}</span></h3>
       <div class="body">${buckets[k].map(({ t, r, live }) => {
         const cls = r ? (r.accepted ? 'good' : (r.status === 'pending' ? 'await' : 'bad'))
-          : (live?.phase === 'running' ? 'run' : (live?.phase === 'verifying' || live?.phase === 'approval' ? 'await' : ''));
+          : (live?.phase === 'running' || live?.phase === 'verifying' ? 'run' : (live?.phase === 'approval' ? 'await' : ''));
         const pill = r ? statusPill(r)
           : live?.phase === 'running' ? '<span class="pill">执行中</span>'
           : live?.phase === 'verifying' ? '<span class="pill warn">待验收</span>'
           : live?.phase === 'approval' ? '<span class="pill warn">待批准</span>'
           : '<span class="pill">待派</span>';
+        // 改动文件数来自任务结束时采集的记录；改了允许范围之外的文件时用黄色标出来
+        const c = changes.get(t.taskId);
+        const changed = c ? (c.collectError
+          ? `<span class="chg" style="color:#ff7b72">改动：采集失败</span>`
+          : `${c.files?.length ? `<span class="chg">改动 ${c.files.length} 个文件</span>` : ''}${c.outOfScope?.length ? `<span class="pill warn" title="${esc(c.outOfScope.slice(0, 20).join('、'))}">范围外 ${c.outOfScope.length}</span>` : ''}`) : '';
         return `<div class="tcard ${cls}" data-task="${esc(t.taskId)}">
           <div class="t">${esc(t.title)}</div>
           <div class="s"><span class="mono">${esc(t.taskId)}</span>${pill}
-            ${r?.driverId || live?.driverId ? `<span class="mono">${esc(r?.driverId || live?.driverId)}</span>` : ''}</div>
+            ${r?.driverId || live?.driverId ? `<span class="mono">${esc(r?.driverId || live?.driverId)}</span>` : ''}${changed}</div>
         </div>`;
       }).join('') || '<div class="empty" style="padding:14px">—</div>'}</div>
     </div>`).join('');
@@ -860,10 +1096,13 @@ async function openDrawer(taskId) {
   const body = $('drawer-body');
   const checks = (result?.verification?.checks || []).map((c) =>
     `<li><span class="${c.ok ? 'y' : 'n'}">${c.ok ? '✓' : '✗'}</span> ${esc(c.name)}：${esc(c.detail)}</li>`).join('');
+  // 这一条任务的动态：分派、改动、受阻、失败，以及别人针对这条任务留的言
+  const records = (d?.activity ?? []).filter((r) => r.taskId === taskId);
   body.innerHTML = `
     <h4>验收明细</h4>
     ${checks ? `<ul class="checks">${checks}</ul>` : '<div class="empty" style="padding:10px">尚未验收（执行中或中断）</div>'}
     ${result?.reason ? `<div class="sub" style="color:#8b929e;margin-top:6px">${esc(result.reason)}</div>` : ''}
+    <h4>动态</h4><div class="sub" style="margin-bottom:4px">这条任务的分派、改动和留言，新的在上。整个会话的动态在会话详情的「动态」标签页</div>${renderTimeline(records)}
     <h4>产物正文</h4><div id="art-slot"><div class="empty" style="padding:10px">读取中…</div></div>
     <h4>路由算式</h4><div id="route-slot"><div class="empty" style="padding:10px">计算中…</div></div>`;
   const [art, route] = await Promise.allSettled([
@@ -922,6 +1161,9 @@ function renderFormRows() {
         <div><label>权限</label><select data-k="permission" class="${inv('permissionNeeded')}">
           ${['read', 'write', 'irreversible'].map((p) => `<option value="${p}"${p === t.permission ? ' selected' : ''}>${p}</option>`).join('')}
         </select></div>
+        <div><label title="选了方案才生效：按这个位置找到方案里对应的成员。没选方案时不发送这一项">位置（用了方案才生效）</label><select data-k="role" class="${inv('role')}">
+          ${ROLES.map((k) => `<option value="${k}"${k === (ROLES.includes(t.role) ? t.role : 'execute') ? ' selected' : ''}>${ROLE_LABEL[k]}</option>`).join('')}
+        </select></div>
         <div><label>最小字节</label><input type="text" data-k="minBytes" value="${esc(t.minBytes)}"></div>
         <div><label>必须包含（逗号分隔）</label><input type="text" data-k="mustContain" value="${esc(t.mustContain)}"></div>
         <div><label>改动目录（留空用整张单的）</label><input type="text" data-k="workspace" class="${inv('workspace')}" value="${esc(t.workspace)}" placeholder="绝对路径"></div>
@@ -945,6 +1187,8 @@ function buildPayload() {
     // 单条任务可以有自己的改动范围；没填的由服务端用整张单的
     ...(t.workspace.trim() ? { workspace: t.workspace.trim() } : {}),
     ...(splitPaths(t.allowed).length ? { allowedPaths: splitPaths(t.allowed) } : {}),
+    // 没选方案时位置没有依据，不发送；服务端对「写了位置却没选方案」返回 400
+    ...($('f-plan').value && ROLES.includes(t.role) ? { role: t.role } : {}),
   }));
   return {
     objective: $('f-objective').value.trim(),
@@ -955,6 +1199,8 @@ function buildPayload() {
     // 选了方案就带上，服务端负责注入铁律与交接格式（前端不重复注入）
     ...($('f-plan').value ? { planId: $('f-plan').value } : {}),
     ...($('f-team').value ? { teamId: $('f-team').value } : {}),
+    // 选了方案、又取消了「执行通过后自动派审查单」时才写 autoReview:false；勾选时不写，由服务端按方案决定
+    ...($('f-plan').value && !$('f-auto-review').checked ? { autoReview: false } : {}),
     // 服务端默认不派给模拟成员；只有勾选「允许模拟成员」时才放开
     ...($('f-allow-mock').checked ? { excludeMocks: false } : {}),
   };
@@ -1009,7 +1255,7 @@ async function submitDispatch() {
     toast(`已派单：${r.taskCount} 个任务，会话 ${r.sessionId}`);
     current = r.sessionId;
     currentTab = 'tasks';
-    $('dispatch-card').hidden = true;
+    closePanels();
     await refreshAll();
   } catch (e) {
     if (e.status === 409) {
@@ -1057,12 +1303,16 @@ $('dispatch-card').addEventListener('click', (ev) => {
             title: t.title ?? '', brief: t.brief ?? '',
             caps: (t.requiredCapabilities ?? []).map((c) => (typeof c === 'string' ? c : c.id)).join(', '),
             permission: t.permissionNeeded ?? 'write',
+            role: ROLES.includes(t.role) ? t.role : 'execute',
             output: t.outputPath ?? '', minBytes: String(t.acceptance?.minBytes ?? 1),
             mustContain: (t.acceptance?.mustContain ?? []).join(', '),
             workspace: t.workspace ?? '', allowed: (t.allowedPaths ?? []).join(', '),
           }));
           if (typeof p.workspace === 'string') $('f-workspace').value = p.workspace;
           if (Array.isArray(p.allowedPaths)) $('f-allowed').value = p.allowedPaths.join(', ');
+          // JSON 里写了 autoReview 才改勾选框；没写相当于默认勾选
+          if (p.autoReview === false) $('f-auto-review').checked = false;
+          else if (p.autoReview === true) $('f-auto-review').checked = true;
         }
       } catch { toast('JSON 不合法，保留表单原内容', true); return; }
     }
@@ -1078,23 +1328,37 @@ $('dispatch-card').addEventListener('click', (ev) => {
 
 $('f-plan').addEventListener('change', updatePlanHint);
 
+/** 面板区：派单 / 方案与团队从顶栏唤出时占满内容区，替代三栏；「返回看板」回到三栏。 */
+function closePanels() {
+  $('panel-zone').hidden = true;
+  $('stage').hidden = false;
+}
+
+function openPanel(which) {
+  $('panel-zone').hidden = false;
+  $('stage').hidden = true;
+  $('dispatch-sec').hidden = which !== 'dispatch';
+  $('presets-sec').hidden = which !== 'presets';
+}
+
+$('panel-zone').addEventListener('click', (ev) => {
+  if (ev.target.closest('button[data-act="close-panel"]')) closePanels();
+});
+
 document.querySelector('header').addEventListener('click', (ev) => {
   const t = ev.target.closest('button[data-act="toggle-presets"]');
   if (t) {
-    const sec = $('presets-sec');
-    sec.hidden = !sec.hidden;
-    if (!sec.hidden) { loadPresets(); sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+    const open = $('panel-zone').hidden || $('presets-sec').hidden;
+    if (open) { openPanel('presets'); loadPresets(); } else closePanels();
     return;
   }
   const btn = ev.target.closest('button[data-act="new-dispatch"]');
   if (!btn) return;
-  const card = $('dispatch-card');
-  card.hidden = !card.hidden;
-  if (!card.hidden) {
-    renderFormRows();
-    renderDispatchPickers();
-    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
+  const open = $('panel-zone').hidden || $('dispatch-sec').hidden;
+  if (!open) { closePanels(); return; }
+  openPanel('dispatch');
+  renderFormRows();
+  renderDispatchPickers();
 });
 
 // ---------------------------------------------------------------- 任务执行可视化
@@ -1138,6 +1402,8 @@ function renderAgentTasks() {
   const r = agentCurrent;
   const p = r.progress;
   $('agent-percent').textContent = `${p.percent}%`;
+  // 有批次在跑时自动展开；收起由人决定，这里不强制关闭
+  if (!p.allDone) $('agent-fold').open = true;
   const rows = r.tasks.map((t, i) => `<div class="atask ${t.status === 'in_progress' ? 'running' : ''} ${t.status === 'completed' ? 'done' : ''}" data-tid="${esc(t.id)}">
     <span class="num">${i + 1}</span>
     <span class="abadge ${esc(t.status)}">${A_CN[t.status] ?? esc(t.status)}</span>
@@ -1336,6 +1602,9 @@ function renderPlanTasks() {
       <button class="ghost danger" data-pact="plan-del-task">删除</button></div>
     <div class="grid">
       <div><label>标题</label><input type="text" data-pk="title" value="${esc(t.title)}"></div>
+      <div><label title="由方案里的哪个位置做，不写按「执行」算">位置</label><select data-pk="role">
+        ${ROLES.map((k) => `<option value="${k}"${k === (ROLES.includes(t.role) ? t.role : 'execute') ? ' selected' : ''}>${ROLE_LABEL[k]}</option>`).join('')}
+      </select></div>
       <div><label>能力（逗号分隔）</label><input type="text" data-pk="caps" value="${esc((t.caps ?? []).join(', '))}"></div>
       <div class="full"><label>指令 brief</label><textarea data-pk="brief">${esc(t.brief)}</textarea></div>
       <div><label>最小字节</label><input type="text" data-pk="minBytes" value="${esc(t.minBytes ?? 1)}"></div>
@@ -1361,10 +1630,14 @@ function renderDispatchPickers() {
 
 function updatePlanHint() {
   const p = presetsData.plans.find((x) => x.id === $('f-plan').value);
-  $('f-plan-hint').textContent = p
-    ? `将注入 ${p.rules?.length ?? 0} 条铁律与交接格式${p.tasks?.length ? `，含 ${p.tasks.length} 个模板任务` : '（无模板任务，需手填）'}`
-    : '';
+  if (!p) { $('f-plan-hint').textContent = ''; return; }
+  const reviewer = p.roles?.review?.driverId;
+  const auto = !reviewer
+    ? '。方案的审查位置没有指定成员，不会自动派审查单'
+    : (!$('f-auto-review').checked ? '' : `。执行通过后自动派审查单给 ${reviewer}`);
+  $('f-plan-hint').textContent = `将注入 ${p.rules?.length ?? 0} 条铁律与交接格式${p.tasks?.length ? `，含 ${p.tasks.length} 个模板任务` : '（无模板任务，需手填）'}${auto}`;
 }
+$('f-auto-review').addEventListener('change', updatePlanHint);
 
 /** 套用模板：只填原始模板，不填展开后的 brief —— 展开由服务端做，避免铁律注入两遍。 */
 function applyPlanTemplate() {
@@ -1375,6 +1648,7 @@ function applyPlanTemplate() {
     formTasks = p.tasks.map((t) => ({
       title: t.title ?? '', brief: t.brief ?? '',
       caps: (t.caps ?? []).join(', '), permission: t.permission ?? 'write',
+      role: ROLES.includes(t.role) ? t.role : 'execute',
       output: t.output ?? '', minBytes: String(t.minBytes ?? 1),
       mustContain: (t.mustContain ?? []).join(', '),
       workspace: t.workspace ?? '', allowed: (t.allowedPaths ?? []).join(', '),
@@ -1462,17 +1736,25 @@ $('presets-sec').addEventListener('input', (ev) => {
     return;
   }
   const pTask = el.closest('.ftask[data-pidx]');
+  // 下拉框在部分浏览器里只触发 change、不触发 input：两处都写回，重复写入同一个值没有副作用
   if (pTask && el.dataset.pk) {
     const t = planDraft.tasks[Number(pTask.dataset.pidx)];
     const k = el.dataset.pk;
+    if (!t) return;
     if (k === 'caps' || k === 'mustContain' || k === 'allowedPaths') t[k] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
     else if (k === 'minBytes') t[k] = Number(el.value) || 1;
+    else if (k === 'role') t[k] = ROLES.includes(el.value) ? el.value : 'execute';
     else t[k] = el.value;
   }
 });
 
 $('presets-sec').addEventListener('change', (ev) => {
   const el = ev.target;
+  const pTaskSel = el.closest('.ftask[data-pidx]');
+  if (pTaskSel && el.dataset.pk) {
+    const t = planDraft.tasks[Number(pTaskSel.dataset.pidx)];
+    if (t && el.dataset.pk === 'role') { t.role = ROLES.includes(el.value) ? el.value : 'execute'; return; }
+  }
   if (el.id === 'team-pick') {
     const t = presetsData.teams.find((x) => x.id === el.value);
     teamDraft = t ? structuredClone(t) : newTeamDraft();
@@ -1577,7 +1859,7 @@ $('presets-sec').addEventListener('click', async (ev) => {
   }
   if (act === 'plan-add-task') {
     planDraft.tasks = planDraft.tasks ?? [];
-    planDraft.tasks.push({ title: '', brief: '', caps: ['file-write'], permission: 'write', output: '', minBytes: 1, mustContain: [], workspace: '', allowedPaths: [] });
+    planDraft.tasks.push({ title: '', brief: '', caps: ['file-write'], permission: 'write', role: 'execute', output: '', minBytes: 1, mustContain: [], workspace: '', allowedPaths: [] });
     renderPlanTasks();
     return;
   }
@@ -1687,24 +1969,26 @@ function renderMembers() {
   const el = $('members-body');
   if (!el) return;
   if (!driversData.length) { el.innerHTML = '<div class="empty">没有配置成员</div>'; return; }
-  el.innerHTML = `<table><thead><tr><th>成员</th><th>类型</th><th>探活</th><th>熔断</th><th></th></tr></thead><tbody>
-    ${driversData.map((d) => {
-      const c = d.circuit ?? { tripped: false };
-      const state = c.tripped
-        ? `<span class="pill warn">${c.manual ? '手动熔断' : '已熔断'}</span>
-           <div class="fp">${esc(c.reason)}</div><div class="fp">${fmtTime(c.expiresAt)} 自动恢复</div>`
-        : '<span class="fp">正常</span>';
-      return `<tr data-driver="${esc(d.id)}">
-        <td class="mono">${esc(d.id)}</td>
-        <td class="mono">${esc(d.kind)}</td>
-        <td>${d.ok ? '<span class="dot ok"></span>可用' : '<span class="dot bad"></span>不可用'}${d.detail ? `<div class="fp">${esc(d.detail)}</div>` : ''}</td>
-        <td>${state}</td>
-        <td style="white-space:nowrap">${c.tripped
-          ? '<button class="ghost" data-mact="reset">解除</button>'
-          : '<button class="ghost" data-mact="trip">熔断</button>'}</td>
-      </tr>`;
-    }).join('')}
-  </tbody></table>`;
+  // 右栏 360px：卡片形态，一行读 id/类型/cost，第二行 detail，第三行熔断与操作
+  el.innerHTML = driversData.map((d) => {
+    const c = d.circuit ?? { tripped: false };
+    const state = c.tripped
+      ? `<span class="pill warn">${c.manual ? '手动熔断' : '已熔断'}</span>
+         <span class="fp">${esc(c.reason || '')}${c.expiresAt ? ` · ${fmtTime(c.expiresAt)} 恢复` : ''}</span>`
+      : '<span class="fp">未熔断</span>';
+    return `<div class="mcard" data-driver="${esc(d.id)}">
+      <div class="m1">
+        <span class="dot ${d.ok ? 'ok' : 'bad'}"></span>
+        <b class="mono">${esc(d.id)}</b>
+        <span class="pill">${esc(d.kind)}</span>
+        <span class="fp">cost ${esc(d.cost ?? '—')}</span>
+      </div>
+      ${d.detail ? `<div class="m2" title="${esc(d.detail)}">${esc(d.detail)}</div>` : ''}
+      <div class="m3">${state}<span style="flex:1"></span>${c.tripped
+        ? '<button class="ghost" data-mact="reset">解除</button>'
+        : '<button class="ghost" data-mact="trip">熔断</button>'}</div>
+    </div>`;
+  }).join('');
 }
 
 /** 操作人署名：门槛确认和手动熔断都记这个名字。只存在本机浏览器里。 */
@@ -1715,7 +1999,7 @@ function operatorName() {
 $('members-sec').addEventListener('click', async (ev) => {
   const btn = ev.target.closest('button[data-mact]');
   if (!btn) return;
-  const driverId = btn.closest('tr[data-driver]')?.dataset.driver;
+  const driverId = btn.closest('[data-driver]')?.dataset.driver;
   const act = btn.dataset.mact;
   let reason = null;
   if (act === 'trip') {

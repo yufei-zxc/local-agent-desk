@@ -394,13 +394,35 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
   // 指定成员（可选）：只影响排序，不绕能力/探活/并发三道硬约束。
   const preferDriverId = body.driverId ? String(body.driverId) : null;
 
+  // 任务可以单独写「由哪个位置做」（role）。位置对应的成员表在 meta.roles 里，选了方案时由方案展开带入。
+  // 任务写了位置却没有成员表（没选方案）时直接拒绝：不能悄悄改成随便派。
+  let anyRole = false;
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i];
+    if (!task.role) continue;
+    if (!task.meta?.roles || typeof task.meta.roles !== 'object') {
+      return {
+        status: 400,
+        payload: {
+          error: `任务 ${task.taskId} 写了位置「${task.role}」，但这次派单没有选方案，对应不到成员`,
+          field: 'role', index: i,
+        },
+      };
+    }
+    anyRole = true;
+  }
+  /**
+   * 某条任务优先派给谁：写了位置就查位置对应的成员，查不到再用整张单指定的成员，都没有就按路由打分。
+   */
+  const preferOf = (task) => (task.role ? (task.meta.roles[task.role] ?? preferDriverId) : preferDriverId) || null;
+
   // 路由预览判定是否涉及 GUI 成员：涉及才拿锁，mock 单不受限。
   // 预览无赢家（并发满/探活挂等瞬态硬约束淘汰）时不能判「不涉及 GUI」：
   // 运行开始时会重新路由，瞬态约束解除后 GUI 成员仍可能接单 → 按能力资格兜底判定。
   let gui = false;
   let guiDriver = null;
   for (const task of tasks) {
-    const decision = controller.previewRoute(task, excludeKinds, preferDriverId);
+    const decision = controller.previewRoute(task, excludeKinds, preferOf(task));
     const kind = decision.picked?.driver?.kind;
     if (kind && GUI_KINDS.has(kind)) { gui = true; guiDriver = decision.picked.driver.id; break; }
     if (!decision.picked) {
@@ -463,6 +485,22 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
     });
   } catch (error) { safeLog('dispatch-agent-tasks-failed', error); }
 
+  // 选了方案并要求「执行通过后自动派审查」：把审查约定记在会话目录里。
+  // 这一单收尾时由面板据此另发一张审查单（见 autoReview.mjs）。记失败不撤销派单，只留日志。
+  const review = body.autoReview;
+  if (review && typeof review === 'object' && review.driverId) {
+    try {
+      writeFileSync(join(session.dir, 'auto-review.json'), JSON.stringify({
+        state: 'pending',
+        driverId: String(review.driverId).slice(0, 80),
+        duty: typeof review.duty === 'string' ? review.duty.slice(0, 600) : '',
+        forbid: typeof review.forbid === 'string' ? review.forbid.slice(0, 600) : '',
+        handoff: Array.isArray(review.handoff) ? review.handoff.map((s) => String(s).slice(0, 600)).slice(0, 12) : [],
+        createdAt: new Date().toISOString(),
+      }, null, 2), 'utf8');
+    } catch (error) { safeLog('dispatch-auto-review-save-failed', error); }
+  }
+
   // 纪律：不 await。run 的结果/异常都在这里接住并释放锁。
   //  1) 用 then(onOk, onErr) 双参形式 —— onOk 自身抛错不会被 onErr 接住，
   //     否则成功单会被当成失败单二次 finish，把 phase/error 改写成收尾错误；
@@ -510,7 +548,8 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
       skipDiscussion: body.skipDiscussion ?? true,
       approveIrreversible: false,
       excludeKinds,
-      driverId: preferDriverId,
+      // 有任务写了位置时按任务分别指定成员，否则沿用整张单指定一个成员的做法
+      driverId: anyRole ? preferOf : preferDriverId,
       ...(runHooks ? { hooks: runHooks } : {}),
     }));
   } catch (error) {
@@ -531,6 +570,15 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
   }
 
   return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
+}
+
+/**
+ * 续跑时沿用派单时的成员指定：任务写了位置，就查位置对应的成员；没写返回 null。
+ * 位置对应的成员表是派单时写进 tasks.json 的 meta.roles，续跑不重新查方案，避免方案改了之后换人。
+ */
+export function rolePreferenceOfTask(task) {
+  if (!task?.role) return null;
+  return task.meta?.roles?.[task.role] ?? null;
 }
 
 /**

@@ -165,6 +165,9 @@ function normalizeTaskTemplate(raw, i) {
     }
     if (!allowedPaths.includes(value)) allowedPaths.push(value);
   }
+  // 由哪个位置做：不写表示派单时再定；写了必须是三个位置之一
+  const role = str(raw.role, 20).toLowerCase();
+  if (role && !ROLES.includes(role)) throw new PresetError(`tasks[${i}].role 只能是 ${ROLES.join(' / ')}`, `tasks[${i}].role`);
   return {
     title,
     brief: str(raw.brief, 8000),
@@ -175,6 +178,7 @@ function normalizeTaskTemplate(raw, i) {
     mustContain: strArray(raw.mustContain, 20),
     workspace,
     allowedPaths,
+    role,
   };
 }
 
@@ -482,6 +486,7 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
       acceptance: { minBytes: t.minBytes, mustContain: t.mustContain },
       ...(t.workspace ? { workspace: t.workspace } : {}),
       ...(t.allowedPaths?.length ? { allowedPaths: t.allowedPaths } : {}),
+      ...(t.role ? { role: t.role } : {}),
     }));
 
   if (!srcTasks.length) {
@@ -497,8 +502,12 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
     const must = Array.isArray(acceptance.mustContain) ? acceptance.mustContain.slice() : [];
     for (const a of anchors) if (!must.includes(a)) must.push(a);
     if (must.length) acceptance.mustContain = must;
+    // 每条任务归一个位置：没写按「执行」算。位置对应的成员在派单时由 meta.roles 查出来
+    const role = String(t.role ?? '').trim().toLowerCase() || 'execute';
+    if (!ROLES.includes(role)) throw new PresetError(`任务 ${i + 1} 的位置只能是 ${ROLES.join(' / ')}，现在写的是「${t.role}」`, `tasks[${i}].role`);
     return {
       ...t,
+      role,
       brief,
       acceptance,
       meta: {
@@ -517,6 +526,11 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
     || plan.objective
     || plan.name;
 
+  // 执行通过后自动派审查：方案的审查位置有成员、这一单里有执行类任务、调用方没有关掉时才带上。
+  // 带上的是一份「审查约定」，面板在执行会话收尾时据此另发一张审查单（见 panel/autoReview.mjs）。
+  const reviewer = plan.roles?.review?.driverId || null;
+  const wantsReview = body.autoReview !== false && Boolean(reviewer) && tasks.some((t) => t.role !== 'review');
+
   // excludeMocks、driverId、workspace、allowedPaths 是派单接口的参数，和方案无关：
   // 选了方案也要原样带过去，否则会被展开过程悄悄丢掉（例如「演练时放开模拟成员」按默认排除处理）。
   return {
@@ -529,5 +543,13 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
     ...(body.driverId ? { driverId: String(body.driverId) } : {}),
     ...(typeof body.workspace === 'string' && body.workspace.trim() ? { workspace: body.workspace } : {}),
     ...(Array.isArray(body.allowedPaths) ? { allowedPaths: body.allowedPaths } : {}),
+    ...(wantsReview ? {
+      autoReview: {
+        driverId: reviewer,
+        duty: str(plan.roles.review.duty, 600),
+        forbid: str(plan.roles.review.forbid, 600),
+        handoff: plan.handoff?.review ?? [],
+      },
+    } : {}),
   };
 }

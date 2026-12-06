@@ -86,7 +86,24 @@ export function normalizeTask(input, opts = {}) {
     // 这里是按清单返回字段的，新增字段必须显式写在这里，漏了不会报错，只会悄悄丢掉。
     workspace: normalizeWorkspace(input.workspace),
     allowedPaths: normalizeAllowedPaths(input.allowedPaths),
+    // 由哪个位置做（例如 execute / review）：可选。有哪些位置、每个位置是哪个成员，由方案决定。
+    role: normalizeRole(input.role),
   };
+}
+
+/**
+ * 由哪个位置做：可选；填了必须是小写标识（字母、数字、短横线，最多 20 个字符）。
+ * 这里不限制具体有哪几个位置，位置清单归方案管；写错格式在这里就拒绝。
+ */
+function normalizeRole(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw new TaskProtocolError('role 必须是字符串（由哪个位置做，例如 execute / review）', 'role');
+  const value = raw.trim();
+  if (!value) return null;
+  if (!/^[a-z][a-z0-9-]{0,19}$/.test(value)) {
+    throw new TaskProtocolError(`role 只能是小写字母开头的标识（字母、数字、短横线，最多 20 个字符）：${value}`, 'role');
+  }
+  return value;
 }
 
 /** 改动目录：可选；填了必须是绝对路径。返回 null 表示没填。 */

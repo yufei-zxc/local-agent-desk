@@ -508,6 +508,14 @@ export class ActivityTracker {
     return next;
   }
 
+  /**
+   * 等已经排队的快照全部做完。收尾之后要读改动记录的调用方（例如自动派审查单）先等它，
+   * 否则执行会话刚结束时改动记录可能还没写完，读到的清单会是空的。
+   */
+  idle() {
+    return this.#queue.then(() => undefined, () => undefined);
+  }
+
   #warn(action, error, task) {
     try {
       this.log({ at: new Date().toISOString(), action, taskId: task?.taskId ?? null, error: error?.message ?? String(error) });

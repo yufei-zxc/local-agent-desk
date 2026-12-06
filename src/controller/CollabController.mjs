@@ -97,6 +97,7 @@ export class CollabController {
    * @param {{id: string, dir: string, startedAt: string}} [input.session] 预建会话（S1 工作台钩子：
    *   派单接口要先同步返回 sessionId，故允许外部用 createSessionDir 建好目录再传入；不给则内部自建）
    * @param {boolean} [input.approveIrreversible] 粗粒度放行全部不可逆动作（建议改用 resume 逐条批准）
+   * @param {string|Function} [input.driverId] 指定成员：整张单共用一个成员编号；也可以是「任务 → 成员编号或 null」的函数，按任务分别指定
    * @param {{beforeAssign?: Function, afterTask?: Function}} [input.hooks] 可选挂钩，默认不执行任何操作：
    *   beforeAssign({task, driver, session}) 在成员接单之前调用，可以返回一个替换后的任务（例如指令前面带上进度摘要）；
    *   afterTask({task, result, session}) 在每条任务结束后调用，不等待
@@ -243,6 +244,8 @@ export class CollabController {
    * @param {string} input.sessionDir
    * @param {Array<{taskId: string, decision: 'approve'|'reject', note?: string, decidedBy?: string}>} input.decisions
    * @param {number} [input.pollIntervalMs]
+   * @param {string[]} [input.excludeKinds] 同 run：要排除的成员类型。不传表示不排除（保持原来的行为）
+   * @param {string|Function} [input.driverId] 同 run：指定成员，可以是「任务 → 成员编号」的函数
    */
   async resume(input = {}) {
     const { sessionDir, decisions = [], pollIntervalMs } = input;
@@ -317,6 +320,9 @@ export class CollabController {
         approvedTaskIds: approvedIds,
         pollIntervalMs,
         hooks: input.hooks,
+        // 续跑时沿用派单时的成员指定（含按任务的位置），否则批准后重跑的任务会换人
+        excludeKinds: input.excludeKinds,
+        driverId: input.driverId,
       });
       byId.set(task.taskId, serializeResult(r));
       this.#afterTask(r, session, ledger, input);
@@ -392,7 +398,10 @@ export class CollabController {
       };
     }
 
-    const decision = this.#route(task, input.excludeKinds, input.driverId);
+    // 指定成员：整张单共用一个成员编号；也可以按任务给（参数是任务，返回成员编号或 null），
+    // 这样任务可以单独写「由哪个位置做」。指定只影响排序，能力、探活、并发三道硬约束照常生效。
+    const prefer = typeof input.driverId === 'function' ? input.driverId(task) : input.driverId;
+    const decision = this.#route(task, input.excludeKinds, prefer);
     if (!decision.picked) {
       const detail = decision.rejected.map((r) => `${r.driverId}: ${r.reason}`).join('；');
       ledger({
