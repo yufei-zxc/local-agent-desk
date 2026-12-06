@@ -75,6 +75,16 @@
       "$comment": "已接通（2026-12-04 14:36 真机验证通过）。前置：WorkBuddy 以 --remote-debugging-port=9223 启动（双击 wb-restart-with-cdp.cmd，每次重启应用后都要重跑），选择器已 calibrated。硬约束：应用只有 1 个 renderer 页面，driver 与用户共享同一视图——派单期间不得切换会话，否则 readResult 会读到别的会话。改版后重跑 scripts/probe-ui.mjs 重新校准。"
     },
     {
+      "id": "qwenwork-ui",
+      "kind": "qwenwork",
+      "enabled": true,
+      "cost": 3,
+      "endpoint": "http://127.0.0.1:9225",
+      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/qwenwork-selectors.json",
+      "capabilities": { "file-write": 0.92, "local-exec": 0.9, "doc-gen": 0.9, "gui-control": 0.85 },
+      "$comment": "千问办公（QwenWork 2.4.4）。前置：QwenWorkCN.exe --remote-debugging-port=9225（Launcher.exe 不转发调试参数）；选择器已 calibrated，会话锁用 URL 的 chat id。"
+    },
+    {
       "id": "dsh",
       "kind": "dsh",
       "enabled": false,

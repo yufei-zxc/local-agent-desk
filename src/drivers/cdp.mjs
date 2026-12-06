@@ -30,12 +30,13 @@ export async function listTargets(endpoint = 'http://127.0.0.1:9222', timeoutMs 
   }
 }
 
-/** 按条件挑 target。 */
+/** 按条件挑 target。urlExcludes 用于排除设置窗、工具窗这类非任务页。 */
 export function pickTarget(targets, matcher) {
-  const { type = 'page', urlIncludes = [] } = matcher ?? {};
+  const { type = 'page', urlIncludes = [], urlExcludes = [] } = matcher ?? {};
   return targets.find((t) => {
     if (type && t.type !== type) return false;
     const url = t.url ?? '';
+    if (urlExcludes.some((s) => url.includes(s))) return false;
     return urlIncludes.length === 0 || urlIncludes.some((s) => url.includes(s));
   }) ?? null;
 }

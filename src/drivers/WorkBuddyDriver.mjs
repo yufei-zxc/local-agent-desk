@@ -40,8 +40,15 @@ const SELECTORS_PATH = fileURLToPath(new URL('./workbuddy-selectors.json', impor
  *   unknown  —— 页面读不到，或跟踪码从未被确认过（渲染延迟），不能妄断
  *   unlocked —— 没有锁（旧句柄兼容），保持原行为
  */
-export function sessionLockVerdict(text, lock) {
-  if (!lock?.trackId) return { state: 'unlocked' };
+export function sessionLockVerdict(text, lock, currentUrl = null) {
+  if (!lock) return { state: 'unlocked' };
+  // URL 模式：会话切换会改 hash 里的 chat id，不依赖正文是否还在渲染
+  if (lock.mode === 'url') {
+    if (!lock.url || typeof currentUrl !== 'string') return { state: 'unknown' };
+    if (currentUrl === lock.url) return { state: 'match' };
+    return { state: lock.confirmed ? 'switched' : 'unknown' };
+  }
+  if (!lock.trackId) return { state: 'unlocked' };
   if (typeof text !== 'string') return { state: 'unknown' };
   if (text.includes(lock.trackId)) return { state: 'match' };
   return { state: lock.confirmed ? 'switched' : 'unknown' };
@@ -96,7 +103,7 @@ export class WorkBuddyDriver extends MemberBase {
     const target = pickTarget(targets, sel.target);
     if (!target) {
       throw new CdpError(
-        `未找到 WorkBuddy 页面 target（期望 url 含 ${(sel.target.urlIncludes ?? []).join(' / ') || '任意'}）。` +
+        `未找到 ${sel.name ?? 'WorkBuddy'} 页面 target（期望 url 含 ${(sel.target.urlIncludes ?? []).join(' / ') || '任意'}）。` +
         `当前：${targets.map((t) => `${t.type}:${(t.url || '').slice(0, 50)}`).join(' | ') || '空'}`,
       );
     }
@@ -144,7 +151,7 @@ export class WorkBuddyDriver extends MemberBase {
         }
         return {
           ok: true,
-          detail: 'WorkBuddy 可驱动',
+          detail: `${sel.name ?? 'WorkBuddy'} 可驱动`,
           meta: { url, composer: sel.ui.composer },
         };
       } finally {
@@ -246,12 +253,28 @@ export class WorkBuddyDriver extends MemberBase {
         throw new CdpError('发送未生效：指令仍在输入框里，且页面无执行标记');
       }
 
-      // P0-A：布防会话锁。跟踪码刚随指令发出，应已渲染在消息正文里；
-      // 见到了才标记 confirmed，之后任何一轮见不到即判「会话被切换」。
-      // 若此刻还没渲染出来（lockSeen=false），先不确认，避免把渲染延迟误判成切换。
+      // P0-A：布防会话锁。默认用正文跟踪码；URL 模式用 hash 里的 chat id
+      // （千问办公切会话会改 URL，正文在切换动画里可能短暂读不到，不能一次读空就判切走）。
+      const lockMode = sel.session?.mode === 'url' ? 'url' : 'text';
+      let lockedUrl = after.url;
+      if (lockMode === 'url') {
+        // 发送后应用可能还在建会话：URL 会从草稿页跳到 chat=xxx。等它连续两次不变再锁，
+        // 否则会把草稿页 URL 当会话指纹，下一次轮询就误判「会话被切换」。
+        let last = after.url;
+        let stable = 0;
+        for (let i = 0; i < 12; i += 1) {
+          await sleep(400);
+          const current = await session.url().catch(() => last);
+          if (current && current !== last) { last = current; stable = 0; }
+          else { stable += 1; if (stable >= 2) break; }
+        }
+        lockedUrl = last;
+      }
       const lockSeen = after.tail.includes(trackId);
-      const sessionLock = { trackId, confirmed: lockSeen };
-      steps.push({ step: 'session-lock', ok: lockSeen, trackId });
+      const sessionLock = lockMode === 'url'
+        ? { mode: 'url', url: lockedUrl, confirmed: true }
+        : { trackId, confirmed: lockSeen };
+      steps.push({ step: 'session-lock', ok: lockMode === 'url' ? Boolean(lockedUrl) : lockSeen, trackId, mode: lockMode, url: lockMode === 'url' ? lockedUrl : undefined });
 
       const handle = {
         handleId: `wb-${randomUUID().slice(0, 8)}`,
@@ -259,7 +282,7 @@ export class WorkBuddyDriver extends MemberBase {
         driverId: this.id,
         assignedAt: Date.now(),
         steps,
-        url: after.url,
+        url: lockedUrl,
         sessionLock,
       };
       this._jobs.set(handle.handleId, {
@@ -291,9 +314,11 @@ export class WorkBuddyDriver extends MemberBase {
     let pageTail = '';
     let pageError = null;
     let fullText = null;
+    let currentUrl = null;
     try {
       const { session } = await this.#connect();
       try {
+        currentUrl = await session.url().catch(() => null);
         const text = await session.bodyText();
         fullText = text;
         pageTail = text.slice(-600);
@@ -310,7 +335,7 @@ export class WorkBuddyDriver extends MemberBase {
     // 单渲染进程里 readResult 读到的永远是「当前屏幕上的会话」，用户切走后
     // 若继续判定，就会把别人的会话状态当成本任务结果。这里显式失败，不静默读错。
     // 页面连不上（fullText=null）时无法比对，保持原行为并如实暴露 pageError。
-    const verdict = sessionLockVerdict(fullText, job.sessionLock);
+    const verdict = sessionLockVerdict(fullText, job.sessionLock, currentUrl);
     if (verdict.state === 'match') job.sessionLock.confirmed = true;
     if (verdict.state === 'switched') {
       return {

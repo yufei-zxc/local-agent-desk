@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockDriver } from '../src/drivers/MockDriver.mjs';
 import { WorkBuddyDriver, sessionLockVerdict } from '../src/drivers/WorkBuddyDriver.mjs';
+import { pickTarget } from '../src/drivers/cdp.mjs';
 import { createDrivers } from '../src/drivers/factory.mjs';
 import { assertDriver } from '../src/drivers/MemberDriver.mjs';
 import { checkSelectors, buildPrompt, inspectArtifact } from '../src/drivers/driverUtils.mjs';
@@ -68,6 +69,9 @@ console.log('\n[1] 契约与工厂');
   eq('工厂能实例化 workbuddy', drivers.map((x) => x.kind), ['workbuddy']);
   eq('无跳过项', skipped.length, 0);
 
+  const qwen = createDrivers([{ id: 'qwenwork-ui', kind: 'qwenwork', enabled: true }]);
+  eq('工厂能实例化 qwenwork', qwen.drivers.map((x) => [x.id, x.kind]), [['qwenwork-ui', 'qwenwork']]);
+
   const off = createDrivers([{ id: 'workbuddy', kind: 'workbuddy', enabled: false }]);
   eq('enabled:false 被跳过', off.skipped.length, 1);
 }
@@ -95,7 +99,17 @@ console.log('\n[2] 校准闸门（核心安全边界）');
   ok('失败原因是连不上调试端口', /无法连接|超时/.test(h2.detail), h2.detail);
 }
 
-console.log('\n[3] checkSelectors 校验');
+console.log('\n[3] target 选择：设置窗不能抢主窗');
+{
+  const settings = { type: 'page', url: 'file:///.../renderer/index.html?windowAppId=settings&windowKind=settings' };
+  const main = { type: 'page', url: 'file:///.../renderer/index.html?wbSeedToken=abc' };
+  const sel = { type: 'page', urlIncludes: ['renderer/index'], urlExcludes: ['windowKind=settings', 'windowAppId=settings'] };
+  ok('设置窗排在前面也被跳过', pickTarget([settings, main], sel) === main);
+  ok('只有设置窗时明确找不到', pickTarget([settings], sel) === null);
+  ok('无排除规则时保持旧行为', pickTarget([settings, main], { type: 'page', urlIncludes: ['renderer/index'] }) === settings);
+}
+
+console.log('\n[4] checkSelectors 校验');
 {
   eq('空对象不合格', checkSelectors({}).ok, false);
   const missing = checkSelectors({ _status: 'uncalibrated', ui: {} }).missing;
@@ -108,7 +122,7 @@ console.log('\n[3] checkSelectors 校验');
   }).ok);
 }
 
-console.log('\n[4] 指令拼接与产物检查');
+console.log('\n[5] 指令拼接与产物检查');
 {
   const prompt = buildPrompt({ ...TASK, acceptance: { minBytes: 20, mustContain: ['说明', '结论'] } });
   ok('指令含绝对产物路径', prompt.includes(TASK.outputPath));
@@ -120,7 +134,7 @@ console.log('\n[4] 指令拼接与产物检查');
   eq('不存在的产物判为不存在', [miss.exists, miss.size], [false, 0]);
 }
 
-console.log('\n[5] 与路由联动：未校准成员被自动淘汰');
+console.log('\n[6] 与路由联动：未校准成员被自动淘汰');
 {
   const drivers = [
     new WorkBuddyDriver({ selectorsPath: UNCALIBRATED }),
@@ -149,7 +163,7 @@ console.log('\n[5] 与路由联动：未校准成员被自动淘汰');
   ok('任务验收通过', run.results[0].accepted === true, run.results[0].reason);
 }
 
-console.log('\n[6] P0-A 会话锁定（假 CDP 打真实 handler）');
+console.log('\n[7] P0-A 会话锁定（假 CDP 打真实 handler）');
 {
   // 纯函数判定
   eq('无锁 → unlocked', sessionLockVerdict('任意文本', null).state, 'unlocked');
@@ -157,6 +171,9 @@ console.log('\n[6] P0-A 会话锁定（假 CDP 打真实 handler）');
   eq('跟踪码在 → match', sessionLockVerdict('前缀 wb-x 后缀', { trackId: 'wb-x', confirmed: false }).state, 'match');
   eq('确认过又消失 → switched', sessionLockVerdict('别的会话', { trackId: 'wb-x', confirmed: true }).state, 'switched');
   eq('从未确认过消失 → unknown（渲染延迟不误判）', sessionLockVerdict('别的会话', { trackId: 'wb-x', confirmed: false }).state, 'unknown');
+  eq('URL 模式同页 → match', sessionLockVerdict(null, { mode: 'url', url: 'file:///x#chat=a', confirmed: true }, 'file:///x#chat=a').state, 'match');
+  eq('URL 模式换会话 → switched', sessionLockVerdict(null, { mode: 'url', url: 'file:///x#chat=a', confirmed: true }, 'file:///x#chat=b').state, 'switched');
+  eq('URL 读不到 → unknown（不误判）', sessionLockVerdict(null, { mode: 'url', url: 'file:///x#chat=a', confirmed: true }, null).state, 'unknown');
 
   // 集成：假 CDP 会话，走真实 assign/readResult/abort 代码路径
   const LOCK_SEL = join(TMP, 'lock.json');

@@ -827,7 +827,7 @@ export function serializeResult(r) {
  */
 export function costFields(driver, poll) {
   const wallMs = poll?.elapsedMs ?? null;
-  const gui = driver?.kind === 'doubao' || driver?.kind === 'workbuddy';
+  const gui = driver?.kind === 'doubao' || driver?.kind === 'workbuddy' || driver?.kind === 'qwenwork';
   return { driverCost: driver?.cost ?? null, wallMs, desktopMs: gui ? wallMs : 0 };
 }
 

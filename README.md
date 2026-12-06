@@ -1,6 +1,6 @@
 # agent-collab
 
-把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证**。4 个成员可用；核心命题按「链路 + 配置择优」口径已验证（3/4 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。
+把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI + 千问办公 UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证**。5 个成员可用；核心命题按「链路 + 配置择优」口径已验证（2/5 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。
 
 > **接手开发请先读 [`HANDOVER-TO-DOUBAO.md`](./HANDOVER-TO-DOUBAO.md)**：当前真实状态、60 秒上手命令、待办优先级与验收标准、禁区清单、已踩过的坑。
 > 需要历史背景与完整风险清单再读 [`HANDOVER.md`](./HANDOVER.md)。
@@ -14,7 +14,7 @@
 
 ## 形态级限制（派单前必读）
 
-- **两个真成员都是 GUI 附着**：豆包走 CDP 9222、WorkBuddy 走 CDP 9223，共用同一块真人桌面。这不是 bug，是形态——它决定了这个团队**只能在你不用电脑的时候干活**，否则派单会和你抢界面。
+- **三个真成员都是 GUI 附着**：豆包走 CDP 9222、WorkBuddy 走 CDP 9223、千问办公走 CDP 9225，共用同一块真人桌面。这不是 bug，是形态——它决定了这个团队**只能在你不用电脑的时候干活**，否则派单会和你抢界面。
 - **派单期间不要切会话**：WorkBuddy 所有会话共用一个渲染进程，切走即读串。P0-A 会话锁定会检测到切换并显式报 `failed`（`sessionSwitched: true`），但任务本身仍被打断——锁是止损，不是免死。
 - **CLI 路线为何搁置**：WorkBuddy 安装包只有 lite 构建（无 TUI、无 `login` 子命令），且账号非标准版取不到 API Key，两条自助路都已证伪（详见下文 WorkBuddy 成员节）。不要再去扫码或索要 Key。
 - **Mock 产物无实质内容**：文件头自标「由 MockDriver 生成」。验证报告里 mock 命中必须单列，不能拿 mock 证据当真实能力或省钱证据。
@@ -39,6 +39,7 @@ agent-collab/
 │  │  ├─ cdp.mjs               极简 CDP 客户端（零依赖）
 │  │  ├─ doubao-selectors.json 选择器外置，UI 改版只改这里
 │  │  ├─ workbuddy-selectors.json  同上，含校准步骤说明
+│  │  ├─ qwenwork-selectors.json   千问办公选择器，URL 会话锁
 │  │  └─ factory.mjs           按 kind 实例化成员
 │  ├─ controller/
 │  │  ├─ CollabController.mjs  讨论→拆解→路由→执行→验收→汇总→通知，含 resume
@@ -61,7 +62,7 @@ agent-collab/
 │  ├─ mock-e2e.mjs             21 项 P1 全链路 + 失败路径
 │  ├─ p2-routing-approval.mjs  29 项 P2 路由打分 + 批准闸门
 │  ├─ p3-panel-notify.mjs      54 项 P3 面板接口 + 并发锁 + 通知降级
-│  ├─ workbuddy-driver.mjs     43 项 成员契约 + 校准闸门 + 路由淘汰 + 会话锁定
+│  ├─ workbuddy-driver.mjs     50 项 成员契约 + 校准闸门 + 路由淘汰 + 会话锁定
 │  ├─ workbuddy-cli-driver.mjs 87 项 CLI 参数拼装 + 输出解析 + 中止/超时 + 路由淘汰
 │  ├─ credentials.mjs          60 项 凭据优先级 + 多键解析 + 不泄露 token
 │  ├─ config-schema.mjs        12 项 未知键带行号 + 自由键表 + 真实配置零误报
@@ -576,6 +577,26 @@ node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png
 调试端口的安全含义：任何本机进程都能通过它控制该应用界面。用完可以改回不带参数启动。
 
 能力与成本：CLI 路线 `cost: 2`，CDP 路线 `cost: 3`（要占用真人桌面）。
+
+## 千问办公成员（QwenWorkDriver）
+
+千问办公是 Electron 应用（实测 2.4.4-26120201），复用 `WorkBuddyDriver` 的 CDP 代码，只换选择器、端口和会话锁模式。
+
+**启动**：`Launcher.exe` 不会把调试参数转给主进程，必须直接启动版本目录里的 `QwenWorkCN.exe`：
+
+```powershell
+D:\应用\软件\QwenWorkCN\2.4.4-26120201\QwenWorkCN.exe --remote-debugging-port=9225
+```
+
+日常用 `qw-restart-with-cdp.cmd`（会先清进程、再带端口启动并自检），桌面上也放了「千问办公（工作台）」快捷方式，指向同一条命令。
+
+**选择器与锁**：`qwenwork-selectors.json` 已 `calibrated`：
+- 输入框 `div[contenteditable="true"][role="textbox"]`，aria-label「描述任务，输入 / 调用技能」；
+- `Enter` 发送，按钮兜底 `aria-label="发送消息"`；
+- `alwaysNewTask: true`，每单先点 `aria-label="新任务"`，避免写进用户正在看的会话；
+- 会话锁用 `session.mode: "url"`：千问切任务会改 URL 里的 `chat=`，正文在切换动画里可能短暂读空，不能用一次正文缺失判切走；发送后等 URL 连续两次不变再锁，避免把草稿页当会话指纹。
+
+成本 `cost: 3`（占桌面）；配置见 `config/collab.json` 的 `qwenwork-ui`。真机链路已验证：面板派单 → 千问执行 → 产物落盘 → 机器验收通过。
 
 ## 豆包成员（DoubaoDriver）
 

@@ -23,7 +23,7 @@ import { createSessionDir } from '../controller/CollabController.mjs';
 import { readActivity } from './activity.mjs';
 
 /** GUI 附着成员的 kind（占用真人桌面）。workbuddy-cli 是子进程路线，不占桌面。 */
-export const GUI_KINDS = new Set(['doubao', 'workbuddy', 'dsh']);
+export const GUI_KINDS = new Set(['doubao', 'workbuddy', 'qwenwork', 'dsh']);
 
 const ARTIFACT_LIMIT = 256 * 1024;
 const DIFF_LIMIT = 200 * 1024;

@@ -19,6 +19,8 @@ const REGISTRY = {
   // DSH 也是 Electron，复用同一套 CDP 驱动，只换选择器文件与端口（9224）。
   // 没有 CLI：app.asar.unpacked 里只有 libreoffice-kit 与日志导出，主程序在 app.asar 内。
   dsh: (spec) => new WorkBuddyDriver({ ...spec, kind: 'dsh' }),
+  // 千问办公也是 Electron；复用 CDP 驱动，选择器/端口单独配。
+  qwenwork: (spec) => new WorkBuddyDriver({ ...spec, kind: 'qwenwork' }),
 };
 
 /**

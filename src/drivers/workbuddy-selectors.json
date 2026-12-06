@@ -18,7 +18,8 @@
   "endpoint": "http://127.0.0.1:9223",
   "target": {
     "type": "page",
-    "urlIncludes": ["renderer/index"]
+    "urlIncludes": ["renderer/index"],
+    "urlExcludes": ["windowKind=settings", "windowAppId=settings"]
   },
   "ui": {
     "composer": "div[contenteditable=\"true\"]",

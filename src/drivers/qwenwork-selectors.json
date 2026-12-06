@@ -1,0 +1,46 @@
+{
+  "_status": "calibrated",
+  "name": "千问办公",
+  "_calibratedAt": "2026-12-07T00:35:00+08:00",
+  "_target": "千问办公 2.4.4-26120201 / Electron（实测于 127.0.0.1:9225）",
+  "_howCalibrated": [
+    "启动：QwenWorkCN.exe --remote-debugging-port=9225（Launcher.exe 不转发调试参数，必须直接启动版本目录里的主程序）",
+    "探测：CDP /json 只有 1 个 page，URL 含 out/renderer/index.html#windowId=main",
+    "核对：contenteditable 输入框 1 个，aria-label=描述任务，输入/调用技能；发送按钮 aria-label=发送消息；新任务按钮 aria-label=新任务"
+  ],
+  "_evidence": {
+    "composer": "整页唯一的 div[contenteditable=\"true\"][role=\"textbox\"]，aria-label=描述任务，输入/调用技能",
+    "sendButton": "空输入时 aria-label=发送消息 的按钮为 disabled；Enter 为主、按钮为兜底",
+    "newTask": "左上角 aria-label=新任务；点击后回到首页（有什么需要我搞定的？）",
+    "stop": "运行中出现 aria-label=停止 的按钮",
+    "markers": "任务完成页脚显示「任务已完成」；运行中会出现「思考中 / 正在执行」等文案"
+  },
+  "endpoint": "http://127.0.0.1:9225",
+  "session": {
+    "mode": "url"
+  },
+  "target": {
+    "type": "page",
+    "urlIncludes": ["out/renderer/index"],
+    "urlExcludes": ["windowKind=settings", "windowAppId=settings"]
+  },
+  "ui": {
+    "composer": "div[contenteditable=\"true\"][role=\"textbox\"]",
+    "sendKey": "Enter",
+    "sendButton": { "ariaLabel": "发送消息" },
+    "newTaskButton": { "ariaLabel": "新任务" },
+    "stopButton": { "ariaLabel": "停止" },
+    "alwaysNewTask": true
+  },
+  "markers": {
+    "working": ["正在执行命令", "思考中", "正在执行", "正在生成"],
+    "done": ["任务已完成"]
+  },
+  "timing": {
+    "afterClickMs": 800,
+    "afterInsertMs": 400,
+    "afterSendMs": 1500,
+    "pollIntervalMs": 3000,
+    "hardTimeoutMs": 600000
+  }
+}
