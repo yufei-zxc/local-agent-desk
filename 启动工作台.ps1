@@ -1,4 +1,4 @@
-﻿# agent-collab 工作台启动器
+# agent-collab 工作台启动器
 # 双击后：面板没跑就起来，已经在跑就不动它，然后打开浏览器。
 #
 # 两条硬约束（都是实测踩出来的）：
@@ -52,23 +52,41 @@ function Test-PanelAlive($Health) {
   return [bool](Get-Process -Id ([int]$pidProp.Value) -ErrorAction SilentlyContinue)
 }
 
+$script:PanelSuspect = $null
+
 function Find-PanelPort {
-  param([switch]$Confirm, [switch]$Alive)
+  param([switch]$Confirm, [switch]$Alive, [int]$ExpectedPid = 0)
   for ($p = $basePort; $p -lt ($basePort + 10); $p++) {
     $h = Get-PanelHealth $p
     if (-not $h) { continue }
     # -Alive：启动轮询用。不加等待，但要求应答进程确实还活着，
     # 否则会咬住一个正在退出的旧进程、误报「起来了」（复审 Q6 窗口 C）。
     if ($Alive -and -not (Test-PanelAlive $h)) { continue }
+    # 收敛复审 R5：轮询阶段核对「应答的 pid」与「本次 WMI 起的 pid」，
+    # 不一致说明咬住了同端口上别的进程，至少留告警，不静默当成就绪。
+    if ($ExpectedPid -and $h.pid -and ([int]$h.pid -ne $ExpectedPid)) {
+      Write-Host "  [警告] 端口 $p 应答 pid=$($h.pid)，与本次启动 pid=$ExpectedPid 不一致" -ForegroundColor Yellow
+      Write-Log "poll pid mismatch port=$p got=$($h.pid) want=$ExpectedPid"
+    }
     if (-not $Confirm) { return $p }
     $alive = $false
+    $healthy = $false
     foreach ($wait in @(1500, 1000, 2000)) {
       Start-Sleep -Milliseconds $wait
       if (-not (Test-PanelAlive $h)) { $alive = $false; break }
       $alive = $true
-      if (Get-PanelHealth $p) { break }
+      if (Get-PanelHealth $p) { $healthy = $true; break }
     }
-    if ($alive) { return $p }
+    if ($alive -and $healthy) { return $p }
+    if ($alive) {
+      # PID 还在但三次健康探测全失败：进程存活 ≠ 事件循环可用（收敛复审 R5 实测）。
+      # 仍返回该端口以杜绝双实例，但必须明说它可能是卡死的，不能报「就绪」。
+      $script:PanelSuspect = $p
+      Write-Host "  [警告] 端口 $p 的进程还在，但健康探测连续失败，面板可能已卡死。" -ForegroundColor Yellow
+      Write-Host "         为避免起第二个实例，这里不另启面板；请手动检查或结束该进程后重试。" -ForegroundColor Yellow
+      Write-Log "panel suspect port=$p pid=$($h.pid) alive-but-unhealthy"
+      return $p
+    }
   }
   return $null
 }
@@ -123,6 +141,7 @@ if ($port) {
       Start-Sleep -Seconds 25
       exit 1
     }
+    $launchedPid = [int]$res.ProcessId
     Write-Log "launch (detached) pid=$($res.ProcessId) node=$node"
   } catch {
     Write-Host "  [错误] 无法启动：$($_.Exception.Message)" -ForegroundColor Red
@@ -133,7 +152,7 @@ if ($port) {
 
   for ($i = 1; $i -le 15; $i++) {
     Start-Sleep -Seconds 2
-    $port = Find-PanelPort -Alive
+    $port = Find-PanelPort -Alive -ExpectedPid $launchedPid
     if ($port) { break }
   }
   if (-not $port) {

@@ -424,7 +424,12 @@ async function startPanel(config, port) {
     sessionsRoot: config.sessionsRoot,
     presetsPath: join(config.configDir ?? join(ROOT, 'config'), 'presets.json'),
     log: (entry) => {
-      if (entry.error) console.error(`[panel] ${entry.error}`);
+      // 只打 entry.error 会把「没有 error 字段的告警」整条丢掉，
+      // 例如 job-taskid-collision —— 传了 log 也等于没传（收敛复审 R8-A 的实质）。
+      // 除常规 dispatch 外一律输出，保证故障与告警在生产可见。
+      if (!entry || entry.action === 'dispatch') return;
+      const tail = entry.error ?? JSON.stringify(entry);
+      console.error(`[panel] ${entry.action ?? 'event'} ${tail}`);
     },
   });
   const info = await panel.listen(actual, host);

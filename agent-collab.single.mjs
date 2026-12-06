@@ -3101,7 +3101,7 @@ ${problems.join("\n")}`);
 
 // src/panel/workbench.mjs
 import { existsSync as existsSync8, mkdirSync as mkdirSync6, readFileSync as readFileSync6, renameSync as renameSync2, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
-import { extname, isAbsolute as isAbsolute2, join as join7, resolve as resolve2, sep } from "node:path";
+import { basename as basename2, extname, isAbsolute as isAbsolute2, join as join7, resolve as resolve2, sep } from "node:path";
 function readJsonSafe(path, fallback = null) {
   if (!existsSync8(path)) return fallback;
   try {
@@ -3147,7 +3147,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
     let taskId = String(raw.taskId ?? defaultName);
     if (raw.taskId == null) {
       const owner = jobs.taskIndex.get(taskId);
-      if (owner && owner !== session.id && jobs.get(owner)?.phase === "running") {
+      if (owner && owner !== session.id) {
         taskId = `${session.id}-t${i + 1}`;
       }
     }
@@ -3255,8 +3255,14 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
     try {
       opts = compute();
     } catch (error) {
-      safeLog("dispatch-settle-prepare-failed", error);
-      opts = { ok: false, error: error?.message ?? String(error) };
+      let msg = "settle-prepare-failed";
+      try {
+        msg = error?.message ?? String(error);
+      } catch {
+      }
+      if (typeof msg !== "string") msg = "settle-prepare-failed";
+      opts = { ok: false, error: msg };
+      safeLog("dispatch-settle-prepare-failed", { message: msg });
     }
     settle(opts);
   };
@@ -3315,7 +3321,7 @@ function readArtifactFile(sessionDir, taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
   const tasks = readJsonSafe(join7(sessionDir, "tasks.json")) ?? [];
-  const raw = tasks.find((t) => t.taskId === taskId);
+  const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename2(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!raw) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
   const file = resolve2(String(raw.outputPath ?? ""));
   if (!inside(file, sessionDir)) {
@@ -3414,23 +3420,25 @@ var init_workbench = __esm({
         }
         this.state = { driverId, sessionId, busySince: (/* @__PURE__ */ new Date()).toISOString(), pid: this.pid };
         this.#persist();
-        this.#notify("acquire");
+        this.#notify("acquire", this.snapshot());
         return { ok: true };
       }
       /** 只释放自己持有的锁：别的会话结束不能误放当前占用。 */
       release(sessionId) {
         if (this.state && this.state.sessionId === sessionId) {
+          const snap = this.snapshot();
           this.state = null;
           this.#persist();
-          this.#notify("release");
+          this.#notify("release", snap);
         }
       }
       /** 面板进程退出时释放本进程的锁，避免留下死锁文件。 */
       releaseProcess() {
         if (this.state && this.state.pid === this.pid) {
+          const snap = this.snapshot();
           this.state = null;
           this.#persist();
-          this.#notify("releaseProcess");
+          this.#notify("releaseProcess", snap);
         }
       }
       /**
@@ -3439,18 +3447,18 @@ var init_workbench = __esm({
        * 不隔离的话：acquire 处抛错会在 dispatch 的 try 之外逃逸 → 锁泄漏；
        * release 处抛错会阻断调用方后续收尾 → 漏锁 / 顶替原错误。
        */
-      #notify(where) {
+      #notify(where, snap) {
         try {
           this.onChange(this.snapshot());
         } catch (error) {
           try {
-            const snap = this.snapshot();
+            const s = snap ?? this.snapshot();
             this.log({
               at: (/* @__PURE__ */ new Date()).toISOString(),
               action: "gui-lock-notify-failed",
               where,
-              sessionId: snap.sessionId ?? null,
-              driverId: snap.driverId ?? null,
+              sessionId: s.sessionId ?? null,
+              driverId: s.driverId ?? null,
               error: error?.message ?? String(error)
             });
           } catch {
@@ -4322,7 +4330,7 @@ function createPanelServer(opts) {
     onChange: (snap) => hub.broadcast("job.phase", { sessionId: snap.sessionId ?? null, phase: snap.busy ? "lock" : "unlock", lock: snap })
   });
   lock.init();
-  const jobs = new JobRegistry(hub);
+  const jobs = new JobRegistry(hub, { log });
   hub.start();
   const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join9(sessionsRoot, ".agent-tasks.json"), {
     log,
@@ -5112,7 +5120,9 @@ async function startPanel(config, port) {
     sessionsRoot: config.sessionsRoot,
     presetsPath: join10(config.configDir ?? join10(ROOT, "config"), "presets.json"),
     log: (entry) => {
-      if (entry.error) console.error(`[panel] ${entry.error}`);
+      if (!entry || entry.action === "dispatch") return;
+      const tail = entry.error ?? JSON.stringify(entry);
+      console.error(`[panel] ${entry.action ?? "event"} ${tail}`);
     }
   });
   const info = await panel.listen(actual, host);

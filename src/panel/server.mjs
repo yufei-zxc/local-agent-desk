@@ -194,7 +194,7 @@ export function createPanelServer(opts) {
     onChange: (snap) => hub.broadcast('job.phase', { sessionId: snap.sessionId ?? null, phase: snap.busy ? 'lock' : 'unlock', lock: snap }),
   });
   lock.init();
-  const jobs = new JobRegistry(hub);
+  const jobs = new JobRegistry(hub, { log });
   hub.start();
   // 豆包自己的执行步骤进度（与派给成员的 session 任务是两回事，分开存）
   const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join(sessionsRoot, '.agent-tasks.json'), {

@@ -9,10 +9,10 @@
  *  Q7-B  默认 taskId 跨会话撞键 → 仅在真会撞键时加会话前缀，正常单仍是 task-N。
  * 全部用假 driver / 假 hub，不碰真桌面、不写项目目录。
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dispatch, GuiLock, JobRegistry } from '../src/panel/workbench.mjs';
+import { dispatch, GuiLock, JobRegistry, readArtifactFile } from '../src/panel/workbench.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -162,13 +162,17 @@ const MOCK = { id: 'mock-writer', kind: 'mock' };
   ok('两会话事件不再互相错投', e.jobs.sessionOfTask('task-1') !== sB);
 }
 {
-  const e = env({ run: () => Promise.resolve({ ok: true }) });
+  // 收敛复审 R4：finish 有意不清 taskIndex，会话结束后索引仍指向它，
+  // 迟到事件照样错投。故判据放宽为「索引仍指向别的会话」，不再看 phase。
+  const e = env({ driver: MOCK, run: () => Promise.resolve({ ok: true }) });
   const a = dispatch(e.deps, body('doneA'));
   await sleep(120);
   const b = dispatch(e.deps, body('doneB'));
-  ok('前一会话已结束则不撞键，仍用 task-1',
-    e.jobs.sessionOfTask('task-1') === b.payload.sessionId,
-    String(e.jobs.sessionOfTask('task-1')));
+  const sB = b.payload.sessionId;
+  ok('前一会话已结束也仍加前缀（索引未被清）',
+    e.jobs.sessionOfTask(`${sB}-t1`) === sB, String(e.jobs.sessionOfTask(`${sB}-t1`)));
+  ok('task-1 仍指向先一会话，迟到事件不错投',
+    e.jobs.sessionOfTask('task-1') === a.payload.sessionId, String(e.jobs.sessionOfTask('task-1')));
   ok('前一会话记录未被改写', e.jobs.get(a.payload.sessionId)?.phase === 'done');
 }
 {
@@ -180,6 +184,105 @@ const MOCK = { id: 'mock-writer', kind: 'mock' };
     e.logs.some((l) => l.action === 'job-taskid-collision' && l.taskId === 'dup'),
     JSON.stringify(e.logs.map((l) => l.action)));
   ok('撞键日志带 from/to', e.logs.some((l) => l.action === 'job-taskid-collision' && l.to === b.payload.sessionId));
+}
+
+console.log('\n[7] 收敛复审 R1：取值即抛自身的对象也必须收尾');
+{
+  // nasty 的 message / toString / Symbol.toPrimitive 全部抛出自身：
+  // 老写法在 settleSafe 的 catch 里再取一次值就会二次抛出，settle 仍不被调用。
+  const nasty = new Proxy({}, {
+    get(_t, k) {
+      if (k === 'message' || k === 'toString' || k === Symbol.toPrimitive || k === 'stack') throw nasty;
+      return undefined;
+    },
+  });
+  for (const [name, run] of [
+    ['resolve 的 ok getter 抛 nasty', () => Promise.resolve(new Proxy({}, {
+      get(_t, k) { if (k === 'ok') throw nasty; return undefined; },
+    }))],
+    ['reject nasty', () => Promise.reject(nasty)],
+  ]) {
+    const e = env({ run });
+    dispatch(e.deps, body('nasty'));
+    await sleep(150);
+    const rec = e.jobs.list()[0];
+    ok(`${name}：记录已终结`, rec?.phase === 'failed' && rec?.endedAt, `${rec?.phase}/${rec?.endedAt}`);
+    ok(`${name}：锁已释放`, e.lock.snapshot().busy === false);
+    ok(`${name}：error 是可读字符串`, typeof rec?.error === 'string' && rec.error.length > 0, String(rec?.error));
+    ok(`${name}：留下收尾日志`,
+      e.logs.some((l) => ['dispatch-settle-prepare-failed', 'dispatch-run-failed'].includes(l.action)),
+      JSON.stringify(e.logs.map((l) => l.action)));
+  }
+}
+
+console.log('\n[8] 收敛复审 R2：release 的失败日志要能定位到是哪一单');
+{
+  const logs = [];
+  const lock = new GuiLock(join(mkdtempSync(join(TMP, 'rel-')), '.gui-lock.json'), {
+    onChange: () => { throw new Error('通知炸了'); },
+    log: (e) => logs.push(e),
+  });
+  lock.init();
+  lock.acquire({ sessionId: 's-rel', driverId: 'workbuddy-ui' });
+  logs.length = 0;
+  lock.release('s-rel');
+  const entry = logs.find((l) => l.where === 'release');
+  ok('release 日志带 sessionId（不是 null）', entry?.sessionId === 's-rel', String(entry?.sessionId));
+  ok('release 日志带 driverId（不是 null）', entry?.driverId === 'workbuddy-ui', String(entry?.driverId));
+  ok('锁确实已释放', lock.snapshot().busy === false);
+}
+{
+  const logs = [];
+  const lock = new GuiLock(join(mkdtempSync(join(TMP, 'relp-')), '.gui-lock.json'), {
+    onChange: () => { throw new Error('通知炸了'); },
+    log: (e) => logs.push(e),
+  });
+  lock.init();
+  lock.acquire({ sessionId: 's-relp', driverId: 'dsh' });
+  logs.length = 0;
+  lock.releaseProcess();
+  const entry = logs.find((l) => l.where === 'releaseProcess');
+  ok('releaseProcess 日志带 sessionId', entry?.sessionId === 's-relp', String(entry?.sessionId));
+}
+
+console.log('\n[9] 收敛复审 R4：加前缀后仍能按旧文件名取产物');
+{
+  const e = env({ driver: MOCK, run: () => new Promise(() => {}) });
+  // 不给 outputPath，才会走默认的 task-N.md（给了 o.md 就测不到文件名约定）
+  const bare = [{ title: 'x', brief: 'x', requiredCapabilities: ['local-exec'] }];
+  const a = dispatch(e.deps, body('artA', bare));
+  const b = dispatch(e.deps, body('artB', bare));
+  const dirA = join(e.dir, a.payload.sessionId);
+  const dirB = join(e.dir, b.payload.sessionId);
+  writeFileSync(join(dirA, 'artifacts', 'task-1.md'), 'A 的产物', 'utf8');
+  writeFileSync(join(dirB, 'artifacts', 'task-1.md'), 'B 的产物', 'utf8');
+  const sB = b.payload.sessionId;
+  const byId = readArtifactFile(dirB, `${sB}-t1`);
+  ok('B 按自己的新 taskId 可取', byId.status === 200 && byId.body === 'B 的产物', String(byId.status));
+  const byName = readArtifactFile(dirB, 'task-1');
+  ok('B 按旧文件名 task-1 也可取（别名匹配）', byName.status === 200 && byName.body === 'B 的产物',
+    `${byName.status}/${byName.body ?? JSON.stringify(byName.payload)}`);
+  const aByName = readArtifactFile(dirA, 'task-1');
+  ok('A 不受影响', aByName.status === 200 && aByName.body === 'A 的产物', String(aByName.status));
+}
+
+console.log('\n[10] 收敛复审 R8-A：生产接线必须把 log 传进 JobRegistry');
+{
+  const src = readFileSync(new URL('../src/panel/server.mjs', import.meta.url), 'utf8');
+  ok('server.mjs 用 new JobRegistry(hub, { log })',
+    /new JobRegistry\(hub,\s*\{\s*log\s*\}\)/.test(src),
+    (src.match(/new JobRegistry\([^)]*\)/) ?? ['未找到'])[0]);
+  const single = readFileSync(new URL('../agent-collab.single.mjs', import.meta.url), 'utf8');
+  ok('单文件产物同样传了 log',
+    /new JobRegistry\(hub,\s*\{\s*log\s*\}\)/.test(single),
+    (single.match(/new JobRegistry\([^)]*\)/) ?? ['未找到'])[0]);
+  // 光传 log 还不够：接收端若只在 entry.error 非空时打印，
+  // 没有 error 字段的 job-taskid-collision 照样被丢掉（本轮实测）。
+  const cli = readFileSync(new URL('../src/cli.mjs', import.meta.url), 'utf8');
+  ok('cli 日志接收端不再只认 entry.error',
+    !/if \(entry\.error\) console\.error/.test(cli), '仍写着 if (entry.error)');
+  ok('cli 接收端会输出无 error 的告警',
+    /entry\.error \?\? JSON\.stringify\(entry\)/.test(cli), '未找到兜底输出');
 }
 
 rmSync(TMP, { recursive: true, force: true });

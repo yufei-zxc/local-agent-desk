@@ -15,7 +15,7 @@
  * gui-lock-conflict 告警（不静默），见 docs/S1-REPORT.md 的已知限制。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { normalizeTask, TaskProtocolError } from '../protocol/task.mjs';
 import { createSessionDir } from '../controller/CollabController.mjs';
 
@@ -97,25 +97,27 @@ export class GuiLock {
     }
     this.state = { driverId, sessionId, busySince: new Date().toISOString(), pid: this.pid };
     this.#persist();
-    this.#notify('acquire');
+    this.#notify('acquire', this.snapshot());
     return { ok: true };
   }
 
   /** 只释放自己持有的锁：别的会话结束不能误放当前占用。 */
   release(sessionId) {
     if (this.state && this.state.sessionId === sessionId) {
+      const snap = this.snapshot();   // 清空前先留快照，否则日志里 sessionId/driverId 全是 null
       this.state = null;
       this.#persist();
-      this.#notify('release');
+      this.#notify('release', snap);
     }
   }
 
   /** 面板进程退出时释放本进程的锁，避免留下死锁文件。 */
   releaseProcess() {
     if (this.state && this.state.pid === this.pid) {
+      const snap = this.snapshot();
       this.state = null;
       this.#persist();
-      this.#notify('releaseProcess');
+      this.#notify('releaseProcess', snap);
     }
   }
 
@@ -125,17 +127,18 @@ export class GuiLock {
    * 不隔离的话：acquire 处抛错会在 dispatch 的 try 之外逃逸 → 锁泄漏；
    * release 处抛错会阻断调用方后续收尾 → 漏锁 / 顶替原错误。
    */
-  #notify(where) {
+  #notify(where, snap) {
     try {
       this.onChange(this.snapshot());
     } catch (error) {
       try {
         // error.message 对 throw null 会再抛 TypeError 被内层吞掉 → 该次通知失败零日志（复审 Q1 实测）。
-        // 同时补 sessionId/driverId，否则多会话下无法定位是哪一单。
-        const snap = this.snapshot();
+        // snap 由调用方在状态变更前取好：release 之后再读 snapshot 只会得到 busy:false，
+        // sessionId/driverId 全是 null，定位不到是哪一单（收敛复审 R2）。
+        const s = snap ?? this.snapshot();
         this.log({
           at: new Date().toISOString(), action: 'gui-lock-notify-failed', where,
-          sessionId: snap.sessionId ?? null, driverId: snap.driverId ?? null,
+          sessionId: s.sessionId ?? null, driverId: s.driverId ?? null,
           error: error?.message ?? String(error),
         });
       } catch { /* 日志本身抛错也不得影响锁 */ }
@@ -330,13 +333,14 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     }
     // 默认 taskId 跨会话会撞键：taskIndex 以 taskId 为键，事件只带 taskId 不带 sessionId，
     // 两个会话都用 task-1 时后写覆盖先写，先一会话的事件被投给后一会话（复审 Q7-B 实测）。
-    // 但不能无条件改名——artifact?taskId=task-1 是既有约定。
-    // 故只在「确实会与另一个在跑的会话撞键」时才加会话前缀，正常单单仍是 task-N。
+    // 判据不能只看 phase==='running'：finish 有意不清 taskIndex（Q3 取舍），
+    // 会话结束后索引仍指向它，迟到事件照样错投（收敛复审 R4 实测）。
+    // 故只要索引仍指向别的会话就加前缀；产物文件名的旧约定由 readArtifactFile 的别名匹配兜住。
     const defaultName = `task-${i + 1}`;
     let taskId = String(raw.taskId ?? defaultName);
     if (raw.taskId == null) {
       const owner = jobs.taskIndex.get(taskId);
-      if (owner && owner !== session.id && jobs.get(owner)?.phase === 'running') {
+      if (owner && owner !== session.id) {
         taskId = `${session.id}-t${i + 1}`;
       }
     }
@@ -439,8 +443,14 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     let opts;
     try { opts = compute(); }
     catch (error) {
-      safeLog('dispatch-settle-prepare-failed', error);
-      opts = { ok: false, error: error?.message ?? String(error) };
+      // 收敛复审 R1：catch 里再读一次 error?.message / String(error) 仍可能抛
+      // （对象自身的 message/toString/Symbol.toPrimitive getter 抛出）→ 异常穿出 settleSafe，
+      // settle 又不被调用，僵尸锁复现。故取值只做一次且自带兜底，之后不再碰原对象。
+      let msg = 'settle-prepare-failed';
+      try { msg = error?.message ?? String(error); } catch { /* 不可序列化就用占位 */ }
+      if (typeof msg !== 'string') msg = 'settle-prepare-failed';
+      opts = { ok: false, error: msg };
+      safeLog('dispatch-settle-prepare-failed', { message: msg });
     }
     settle(opts);
   };
@@ -509,7 +519,11 @@ export function readArtifactFile(sessionDir, taskId) {
     return { status: 400, payload: { error: '需要 taskId 参数', field: 'taskId' } };
   }
   const tasks = readJsonSafe(join(sessionDir, 'tasks.json')) ?? [];
-  const raw = tasks.find((t) => t.taskId === taskId);
+  // 撞键时 taskId 会带会话前缀，但产物文件名仍是 task-N.md。
+  // 补一条按文件名的别名匹配，保住「artifact?taskId=task-1」这个旧约定（收敛复审 R4）。
+  const raw = tasks.find((t) => t.taskId === taskId)
+    ?? tasks.find((t) => typeof t.outputPath === 'string'
+      && basename(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!raw) return { status: 404, payload: { error: `会话里没有任务 ${taskId}` } };
   const file = resolve(String(raw.outputPath ?? ''));
   if (!inside(file, sessionDir)) {
