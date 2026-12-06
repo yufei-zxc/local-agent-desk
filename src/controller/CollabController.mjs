@@ -783,7 +783,16 @@ export class CollabController {
  * 与原先 #createSession 完全同一套 id 规则与目录形状。
  */
 export function createSessionDir(sessionsRoot, label, { create = true } = {}) {
-  const id = `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${(label ?? 'collab').slice(0, 20)}`;
+  // 精确到毫秒：同一秒内连续派两单不能共用一个目录，否则第二单会写进第一单的
+  // tasks.json / results.json，出现「接口返回同一个 sessionId」的假象。
+  const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 17);
+  const base = `${stamp}-${(label ?? 'collab').slice(0, 20)}`;
+  let id = base;
+  let n = 1;
+  while (existsSync(join(sessionsRoot, id))) {
+    id = `${base}-${n}`;
+    n += 1;
+  }
   const dir = join(sessionsRoot, id);
   if (create) mkdirSync(join(dir, 'artifacts'), { recursive: true });
   return { id, dir, startedAt: new Date().toISOString() };

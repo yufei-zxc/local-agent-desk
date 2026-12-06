@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockDriver } from '../src/drivers/MockDriver.mjs';
 import { MemberBase } from '../src/drivers/MemberDriver.mjs';
-import { CollabController } from '../src/controller/CollabController.mjs';
+import { CollabController, createSessionDir } from '../src/controller/CollabController.mjs';
 import { Notifier } from '../src/notify/channels.mjs';
 import { createPanelServer } from '../src/panel/server.mjs';
 
@@ -87,6 +87,23 @@ async function driverOf(base, sessionId) {
   return id;
 }
 
+/** 等上一单真正跑完：只等 driverId 会在任务仍占着成员时就做下一次熔断/解除，路由会因「忙」改派。 */
+async function settle(base, sessionId) {
+  await until(async () => {
+    const s = await call(base, 'GET', `/api/session?id=${sessionId}`);
+    const r = s.data?.results?.[0];
+    return Boolean(r) && !['running', 'pending'].includes(r.status);
+  }, 15000);
+}
+
+// ---------------------------------------------------------------- [0] 会话 ID
+console.log('\n[0] 同一秒连续派单不会共用会话目录');
+{
+  const a = createSessionDir(ROOT, 'same-second');
+  const b = createSessionDir(ROOT, 'same-second', { create: false });
+  ok('第二次派单拿到不同 sessionId', a.id !== b.id, `${a.id} / ${b.id}`);
+}
+
 // ---------------------------------------------------------------- [1] 手动熔断
 console.log('\n[1] 手动熔断：熔断后不派给它，解除后恢复');
 {
@@ -95,6 +112,7 @@ console.log('\n[1] 手动熔断：熔断后不派给它，解除后恢复');
 
   const first = await call(url, 'POST', '/api/dispatch', { objective: '熔断前', tasks: [TASK] });
   ok('熔断前派给成本更低的 fake-a', await driverOf(url, first.data.sessionId) === 'fake-a');
+  await settle(url, first.data.sessionId);
 
   const trip = await call(url, 'POST', '/api/drivers/circuit', { driverId: 'fake-a', action: 'trip', reason: '积分不足', by: '测试' });
   ok('trip 返回 200 且状态为手动熔断', trip.status === 200 && trip.data?.circuit?.tripped === true && trip.data?.circuit?.manual === true, trip.text.slice(0, 120));
@@ -108,6 +126,7 @@ console.log('\n[1] 手动熔断：熔断后不派给它，解除后恢复');
 
   const second = await call(url, 'POST', '/api/dispatch', { objective: '熔断后', tasks: [TASK] });
   ok('熔断后改派给 fake-b', await driverOf(url, second.data.sessionId) === 'fake-b');
+  await settle(url, second.data.sessionId);
   const detail = await call(url, 'GET', `/api/session?id=${second.data.sessionId}`);
   const rejected = detail.data?.results?.[0]?.routing?.rejected ?? [];
   ok('被熔断的成员出现在淘汰原因里', rejected.some((r) => r.driverId === 'fake-a' && /已熔断/.test(r.reason)), JSON.stringify(rejected));

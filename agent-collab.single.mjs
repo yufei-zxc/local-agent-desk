@@ -2951,7 +2951,14 @@ var init_Scheduler = __esm({
 import { appendFileSync as appendFileSync2, existsSync as existsSync7, mkdirSync as mkdirSync5, readFileSync as readFileSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename, join as join6 } from "node:path";
 function createSessionDir(sessionsRoot, label, { create = true } = {}) {
-  const id = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:T]/g, "").slice(0, 14)}-${(label ?? "collab").slice(0, 20)}`;
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:T.Z]/g, "").slice(0, 17);
+  const base = `${stamp}-${(label ?? "collab").slice(0, 20)}`;
+  let id = base;
+  let n = 1;
+  while (existsSync7(join6(sessionsRoot, id))) {
+    id = `${base}-${n}`;
+    n += 1;
+  }
   const dir = join6(sessionsRoot, id);
   if (create) mkdirSync5(join6(dir, "artifacts"), { recursive: true });
   return { id, dir, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
