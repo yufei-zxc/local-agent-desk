@@ -13,7 +13,7 @@
  *    所以模型只记录与显示，不写「请去切换」这类指令，也不假装能切。modelEnforceable 仅供界面如实标注。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, copyFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 export const PRESET_ID = /^[A-Za-z][0-9A-Za-z_-]{0,63}$/;
 export const ROLES = ['decide', 'execute', 'review'];
@@ -152,6 +152,19 @@ function normalizeTaskTemplate(raw, i) {
   if (!raw || typeof raw !== 'object') throw new PresetError(`tasks[${i}] 必须是对象`, `tasks[${i}]`);
   const title = str(raw.title, 200);
   if (!title) throw new PresetError(`tasks[${i}] 缺标题`, `tasks[${i}].title`);
+  // 改动目录与允许路径：任务动态用。这里就校验，不让填错的方案存到派单时才报错。
+  const workspace = str(raw.workspace, 1000);
+  if (workspace && !isAbsolute(workspace)) throw new PresetError(`tasks[${i}].workspace 必须是绝对路径：${workspace}`, `tasks[${i}].workspace`);
+  const allowedPaths = [];
+  for (const item of (Array.isArray(raw.allowedPaths) ? raw.allowedPaths : [])) {
+    const rawItem = String(item ?? '').trim();
+    const value = rawItem.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!value) continue;
+    if (isAbsolute(rawItem) || /^[A-Za-z]:/.test(value) || value.split('/').includes('..')) {
+      throw new PresetError(`tasks[${i}].allowedPaths 必须是相对改动目录的路径，不能是绝对路径，也不能带 ..：${item}`, `tasks[${i}].allowedPaths`);
+    }
+    if (!allowedPaths.includes(value)) allowedPaths.push(value);
+  }
   return {
     title,
     brief: str(raw.brief, 8000),
@@ -160,6 +173,8 @@ function normalizeTaskTemplate(raw, i) {
     output: str(raw.output, 300),
     minBytes: Number.isFinite(Number(raw.minBytes)) && Number(raw.minBytes) > 0 ? Number(raw.minBytes) : 1,
     mustContain: strArray(raw.mustContain, 20),
+    workspace,
+    allowedPaths,
   };
 }
 
@@ -465,6 +480,8 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
       permissionNeeded: t.permission,
       ...(t.output ? { outputPath: t.output } : {}),
       acceptance: { minBytes: t.minBytes, mustContain: t.mustContain },
+      ...(t.workspace ? { workspace: t.workspace } : {}),
+      ...(t.allowedPaths?.length ? { allowedPaths: t.allowedPaths } : {}),
     }));
 
   if (!srcTasks.length) {
@@ -500,8 +517,8 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
     || plan.objective
     || plan.name;
 
-  // excludeMocks 与 driverId 是派单接口的参数，和方案无关：选了方案也要原样带过去，
-  // 否则「演练时放开模拟成员」会被展开过程悄悄丢掉，派单按默认排除模拟成员处理。
+  // excludeMocks、driverId、workspace、allowedPaths 是派单接口的参数，和方案无关：
+  // 选了方案也要原样带过去，否则会被展开过程悄悄丢掉（例如「演练时放开模拟成员」按默认排除处理）。
   return {
     objective,
     tasks,
@@ -510,5 +527,7 @@ export function expandPlan(plan, team, body = {}, opts = {}) {
     teamId: team?.id ?? null,
     ...(typeof body.excludeMocks === 'boolean' ? { excludeMocks: body.excludeMocks } : {}),
     ...(body.driverId ? { driverId: String(body.driverId) } : {}),
+    ...(typeof body.workspace === 'string' && body.workspace.trim() ? { workspace: body.workspace } : {}),
+    ...(Array.isArray(body.allowedPaths) ? { allowedPaths: body.allowedPaths } : {}),
   };
 }

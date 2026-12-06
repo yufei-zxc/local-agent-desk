@@ -82,7 +82,45 @@ export function normalizeTask(input, opts = {}) {
     deadlineMs: Number.isFinite(input.deadlineMs) ? input.deadlineMs : 10 * 60 * 1000,
     status: input.status ?? TASK_STATUS.PENDING,
     meta: input.meta && typeof input.meta === 'object' ? input.meta : {},
+    // 任务动态用：要改的项目目录与允许改动的路径。不填时只记录会话目录里的产物。
+    // 这里是按清单返回字段的，新增字段必须显式写在这里，漏了不会报错，只会悄悄丢掉。
+    workspace: normalizeWorkspace(input.workspace),
+    allowedPaths: normalizeAllowedPaths(input.allowedPaths),
   };
+}
+
+/** 改动目录：可选；填了必须是绝对路径。返回 null 表示没填。 */
+function normalizeWorkspace(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw new TaskProtocolError('workspace 必须是字符串（改动的项目目录）', 'workspace');
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.includes('\0') || !isAbsolute(value)) {
+    throw new TaskProtocolError(`workspace 必须是绝对路径：${value}`, 'workspace');
+  }
+  return normalizePath(value);
+}
+
+/**
+ * 允许改动的路径：可选；相对 workspace，可以填目录或文件。
+ * 绝对路径和带 .. 的都拒绝，否则「允许范围」会变成一句空话。
+ */
+function normalizeAllowedPaths(raw) {
+  if (raw === undefined || raw === null || raw === '') return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  if (list.length > 40) throw new TaskProtocolError('allowedPaths 最多 40 项', 'allowedPaths');
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') throw new TaskProtocolError('allowedPaths 每一项都必须是字符串', 'allowedPaths');
+    const value = item.trim();
+    if (!value) continue;
+    const posix = normalizePath(value.replace(/\\/g, '/'));
+    if (value.includes('\0') || isAbsolute(value) || /^[A-Za-z]:/.test(value) || posix.split('/').includes('..')) {
+      throw new TaskProtocolError(`allowedPaths 必须是相对改动目录的路径，不能是绝对路径，也不能带 ..：${value}`, 'allowedPaths');
+    }
+    if (!out.includes(posix)) out.push(posix);
+  }
+  return out;
 }
 
 /**

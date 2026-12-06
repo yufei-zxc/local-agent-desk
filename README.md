@@ -46,8 +46,12 @@ agent-collab/
 │  │  └─ approvals.mjs         批准队列（指纹绑定 + 原子落盘）
 │  ├─ notify/channels.mjs      json / console / wecom 三种通道（带失败降级）
 │  ├─ panel/
-│  │  ├─ server.mjs            面板后端：零依赖 HTTP，7 个接口 + 目录穿越防护
-│  │  └─ index.html            单页面板（待审批 / 路由预览 / 会话详情 / 账本）
+│  │  ├─ server.mjs            面板后端：零依赖 HTTP，接口清单见 GET /api，含目录穿越防护
+│  │  ├─ workbench.mjs         派单入口、桌面锁、事件流、后台任务登记
+│  │  ├─ presets.mjs           方案 / 团队预设与就绪门槛
+│  │  ├─ agentTasks.mjs        助手自己的任务拆解与进度
+│  │  ├─ activity.mjs          任务动态：快照、差分、进度摘要
+│  │  └─ index.html            单页面板（派单 / 看板 / 待审批 / 会话详情 / 方案）
 │  ├─ debateBridge.mjs         复用 dsh-debate core（不做任何编排）
 │  ├─ configSchema.mjs         配置 schema 校验：未知键报错带行号
 │  ├─ assets.mjs               内嵌资产读取（单文件回退）
@@ -62,7 +66,11 @@ agent-collab/
 │  ├─ config-schema.mjs        12 项 未知键带行号 + 自由键表 + 真实配置零误报
 │  ├─ ledger-cost.mjs          14 项 成本账本三字段 + 批准不能覆盖验收
 │  └─ cli-run.mjs              17 项 run 入口 + 批准续跑 + env 覆盖 + core 退化
+│  ├─ panel-ops.mjs            34 项 手动熔断、就绪门槛、派单自动生成进度
+│  └─ activity.mjs             95 项 任务动态：契约、快照差分、摘要、挂钩、接口、命令行
 ├─ scripts/
+│  ├─ agent-tasks.mjs          把任务拆解与进度推到面板
+│  ├─ activity.mjs             查看任务动态、写留言
 │  ├─ probe-ui.mjs             通用 CDP 界面探测器（给没有选择器的 Electron 应用用）
 │  ├─ diagnose-wb.mjs          WorkBuddy 成员诊断（构建产物/凭据/命令表/探活/端口）
 │  ├─ set-token.mjs            凭据写入/查看/清除（不回显，不落 shell 历史）
@@ -220,23 +228,26 @@ node src/cli.mjs panel --port 7788         # 只开面板
 GET  /api                               接口清单（程序可读）
 GET  /api/health                        存活 + 会话根目录
 GET  /api/sessions                      会话摘要列表
-GET  /api/session?id=<id>&tail=80       单会话：任务/结果/批准/账本/总结/终稿
+GET  /api/session?id=<id>&tail=80       单会话：任务/结果/批准/账本/总结/终稿/动态 activity
 GET  /api/job?id=<id>                   一张单跑到哪一步：running / done / failed / interrupted
 GET  /api/approvals                     跨会话待审批队列
 GET  /api/route?id=<id>&taskId=<tid>    路由预览（只打分不派单）
-GET  /api/drivers                       成员探活
+GET  /api/drivers                       成员探活，带熔断状态
+POST /api/drivers/circuit               手动熔断或解除成员：{driverId, action: trip|reset, reason}
 GET  /api/lock                          桌面占用情况
 GET  /api/stream                        事件流（SSE）
 GET  /api/artifact?id=<id>&taskId=<tid> 读取任务产物
 POST /api/dispatch                      派单，同步返回 sessionId，执行在后台进行
 POST /api/decide                        {sessionId, taskIds[], decision, decidedBy, note, resume?}
+POST /api/session/notes                 给会话写留言：{sessionId, text, by, taskId?}
 GET|POST /api/agent-tasks               助手的任务拆解与进度
 POST /api/agent-tasks/status            更新一条进度
 GET  /api/presets                       方案、团队、角色位、已注册成员
 GET|POST|DELETE /api/teams              团队
 GET|POST|DELETE /api/plans              方案
 POST /api/plans/clone                   复制方案
-GET  /api/plan-preview?id=<id>          方案展开预览
+GET  /api/plan-preview?id=<id>          方案展开预览，带就绪门槛是否通过
+POST|DELETE /api/gates/confirm          确认或取消确认一条就绪门槛（用于系统查不出来的项目）
 ```
 
 面板启动后把实际端口写进 `sessions/.panel-port.json`。端口被占用顺延到 7789 之后，脚本先读这个文件，读不到再逐个端口试探。
@@ -282,6 +293,49 @@ GET  /api/artifact?id=&taskId=     越界 403 / 二进制 415 / >256KB 截断带
 `outputPath` 口径：表单收文件名 / 相对子路径，服务端落 `sessions/<id>/artifacts/`；绝对路径必须在会话目录内否则 400（任务协议硬约束）。
 
 真机验收与失败修复记录见 `docs/S1-REPORT.md`。
+
+### 任务动态（进度共享）
+
+让正在执行的成员知道：这个会话里之前谁做了什么、改了哪些文件、还剩什么没做。设计与风险见 `docs/工作台优化与任务动态方案-20261206.md` 第 2 节。
+
+**怎么用。** 派单时可以填两个可选字段，整张单填一次，或写在单条任务里：
+
+```json
+{
+  "objective": "给派单表单加紧急开关",
+  "workspace": "C:\\proj",
+  "allowedPaths": ["src/", "docs/"],
+  "tasks": [{ "title": "改代码", "brief": "……" }]
+}
+```
+
+- `workspace`：要改的项目目录，必须是绝对路径。不填时只记录会话里新写的产物。
+- `allowedPaths`：允许改动的相对路径。改了范围之外的文件，记录里会单独列出来。
+
+**记了什么。** 每个会话目录下有一份 `activity.jsonl`，一条记录对应一件事：分派、改动、受阻、失败、留言、人工决定。
+改动记录里有成员、时间、改动的文件清单（新增、修改、删除和增删行数）、任务前后的提交号、报告路径、验收结论、范围外的改动。
+成员自己写的「结论」只取产物「## 回报」一节的第一行，用来说明为什么改；改了什么以机器采集为准。
+
+**成员怎么看到。** 成员接单之前，面板把进度摘要放在指令开头（最多 4000 字）：已完成任务的结论和文件清单、受阻或失败的原因、
+还没做的任务里哪条是本次派给它的、人工留言、本次允许改动的范围。没有可共享的内容时，指令和原来一字不差。
+
+**人和 agent 怎么查、怎么留言。**
+
+```bash
+node scripts/activity.mjs show <会话号> [--json]         # 查看动态
+node scripts/activity.mjs note <会话号> --text "开关默认关闭，不要改路由逻辑" --by 小鱼儿
+```
+
+也可以直接调接口：`GET /api/session?id=` 的返回里有 `activity`；`POST /api/session/notes` 写留言。
+留言的署名只是提示，不代表身份：本机的调用方共用一个面板，面板分不出是谁写的。
+
+**限制。**
+
+- 改动目录是 git 仓库时读 `git status` 和 `git diff --numstat`，不暂存、不提交；不是仓库时对目录下的文件算哈希。
+  两种方式最多记 2000 个文件。
+- 每条任务在成员接单前拍一次快照、结束后再拍一次。成员开始改动比第一次快照完成还早，或任务结束后还在继续改，这部分改动会漏记或记到下一条任务里。
+- 同一会话里如果两个成员同时改同一个目录，前后两次快照分不清是谁改的。现在桌面类成员同一时刻只允许一个派单。
+- 改动目录不存在、git 出错时，记录里写「采集失败」和原因，不影响验收和派单。
 
 ## 通知
 
@@ -335,6 +389,8 @@ export class MyDriver extends MemberBase {
 ## 任务协议要点
 
 - `outputPath` **必须绝对路径**，且必须落在会话目录内（防路径穿越）。
+- `workspace`（可选）：要改的项目目录，必须是绝对路径。`allowedPaths`（可选）：允许改动的相对路径，不能是绝对路径、不能带 `..`。
+  这两项用于任务动态，见「协作面板 → 任务动态」。
 - `acceptance` 支持：`minBytes / mustContain / mustMatch / mustNotContain / requiredKeys`。
 - `requiredCapabilities` 支持两种写法：
   - `['file-write']` —— 有这项能力即可（等价于 weight 1 / minLevel 0）

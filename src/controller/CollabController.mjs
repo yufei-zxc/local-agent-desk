@@ -97,6 +97,9 @@ export class CollabController {
    * @param {{id: string, dir: string, startedAt: string}} [input.session] 预建会话（S1 工作台钩子：
    *   派单接口要先同步返回 sessionId，故允许外部用 createSessionDir 建好目录再传入；不给则内部自建）
    * @param {boolean} [input.approveIrreversible] 粗粒度放行全部不可逆动作（建议改用 resume 逐条批准）
+   * @param {{beforeAssign?: Function, afterTask?: Function}} [input.hooks] 可选挂钩，默认不执行任何操作：
+   *   beforeAssign({task, driver, session}) 在成员接单之前调用，可以返回一个替换后的任务（例如指令前面带上进度摘要）；
+   *   afterTask({task, result, session}) 在每条任务结束后调用，不等待
    */
   async run(input) {
     const started = Date.now();
@@ -181,7 +184,9 @@ export class CollabController {
     // 3) 执行
     const results = [];
     for (const task of tasks) {
-      results.push(await this.#executeOne(task, session, ledger, input));
+      const r = await this.#executeOne(task, session, ledger, input);
+      results.push(r);
+      this.#afterTask(r, session, ledger, input);
     }
 
     // 4) 落结果 + 汇总
@@ -311,8 +316,10 @@ export class CollabController {
       const r = await this.#executeOne(task, session, ledger, {
         approvedTaskIds: approvedIds,
         pollIntervalMs,
+        hooks: input.hooks,
       });
       byId.set(task.taskId, serializeResult(r));
+      this.#afterTask(r, session, ledger, input);
     }
 
     // 4) 合并结果、重写汇总
@@ -433,7 +440,7 @@ export class CollabController {
     try {
       let handle;
       try {
-        handle = await driver.assign(task);
+        handle = await driver.assign(await this.#beforeAssign(task, driver, session, ledger, input));
       } catch (error) {
         ledger({ step: 'task.assign-failed', taskId: task.taskId, error: error.message });
         const reason = `派单失败：${error.message}`;
@@ -523,6 +530,40 @@ export class CollabController {
     } finally {
       const current = this.#inFlight.get(driver.id) ?? 1;
       this.#inFlight.set(driver.id, Math.max(0, current - 1));
+    }
+  }
+
+  /**
+   * 成员接单之前的挂钩（可选）。面板用它把进度摘要放到指令前面。
+   * 挂钩出错时照原任务派单并留痕：摘要只是辅助信息，不能因为拿不到就不派活。
+   * 返回的只用于下发给成员，验收、账本、结果里记的仍是原任务。
+   */
+  async #beforeAssign(task, driver, session, ledger, input) {
+    const hook = input?.hooks?.beforeAssign;
+    if (typeof hook !== 'function') return task;
+    try {
+      const out = await hook({ task, driver, session });
+      return out && typeof out === 'object' ? out : task;
+    } catch (error) {
+      ledger({ step: 'task.context-failed', level: 'warning', taskId: task.taskId, error: error?.message ?? String(error) });
+      return task;
+    }
+  }
+
+  /** 每条任务结束后的挂钩（可选）。不等待，出错只留痕。 */
+  #afterTask(result, session, ledger, input) {
+    const hook = input?.hooks?.afterTask;
+    if (typeof hook !== 'function') return;
+    try {
+      const out = hook({ task: result.task, result, session });
+      // 挂钩可能返回一个以后会失败的 Promise：不等待，但必须接住，否则会成为未处理拒绝
+      if (out && typeof out.then === 'function') {
+        out.then(undefined, (error) => {
+          ledger({ step: 'task.after-hook-failed', level: 'warning', taskId: result?.task?.taskId, error: error?.message ?? String(error) });
+        });
+      }
+    } catch (error) {
+      ledger({ step: 'task.after-hook-failed', level: 'warning', taskId: result?.task?.taskId, error: error?.message ?? String(error) });
     }
   }
 

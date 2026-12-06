@@ -27,6 +27,7 @@ import { embeddedAsset } from '../assets.mjs';
 import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile } from './workbench.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
+import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
@@ -42,7 +43,8 @@ const API_ROUTES = [
   { method: 'GET', path: '/api', desc: '接口清单（就是本响应）。query、body 列出该接口用到的参数名' },
   { method: 'GET', path: '/api/health', desc: '存活探测：进程号、会话根目录、桌面锁快照' },
   { method: 'GET', path: '/api/sessions', desc: '会话摘要列表。每条带 job：本面板进程登记过的执行阶段，没有则为 null' },
-  { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿' },
+  { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿、动态 activity（谁分派、谁改了哪些文件、受阻或失败、留言、人工决定）' },
+  { method: 'POST', path: '/api/session/notes', body: ['sessionId', 'text', 'by', 'taskId'], desc: '给会话写一条留言。人和 agent 都能写；署名只是提示，不代表身份。下一位成员接单时会在指令开头看到' },
   { method: 'GET', path: '/api/job', query: ['id'], desc: '一张单跑到哪一步。phase 取 running、done、failed、interrupted 之一；pendingApprovals 是等待人工批准的数量' },
   { method: 'GET', path: '/api/approvals', desc: '所有会话里等待批准的任务' },
   { method: 'GET', path: '/api/route', query: ['id', 'taskId'], desc: '路由预览：这张任务会派给谁，其他成员为什么被淘汰' },
@@ -51,7 +53,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
   { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
   { method: 'GET', path: '/api/artifact', query: ['id', 'taskId'], desc: '读取任务产物的文本' },
-  { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false' },
+  { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion', 'workspace', 'allowedPaths'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false。workspace 是要改的项目目录（绝对路径），allowedPaths 是允许改动的相对路径，两者都可写在单条任务里；任务结束后会记录改了哪些文件' },
   { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回；同一会话已有续跑在执行时返回 409，code 为 resume-in-progress' },
   { method: 'GET', path: '/api/agent-tasks', query: ['id'], desc: '助手自己的任务拆解与进度' },
   { method: 'POST', path: '/api/agent-tasks', body: ['id', 'title', 'note', 'tasks'], desc: '新建或合并一个进度批次' },
@@ -363,6 +365,19 @@ export function createPanelServer(opts) {
     return next;
   }
 
+  /**
+   * 任务动态的挂钩：成员接单前把进度摘要放到指令前面，任务结束后采集改动。
+   * 每次派单或续跑各建一个采集器，互不串状态。
+   */
+  function activityHooks() {
+    const tracker = new ActivityTracker({ log });
+    return {
+      beforeAssign: async (ctx) => withSummary(ctx.task, await tracker.beforeAssign(ctx)),
+      // 控制核心不等待这个挂钩，这里的拒绝必须在内部接住，不能变成未处理拒绝
+      afterTask: (ctx) => { tracker.settle(ctx).catch((error) => log({ at: new Date().toISOString(), action: 'activity-settle-failed', error: error?.message ?? String(error) })); },
+    };
+  }
+
   async function handleApi(req, res, url) {
     const { pathname } = url;
     const q = url.searchParams;
@@ -520,7 +535,7 @@ export function createPanelServer(opts) {
       // cost 最低的未校准成员仍会胜出（2026-12-06 实测 dsh 跑一半报选择器未校准）。
       // 这里先探活，让不合格成员落到「探活失败」硬约束上被真淘汰。
       await controller.probeDrivers();
-      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks }, body);
+      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks }, body, activityHooks());
       return sendJson(res, r.status, r.payload);
     }
 
@@ -582,7 +597,32 @@ export function createPanelServer(opts) {
         ledger: readLedgerTail(dir, Number(q.get('tail') ?? 80)),
         summary: readTextSafe(join(dir, 'summary.md')),
         plan: readTextSafe(join(dir, 'plan.md')),
+        activity: readActivity(dir),
       });
+    }
+
+    // ---- 任务动态：留言 ------------------------------------------------------
+    if (req.method === 'POST' && pathname === '/api/session/notes') {
+      const body = await readBody(req);
+      const text = String(body.text ?? '').trim();
+      if (!text) return sendJson(res, 400, { error: '留言内容不能为空', field: 'text' });
+      if (text.length > 2000) return sendJson(res, 400, { error: '留言最多 2000 字', field: 'text' });
+      const dir = resolveSessionDir(sessionsRoot, body.sessionId);
+      const taskId = typeof body.taskId === 'string' ? body.taskId.slice(0, 80) : null;
+      if (taskId) {
+        const tasks = readJsonSafe(join(dir, 'tasks.json')) ?? [];
+        if (!tasks.some((t) => t.taskId === taskId)) return sendJson(res, 404, { error: `会话里没有任务 ${taskId}`, field: 'taskId' });
+      }
+      const note = appendActivity(dir, {
+        kind: 'note',
+        taskId: taskId || null,
+        // 署名只作提示：本机的调用方共用一个面板，面板分不出是谁写的
+        actor: String(body.by ?? '').trim().slice(0, 40) || '未署名',
+        summary: text,
+      });
+      log({ at: new Date().toISOString(), action: 'session-note', sessionId: body.sessionId, taskId: note.taskId, by: note.actor });
+      try { hub.broadcast('session.updated', { sessionId: body.sessionId }); } catch { /* 通知失败不影响结果 */ }
+      return sendJson(res, 200, { ok: true, note });
     }
 
     if (req.method === 'GET' && pathname === '/api/route') {
@@ -633,6 +673,13 @@ export function createPanelServer(opts) {
           }));
         }
         log({ at: new Date().toISOString(), action: 'decide-only', dir, taskIds, decision });
+        for (const taskId of taskIds) {
+          appendActivity(dir, {
+            kind: 'decision', taskId, decision,
+            actor: String(body.decidedBy ?? 'panel').slice(0, 40),
+            summary: typeof body.note === 'string' && body.note ? body.note.slice(0, 500) : '',
+          });
+        }
         return sendJson(res, 200, { ok: true, resumed: false, applied });
       }
 
@@ -659,7 +706,16 @@ export function createPanelServer(opts) {
             decidedBy: body.decidedBy ?? 'panel',
             note: body.note ?? null,
           })),
+          hooks: activityHooks(),
         }));
+        // 决定落定之后再记：续跑抛错时有没有生效说不清，不能先记成「已批准」
+        for (const taskId of taskIds) {
+          appendActivity(dir, {
+            kind: 'decision', taskId, decision,
+            actor: String(body.decidedBy ?? 'panel').slice(0, 40),
+            summary: typeof body.note === 'string' && body.note ? body.note.slice(0, 500) : '',
+          });
+        }
         log({ at: new Date().toISOString(), action: 'decide+resume', dir, taskIds, decision });
 
         const pendingApprovals = result.pendingApprovals?.length ?? 0;

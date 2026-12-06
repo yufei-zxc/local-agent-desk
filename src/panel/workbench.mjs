@@ -316,8 +316,10 @@ export class JobRegistry {
  * @param {Function} deps.log
  * @param {import('./agentTasks.mjs').AgentTaskStore} [deps.agentTasks] 传了就为这次派单生成一个进度批次
  * @param {object} body 派单请求
- * @param {{onSettled?: Function}} [hooks] onSettled(sessionId, {ok, error, pendingApprovals})：
- *   这一单收尾、桌面锁释放之后调用。同步执行，抛错只记日志。
+ * @param {{onSettled?: Function, beforeAssign?: Function, afterTask?: Function}} [hooks]
+ *   onSettled(sessionId, {ok, error, pendingApprovals})：这一单收尾、桌面锁释放之后调用。同步执行，抛错只记日志。
+ *   beforeAssign / afterTask 原样交给控制核心的挂钩（见 CollabController.run 的 input.hooks），
+ *   面板用它们做任务动态：接单前注入进度摘要，任务结束后采集改动。
  */
 export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks = null }, body, hooks = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -370,8 +372,13 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
       }
       outputPath = resolved;
     }
+    // 改动目录和允许路径：任务自己没写时，用整张单里填的（表单上填一次，对全部任务生效）
+    const scope = {
+      workspace: raw.workspace ?? body.workspace ?? undefined,
+      allowedPaths: raw.allowedPaths ?? body.allowedPaths ?? undefined,
+    };
     try {
-      tasks.push(normalizeTask({ ...raw, taskId, outputPath }, { workspaceRoot: session.dir, strictAbsolute: true }));
+      tasks.push(normalizeTask({ ...raw, taskId, outputPath, ...scope }, { workspaceRoot: session.dir, strictAbsolute: true }));
     } catch (error) {
       if (error instanceof TaskProtocolError) {
         return { status: 400, payload: { error: error.message, field: error.field ?? 'root', index: i } };
@@ -493,6 +500,9 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
   // Promise.resolve 统一收编 thenable 与普通值，外面再包 try 接住同步抛错。
   let pending = null;
   try {
+    const runHooks = typeof hooks.beforeAssign === 'function' || typeof hooks.afterTask === 'function'
+      ? { beforeAssign: hooks.beforeAssign, afterTask: hooks.afterTask }
+      : undefined;
     pending = Promise.resolve(controller.run({
       objective,
       tasks,
@@ -501,6 +511,7 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
       approveIrreversible: false,
       excludeKinds,
       driverId: preferDriverId,
+      ...(runHooks ? { hooks: runHooks } : {}),
     }));
   } catch (error) {
     settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));

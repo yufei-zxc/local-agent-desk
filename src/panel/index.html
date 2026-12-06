@@ -388,6 +388,12 @@
         <button class="ghost" data-act="apply-plan">套用方案模板</button>
         <span class="sub" id="f-plan-hint" style="color:var(--dim);font-size:11px"></span>
       </div>
+      <div class="row">
+        <label title="要改的项目目录，填绝对路径。填了以后，每条任务结束会记录改了哪些文件，下一位成员接单时能看到这些记录">改动目录</label>
+        <input type="text" id="f-workspace" placeholder="可选。要改的项目目录的绝对路径。不填时只记录会话里新写的产物">
+        <label title="相对改动目录的路径，逗号分隔。改了范围之外的文件会被记录并标出来">允许改动</label>
+        <input type="text" id="f-allowed" placeholder="可选。相对改动目录，逗号分隔，例如 src/, docs/。不填表示整个目录">
+      </div>
       <div id="form-mode">
         <div id="form-rows"></div>
         <div class="row">
@@ -473,8 +479,10 @@ let esRetry = null;
 let refreshScheduled = false;
 
 function newFormTask() {
-  return { title: '', brief: '', caps: 'file-write', permission: 'write', output: '', minBytes: '1', mustContain: '' };
+  return { title: '', brief: '', caps: 'file-write', permission: 'write', output: '', minBytes: '1', mustContain: '', workspace: '', allowed: '' };
 }
+/** 逗号或换行分隔的路径清单 → 数组。 */
+const splitPaths = (s) => String(s ?? '').split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
 
 function toast(msg, isErr) {
   const el = $('toast');
@@ -916,6 +924,8 @@ function renderFormRows() {
         </select></div>
         <div><label>最小字节</label><input type="text" data-k="minBytes" value="${esc(t.minBytes)}"></div>
         <div><label>必须包含（逗号分隔）</label><input type="text" data-k="mustContain" value="${esc(t.mustContain)}"></div>
+        <div><label>改动目录（留空用整张单的）</label><input type="text" data-k="workspace" class="${inv('workspace')}" value="${esc(t.workspace)}" placeholder="绝对路径"></div>
+        <div><label>允许改动（留空用整张单的）</label><input type="text" data-k="allowed" class="${inv('allowedPaths')}" value="${esc(t.allowed)}" placeholder="相对改动目录，逗号分隔"></div>
       </div>
     </div>`;
   }).join('');
@@ -932,11 +942,16 @@ function buildPayload() {
       minBytes: Number(t.minBytes) || 1,
       mustContain: t.mustContain.split(',').map((s) => s.trim()).filter(Boolean),
     },
+    // 单条任务可以有自己的改动范围；没填的由服务端用整张单的
+    ...(t.workspace.trim() ? { workspace: t.workspace.trim() } : {}),
+    ...(splitPaths(t.allowed).length ? { allowedPaths: splitPaths(t.allowed) } : {}),
   }));
   return {
     objective: $('f-objective').value.trim(),
     skipDiscussion: $('f-skip').checked,
     tasks,
+    ...($('f-workspace').value.trim() ? { workspace: $('f-workspace').value.trim() } : {}),
+    ...(splitPaths($('f-allowed').value).length ? { allowedPaths: splitPaths($('f-allowed').value) } : {}),
     // 选了方案就带上，服务端负责注入铁律与交接格式（前端不重复注入）
     ...($('f-plan').value ? { planId: $('f-plan').value } : {}),
     ...($('f-team').value ? { teamId: $('f-team').value } : {}),
@@ -1044,7 +1059,10 @@ $('dispatch-card').addEventListener('click', (ev) => {
             permission: t.permissionNeeded ?? 'write',
             output: t.outputPath ?? '', minBytes: String(t.acceptance?.minBytes ?? 1),
             mustContain: (t.acceptance?.mustContain ?? []).join(', '),
+            workspace: t.workspace ?? '', allowed: (t.allowedPaths ?? []).join(', '),
           }));
+          if (typeof p.workspace === 'string') $('f-workspace').value = p.workspace;
+          if (Array.isArray(p.allowedPaths)) $('f-allowed').value = p.allowedPaths.join(', ');
         }
       } catch { toast('JSON 不合法，保留表单原内容', true); return; }
     }
@@ -1322,6 +1340,8 @@ function renderPlanTasks() {
       <div class="full"><label>指令 brief</label><textarea data-pk="brief">${esc(t.brief)}</textarea></div>
       <div><label>最小字节</label><input type="text" data-pk="minBytes" value="${esc(t.minBytes ?? 1)}"></div>
       <div><label>必须包含（逗号分隔）</label><input type="text" data-pk="mustContain" value="${esc((t.mustContain ?? []).join(', '))}"></div>
+      <div><label>改动目录（可选，绝对路径）</label><input type="text" data-pk="workspace" value="${esc(t.workspace ?? '')}" placeholder="留空则派单时填"></div>
+      <div><label>允许改动（可选，逗号分隔）</label><input type="text" data-pk="allowedPaths" value="${esc((t.allowedPaths ?? []).join(', '))}" placeholder="相对改动目录，例如 src/, docs/"></div>
     </div>
   </div>`).join('') || '<div class="empty" style="padding:12px">还没有模板任务，派单时手填也可以</div>';
 }
@@ -1357,6 +1377,7 @@ function applyPlanTemplate() {
       caps: (t.caps ?? []).join(', '), permission: t.permission ?? 'write',
       output: t.output ?? '', minBytes: String(t.minBytes ?? 1),
       mustContain: (t.mustContain ?? []).join(', '),
+      workspace: t.workspace ?? '', allowed: (t.allowedPaths ?? []).join(', '),
     }));
     renderFormRows();
     toast(`已套用「${p.name}」的 ${p.tasks.length} 个模板任务`);
@@ -1444,7 +1465,7 @@ $('presets-sec').addEventListener('input', (ev) => {
   if (pTask && el.dataset.pk) {
     const t = planDraft.tasks[Number(pTask.dataset.pidx)];
     const k = el.dataset.pk;
-    if (k === 'caps' || k === 'mustContain') t[k] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
+    if (k === 'caps' || k === 'mustContain' || k === 'allowedPaths') t[k] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
     else if (k === 'minBytes') t[k] = Number(el.value) || 1;
     else t[k] = el.value;
   }
@@ -1556,7 +1577,7 @@ $('presets-sec').addEventListener('click', async (ev) => {
   }
   if (act === 'plan-add-task') {
     planDraft.tasks = planDraft.tasks ?? [];
-    planDraft.tasks.push({ title: '', brief: '', caps: ['file-write'], permission: 'write', output: '', minBytes: 1, mustContain: [] });
+    planDraft.tasks.push({ title: '', brief: '', caps: ['file-write'], permission: 'write', output: '', minBytes: 1, mustContain: [], workspace: '', allowedPaths: [] });
     renderPlanTasks();
     return;
   }
