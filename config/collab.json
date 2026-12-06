@@ -71,7 +71,7 @@
     {
       "id": "dsh",
       "kind": "dsh",
-      "enabled": true,
+      "enabled": false,
       "cost": 2,
       "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },
       "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/dsh-selectors.json",

@@ -91,7 +91,11 @@ export function summarizeSession(dir) {
     total: results.length,
     accepted: results.filter((r) => r.accepted).length,
     pending: results.filter((r) => r.status === TASK_STATUS.PENDING).length,
-    failed: results.filter((r) => !r.accepted && r.status !== TASK_STATUS.PENDING).length,
+    // 阻塞单列：它是「成员说卡住了」，不该混进 failed 让人以为做坏了。
+    blocked: results.filter((r) => r.status === TASK_STATUS.BLOCKED).length,
+    failed: results.filter((r) => !r.accepted
+      && r.status !== TASK_STATUS.PENDING
+      && r.status !== TASK_STATUS.BLOCKED).length,
   };
   const pending = approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING);
   return {
@@ -346,6 +350,10 @@ export function createPanelServer(opts) {
         }
         log({ at: new Date().toISOString(), action: 'dispatch-plan', planId: plan.id, teamId: team?.id ?? null });
       }
+      // 派单前强制探活一轮：health 缓存为空时路由按「未探活可用」只降权 0.75，
+      // cost 最低的未校准成员仍会胜出（2026-12-06 实测 dsh 跑一半报选择器未校准）。
+      // 这里先探活，让不合格成员落到「探活失败」硬约束上被真淘汰。
+      await controller.probeDrivers();
       const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body);
       return sendJson(res, r.status, r.payload);
     }

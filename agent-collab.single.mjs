@@ -117,8 +117,10 @@ var init_task = __esm({
       DONE: "done",
       FAILED: "failed",
       ABORTED: "aborted",
-      REJECTED: "rejected"
+      REJECTED: "rejected",
       // 验收不通过
+      BLOCKED: "blocked"
+      // 成员主动声明卡住（产物含 BLOCKED:），不是失败、不触发额度熔断
     };
     TaskProtocolError = class extends Error {
       constructor(message, field) {
@@ -349,6 +351,61 @@ var init_MockDriver = __esm({
         return { ok: true, detail: "\u5DF2\u4E2D\u6B62" };
       }
     };
+  }
+});
+
+// src/drivers/driverUtils.mjs
+import { existsSync, statSync } from "node:fs";
+function buildPrompt(task) {
+  const lines = [
+    task.brief,
+    "",
+    "\u3010\u4EA7\u7269\u8981\u6C42\u3011",
+    `- \u5FC5\u987B\u628A\u7ED3\u679C\u5199\u5165\u8FD9\u4E2A\u7EDD\u5BF9\u8DEF\u5F84\uFF1A${task.outputPath}`,
+    "- \u4E0D\u8981\u53EA\u56DE\u590D\u6587\u5B57\u8BF4\u660E\uFF0C\u5FC5\u987B\u771F\u5B9E\u521B\u5EFA\u8BE5\u6587\u4EF6",
+    "- \u5B8C\u6210\u540E\u4E0D\u9700\u8981\u989D\u5916\u7684\u89E3\u91CA\uFF0C\u6587\u4EF6\u5185\u5BB9\u8981\u53EF\u76F4\u63A5\u4F7F\u7528"
+  ];
+  const acc = task.acceptance ?? {};
+  if (acc.minBytes > 1) lines.push(`- \u6587\u4EF6\u4E0D\u5C11\u4E8E ${acc.minBytes} \u5B57\u8282`);
+  if (acc.mustContain?.length) lines.push(`- \u5185\u5BB9\u9700\u5305\u542B\uFF1A${acc.mustContain.join("\u3001")}`);
+  if (acc.mustMatch) lines.push(`- \u5185\u5BB9\u9700\u5339\u914D\u6B63\u5219\uFF1A${acc.mustMatch}`);
+  lines.push(...REPORT_PROMPT_LINES);
+  return lines.join("\n");
+}
+function inspectArtifact(path) {
+  if (!path || !existsSync(path)) return { exists: false, size: 0 };
+  try {
+    const st = statSync(path);
+    return { exists: st.isFile(), size: st.size, mtimeMs: st.mtimeMs };
+  } catch {
+    return { exists: false, size: 0 };
+  }
+}
+function isWorking(text, markers = []) {
+  if (!text) return false;
+  return markers.some((m) => m && text.includes(m));
+}
+function isDone(text, markers = []) {
+  if (!text) return false;
+  return markers.some((m) => m && text.includes(m));
+}
+function checkSelectors(sel) {
+  const missing = [];
+  if (sel?._status !== "calibrated") missing.push("_status \u4E0D\u662F calibrated");
+  if (!sel?.ui?.composer) missing.push("ui.composer \u4E3A\u7A7A");
+  if (!sel?.ui?.sendButton && !sel?.ui?.sendKey) missing.push("ui.sendButton \u4E0E ui.sendKey \u81F3\u5C11\u586B\u4E00\u4E2A");
+  if (!sel?.endpoint) missing.push("endpoint \u4E3A\u7A7A");
+  return { ok: missing.length === 0, missing };
+}
+var REPORT_PROMPT_LINES;
+var init_driverUtils = __esm({
+  "src/drivers/driverUtils.mjs"() {
+    REPORT_PROMPT_LINES = [
+      "",
+      "\u3010\u56DE\u62A5\u8981\u6C42\u3011",
+      "- \u4EA7\u7269\u6700\u540E\u52A0\u4E00\u8282 `## \u56DE\u62A5`\uFF0C\u91CC\u9762\u4E24\u884C\uFF1A`\u7ED3\u8BBA\uFF1A<\u4E00\u53E5\u8BDD>` \u548C `\u9057\u7559\uFF1A<\u6CA1\u6709\u5C31\u5199 \u65E0>`",
+      "- \u5982\u679C\u4F60\u4E0D\u786E\u5B9A\u6216\u505A\u4E0D\u4E0B\u53BB\uFF0C\u5728\u4EA7\u7269\u91CC\u5199\u4E00\u884C `BLOCKED: <\u5361\u4F4F\u7684\u539F\u56E0>`\uFF0C\u4E0D\u8981\u786C\u51D1\u4E00\u4E2A\u7ED3\u679C"
+    ];
   }
 });
 
@@ -618,11 +675,11 @@ var init_assets = __esm({
 });
 
 // src/drivers/DoubaoDriver.mjs
-import { existsSync, statSync } from "node:fs";
+import { existsSync as existsSync2, statSync as statSync2 } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { fileURLToPath } from "node:url";
-function buildPrompt(task) {
+function buildPrompt2(task) {
   const lines = [
     task.brief,
     "",
@@ -633,15 +690,16 @@ function buildPrompt(task) {
   const acc = task.acceptance ?? {};
   if (acc.minBytes > 1) lines.push(`- \u6587\u4EF6\u4E0D\u5C11\u4E8E ${acc.minBytes} \u5B57\u8282`);
   if (acc.mustContain?.length) lines.push(`- \u5185\u5BB9\u9700\u5305\u542B\uFF1A${acc.mustContain.join("\u3001")}`);
+  lines.push(...REPORT_PROMPT_LINES);
   return lines.join("\n");
 }
-function isWorking(text, markers = []) {
+function isWorking2(text, markers = []) {
   return markers.some((m) => text.includes(m));
 }
-function inspectArtifact(path) {
-  if (!path || !existsSync(path)) return { exists: false, size: 0 };
+function inspectArtifact2(path) {
+  if (!path || !existsSync2(path)) return { exists: false, size: 0 };
   try {
-    const st = statSync(path);
+    const st = statSync2(path);
     return { exists: st.isFile(), size: st.size, mtimeMs: st.mtimeMs };
   } catch {
     return { exists: false, size: 0 };
@@ -651,6 +709,7 @@ var SELECTORS_PATH, DoubaoDriver;
 var init_DoubaoDriver = __esm({
   "src/drivers/DoubaoDriver.mjs"() {
     init_MemberDriver();
+    init_driverUtils();
     init_cdp();
     init_assets();
     SELECTORS_PATH = fileURLToPath(new URL("./doubao-selectors.json", import.meta.url));
@@ -791,7 +850,7 @@ var init_DoubaoDriver = __esm({
             permission: permText,
             note: /全部允许/.test(permText) ? "\u6743\u9650\u4E3A\u300C\u5168\u90E8\u5141\u8BB8\u300D" : `\u5F53\u524D\u6743\u9650\u4E3A\u300C${permText || "\u672A\u77E5"}\u300D\uFF0C\u672A\u81EA\u52A8\u5207\u6362\uFF08\u8BE5\u9879\u662F\u4E0B\u62C9\u83DC\u5355\uFF0C\u9700\u4EBA\u5DE5\u786E\u8BA4\uFF09`
           });
-          const prompt = buildPrompt(task);
+          const prompt = buildPrompt2(task);
           await session.insertTextInto(sel.chat.inputSelector, prompt);
           await sleep(timing.afterInsertMs);
           const filled = await session.evaluate(
@@ -810,7 +869,7 @@ var init_DoubaoDriver = __esm({
         text: (document.body.innerText || '').slice(-1200),
       }))()`);
           const inputCleared = after.inputText.length === 0;
-          const workingDetected = isWorking(after.text, sel.chat.workingMarkers);
+          const workingDetected = isWorking2(after.text, sel.chat.workingMarkers);
           steps.push({
             step: "send",
             ok: inputCleared || workingDetected,
@@ -840,7 +899,7 @@ var init_DoubaoDriver = __esm({
         const sel = await this.#loadSelectors();
         const elapsed = Date.now() - job.handle.assignedAt;
         const deadline = job.deadline ?? job.handle.assignedAt + (task.deadlineMs ?? sel.timing.hardTimeoutMs);
-        const artifact = inspectArtifact(task.outputPath);
+        const artifact = inspectArtifact2(task.outputPath);
         let working = false;
         let pageTail = "";
         let pageError = null;
@@ -849,7 +908,7 @@ var init_DoubaoDriver = __esm({
           try {
             const text = await conn.session.bodyText();
             pageTail = text.slice(-600);
-            working = isWorking(text, sel.chat.workingMarkers);
+            working = isWorking2(text, sel.chat.workingMarkers);
             const done = sel.chat.doneMarkers?.some((m) => text.includes(m)) ?? false;
             if (done && working) working = false;
           } finally {
@@ -891,53 +950,6 @@ var init_DoubaoDriver = __esm({
         return { ok: true, detail: "\u5DF2\u505C\u6B62\u8DDF\u8E2A\uFF08\u8C46\u5305\u4FA7\u4EFB\u52A1\u53EF\u80FD\u4ECD\u5728\u8FD0\u884C\uFF0C\u9700\u4EBA\u5DE5\u786E\u8BA4\uFF09" };
       }
     };
-  }
-});
-
-// src/drivers/driverUtils.mjs
-import { existsSync as existsSync2, statSync as statSync2 } from "node:fs";
-function buildPrompt2(task) {
-  const lines = [
-    task.brief,
-    "",
-    "\u3010\u4EA7\u7269\u8981\u6C42\u3011",
-    `- \u5FC5\u987B\u628A\u7ED3\u679C\u5199\u5165\u8FD9\u4E2A\u7EDD\u5BF9\u8DEF\u5F84\uFF1A${task.outputPath}`,
-    "- \u4E0D\u8981\u53EA\u56DE\u590D\u6587\u5B57\u8BF4\u660E\uFF0C\u5FC5\u987B\u771F\u5B9E\u521B\u5EFA\u8BE5\u6587\u4EF6",
-    "- \u5B8C\u6210\u540E\u4E0D\u9700\u8981\u989D\u5916\u7684\u89E3\u91CA\uFF0C\u6587\u4EF6\u5185\u5BB9\u8981\u53EF\u76F4\u63A5\u4F7F\u7528"
-  ];
-  const acc = task.acceptance ?? {};
-  if (acc.minBytes > 1) lines.push(`- \u6587\u4EF6\u4E0D\u5C11\u4E8E ${acc.minBytes} \u5B57\u8282`);
-  if (acc.mustContain?.length) lines.push(`- \u5185\u5BB9\u9700\u5305\u542B\uFF1A${acc.mustContain.join("\u3001")}`);
-  if (acc.mustMatch) lines.push(`- \u5185\u5BB9\u9700\u5339\u914D\u6B63\u5219\uFF1A${acc.mustMatch}`);
-  return lines.join("\n");
-}
-function inspectArtifact2(path) {
-  if (!path || !existsSync2(path)) return { exists: false, size: 0 };
-  try {
-    const st = statSync2(path);
-    return { exists: st.isFile(), size: st.size, mtimeMs: st.mtimeMs };
-  } catch {
-    return { exists: false, size: 0 };
-  }
-}
-function isWorking2(text, markers = []) {
-  if (!text) return false;
-  return markers.some((m) => m && text.includes(m));
-}
-function isDone(text, markers = []) {
-  if (!text) return false;
-  return markers.some((m) => m && text.includes(m));
-}
-function checkSelectors(sel) {
-  const missing = [];
-  if (sel?._status !== "calibrated") missing.push("_status \u4E0D\u662F calibrated");
-  if (!sel?.ui?.composer) missing.push("ui.composer \u4E3A\u7A7A");
-  if (!sel?.ui?.sendButton && !sel?.ui?.sendKey) missing.push("ui.sendButton \u4E0E ui.sendKey \u81F3\u5C11\u586B\u4E00\u4E2A");
-  if (!sel?.endpoint) missing.push("endpoint \u4E3A\u7A7A");
-  return { ok: missing.length === 0, missing };
-}
-var init_driverUtils = __esm({
-  "src/drivers/driverUtils.mjs"() {
   }
 });
 
@@ -1083,7 +1095,7 @@ var init_WorkBuddyDriver = __esm({
             throw new CdpError("\u65E0\u6CD5\u8FDB\u5165\u4EFB\u52A1\u8F93\u5165\u9875\uFF1A\u8F93\u5165\u6846\u4E0D\u5B58\u5728\uFF0C\u4E14\u65B0\u5EFA\u5165\u53E3\u4E0D\u53EF\u7528");
           }
           const trackId = `wb-${randomUUID4().slice(0, 8)}`;
-          const prompt = `${buildPrompt2(task)}
+          const prompt = `${buildPrompt(task)}
 \uFF08\u7CFB\u7EDF\u8DDF\u8E2A\u7801\uFF1A${trackId}\uFF0C\u4EC5\u7528\u4E8E\u4F1A\u8BDD\u6821\u9A8C\uFF0C\u65E0\u9700\u5199\u5165\u4EA7\u7269\uFF09`;
           await session.insertTextInto(sel.ui.composer, prompt);
           await sleep(timing.afterInsertMs ?? 400);
@@ -1125,7 +1137,7 @@ var init_WorkBuddyDriver = __esm({
         tail: (document.body.innerText || '').slice(-1200),
       }))()`);
           const inputCleared = !after.inputText.includes(promptHead);
-          const workingDetected = isWorking2(after.tail, sel.markers?.working);
+          const workingDetected = isWorking(after.tail, sel.markers?.working);
           steps.push({ step: "send", ok: inputCleared || workingDetected, inputCleared, workingDetected, url: after.url });
           if (!inputCleared && !workingDetected) {
             throw new CdpError("\u53D1\u9001\u672A\u751F\u6548\uFF1A\u6307\u4EE4\u4ECD\u5728\u8F93\u5165\u6846\u91CC\uFF0C\u4E14\u9875\u9762\u65E0\u6267\u884C\u6807\u8BB0");
@@ -1163,7 +1175,7 @@ var init_WorkBuddyDriver = __esm({
         const timing = sel.timing ?? {};
         const elapsed = Date.now() - handle.assignedAt;
         const deadline = job.deadline ?? handle.assignedAt + (task.deadlineMs ?? timing.hardTimeoutMs ?? 6e5);
-        const artifact = inspectArtifact2(task.outputPath);
+        const artifact = inspectArtifact(task.outputPath);
         let working = false;
         let pageTail = "";
         let pageError = null;
@@ -1174,7 +1186,7 @@ var init_WorkBuddyDriver = __esm({
             const text = await session.bodyText();
             fullText = text;
             pageTail = text.slice(-600);
-            working = isWorking2(text, sel.markers?.working);
+            working = isWorking(text, sel.markers?.working);
             if (isDone(text, sel.markers?.done)) working = false;
           } finally {
             session.close();
@@ -1642,7 +1654,7 @@ ${stderr}`;
         mkdirSync2(workspace, { recursive: true });
         const prompt = [
           "\u4F60\u5728\u65E0\u4EA4\u4E92\u7684\u81EA\u52A8\u6267\u884C\u73AF\u5883\u91CC\u8FD0\u884C\uFF1A\u6CA1\u6709\u4EBA\u80FD\u56DE\u7B54\u8FFD\u95EE\uFF0C\u4E0D\u8981\u63D0\u95EE\uFF0C\u76F4\u63A5\u505A\u5B8C\u3002",
-          buildPrompt2(task),
+          buildPrompt(task),
           `- \u53EA\u5141\u8BB8\u5199\u5165 ${task.outputPath}\uFF0C\u4E0D\u8981\u4FEE\u6539\u5176\u5B83\u5DF2\u6709\u6587\u4EF6`,
           `- \u5DE5\u4F5C\u76EE\u5F55\uFF1A${workspace}`
         ].join("\n");
@@ -1701,7 +1713,7 @@ ${stderr}`;
         if (!job) return { status: "failed", message: `\u672A\u77E5\u53E5\u67C4 ${handle?.handleId}` };
         if (job.aborted) return { status: "failed", message: "\u5DF2\u88AB\u4E2D\u6B62", aborted: true };
         const elapsedMs = Date.now() - job.startedAt;
-        const artifact = inspectArtifact2(job.task.outputPath);
+        const artifact = inspectArtifact(job.task.outputPath);
         if (job.exitCode === null) {
           if (Date.now() > job.deadline) {
             this.killFn(job.child, job.pid);
@@ -1843,18 +1855,18 @@ function verify(task) {
   const path = task.outputPath;
   if (!existsSync5(path)) {
     push("\u4EA7\u7269\u5B58\u5728", false, `\u672A\u627E\u5230 ${path}`);
-    return { ok: false, checks, verdict: "\u4EA7\u7269\u4E0D\u5B58\u5728" };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: "\u4EA7\u7269\u4E0D\u5B58\u5728" };
   }
   let stat;
   try {
     stat = statSync4(path);
   } catch (error) {
     push("\u4EA7\u7269\u53EF\u8BFB", false, `stat \u5931\u8D25\uFF1A${error.message}`);
-    return { ok: false, checks, verdict: "\u4EA7\u7269\u4E0D\u53EF\u8BFB" };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: "\u4EA7\u7269\u4E0D\u53EF\u8BFB" };
   }
   if (!stat.isFile()) {
     push("\u4EA7\u7269\u662F\u6587\u4EF6", false, `${path} \u4E0D\u662F\u666E\u901A\u6587\u4EF6`);
-    return { ok: false, checks, verdict: "\u4EA7\u7269\u7C7B\u578B\u4E0D\u7B26" };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: "\u4EA7\u7269\u7C7B\u578B\u4E0D\u7B26" };
   }
   push("\u4EA7\u7269\u5B58\u5728", true, `${stat.size} \u5B57\u8282`);
   const minBytes = Number.isFinite(acc.minBytes) ? acc.minBytes : 1;
@@ -1864,7 +1876,7 @@ function verify(task) {
     text = readFileSync3(path, acc.encoding ?? "utf8");
   } catch (error) {
     push("\u5185\u5BB9\u53EF\u89E3\u7801", false, `${acc.encoding ?? "utf8"} \u89E3\u7801\u5931\u8D25\uFF1A${error.message}`);
-    return { ok: false, checks, verdict: "\u5185\u5BB9\u4E0D\u53EF\u89E3\u7801" };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: "\u5185\u5BB9\u4E0D\u53EF\u89E3\u7801" };
   }
   for (const needle of acc.mustContain ?? []) {
     push(
@@ -1905,18 +1917,40 @@ function verify(task) {
   }
   const ok = checks.every((c) => c.ok);
   const failed = checks.filter((c) => !c.ok).map((c) => c.name);
+  const blocked = detectBlocked(text);
+  const reportMissing = !hasReportSection(text);
   return {
     ok,
     checks,
-    verdict: ok ? "\u9A8C\u6536\u901A\u8FC7" : `\u9A8C\u6536\u4E0D\u901A\u8FC7\uFF1A${failed.join("\u3001")}`
+    verdict: ok ? "\u9A8C\u6536\u901A\u8FC7" : `\u9A8C\u6536\u4E0D\u901A\u8FC7\uFF1A${failed.join("\u3001")}`,
+    blocked: blocked.blocked,
+    blockedReason: blocked.reason,
+    reportMissing
   };
+}
+function detectBlocked(text) {
+  if (typeof text !== "string" || !text) return { blocked: false, reason: null };
+  const m = BLOCKED_RE.exec(text);
+  if (!m) return { blocked: false, reason: null };
+  let reason = (m[1] ?? "").trim();
+  if (!reason) {
+    const after = text.slice(m.index + m[0].length).split(/\r?\n/);
+    reason = (after.find((l) => l.trim()) ?? "").trim();
+  }
+  return { blocked: true, reason: reason || "\u6210\u5458\u58F0\u660E\u963B\u585E\uFF08\u672A\u5199\u539F\u56E0\uFF09" };
+}
+function hasReportSection(text) {
+  return typeof text === "string" && REPORT_SECTION_RE.test(text);
 }
 function truncate(s, n = 24) {
   const str3 = String(s);
   return str3.length > n ? str3.slice(0, n) + "\u2026" : str3;
 }
+var BLOCKED_RE, REPORT_SECTION_RE;
 var init_verifier = __esm({
   "src/protocol/verifier.mjs"() {
+    BLOCKED_RE = /^[ \t]*BLOCKED:[ \t]*(.*)$/im;
+    REPORT_SECTION_RE = /^[ \t]*#{1,6}[ \t]*回报[ \t]*$/m;
   }
 });
 
@@ -2224,7 +2258,10 @@ function rankCandidates(opts) {
     healthOf = () => null,
     loadOf = () => 0,
     inFlightOf = () => 0,
-    policy = {}
+    policy = {},
+    excludeKinds = [],
+    preferDriverId = null,
+    circuitOf = () => null
   } = opts;
   const weights = normalizeWeights(policy.weights);
   const maxConcurrent = Number.isFinite(Number(policy.maxConcurrent)) ? Number(policy.maxConcurrent) : 0;
@@ -2232,8 +2269,22 @@ function rankCandidates(opts) {
   const totalWeight = requirements.reduce((s, r) => s + r.weight, 0);
   const rejected = [];
   const candidates = [];
+  const excluded = Array.isArray(excludeKinds) ? excludeKinds : [];
   for (const driver of drivers) {
+    if (excluded.length && excluded.includes(driver.kind)) {
+      rejected.push({ driverId: driver.id, reason: `\u5DF2\u6392\u9664\uFF1Akind=${driver.kind}` });
+      continue;
+    }
     const caps = normalizeCapabilities(driver.capabilities);
+    const circuit = circuitOf(driver.id) ?? null;
+    if (circuit?.tripped) {
+      const mins = Math.max(1, Math.ceil((circuit.remainingMs ?? 0) / 6e4));
+      rejected.push({
+        driverId: driver.id,
+        reason: `\u5DF2\u7194\u65AD\uFF1A\u989D\u5EA6\u7C7B\u5931\u8D25\uFF08${circuit.reason ?? "\u79EF\u5206/\u989D\u5EA6\u4E0D\u8DB3"}\uFF09\uFF0C\u51B7\u5374\u5269\u4F59\u7EA6 ${mins} \u5206\u949F`
+      });
+      continue;
+    }
     const missing = requirements.filter((r) => !caps.has(r.id));
     if (missing.length) {
       rejected.push({ driverId: driver.id, reason: `\u7F3A\u80FD\u529B\uFF1A${missing.map((m) => m.id).join("\u3001")}` });
@@ -2274,7 +2325,15 @@ function rankCandidates(opts) {
     c.costScore = minCost / c.cost;
     c.score = weights.fit * c.fit + weights.availability * c.availability + weights.cost * c.costScore;
   }
-  candidates.sort((a, b) => b.score - a.score || a.cost - b.cost || String(a.driver.id).localeCompare(String(b.driver.id)));
+  const prefer = preferDriverId ? String(preferDriverId) : null;
+  candidates.sort((a, b) => {
+    if (prefer) {
+      const ap = String(a.driver.id) === prefer ? 1 : 0;
+      const bp = String(b.driver.id) === prefer ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+    }
+    return b.score - a.score || a.cost - b.cost || String(a.driver.id).localeCompare(String(b.driver.id));
+  });
   const ranked = candidates.map((c) => ({
     driverId: c.driver.id,
     score: round4(c.score),
@@ -2316,6 +2375,98 @@ var init_router = __esm({
       return Math.min(1, Math.max(0, n));
     };
     round4 = (v) => Math.round(v * 1e4) / 1e4;
+  }
+});
+
+// src/controller/circuitBreaker.mjs
+function resolveCooldownMs(explicit, env = process.env) {
+  for (const v of [explicit, env?.AGENT_COLLAB_CIRCUIT_COOLDOWN_MS]) {
+    if (v === void 0 || v === null || v === "") continue;
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  }
+  return DEFAULT_COOLDOWN_MS;
+}
+var CREDIT_FAILURE_RE, DEFAULT_COOLDOWN_MS, CircuitBreaker;
+var init_circuitBreaker = __esm({
+  "src/controller/circuitBreaker.mjs"() {
+    CREDIT_FAILURE_RE = /积分|额度|credits|insufficient|quota/i;
+    DEFAULT_COOLDOWN_MS = 30 * 60 * 1e3;
+    CircuitBreaker = class {
+      #tripped = /* @__PURE__ */ new Map();
+      // driverId -> {reason, trippedAt, expiresAt, cooldownMs, hits}
+      constructor(opts = {}) {
+        this.cooldownMs = resolveCooldownMs(opts.cooldownMs, opts.env);
+        this.pattern = opts.pattern instanceof RegExp ? opts.pattern : CREDIT_FAILURE_RE;
+        this.now = typeof opts.now === "function" ? opts.now : () => Date.now();
+      }
+      /**
+       * 记一次失败。只有失败信息匹配额度模式才熔断；其它失败不影响路由。
+       * @returns {{tripped: boolean, matched: boolean, state: object|null}}
+       */
+      noteFailure(driverId, reason) {
+        const text = typeof reason === "string" ? reason : reason?.message ?? String(reason ?? "");
+        if (!driverId || !this.pattern.test(text)) return { tripped: false, matched: false, state: null };
+        const t = this.now();
+        const prev = this.#tripped.get(driverId);
+        const state = {
+          driverId,
+          reason: text.slice(0, 300),
+          trippedAt: prev?.trippedAt ?? t,
+          expiresAt: t + this.cooldownMs,
+          cooldownMs: this.cooldownMs,
+          hits: (prev?.hits ?? 0) + 1
+        };
+        this.#tripped.set(driverId, state);
+        return { tripped: true, matched: true, state: this.stateOf(driverId) };
+      }
+      /** 成功一次即解除：额度恢复后不该继续罚它。 */
+      noteSuccess(driverId) {
+        return this.#tripped.delete(driverId);
+      }
+      /** 读时惰性过期：到期即删，不需要重启也不需要定时器。 */
+      stateOf(driverId) {
+        const s = this.#tripped.get(driverId);
+        if (!s) return null;
+        const remainingMs = s.expiresAt - this.now();
+        if (remainingMs <= 0) {
+          this.#tripped.delete(driverId);
+          return null;
+        }
+        return {
+          tripped: true,
+          reason: s.reason,
+          trippedAt: new Date(s.trippedAt).toISOString(),
+          expiresAt: new Date(s.expiresAt).toISOString(),
+          cooldownMs: s.cooldownMs,
+          remainingMs,
+          hits: s.hits
+        };
+      }
+      isTripped(driverId) {
+        return this.stateOf(driverId) !== null;
+      }
+      /** 供 /api/drivers 展示：未熔断的成员返回 {tripped:false}，字段恒在，前端不用判 undefined。 */
+      describe(driverId) {
+        return this.stateOf(driverId) ?? { tripped: false };
+      }
+      list() {
+        const out = [];
+        for (const id of [...this.#tripped.keys()]) {
+          const s = this.stateOf(id);
+          if (s) out.push({ driverId: id, ...s });
+        }
+        return out;
+      }
+      /** 手动解除（运维用）。不写盘。 */
+      reset(driverId) {
+        if (driverId === void 0) {
+          this.#tripped.clear();
+          return true;
+        }
+        return this.#tripped.delete(driverId);
+      }
+    };
   }
 });
 
@@ -2568,9 +2719,23 @@ function renderSummary({ objective, discussion, results, session }) {
       "\u62D2\u7EDD\uFF1A`node src/cli.mjs reject <\u4F1A\u8BDD\u76EE\u5F55> <taskId>`"
     );
   }
+  const blocked = results.filter((r) => r.status === TASK_STATUS.BLOCKED);
+  if (blocked.length) {
+    lines.push(
+      "",
+      "## \u963B\u585E\uFF08\u6210\u5458\u81EA\u8FF0\u5361\u4F4F\uFF0C\u975E\u5931\u8D25\uFF09",
+      "",
+      "\u8FD9\u4E9B\u4EFB\u52A1\u7684\u6210\u5458\u4E3B\u52A8\u58F0\u660E\u4E86 BLOCKED\uFF0C\u9700\u8981\u4EBA\u5DE5\u770B\u4E00\u773C\u539F\u56E0\uFF0C\u4E0D\u662F\u628A\u6D3B\u505A\u574F\u4E86\uFF1A",
+      ""
+    );
+    for (const b of blocked) {
+      lines.push(`- \`${b.task.taskId}\` ${b.task.title} \u2014 ${b.reason ?? "\u672A\u5199\u539F\u56E0"}`);
+    }
+  }
   lines.push("", "## \u4EA7\u7269", "");
   for (const r of results) {
-    lines.push(`- \`${r.task.outputPath}\`${r.accepted ? "" : "\uFF08\u672A\u901A\u8FC7\u9A8C\u6536\uFF09"}`);
+    const note = r.accepted ? "" : r.status === TASK_STATUS.BLOCKED ? "\uFF08\u963B\u585E\uFF09" : "\uFF08\u672A\u901A\u8FC7\u9A8C\u6536\uFF09";
+    lines.push(`- \`${r.task.outputPath}\`${note}`);
   }
   if (discussion?.plan) {
     lines.push("", "## \u8BA8\u8BBA\u7EC8\u7A3F", "", discussion.plan);
@@ -2604,6 +2769,7 @@ var init_CollabController = __esm({
     init_debateBridge();
     init_channels();
     init_router();
+    init_circuitBreaker();
     init_approvals();
     CollabController = class {
       /**
@@ -2628,6 +2794,9 @@ ${problems.join("\n")}`);
         this.onEvent = opts.onEvent ?? (() => {
         });
         this.routePolicy = { maxConcurrent: 1, ...opts.routePolicy ?? {} };
+        this.circuit = opts.circuit ?? new CircuitBreaker({
+          cooldownMs: this.routePolicy.circuitCooldownMs ?? opts.circuitCooldownMs
+        });
         mkdirSync5(this.sessionsRoot, { recursive: true });
       }
       // ---------------------------------------------------------------- 讨论
@@ -2916,7 +3085,7 @@ ${problems.join("\n")}`);
             approvalId: rec.approvalId
           };
         }
-        const decision = this.#route(task);
+        const decision = this.#route(task, input.excludeKinds, input.driverId);
         if (!decision.picked) {
           const detail = decision.rejected.map((r) => `${r.driverId}: ${r.reason}`).join("\uFF1B");
           ledger({
@@ -2964,11 +3133,13 @@ ${problems.join("\n")}`);
             handle = await driver.assign(task);
           } catch (error) {
             ledger({ step: "task.assign-failed", taskId: task.taskId, error: error.message });
+            const reason = `\u6D3E\u5355\u5931\u8D25\uFF1A${error.message}`;
+            this.#noteCircuit(driver, reason, session, task);
             return {
               task,
               status: TASK_STATUS.FAILED,
               accepted: false,
-              reason: `\u6D3E\u5355\u5931\u8D25\uFF1A${error.message}`,
+              reason,
               driverId: driver.id,
               routing
             };
@@ -2982,11 +3153,13 @@ ${problems.join("\n")}`);
           if (status !== "done") {
             ledger({ step: "task.failed", taskId: task.taskId, detail: poll?.message, timeout: Boolean(poll?.timeout), ...costFields(driver, poll) });
             this.onEvent({ type: "task.failed", taskId: task.taskId, sessionId: session.id });
+            const reason = poll?.message ?? "\u6267\u884C\u5931\u8D25";
+            this.#noteCircuit(driver, reason, session, task);
             return {
               task,
               status: TASK_STATUS.FAILED,
               accepted: false,
-              reason: poll?.message ?? "\u6267\u884C\u5931\u8D25",
+              reason,
               handle,
               driverId: driver.id,
               routing
@@ -3002,6 +3175,41 @@ ${problems.join("\n")}`);
             ...costFields(driver, poll)
           });
           this.onEvent({ type: "task.verified", taskId: task.taskId, ok: check.ok, sessionId: session.id });
+          if (check.reportMissing) {
+            ledger({
+              step: "artifact.report-format-missing",
+              level: "warning",
+              taskId: task.taskId,
+              path: task.outputPath,
+              detail: "\u4EA7\u7269\u7F3A\u5C11\u300C## \u56DE\u62A5\u300D\u4E00\u8282\uFF08\u7ED3\u8BBA/\u9057\u7559\uFF09\uFF0C\u4E0D\u5F71\u54CD\u9A8C\u6536"
+            });
+          }
+          if (check.blocked) {
+            const reason = check.blockedReason ?? "\u6210\u5458\u58F0\u660E\u963B\u585E";
+            ledger({
+              step: "task.blocked",
+              taskId: task.taskId,
+              reason,
+              acceptanceOk: check.ok,
+              ...costFields(driver, poll)
+            });
+            this.onEvent({ type: "task.blocked", taskId: task.taskId, reason, sessionId: session.id });
+            return {
+              task,
+              status: TASK_STATUS.BLOCKED,
+              accepted: false,
+              reason,
+              verification: check,
+              handle,
+              driverId: driver.id,
+              routing,
+              driverMeta: poll?.driverMeta ?? null,
+              elapsedMs: poll?.elapsedMs ?? null,
+              ...costFields(driver, poll)
+            };
+          }
+          if (check.ok) this.circuit.noteSuccess(driver.id);
+          else this.#noteCircuit(driver, check.verdict, session, task);
           return {
             task,
             status: check.ok ? TASK_STATUS.DONE : TASK_STATUS.REJECTED,
@@ -3025,14 +3233,17 @@ ${problems.join("\n")}`);
        * 硬约束（缺能力/能力不足/探活失败/并发满）先行淘汰，分数只在合格者之间排序。
        * 打分逻辑在 router.mjs，这里只负责把运行时状态喂进去并记负载。
        */
-      #route(task) {
+      #route(task, excludeKinds = [], preferDriverId = null) {
         const decision = rankCandidates({
           task,
           drivers: this.drivers,
           healthOf: (id) => this.#healthCache.get(id) ?? null,
           loadOf: (id) => this.#load.get(id) ?? 0,
           inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
-          policy: this.routePolicy
+          policy: this.routePolicy,
+          excludeKinds,
+          preferDriverId,
+          circuitOf: (id) => this.circuit.stateOf(id)
         });
         if (decision.picked) {
           const id = decision.picked.driver.id;
@@ -3041,31 +3252,66 @@ ${problems.join("\n")}`);
         return decision;
       }
       /** 只做打分不派单，供 CLI/面板预览「这次会派给谁」。 */
-      previewRoute(task) {
+      previewRoute(task, excludeKinds = [], preferDriverId = null) {
         return rankCandidates({
           task,
           drivers: this.drivers,
           healthOf: (id) => this.#healthCache.get(id) ?? null,
           loadOf: (id) => this.#load.get(id) ?? 0,
           inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
-          policy: this.routePolicy
+          policy: this.routePolicy,
+          excludeKinds,
+          preferDriverId,
+          circuitOf: (id) => this.circuit.stateOf(id)
         });
       }
       /** 探活所有 driver，供调用方提前判断可用性。 */
       async probeDrivers() {
         const out = [];
         for (const driver of this.drivers) {
+          const circuit = this.circuit.describe(driver.id);
           try {
             const h = await driver.health();
             this.#healthCache.set(driver.id, h);
-            out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h });
+            out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h, circuit });
           } catch (error) {
             const h = { ok: false, detail: error.message };
             this.#healthCache.set(driver.id, h);
-            out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h });
+            out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h, circuit });
           }
         }
         return out;
+      }
+      /**
+       * 失败信息命中额度模式才熔断，并留痕（账本 + SSE）。
+       * 只改内存状态，不写 config、不做持久化禁用。
+       */
+      #noteCircuit(driver, reason, session, task) {
+        let r;
+        try {
+          r = this.circuit.noteFailure(driver.id, reason);
+        } catch {
+          return;
+        }
+        if (!r?.tripped) return;
+        try {
+          this.#ledger(session, {
+            step: "driver.circuit-tripped",
+            taskId: task?.taskId,
+            driverId: driver.id,
+            reason: r.state?.reason,
+            expiresAt: r.state?.expiresAt,
+            cooldownMs: r.state?.cooldownMs
+          });
+          this.onEvent({
+            type: "driver.circuit-tripped",
+            sessionId: session?.id,
+            driverId: driver.id,
+            reason: r.state?.reason,
+            expiresAt: r.state?.expiresAt
+          });
+        } catch {
+        }
       }
       #healthCache = /* @__PURE__ */ new Map();
       /** 累计派单数，用于公平性（避免全压在同一个成员身上）。 */
@@ -3173,10 +3419,12 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
       throw error;
     }
   }
+  const excludeKinds = body.excludeMocks === true ? ["mock"] : [];
+  const preferDriverId = body.driverId ? String(body.driverId) : null;
   let gui = false;
   let guiDriver = null;
   for (const task of tasks) {
-    const decision = controller.previewRoute(task);
+    const decision = controller.previewRoute(task, excludeKinds, preferDriverId);
     const kind = decision.picked?.driver?.kind;
     if (kind && GUI_KINDS.has(kind)) {
       gui = true;
@@ -3184,7 +3432,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
       break;
     }
     if (!decision.picked) {
-      const elig = controller.drivers.find((d) => GUI_KINDS.has(d.kind) && capabilityEligible(d, task));
+      const elig = controller.drivers.find((d) => GUI_KINDS.has(d.kind) && !excludeKinds.includes(d.kind) && capabilityEligible(d, task));
       if (elig) {
         gui = true;
         guiDriver = elig.id;
@@ -3273,7 +3521,9 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
       tasks,
       session,
       skipDiscussion: body.skipDiscussion ?? true,
-      approveIrreversible: false
+      approveIrreversible: false,
+      excludeKinds,
+      driverId: preferDriverId
     }));
   } catch (error) {
     settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));
@@ -4260,7 +4510,9 @@ function summarizeSession(dir) {
     total: results.length,
     accepted: results.filter((r) => r.accepted).length,
     pending: results.filter((r) => r.status === TASK_STATUS.PENDING).length,
-    failed: results.filter((r) => !r.accepted && r.status !== TASK_STATUS.PENDING).length
+    // 阻塞单列：它是「成员说卡住了」，不该混进 failed 让人以为做坏了。
+    blocked: results.filter((r) => r.status === TASK_STATUS.BLOCKED).length,
+    failed: results.filter((r) => !r.accepted && r.status !== TASK_STATUS.PENDING && r.status !== TASK_STATUS.BLOCKED).length
   };
   const pending = approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING);
   return {
@@ -4467,6 +4719,7 @@ function createPanelServer(opts) {
         }
         log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch-plan", planId: plan.id, teamId: team?.id ?? null });
       }
+      await controller.probeDrivers();
       const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body);
       return sendJson(res, r.status, r.payload);
     }
@@ -5287,7 +5540,7 @@ var init_cli = __esm({
 });
 
 // single-entry.mjs
-globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    },\r\n    {\r\n      "id": "dsh",\r\n      "kind": "dsh",\r\n      "enabled": true,\r\n      "cost": 2,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },\r\n      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/dsh-selectors.json",\r\n      "endpoint": "http://127.0.0.1:9224",\r\n      "$comment": "\u5BA1\u67E5/\u65B9\u6848\u6210\u5458\u3002WorkBuddy \u79EF\u5206\u8017\u5C3D\u540E\u7531 DSH \u63A5\u624B\u8BBE\u8BA1\u4E0E\u4EE3\u7801\u5BA1\u67E5\u3002doc-gen 0.95 \u9AD8\u4E8E workbuddy-ui \u7684 0.9\uFF0C\u65B9\u6848\u7C7B\u4EFB\u52A1\u4F18\u5148\u8DEF\u7531\u5230\u5B83\u3002\u590D\u7528 WorkBuddyDriver\uFF08DSH \u4E5F\u662F Electron\uFF0C\u4E14\u65E0 CLI\uFF09\u3002\u524D\u7F6E\uFF1ADSH \u4EE5 --remote-debugging-port=9224 \u542F\u52A8\uFF08\u684C\u9762\u300C\u542F\u52A8DSH\uFF08\u534F\u4F5C\uFF09\u300D\uFF09\uFF0C\u4E14 dsh-selectors.json \u5FC5\u987B calibrated\u2014\u2014\u672A\u6821\u51C6\u65F6 health \u8FD4\u56DE false\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\uFF0C\u4E0D\u4F1A\u8BEF\u6D3E\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_reverified": "2026-12-05 \u5728 5.12.3 \u4E0A\u91CD\u63A2\uFF08scripts/probe-ui.mjs --port 9223\uFF09\uFF1A\u53EF\u7F16\u8F91\u5143\u7D20\u6574\u9875\u4ECD 1 \u4E2A\u3001\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u3001aria-label=\u53D1\u9001\u3001data-testid \u4ECD\u53EA\u6709 titlebar-row\uFF0C\u951A\u70B9\u5168\u90E8\u6CBF\u7528\uFF0C\u672A\u6539\u9009\u62E9\u5668\u3002\u6CE8\u610F 5.12.3 \u8D77\u771F\u5B9E\u4E3B\u7A0B\u5E8F\u662F versions/<ver>/WorkBuddy-app.exe\uFF0C\u9876\u5C42 WorkBuddy.exe \u53EA\u662F\u542F\u52A8\u58F3\u3001\u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\u3002",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
+globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\r\n  "version": 2,\r\n  "sessionsRoot": "../sessions",\r\n  "routePolicy": {\r\n    "maxConcurrent": 1,\r\n    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }\r\n  },\r\n  "panel": {\r\n    "port": 7788,\r\n    "host": "127.0.0.1",\r\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\r\n  },\r\n  "notify": {\r\n    "channels": [\r\n      { "type": "json" },\r\n      { "type": "console" },\r\n      {\r\n        "type": "wecom",\r\n        "enabled": false,\r\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\r\n        "mentionOnApproval": [],\r\n        "timeoutMs": 8000\r\n      }\r\n    ]\r\n  },\r\n  "drivers": [\r\n    {\r\n      "id": "mock-planner",\r\n      "kind": "mock",\r\n      "latencyMs": 200,\r\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\r\n      "cost": 1,\r\n      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }\r\n    },\r\n    {\r\n      "id": "mock-writer",\r\n      "kind": "mock",\r\n      "latencyMs": 400,\r\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\r\n      "cost": 1.2,\r\n      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }\r\n    },\r\n    {\r\n      "id": "doubao",\r\n      "kind": "doubao",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "autoGrantPermission": true,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },\r\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy",\r\n      "kind": "workbuddy-cli",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "permissionMode": "acceptEdits",\r\n      "timeoutMs": 1200000,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },\r\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\r\n    },\r\n    {\r\n      "id": "workbuddy-ui",\r\n      "kind": "workbuddy",\r\n      "enabled": true,\r\n      "cost": 3,\r\n      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },\r\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\r\n    },\r\n    {\r\n      "id": "dsh",\r\n      "kind": "dsh",\r\n      "enabled": false,\r\n      "cost": 2,\r\n      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },\r\n      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/dsh-selectors.json",\r\n      "endpoint": "http://127.0.0.1:9224",\r\n      "$comment": "\u5BA1\u67E5/\u65B9\u6848\u6210\u5458\u3002WorkBuddy \u79EF\u5206\u8017\u5C3D\u540E\u7531 DSH \u63A5\u624B\u8BBE\u8BA1\u4E0E\u4EE3\u7801\u5BA1\u67E5\u3002doc-gen 0.95 \u9AD8\u4E8E workbuddy-ui \u7684 0.9\uFF0C\u65B9\u6848\u7C7B\u4EFB\u52A1\u4F18\u5148\u8DEF\u7531\u5230\u5B83\u3002\u590D\u7528 WorkBuddyDriver\uFF08DSH \u4E5F\u662F Electron\uFF0C\u4E14\u65E0 CLI\uFF09\u3002\u524D\u7F6E\uFF1ADSH \u4EE5 --remote-debugging-port=9224 \u542F\u52A8\uFF08\u684C\u9762\u300C\u542F\u52A8DSH\uFF08\u534F\u4F5C\uFF09\u300D\uFF09\uFF0C\u4E14 dsh-selectors.json \u5FC5\u987B calibrated\u2014\u2014\u672A\u6821\u51C6\u65F6 health \u8FD4\u56DE false\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\uFF0C\u4E0D\u4F1A\u8BEF\u6D3E\u3002"\r\n    }\r\n  ]\r\n}\r\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_reverified": "2026-12-05 \u5728 5.12.3 \u4E0A\u91CD\u63A2\uFF08scripts/probe-ui.mjs --port 9223\uFF09\uFF1A\u53EF\u7F16\u8F91\u5143\u7D20\u6574\u9875\u4ECD 1 \u4E2A\u3001\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u3001aria-label=\u53D1\u9001\u3001data-testid \u4ECD\u53EA\u6709 titlebar-row\uFF0C\u951A\u70B9\u5168\u90E8\u6CBF\u7528\uFF0C\u672A\u6539\u9009\u62E9\u5668\u3002\u6CE8\u610F 5.12.3 \u8D77\u771F\u5B9E\u4E3B\u7A0B\u5E8F\u662F versions/<ver>/WorkBuddy-app.exe\uFF0C\u9876\u5C42 WorkBuddy.exe \u53EA\u662F\u542F\u52A8\u58F3\u3001\u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\u3002",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

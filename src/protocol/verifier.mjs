@@ -18,7 +18,7 @@ export function verify(task) {
 
   if (!existsSync(path)) {
     push('产物存在', false, `未找到 ${path}`);
-    return { ok: false, checks, verdict: '产物不存在' };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: '产物不存在' };
   }
 
   let stat;
@@ -26,11 +26,11 @@ export function verify(task) {
     stat = statSync(path);
   } catch (error) {
     push('产物可读', false, `stat 失败：${error.message}`);
-    return { ok: false, checks, verdict: '产物不可读' };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: '产物不可读' };
   }
   if (!stat.isFile()) {
     push('产物是文件', false, `${path} 不是普通文件`);
-    return { ok: false, checks, verdict: '产物类型不符' };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: '产物类型不符' };
   }
   push('产物存在', true, `${stat.size} 字节`);
 
@@ -42,7 +42,7 @@ export function verify(task) {
     text = readFileSync(path, acc.encoding ?? 'utf8');
   } catch (error) {
     push('内容可解码', false, `${acc.encoding ?? 'utf8'} 解码失败：${error.message}`);
-    return { ok: false, checks, verdict: '内容不可解码' };
+    return { ok: false, checks, blocked: false, blockedReason: null, reportMissing: false, verdict: '内容不可解码' };
   }
 
   for (const needle of acc.mustContain ?? []) {
@@ -82,11 +82,45 @@ export function verify(task) {
 
   const ok = checks.every((c) => c.ok);
   const failed = checks.filter((c) => !c.ok).map((c) => c.name);
+
+  // 以下两项是「回报轨道」，刻意不进 checks —— 进了就会改变 ok，等于偷偷动了验收判定。
+  const blocked = detectBlocked(text);
+  const reportMissing = !hasReportSection(text);
+
   return {
     ok,
     checks,
     verdict: ok ? '验收通过' : `验收不通过：${failed.join('、')}`,
+    blocked: blocked.blocked,
+    blockedReason: blocked.reason,
+    reportMissing,
   };
+}
+
+/**
+ * BLOCKED 声明：成员主动说「我卡住了」。
+ * 大小写不敏感，允许行首空白。原因取冒号后那行的原文；
+ * 冒号后为空时取下一非空行；都没有则给一句兜底，避免 reason 为空看不出所以然。
+ */
+export const BLOCKED_RE = /^[ \t]*BLOCKED:[ \t]*(.*)$/im;
+
+export function detectBlocked(text) {
+  if (typeof text !== 'string' || !text) return { blocked: false, reason: null };
+  const m = BLOCKED_RE.exec(text);
+  if (!m) return { blocked: false, reason: null };
+  let reason = (m[1] ?? '').trim();
+  if (!reason) {
+    const after = text.slice(m.index + m[0].length).split(/\r?\n/);
+    reason = (after.find((l) => l.trim()) ?? '').trim();
+  }
+  return { blocked: true, reason: reason || '成员声明阻塞（未写原因）' };
+}
+
+/** 产物是否带「## 回报」一节。缺失只记 warning，不影响验收。 */
+export const REPORT_SECTION_RE = /^[ \t]*#{1,6}[ \t]*回报[ \t]*$/m;
+
+export function hasReportSection(text) {
+  return typeof text === 'string' && REPORT_SECTION_RE.test(text);
 }
 
 function truncate(s, n = 24) {

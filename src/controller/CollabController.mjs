@@ -29,6 +29,7 @@ import { assertDriver, waitForResult, normalizeStatus } from '../drivers/MemberD
 import { runDiscussion } from '../debateBridge.mjs';
 import { Notifier } from '../notify/channels.mjs';
 import { rankCandidates } from './router.mjs';
+import { CircuitBreaker } from './circuitBreaker.mjs';
 import { ApprovalStore, ApprovalError, APPROVAL_STATUS } from './approvals.mjs';
 
 export class CollabController {
@@ -55,6 +56,11 @@ export class CollabController {
     // maxConcurrent 默认 1：同一成员同时只接一单。顺序执行时不会卡住（执行完即释放），
     // 但为将来的并行执行预留了硬上限。
     this.routePolicy = { maxConcurrent: 1, ...(opts.routePolicy ?? {}) };
+    // 失败熔断：纯内存，进程重启即清空；不写 config、不做持久化禁用。
+    // 冷却可配：routePolicy.circuitCooldownMs > 环境变量 AGENT_COLLAB_CIRCUIT_COOLDOWN_MS > 默认 30 分钟。
+    this.circuit = opts.circuit ?? new CircuitBreaker({
+      cooldownMs: this.routePolicy.circuitCooldownMs ?? opts.circuitCooldownMs,
+    });
     mkdirSync(this.sessionsRoot, { recursive: true });
   }
 
@@ -379,7 +385,7 @@ export class CollabController {
       };
     }
 
-    const decision = this.#route(task);
+    const decision = this.#route(task, input.excludeKinds, input.driverId);
     if (!decision.picked) {
       const detail = decision.rejected.map((r) => `${r.driverId}: ${r.reason}`).join('；');
       ledger({
@@ -430,9 +436,11 @@ export class CollabController {
         handle = await driver.assign(task);
       } catch (error) {
         ledger({ step: 'task.assign-failed', taskId: task.taskId, error: error.message });
+        const reason = `派单失败：${error.message}`;
+        this.#noteCircuit(driver, reason, session, task);
         return {
           task, status: TASK_STATUS.FAILED, accepted: false,
-          reason: `派单失败：${error.message}`, driverId: driver.id, routing,
+          reason, driverId: driver.id, routing,
         };
       }
 
@@ -446,9 +454,11 @@ export class CollabController {
       if (status !== 'done') {
         ledger({ step: 'task.failed', taskId: task.taskId, detail: poll?.message, timeout: Boolean(poll?.timeout), ...costFields(driver, poll) });
         this.onEvent({ type: 'task.failed', taskId: task.taskId, sessionId: session.id });
+        const reason = poll?.message ?? '执行失败';
+        this.#noteCircuit(driver, reason, session, task);
         return {
           task, status: TASK_STATUS.FAILED, accepted: false,
-          reason: poll?.message ?? '执行失败', handle, driverId: driver.id, routing,
+          reason, handle, driverId: driver.id, routing,
         };
       }
 
@@ -460,6 +470,42 @@ export class CollabController {
         ...costFields(driver, poll),
       });
       this.onEvent({ type: 'task.verified', taskId: task.taskId, ok: check.ok, sessionId: session.id });
+
+      // 回报段缺失只记 warning，绝不参与验收判定（需求 A 的硬要求）。
+      if (check.reportMissing) {
+        ledger({
+          step: 'artifact.report-format-missing', level: 'warning',
+          taskId: task.taskId, path: task.outputPath,
+          detail: '产物缺少「## 回报」一节（结论/遗留），不影响验收',
+        });
+      }
+
+      // BLOCKED 优先于 done/rejected：成员自己说卡住了，就别把它当成做坏了。
+      // 关键：这条路径**不碰熔断**——阻塞不是额度问题，罚它没有道理。
+      if (check.blocked) {
+        const reason = check.blockedReason ?? '成员声明阻塞';
+        ledger({
+          step: 'task.blocked', taskId: task.taskId, reason,
+          acceptanceOk: check.ok, ...costFields(driver, poll),
+        });
+        this.onEvent({ type: 'task.blocked', taskId: task.taskId, reason, sessionId: session.id });
+        return {
+          task,
+          status: TASK_STATUS.BLOCKED,
+          accepted: false,
+          reason,
+          verification: check,
+          handle,
+          driverId: driver.id,
+          routing,
+          driverMeta: poll?.driverMeta ?? null,
+          elapsedMs: poll?.elapsedMs ?? null,
+          ...costFields(driver, poll),
+        };
+      }
+
+      if (check.ok) this.circuit.noteSuccess(driver.id);
+      else this.#noteCircuit(driver, check.verdict, session, task);
 
       return {
         task,
@@ -485,7 +531,7 @@ export class CollabController {
    * 硬约束（缺能力/能力不足/探活失败/并发满）先行淘汰，分数只在合格者之间排序。
    * 打分逻辑在 router.mjs，这里只负责把运行时状态喂进去并记负载。
    */
-  #route(task) {
+  #route(task, excludeKinds = [], preferDriverId = null) {
     const decision = rankCandidates({
       task,
       drivers: this.drivers,
@@ -493,6 +539,9 @@ export class CollabController {
       loadOf: (id) => this.#load.get(id) ?? 0,
       inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
       policy: this.routePolicy,
+      excludeKinds,
+      preferDriverId,
+      circuitOf: (id) => this.circuit.stateOf(id),
     });
     if (decision.picked) {
       const id = decision.picked.driver.id;
@@ -502,7 +551,7 @@ export class CollabController {
   }
 
   /** 只做打分不派单，供 CLI/面板预览「这次会派给谁」。 */
-  previewRoute(task) {
+  previewRoute(task, excludeKinds = [], preferDriverId = null) {
     return rankCandidates({
       task,
       drivers: this.drivers,
@@ -510,6 +559,9 @@ export class CollabController {
       loadOf: (id) => this.#load.get(id) ?? 0,
       inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
       policy: this.routePolicy,
+      excludeKinds,
+      preferDriverId,
+      circuitOf: (id) => this.circuit.stateOf(id),
     });
   }
 
@@ -517,17 +569,47 @@ export class CollabController {
   async probeDrivers() {
     const out = [];
     for (const driver of this.drivers) {
+      // 熔断状态与探活分开报：探活 ok 只代表「连得上」，不代表「有额度能干活」。
+      const circuit = this.circuit.describe(driver.id);
       try {
         const h = await driver.health();
         this.#healthCache.set(driver.id, h);
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h });
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h, circuit });
       } catch (error) {
         const h = { ok: false, detail: error.message };
         this.#healthCache.set(driver.id, h);
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h });
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h, circuit });
       }
     }
     return out;
+  }
+
+  /**
+   * 失败信息命中额度模式才熔断，并留痕（账本 + SSE）。
+   * 只改内存状态，不写 config、不做持久化禁用。
+   */
+  #noteCircuit(driver, reason, session, task) {
+    let r;
+    try { r = this.circuit.noteFailure(driver.id, reason); }
+    catch { return; }   // 熔断判定绝不能反过来影响任务结果的返回
+    if (!r?.tripped) return;
+    try {
+      this.#ledger(session, {
+        step: 'driver.circuit-tripped',
+        taskId: task?.taskId,
+        driverId: driver.id,
+        reason: r.state?.reason,
+        expiresAt: r.state?.expiresAt,
+        cooldownMs: r.state?.cooldownMs,
+      });
+      this.onEvent({
+        type: 'driver.circuit-tripped',
+        sessionId: session?.id,
+        driverId: driver.id,
+        reason: r.state?.reason,
+        expiresAt: r.state?.expiresAt,
+      });
+    } catch { /* 留痕失败不影响熔断本身 */ }
   }
 
   #healthCache = new Map();
@@ -711,9 +793,20 @@ function renderSummary({ objective, discussion, results, session }) {
       '拒绝：`node src/cli.mjs reject <会话目录> <taskId>`');
   }
 
+  const blocked = results.filter((r) => r.status === TASK_STATUS.BLOCKED);
+  if (blocked.length) {
+    lines.push('', '## 阻塞（成员自述卡住，非失败）', '',
+      '这些任务的成员主动声明了 BLOCKED，需要人工看一眼原因，不是把活做坏了：', '');
+    for (const b of blocked) {
+      lines.push(`- \`${b.task.taskId}\` ${b.task.title} — ${b.reason ?? '未写原因'}`);
+    }
+  }
+
   lines.push('', '## 产物', '');
   for (const r of results) {
-    lines.push(`- \`${r.task.outputPath}\`${r.accepted ? '' : '（未通过验收）'}`);
+    const note = r.accepted ? ''
+      : (r.status === TASK_STATUS.BLOCKED ? '（阻塞）' : '（未通过验收）');
+    lines.push(`- \`${r.task.outputPath}\`${note}`);
   }
 
   if (discussion?.plan) {

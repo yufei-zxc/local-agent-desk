@@ -110,6 +110,9 @@ export function rankCandidates(opts) {
     loadOf = () => 0,
     inFlightOf = () => 0,
     policy = {},
+    excludeKinds = [],
+    preferDriverId = null,
+    circuitOf = () => null,
   } = opts;
 
   const weights = normalizeWeights(policy.weights);
@@ -120,8 +123,29 @@ export function rankCandidates(opts) {
   const rejected = [];
   const candidates = [];
 
+  // 硬约束 0：调用方显式排除的成员类型（真实派单排除 mock，只有链路测试才放开）。
+  // 放在最前面：被排除的成员连「候选」都不算，不进打分，也不抢 minCost 基准。
+  const excluded = Array.isArray(excludeKinds) ? excludeKinds : [];
+
   for (const driver of drivers) {
+    if (excluded.length && excluded.includes(driver.kind)) {
+      rejected.push({ driverId: driver.id, reason: `已排除：kind=${driver.kind}` });
+      continue;
+    }
     const caps = normalizeCapabilities(driver.capabilities);
+
+    // 硬约束 0.5：已熔断的成员一律不派。
+    // 额度耗尽这类失败在派单前探不出来（余额只在头像菜单里），探活会一直报 ok，
+    // 不熔断就会反复选中它、连续必败。放在能力判定之前，理由才不会被「缺能力」盖掉。
+    const circuit = circuitOf(driver.id) ?? null;
+    if (circuit?.tripped) {
+      const mins = Math.max(1, Math.ceil((circuit.remainingMs ?? 0) / 60000));
+      rejected.push({
+        driverId: driver.id,
+        reason: `已熔断：额度类失败（${circuit.reason ?? '积分/额度不足'}），冷却剩余约 ${mins} 分钟`,
+      });
+      continue;
+    }
 
     // 硬约束 1：能力必须齐备
     const missing = requirements.filter((r) => !caps.has(r.id));
@@ -179,10 +203,19 @@ export function rankCandidates(opts) {
     c.score = weights.fit * c.fit + weights.availability * c.availability + weights.cost * c.costScore;
   }
 
-  candidates.sort((a, b) =>
-    b.score - a.score
-    || a.cost - b.cost
-    || String(a.driver.id).localeCompare(String(b.driver.id)));
+  // 指定成员只改排序，不绕硬约束：它仍须通过能力、探活、并发三道关，
+  // 过不了的成员压根不在 candidates 里，这里自然选不上它。
+  const prefer = preferDriverId ? String(preferDriverId) : null;
+  candidates.sort((a, b) => {
+    if (prefer) {
+      const ap = String(a.driver.id) === prefer ? 1 : 0;
+      const bp = String(b.driver.id) === prefer ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+    }
+    return b.score - a.score
+      || a.cost - b.cost
+      || String(a.driver.id).localeCompare(String(b.driver.id));
+  });
 
   const ranked = candidates.map((c) => ({
     driverId: c.driver.id,

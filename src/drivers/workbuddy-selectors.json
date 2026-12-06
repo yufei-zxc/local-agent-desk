@@ -26,7 +26,7 @@
     "sendButton": { "ariaLabel": "发送" },
     "newTaskButton": { "text": "新建任务" },
     "stopButton": { "ariaLabel": "停止" },
-    "alwaysNewTask": true
+    "alwaysNewTask": false
   },
   "markers": {
     "working": ["正在执行命令", "思考中", "正在执行", "正在生成"],

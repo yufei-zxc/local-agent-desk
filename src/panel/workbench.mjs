@@ -368,17 +368,24 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     }
   }
 
+  // 真实派单可选排除模拟成员：mock 的 cost 最低（1/1.2 vs 真成员 3），
+  // 不排除的话按 costScore 必赢，真活会落到假人身上。
+  // 默认不排除（保持既有行为与测试语义）；派真活时显式传 excludeMocks:true。
+  const excludeKinds = body.excludeMocks === true ? ['mock'] : [];
+  // 指定成员（可选）：只影响排序，不绕能力/探活/并发三道硬约束。
+  const preferDriverId = body.driverId ? String(body.driverId) : null;
+
   // 路由预览判定是否涉及 GUI 成员：涉及才拿锁，mock 单不受限。
   // 预览无赢家（并发满/探活挂等瞬态硬约束淘汰）时不能判「不涉及 GUI」：
   // 运行开始时会重新路由，瞬态约束解除后 GUI 成员仍可能接单 → 按能力资格兜底判定。
   let gui = false;
   let guiDriver = null;
   for (const task of tasks) {
-    const decision = controller.previewRoute(task);
+    const decision = controller.previewRoute(task, excludeKinds, preferDriverId);
     const kind = decision.picked?.driver?.kind;
     if (kind && GUI_KINDS.has(kind)) { gui = true; guiDriver = decision.picked.driver.id; break; }
     if (!decision.picked) {
-      const elig = controller.drivers.find((d) => GUI_KINDS.has(d.kind) && capabilityEligible(d, task));
+      const elig = controller.drivers.find((d) => GUI_KINDS.has(d.kind) && !excludeKinds.includes(d.kind) && capabilityEligible(d, task));
       if (elig) { gui = true; guiDriver = elig.id; break; }
     }
   }
@@ -467,6 +474,8 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
       session,
       skipDiscussion: body.skipDiscussion ?? true,
       approveIrreversible: false,
+      excludeKinds,
+      driverId: preferDriverId,
     }));
   } catch (error) {
     settleSafe(() => ({ ok: false, error: error?.message ?? String(error) }));

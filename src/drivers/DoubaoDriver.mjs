@@ -16,6 +16,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MemberBase, sleep } from './MemberDriver.mjs';
+import { REPORT_PROMPT_LINES } from './driverUtils.mjs';
 import { CdpSession, CdpError, listTargets, pickTarget } from './cdp.mjs';
 import { embeddedAsset } from '../assets.mjs';
 
@@ -300,6 +301,8 @@ function buildPrompt(task) {
   const acc = task.acceptance ?? {};
   if (acc.minBytes > 1) lines.push(`- 文件不少于 ${acc.minBytes} 字节`);
   if (acc.mustContain?.length) lines.push(`- 内容需包含：${acc.mustContain.join('、')}`);
+  // 回报约定与 driverUtils.buildPrompt 共用同一份文案，避免两个 driver 说法不一致。
+  lines.push(...REPORT_PROMPT_LINES);
   return lines.join('\n');
 }
 

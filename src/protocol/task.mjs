@@ -20,6 +20,7 @@ export const TASK_STATUS = {
   FAILED: 'failed',
   ABORTED: 'aborted',
   REJECTED: 'rejected', // 验收不通过
+  BLOCKED: 'blocked',   // 成员主动声明卡住（产物含 BLOCKED:），不是失败、不触发额度熔断
 };
 
 export class TaskProtocolError extends Error {

@@ -22,8 +22,24 @@ export function buildPrompt(task) {
   if (acc.minBytes > 1) lines.push(`- 文件不少于 ${acc.minBytes} 字节`);
   if (acc.mustContain?.length) lines.push(`- 内容需包含：${acc.mustContain.join('、')}`);
   if (acc.mustMatch) lines.push(`- 内容需匹配正则：${acc.mustMatch}`);
+  lines.push(...REPORT_PROMPT_LINES);
   return lines.join('\n');
 }
+
+/**
+ * 回报约定 —— 追加在所有 brief 末尾。
+ *
+ * 为什么：GUI 成员干完只往会话目录丢产物，没有任何主动汇报轨道。
+ * 成功看不出结论，卡住只能整体失败，分不清「它不确定」还是「它做坏了」。
+ *  - 「## 回报」给人一个固定的落脚点；缺了只记 warning，不影响验收判定。
+ *  - 「BLOCKED:」给成员一个说「我卡住了」的正规出口，被判为阻塞而非失败。
+ */
+export const REPORT_PROMPT_LINES = [
+  '',
+  '【回报要求】',
+  '- 产物最后加一节 `## 回报`，里面两行：`结论：<一句话>` 和 `遗留：<没有就写 无>`',
+  '- 如果你不确定或做不下去，在产物里写一行 `BLOCKED: <卡住的原因>`，不要硬凑一个结果',
+];
 
 /** 产物检查：存在 + 是文件 + 大小。不读内容，内容由 verifier 判定。 */
 export function inspectArtifact(path) {
