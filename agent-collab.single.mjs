@@ -1553,12 +1553,12 @@ var init_WorkBuddyCliDriver = __esm({
         } catch (error) {
           return { ok: false, detail: error.message, meta: { code: error.code } };
         }
-        const now = Date.now();
-        if (this._healthCache && now - this._healthCache.at < this.healthTtlMs) {
+        const now2 = Date.now();
+        if (this._healthCache && now2 - this._healthCache.at < this.healthTtlMs) {
           return { ...this._healthCache.value, cached: true };
         }
         const value = await this.#probeAuth();
-        this._healthCache = { at: now, value };
+        this._healthCache = { at: now2, value };
         return value;
       }
       async #probeAuth() {
@@ -1912,8 +1912,8 @@ function verify(task) {
   };
 }
 function truncate(s, n = 24) {
-  const str2 = String(s);
-  return str2.length > n ? str2.slice(0, n) + "\u2026" : str2;
+  const str3 = String(s);
+  return str3.length > n ? str3.slice(0, n) + "\u2026" : str3;
 }
 var init_verifier = __esm({
   "src/protocol/verifier.mjs"() {
@@ -3891,8 +3891,180 @@ var init_presets = __esm({
   }
 });
 
+// src/panel/agentTasks.mjs
+import { existsSync as existsSync10, mkdirSync as mkdirSync8, readFileSync as readFileSync8, renameSync as renameSync4, writeFileSync as writeFileSync7, copyFileSync as copyFileSync2 } from "node:fs";
+import { dirname as dirname7 } from "node:path";
+function normalizeStatus2(s) {
+  const v = str2(s, 20);
+  if (!v) return "pending";
+  if (!RUN_TASK_STATUS.includes(v)) {
+    throw new AgentTaskError(`\u672A\u77E5\u72B6\u6001\uFF1A${v}\uFF08\u53EF\u7528\uFF1A${RUN_TASK_STATUS.join("/")}\uFF09`, "status");
+  }
+  return v;
+}
+function progressOf(run) {
+  const tasks = run?.tasks ?? [];
+  const total = tasks.length;
+  const completed = tasks.filter((t) => t.status === "completed").length;
+  const deleted = tasks.filter((t) => t.status === "deleted").length;
+  const running = tasks.filter((t) => t.status === "in_progress").length;
+  const blocked = tasks.filter((t) => t.status === "blocked").length;
+  const pending = tasks.filter((t) => t.status === "pending").length;
+  const effective = total - deleted;
+  const percent = effective > 0 ? Math.round(completed / effective * 100) : 0;
+  return { total, completed, deleted, running, blocked, pending, effective, percent, allDone: effective > 0 && completed === effective };
+}
+var RUN_TASK_STATUS, AgentTaskError, str2, now, AgentTaskStore;
+var init_agentTasks = __esm({
+  "src/panel/agentTasks.mjs"() {
+    RUN_TASK_STATUS = ["pending", "in_progress", "completed", "blocked", "deleted"];
+    AgentTaskError = class extends Error {
+      constructor(message, field) {
+        super(message);
+        this.name = "AgentTaskError";
+        this.field = field ?? "root";
+        this.status = 400;
+      }
+    };
+    str2 = (v, max = 500) => String(v ?? "").trim().slice(0, max);
+    now = () => (/* @__PURE__ */ new Date()).toISOString();
+    AgentTaskStore = class {
+      /**
+       * @param {string} path 落盘路径
+       * @param {{log?: Function, onChange?: Function, maxRuns?: number}} [opts]
+       */
+      constructor(path, opts = {}) {
+        this.path = path;
+        this.log = opts.log ?? (() => {
+        });
+        this.onChange = opts.onChange ?? (() => {
+        });
+        this.maxRuns = opts.maxRuns ?? 30;
+        this.data = { version: 1, runs: [] };
+        this.load();
+      }
+      load() {
+        if (!existsSync10(this.path)) return this.data;
+        try {
+          const raw = JSON.parse(readFileSync8(this.path, "utf8"));
+          this.data = { version: 1, runs: Array.isArray(raw.runs) ? raw.runs : [] };
+        } catch (error) {
+          try {
+            copyFileSync2(this.path, `${this.path}.corrupt-${Date.now()}`);
+          } catch {
+          }
+          this.log({ at: now(), action: "agent-tasks-load-failed", error: error.message });
+          this.data = { version: 1, runs: [] };
+        }
+        return this.data;
+      }
+      save() {
+        mkdirSync8(dirname7(this.path), { recursive: true });
+        if (existsSync10(this.path)) {
+          try {
+            copyFileSync2(this.path, `${this.path}.bak`);
+          } catch {
+          }
+        }
+        const tmp = `${this.path}.tmp`;
+        writeFileSync7(tmp, JSON.stringify(this.data, null, 2), "utf8");
+        renameSync4(tmp, this.path);
+      }
+      #emit(run) {
+        this.save();
+        try {
+          this.onChange(this.decorate(run));
+        } catch (e) {
+          this.log({ at: now(), action: "agent-tasks-notify-failed", error: e.message });
+        }
+      }
+      decorate(run) {
+        return { ...run, progress: progressOf(run) };
+      }
+      listRuns() {
+        return this.data.runs.map((r) => this.decorate(r));
+      }
+      getRun(id) {
+        const r = this.data.runs.find((x) => x.id === id);
+        return r ? this.decorate(r) : null;
+      }
+      currentRun() {
+        const r = this.data.runs[0];
+        return r ? this.decorate(r) : null;
+      }
+      /** 新建批次（同 id 视为重置该批次的任务清单）。 */
+      startRun({ id, title, note = "", tasks = [] }) {
+        const rid = str2(id, 80);
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(rid)) throw new AgentTaskError(`\u6279\u6B21 id \u975E\u6CD5\uFF1A${rid}`, "id");
+        const t = str2(title, 200);
+        if (!t) throw new AgentTaskError("\u6279\u6B21\u7F3A\u5C11\u6807\u9898", "title");
+        const run = { id: rid, title: t, note: str2(note, 1e3), createdAt: now(), updatedAt: now(), tasks: [] };
+        const i = this.data.runs.findIndex((x) => x.id === rid);
+        if (i >= 0) this.data.runs.splice(i, 1);
+        this.data.runs.unshift(run);
+        if (this.data.runs.length > this.maxRuns) this.data.runs.length = this.maxRuns;
+        if (tasks.length) this.#merge(run, tasks);
+        this.#emit(run);
+        return this.decorate(run);
+      }
+      /** 按 id 合并任务：保住时间戳与顺序，只更新传入的字段。 */
+      #merge(run, incoming) {
+        if (!Array.isArray(incoming)) throw new AgentTaskError("tasks \u5FC5\u987B\u662F\u6570\u7EC4", "tasks");
+        incoming.forEach((raw, idx) => {
+          if (!raw || typeof raw !== "object") throw new AgentTaskError(`tasks[${idx}] \u5FC5\u987B\u662F\u5BF9\u8C61`, `tasks[${idx}]`);
+          const tid = str2(raw.id, 80);
+          if (!tid) throw new AgentTaskError(`tasks[${idx}] \u7F3A\u5C11 id`, `tasks[${idx}].id`);
+          const status = normalizeStatus2(raw.status);
+          let t = run.tasks.find((x) => x.id === tid);
+          if (!t) {
+            t = { id: tid, subject: "", status: "pending", detail: "", activeForm: "", createdAt: now(), startedAt: null, endedAt: null };
+            run.tasks.push(t);
+          }
+          if (raw.subject != null) t.subject = str2(raw.subject, 300);
+          if (raw.detail != null) t.detail = str2(raw.detail, 2e3);
+          if (raw.activeForm != null) t.activeForm = str2(raw.activeForm, 120);
+          if (!t.subject) t.subject = tid;
+          this.#transition(t, status);
+        });
+        run.updatedAt = now();
+      }
+      /** 状态迁移：时间戳由迁移推导，不信调用方传的时间。 */
+      #transition(t, status) {
+        if (status === t.status) return;
+        if (status === "in_progress" && !t.startedAt) t.startedAt = now();
+        if (status === "completed") {
+          if (!t.startedAt) t.startedAt = now();
+          t.endedAt = now();
+        }
+        if (status !== "completed" && status !== "deleted") t.endedAt = null;
+        t.status = status;
+      }
+      syncTasks(runId, tasks) {
+        const run = this.data.runs.find((x) => x.id === runId);
+        if (!run) throw new AgentTaskError(`\u6279\u6B21\u4E0D\u5B58\u5728\uFF1A${runId}`, "id");
+        this.#merge(run, tasks);
+        this.#emit(run);
+        return this.decorate(run);
+      }
+      setStatus(runId, taskId, status, detail) {
+        return this.syncTasks(runId, [{ id: taskId, status, ...detail != null ? { detail } : {} }]);
+      }
+      /** 便捷入口：没有批次就按标题建一个，有就合并。供脚本一条命令推送。 */
+      push({ id, title, note, tasks }) {
+        const existing = this.data.runs.find((x) => x.id === id);
+        if (!existing) return this.startRun({ id, title: title ?? id, note, tasks: tasks ?? [] });
+        if (title) existing.title = str2(title, 200);
+        if (note != null) existing.note = str2(note, 1e3);
+        this.#merge(existing, tasks ?? []);
+        this.#emit(existing);
+        return this.decorate(existing);
+      }
+    };
+  }
+});
+
 // src/panel/server.mjs
-import { createReadStream, existsSync as existsSync10, readFileSync as readFileSync8, readdirSync, statSync as statSync6 } from "node:fs";
+import { createReadStream, existsSync as existsSync11, readFileSync as readFileSync9, readdirSync, statSync as statSync6 } from "node:fs";
 import { createServer } from "node:http";
 import { extname as extname2, join as join9, resolve as resolve3, sep as sep2 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -3911,7 +4083,7 @@ function resolveSessionDir(sessionsRoot, id) {
     err.code = "path-escape";
     throw err;
   }
-  if (!existsSync10(dir) || !statSync6(dir).isDirectory()) {
+  if (!existsSync11(dir) || !statSync6(dir).isDirectory()) {
     const err = new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${id}`);
     err.status = 404;
     err.code = "not-found";
@@ -3920,17 +4092,17 @@ function resolveSessionDir(sessionsRoot, id) {
   return dir;
 }
 function readJsonSafe2(path, fallback = null) {
-  if (!existsSync10(path)) return fallback;
+  if (!existsSync11(path)) return fallback;
   try {
-    return JSON.parse(readFileSync8(path, "utf8"));
+    return JSON.parse(readFileSync9(path, "utf8"));
   } catch {
     return fallback;
   }
 }
 function readLedgerTail(dir, limit = 80) {
   const path = join9(dir, "ledger.jsonl");
-  if (!existsSync10(path)) return [];
-  const text = readFileSync8(path, "utf8");
+  if (!existsSync11(path)) return [];
+  const text = readFileSync9(path, "utf8");
   const lines = text.split("\n").filter(Boolean);
   return lines.slice(-limit).map((line) => {
     try {
@@ -3960,13 +4132,13 @@ function summarizeSession(dir) {
     discussion: meta.discussion ?? null,
     counts,
     pendingApprovals: pending.length,
-    hasSummary: existsSync10(join9(dir, "summary.md")),
+    hasSummary: existsSync11(join9(dir, "summary.md")),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0
   };
 }
 function listSessions(sessionsRoot) {
-  if (!existsSync10(sessionsRoot)) return [];
+  if (!existsSync11(sessionsRoot)) return [];
   return readdirSync(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN.test(d.name)).map((d) => join9(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
 }
 function listPendingApprovals(sessionsRoot) {
@@ -4029,6 +4201,10 @@ function createPanelServer(opts) {
   lock.init();
   const jobs = new JobRegistry(hub);
   hub.start();
+  const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join9(sessionsRoot, ".agent-tasks.json"), {
+    log,
+    onChange: (run) => hub.broadcast("agentTasks.updated", { runId: run.id, progress: run.progress })
+  });
   const prevEvent = controller.onEvent;
   controller.onEvent = (evt) => {
     prevEvent(evt);
@@ -4062,6 +4238,26 @@ function createPanelServer(opts) {
         return res.end(r.body);
       }
       return sendJson(res, r.status, r.payload);
+    }
+    if (req.method === "GET" && pathname === "/api/agent-tasks") {
+      const id = q.get("id");
+      if (id) {
+        const run = agentTasks.getRun(id);
+        if (!run) return sendJson(res, 404, { error: `\u6279\u6B21\u4E0D\u5B58\u5728\uFF1A${id}` });
+        return sendJson(res, 200, { run });
+      }
+      return sendJson(res, 200, { runs: agentTasks.listRuns(), current: agentTasks.currentRun() });
+    }
+    if (req.method === "POST" && pathname === "/api/agent-tasks") {
+      const body = await readBody(req);
+      const run = agentTasks.push(body);
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "agent-tasks-push", runId: run.id, percent: run.progress.percent });
+      return sendJson(res, 200, { ok: true, run });
+    }
+    if (req.method === "POST" && pathname === "/api/agent-tasks/status") {
+      const body = await readBody(req);
+      const run = agentTasks.setStatus(String(body.runId ?? ""), String(body.taskId ?? ""), body.status, body.detail);
+      return sendJson(res, 200, { ok: true, run });
     }
     if (req.method === "GET" && pathname === "/api/presets") {
       return sendJson(res, 200, {
@@ -4253,7 +4449,7 @@ function createPanelServer(opts) {
     }
     const file = join9(HERE, name);
     const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname2(name)] ?? "application/octet-stream";
-    if (!file.startsWith(resolve3(HERE)) || !existsSync10(file) || !statSync6(file).isFile()) {
+    if (!file.startsWith(resolve3(HERE)) || !existsSync11(file) || !statSync6(file).isFile()) {
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `\u672A\u627E\u5230 ${name}` });
       res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
@@ -4266,7 +4462,7 @@ function createPanelServer(opts) {
     server,
     sessionsRoot,
     /** S1 工作台组件暴露给测试/冒烟：锁快照、SSE 连接数、后台任务登记。 */
-    workbench: { hub, lock, jobs, presets },
+    workbench: { hub, lock, jobs, presets, agentTasks },
     /** @param {number} [port] 0 表示随机端口（测试用） */
     listen(port = 7788, host = "127.0.0.1") {
       return new Promise((ok, fail) => {
@@ -4288,9 +4484,9 @@ function createPanelServer(opts) {
   };
 }
 function readTextSafe(path) {
-  if (!existsSync10(path)) return "";
+  if (!existsSync11(path)) return "";
   try {
-    return readFileSync8(path, "utf8");
+    return readFileSync9(path, "utf8");
   } catch {
     return "";
   }
@@ -4304,6 +4500,7 @@ var init_server = __esm({
     init_assets();
     init_workbench();
     init_presets();
+    init_agentTasks();
     HERE = fileURLToPath4(new URL(".", import.meta.url));
     ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
     MAX_BODY = 1024 * 1024;
@@ -4456,9 +4653,9 @@ var init_configSchema = __esm({
 
 // src/cli.mjs
 var cli_exports = {};
-import { existsSync as existsSync11, readFileSync as readFileSync9 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync10 } from "node:fs";
 import { createServer as createNetServer } from "node:net";
-import { dirname as dirname7, join as join10, resolve as resolve4 } from "node:path";
+import { dirname as dirname8, join as join10, resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 function loadConfig() {
   const candidates = [
@@ -4470,9 +4667,9 @@ function loadConfig() {
   let configDir = join10(ROOT, "config");
   let embedded = false;
   for (const p of candidates) {
-    if (existsSync11(p)) {
-      rawText = readFileSync9(p, "utf8");
-      configDir = dirname7(resolve4(p));
+    if (existsSync12(p)) {
+      rawText = readFileSync10(p, "utf8");
+      configDir = dirname8(resolve4(p));
       break;
     }
   }
@@ -4657,7 +4854,7 @@ async function cmdRun(argv) {
   }
   let spec;
   try {
-    spec = JSON.parse(readFileSync9(resolve4(tasksPath), "utf8"));
+    spec = JSON.parse(readFileSync10(resolve4(tasksPath), "utf8"));
   } catch (error) {
     console.error(`\u8BFB\u53D6\u4EFB\u52A1\u6587\u4EF6\u5931\u8D25\uFF1A${error.message}`);
     process.exitCode = 1;
@@ -4864,7 +5061,7 @@ var init_cli = __esm({
     init_server();
     init_configSchema();
     init_assets();
-    HERE2 = dirname7(fileURLToPath5(import.meta.url));
+    HERE2 = dirname8(fileURLToPath5(import.meta.url));
     ROOT = resolve4(HERE2, "..");
     MOCK_TASKS = [
       {
@@ -5194,6 +5391,33 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
   .ro-badge { color: #e3b341; border: 1px solid #4a3a12; background: #241d0c; border-radius: 10px; padding: 1px 8px; font-size: 11px; }
   #preset-err { color: #ffb4ae; font-size: 12px; min-height: 16px; margin-top: 6px; white-space: pre-wrap; }
   #dispatch-card .plan-row { border-top: 1px solid var(--line); padding-top: 10px; }
+  /* ---- \u4EFB\u52A1\u6267\u884C\u53EF\u89C6\u5316 ---- */
+  #agent-run-card { padding: 12px 14px; }
+  .arun-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .arun-title { font-size: 14px; font-weight: 600; }
+  .arun-note { color: var(--dim); font-size: 12px; }
+  .abar { height: 8px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; margin: 6px 0 4px; }
+  .abar > i { display: block; height: 100%; background: linear-gradient(90deg,#2ea043,#7ee787); transition: width .35s ease; }
+  .abar.busy > i { background: linear-gradient(90deg,#1f6feb,#58a6ff); }
+  .astats { color: var(--muted); font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .atasks { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .atask { display: grid; grid-template-columns: 26px 76px 1fr auto; gap: 10px; align-items: start;
+           border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel-2); }
+  .atask.running { border-color: #2d5590; background: #131c2b; }
+  .atask.done { opacity: .72; }
+  .atask .num { color: var(--dim); font-family: var(--mono); font-size: 12px; text-align: right; }
+  .atask .subj { font-size: 13px; }
+  .atask .det { color: var(--dim); font-size: 11px; margin-top: 2px; }
+  .atask .dur { color: var(--dim); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+  .abadge { font-size: 11px; border-radius: 10px; padding: 1px 8px; border: 1px solid var(--line); text-align: center; }
+  .abadge.pending { color: var(--muted); }
+  .abadge.in_progress { color: #58a6ff; border-color: #2d5590; background: #101a29; }
+  .abadge.completed { color: #7ee787; border-color: #23482c; background: #12210f; }
+  .abadge.blocked { color: #e3b341; border-color: #4a3a12; background: #241d0c; }
+  .abadge.deleted { color: var(--dim); text-decoration: line-through; }
+  #agent-history { margin-top: 10px; }
+  #agent-history summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  #agent-history .hitem { display: flex; gap: 10px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -5211,6 +5435,11 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
 <div id="gui-banner" hidden></div>
 
 <main>
+  <section id="agent-sec">
+    <h2>\u4EFB\u52A1\u6267\u884C <span class="count" id="agent-percent">\u2014</span></h2>
+    <div class="card" id="agent-run-card"><div class="empty">\u8FD8\u6CA1\u6709\u6267\u884C\u6279\u6B21</div></div>
+  </section>
+
   <section id="presets-sec" hidden>
     <h2>\u65B9\u6848\u4E0E\u56E2\u961F <span class="count" id="preset-count">0</span></h2>
 
@@ -5978,6 +6207,88 @@ document.querySelector('header').addEventListener('click', (ev) => {
   }
 });
 
+// ---------------------------------------------------------------- \u4EFB\u52A1\u6267\u884C\u53EF\u89C6\u5316
+
+let agentRuns = [];
+let agentCurrent = null;
+const A_CN = { pending: '\u5F85\u529E', in_progress: '\u8FDB\u884C\u4E2D', completed: '\u5DF2\u5B8C\u6210', blocked: '\u53D7\u963B', deleted: '\u5DF2\u79FB\u9664' };
+
+function fmtDur(ms) {
+  if (ms == null) return '';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return \`\${s}s\`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return \`\${m}m\${String(s % 60).padStart(2, '0')}s\`;
+  return \`\${Math.floor(m / 60)}h\${String(m % 60).padStart(2, '0')}m\`;
+}
+function taskElapsed(t) {
+  if (!t.startedAt) return null;
+  const start = Date.parse(t.startedAt);
+  if (Number.isNaN(start)) return null;
+  const end = t.endedAt ? Date.parse(t.endedAt) : Date.now();
+  return Math.max(0, end - start);
+}
+
+async function loadAgentTasks() {
+  try {
+    const d = await api('/api/agent-tasks');
+    agentRuns = d.runs ?? [];
+    agentCurrent = d.current ?? null;
+    renderAgentTasks();
+  } catch { /* \u8FDB\u5EA6\u8BFB\u53D6\u5931\u8D25\u4E0D\u5F71\u54CD\u4E3B\u6D41\u7A0B */ }
+}
+
+function renderAgentTasks() {
+  const card = $('agent-run-card');
+  if (!agentCurrent) {
+    $('agent-percent').textContent = '\u2014';
+    card.innerHTML = '<div class="empty">\u8FD8\u6CA1\u6709\u6267\u884C\u6279\u6B21\u3002\u8C46\u5305\u63A5\u5230\u9700\u6C42\u540E\u4F1A\u5728\u8FD9\u91CC\u5217\u51FA\u62C6\u89E3\u4E0E\u5B8C\u6210\u60C5\u51B5\u3002</div>';
+    return;
+  }
+  const r = agentCurrent;
+  const p = r.progress;
+  $('agent-percent').textContent = \`\${p.percent}%\`;
+  const rows = r.tasks.map((t, i) => \`<div class="atask \${t.status === 'in_progress' ? 'running' : ''} \${t.status === 'completed' ? 'done' : ''}" data-tid="\${esc(t.id)}">
+    <span class="num">\${i + 1}</span>
+    <span class="abadge \${esc(t.status)}">\${A_CN[t.status] ?? esc(t.status)}</span>
+    <span><span class="subj">\${esc(t.subject)}</span>\${t.detail ? \`<div class="det">\${esc(t.detail)}</div>\` : ''}</span>
+    <span class="dur" data-start="\${esc(t.startedAt ?? '')}" data-end="\${esc(t.endedAt ?? '')}">\${fmtDur(taskElapsed(t))}</span>
+  </div>\`).join('');
+  const history = agentRuns.slice(1);
+  card.innerHTML = \`
+    <div class="arun-head">
+      <span class="arun-title">\${esc(r.title)}</span>
+      <span class="arun-note">\${esc(r.note ?? '')}</span>
+    </div>
+    <div class="abar \${p.allDone ? '' : 'busy'}"><i style="width:\${p.percent}%"></i></div>
+    <div class="astats">
+      <span>\u5B8C\u6210 \${p.completed}/\${p.effective}</span>
+      <span>\u8FDB\u884C\u4E2D \${p.running}</span>
+      <span>\u5F85\u529E \${p.pending}</span>
+      \${p.blocked ? \`<span style="color:#e3b341">\u53D7\u963B \${p.blocked}</span>\` : ''}
+      \${p.deleted ? \`<span>\u5DF2\u79FB\u9664 \${p.deleted}</span>\` : ''}
+      <span style="color:var(--dim)">\u66F4\u65B0\u4E8E \${fmtTime(r.updatedAt)}</span>
+    </div>
+    <div class="atasks">\${rows}</div>
+    \${history.length ? \`<details id="agent-history"><summary>\u5386\u53F2\u6279\u6B21\uFF08\${history.length}\uFF09</summary>
+      \${history.map((h) => \`<div class="hitem"><span style="flex:1">\${esc(h.title)}</span>
+        <span style="color:var(--dim)">\${h.progress.completed}/\${h.progress.effective}</span>
+        <span class="abadge \${h.progress.allDone ? 'completed' : 'pending'}">\${h.progress.percent}%</span></div>\`).join('')}
+    </details>\` : ''}\`;
+}
+
+// \u8FDB\u884C\u4E2D\u7684\u4EFB\u52A1\u8017\u65F6\u6BCF\u79D2\u8D70\u5B57\uFF1A\u53EA\u6539\u6587\u672C\uFF0C\u4E0D\u6574\u5757\u91CD\u7ED8\uFF0C\u907F\u514D\u6253\u65AD\u7528\u6237\u5C55\u5F00\u7684\u5386\u53F2\u6279\u6B21
+setInterval(() => {
+  document.querySelectorAll('#agent-run-card .dur').forEach((el) => {
+    const start = el.dataset.start;
+    if (!start) return;
+    const s = Date.parse(start);
+    if (Number.isNaN(s)) return;
+    const e = el.dataset.end ? Date.parse(el.dataset.end) : Date.now();
+    el.textContent = fmtDur(Math.max(0, e - s));
+  });
+}, 1000);
+
 // ---------------------------------------------------------------- \u65B9\u6848 / \u56E2\u961F\u9884\u8BBE
 
 let presetsData = { teams: [], plans: [], products: [], roles: ['decide', 'execute', 'review'] };
@@ -6361,6 +6672,7 @@ function connectSSE() {
     scheduleRefresh();
   });
   es.addEventListener('session.updated', () => scheduleRefresh());
+  es.addEventListener('agentTasks.updated', () => { loadAgentTasks(); });
   es.onerror = () => {
     // SSE \u4E0D\u53EF\u7528 \u2192 \u9000\u56DE 5s \u8F6E\u8BE2\uFF08\u73B0\u6709\u903B\u8F91\u4FDD\u7559\uFF09\uFF0C15s \u540E\u5C1D\u8BD5\u91CD\u8FDE
     es.close();
@@ -6386,7 +6698,7 @@ async function loadDrivers() {
 
 async function refreshAll() {
   try {
-    await Promise.all([loadApprovals(), loadSessions(), loadDrivers(), loadLock()]);
+    await Promise.all([loadApprovals(), loadSessions(), loadDrivers(), loadLock(), loadAgentTasks()]);
     if (current) await loadDetail();
     else detailData = null;
     renderBoard();
@@ -6419,7 +6731,7 @@ refreshAll().then(() => { applyHash(); connectSSE(); loadPresets(); });
 // 5s \u8F6E\u8BE2\u515C\u5E95\uFF1ASSE \u5728\u7EBF\u65F6\u53EA\u8865\u63A2\u6D3B/\u9501\uFF08\u4E8B\u4EF6\u5DF2\u9A71\u52A8\u5237\u65B0\uFF09\uFF0CSSE \u6389\u4E86\u5168\u91CF\u8F6E\u8BE2\u3002
 timer = setInterval(() => {
   if (busy || document.visibilityState !== 'visible') return;
-  if (connMode === 'sse') { loadDrivers().catch(() => {}); loadLock().then(renderBanner).catch(() => {}); }
+  if (connMode === 'sse') { loadDrivers().catch(() => {}); loadLock().then(renderBanner).catch(() => {}); loadAgentTasks().catch(() => {}); }
   else refreshAll();
 }, 5000);
 </script>

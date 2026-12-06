@@ -15,7 +15,7 @@
     "approvals": "node src/cli.mjs approvals",
     "panel": "node src/cli.mjs panel",
     "demo": "node src/cli.mjs demo",
-    "test": "node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs && node tests/config-schema.mjs && node tests/ledger-cost.mjs && node tests/cli-run.mjs && node tests/workbench-s1.mjs && node tests/router-fairness.mjs && node tests/presets.mjs && node tests/presets-api.mjs",
+    "test": "node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs && node tests/config-schema.mjs && node tests/ledger-cost.mjs && node tests/cli-run.mjs && node tests/workbench-s1.mjs && node tests/router-fairness.mjs && node tests/presets.mjs && node tests/presets-api.mjs && node tests/agent-tasks.mjs",
     "test:p1": "node tests/mock-e2e.mjs",
     "test:p2": "node tests/p2-routing-approval.mjs",
     "test:p3": "node tests/p3-panel-notify.mjs",
@@ -35,6 +35,8 @@
     "test:fairness": "node tests/router-fairness.mjs",
     "test:presets": "node tests/presets.mjs",
     "test:presets-api": "node tests/presets-api.mjs",
+    "test:agent-tasks": "node tests/agent-tasks.mjs",
+    "tasks": "node scripts/agent-tasks.mjs",
     "probe:fairness": "node scripts/probe-load-fairness.mjs",
     "build:single": "node scripts/build-single.mjs",
     "smoke:single": "node scripts/_single-smoke.mjs"

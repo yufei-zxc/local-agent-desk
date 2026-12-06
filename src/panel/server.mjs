@@ -25,6 +25,7 @@ import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
 import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile } from './workbench.mjs';
 import { PresetStore, PresetError, expandPlan, ROLES } from './presets.mjs';
+import { AgentTaskStore } from './agentTasks.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
@@ -195,6 +196,11 @@ export function createPanelServer(opts) {
   lock.init();
   const jobs = new JobRegistry(hub);
   hub.start();
+  // 豆包自己的执行步骤进度（与派给成员的 session 任务是两回事，分开存）
+  const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join(sessionsRoot, '.agent-tasks.json'), {
+    log,
+    onChange: (run) => hub.broadcast('agentTasks.updated', { runId: run.id, progress: run.progress }),
+  });
   // 包一层 onEvent：原有回调（CLI 打印等）照常先跑，工作台只追加转发，不改核心。
   const prevEvent = controller.onEvent;
   controller.onEvent = (evt) => {
@@ -235,6 +241,28 @@ export function createPanelServer(opts) {
         return res.end(r.body);
       }
       return sendJson(res, r.status, r.payload);
+    }
+
+    // ---- 任务执行进度（豆包自己的拆解与完成状态） -------------------------
+    if (req.method === 'GET' && pathname === '/api/agent-tasks') {
+      const id = q.get('id');
+      if (id) {
+        const run = agentTasks.getRun(id);
+        if (!run) return sendJson(res, 404, { error: `批次不存在：${id}` });
+        return sendJson(res, 200, { run });
+      }
+      return sendJson(res, 200, { runs: agentTasks.listRuns(), current: agentTasks.currentRun() });
+    }
+    if (req.method === 'POST' && pathname === '/api/agent-tasks') {
+      const body = await readBody(req);
+      const run = agentTasks.push(body);
+      log({ at: new Date().toISOString(), action: 'agent-tasks-push', runId: run.id, percent: run.progress.percent });
+      return sendJson(res, 200, { ok: true, run });
+    }
+    if (req.method === 'POST' && pathname === '/api/agent-tasks/status') {
+      const body = await readBody(req);
+      const run = agentTasks.setStatus(String(body.runId ?? ''), String(body.taskId ?? ''), body.status, body.detail);
+      return sendJson(res, 200, { ok: true, run });
     }
 
     // ---- 方案 / 团队预设 -------------------------------------------------
@@ -470,7 +498,7 @@ export function createPanelServer(opts) {
     server,
     sessionsRoot,
     /** S1 工作台组件暴露给测试/冒烟：锁快照、SSE 连接数、后台任务登记。 */
-    workbench: { hub, lock, jobs, presets },
+    workbench: { hub, lock, jobs, presets, agentTasks },
     /** @param {number} [port] 0 表示随机端口（测试用） */
     listen(port = 7788, host = '127.0.0.1') {
       return new Promise((ok, fail) => {

@@ -244,6 +244,33 @@
   .ro-badge { color: #e3b341; border: 1px solid #4a3a12; background: #241d0c; border-radius: 10px; padding: 1px 8px; font-size: 11px; }
   #preset-err { color: #ffb4ae; font-size: 12px; min-height: 16px; margin-top: 6px; white-space: pre-wrap; }
   #dispatch-card .plan-row { border-top: 1px solid var(--line); padding-top: 10px; }
+  /* ---- 任务执行可视化 ---- */
+  #agent-run-card { padding: 12px 14px; }
+  .arun-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .arun-title { font-size: 14px; font-weight: 600; }
+  .arun-note { color: var(--dim); font-size: 12px; }
+  .abar { height: 8px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; margin: 6px 0 4px; }
+  .abar > i { display: block; height: 100%; background: linear-gradient(90deg,#2ea043,#7ee787); transition: width .35s ease; }
+  .abar.busy > i { background: linear-gradient(90deg,#1f6feb,#58a6ff); }
+  .astats { color: var(--muted); font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .atasks { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .atask { display: grid; grid-template-columns: 26px 76px 1fr auto; gap: 10px; align-items: start;
+           border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel-2); }
+  .atask.running { border-color: #2d5590; background: #131c2b; }
+  .atask.done { opacity: .72; }
+  .atask .num { color: var(--dim); font-family: var(--mono); font-size: 12px; text-align: right; }
+  .atask .subj { font-size: 13px; }
+  .atask .det { color: var(--dim); font-size: 11px; margin-top: 2px; }
+  .atask .dur { color: var(--dim); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+  .abadge { font-size: 11px; border-radius: 10px; padding: 1px 8px; border: 1px solid var(--line); text-align: center; }
+  .abadge.pending { color: var(--muted); }
+  .abadge.in_progress { color: #58a6ff; border-color: #2d5590; background: #101a29; }
+  .abadge.completed { color: #7ee787; border-color: #23482c; background: #12210f; }
+  .abadge.blocked { color: #e3b341; border-color: #4a3a12; background: #241d0c; }
+  .abadge.deleted { color: var(--dim); text-decoration: line-through; }
+  #agent-history { margin-top: 10px; }
+  #agent-history summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  #agent-history .hitem { display: flex; gap: 10px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -261,6 +288,11 @@
 <div id="gui-banner" hidden></div>
 
 <main>
+  <section id="agent-sec">
+    <h2>任务执行 <span class="count" id="agent-percent">—</span></h2>
+    <div class="card" id="agent-run-card"><div class="empty">还没有执行批次</div></div>
+  </section>
+
   <section id="presets-sec" hidden>
     <h2>方案与团队 <span class="count" id="preset-count">0</span></h2>
 
@@ -1028,6 +1060,88 @@ document.querySelector('header').addEventListener('click', (ev) => {
   }
 });
 
+// ---------------------------------------------------------------- 任务执行可视化
+
+let agentRuns = [];
+let agentCurrent = null;
+const A_CN = { pending: '待办', in_progress: '进行中', completed: '已完成', blocked: '受阻', deleted: '已移除' };
+
+function fmtDur(ms) {
+  if (ms == null) return '';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
+}
+function taskElapsed(t) {
+  if (!t.startedAt) return null;
+  const start = Date.parse(t.startedAt);
+  if (Number.isNaN(start)) return null;
+  const end = t.endedAt ? Date.parse(t.endedAt) : Date.now();
+  return Math.max(0, end - start);
+}
+
+async function loadAgentTasks() {
+  try {
+    const d = await api('/api/agent-tasks');
+    agentRuns = d.runs ?? [];
+    agentCurrent = d.current ?? null;
+    renderAgentTasks();
+  } catch { /* 进度读取失败不影响主流程 */ }
+}
+
+function renderAgentTasks() {
+  const card = $('agent-run-card');
+  if (!agentCurrent) {
+    $('agent-percent').textContent = '—';
+    card.innerHTML = '<div class="empty">还没有执行批次。豆包接到需求后会在这里列出拆解与完成情况。</div>';
+    return;
+  }
+  const r = agentCurrent;
+  const p = r.progress;
+  $('agent-percent').textContent = `${p.percent}%`;
+  const rows = r.tasks.map((t, i) => `<div class="atask ${t.status === 'in_progress' ? 'running' : ''} ${t.status === 'completed' ? 'done' : ''}" data-tid="${esc(t.id)}">
+    <span class="num">${i + 1}</span>
+    <span class="abadge ${esc(t.status)}">${A_CN[t.status] ?? esc(t.status)}</span>
+    <span><span class="subj">${esc(t.subject)}</span>${t.detail ? `<div class="det">${esc(t.detail)}</div>` : ''}</span>
+    <span class="dur" data-start="${esc(t.startedAt ?? '')}" data-end="${esc(t.endedAt ?? '')}">${fmtDur(taskElapsed(t))}</span>
+  </div>`).join('');
+  const history = agentRuns.slice(1);
+  card.innerHTML = `
+    <div class="arun-head">
+      <span class="arun-title">${esc(r.title)}</span>
+      <span class="arun-note">${esc(r.note ?? '')}</span>
+    </div>
+    <div class="abar ${p.allDone ? '' : 'busy'}"><i style="width:${p.percent}%"></i></div>
+    <div class="astats">
+      <span>完成 ${p.completed}/${p.effective}</span>
+      <span>进行中 ${p.running}</span>
+      <span>待办 ${p.pending}</span>
+      ${p.blocked ? `<span style="color:#e3b341">受阻 ${p.blocked}</span>` : ''}
+      ${p.deleted ? `<span>已移除 ${p.deleted}</span>` : ''}
+      <span style="color:var(--dim)">更新于 ${fmtTime(r.updatedAt)}</span>
+    </div>
+    <div class="atasks">${rows}</div>
+    ${history.length ? `<details id="agent-history"><summary>历史批次（${history.length}）</summary>
+      ${history.map((h) => `<div class="hitem"><span style="flex:1">${esc(h.title)}</span>
+        <span style="color:var(--dim)">${h.progress.completed}/${h.progress.effective}</span>
+        <span class="abadge ${h.progress.allDone ? 'completed' : 'pending'}">${h.progress.percent}%</span></div>`).join('')}
+    </details>` : ''}`;
+}
+
+// 进行中的任务耗时每秒走字：只改文本，不整块重绘，避免打断用户展开的历史批次
+setInterval(() => {
+  document.querySelectorAll('#agent-run-card .dur').forEach((el) => {
+    const start = el.dataset.start;
+    if (!start) return;
+    const s = Date.parse(start);
+    if (Number.isNaN(s)) return;
+    const e = el.dataset.end ? Date.parse(el.dataset.end) : Date.now();
+    el.textContent = fmtDur(Math.max(0, e - s));
+  });
+}, 1000);
+
 // ---------------------------------------------------------------- 方案 / 团队预设
 
 let presetsData = { teams: [], plans: [], products: [], roles: ['decide', 'execute', 'review'] };
@@ -1411,6 +1525,7 @@ function connectSSE() {
     scheduleRefresh();
   });
   es.addEventListener('session.updated', () => scheduleRefresh());
+  es.addEventListener('agentTasks.updated', () => { loadAgentTasks(); });
   es.onerror = () => {
     // SSE 不可用 → 退回 5s 轮询（现有逻辑保留），15s 后尝试重连
     es.close();
@@ -1436,7 +1551,7 @@ async function loadDrivers() {
 
 async function refreshAll() {
   try {
-    await Promise.all([loadApprovals(), loadSessions(), loadDrivers(), loadLock()]);
+    await Promise.all([loadApprovals(), loadSessions(), loadDrivers(), loadLock(), loadAgentTasks()]);
     if (current) await loadDetail();
     else detailData = null;
     renderBoard();
@@ -1469,7 +1584,7 @@ refreshAll().then(() => { applyHash(); connectSSE(); loadPresets(); });
 // 5s 轮询兜底：SSE 在线时只补探活/锁（事件已驱动刷新），SSE 掉了全量轮询。
 timer = setInterval(() => {
   if (busy || document.visibilityState !== 'visible') return;
-  if (connMode === 'sse') { loadDrivers().catch(() => {}); loadLock().then(renderBanner).catch(() => {}); }
+  if (connMode === 'sse') { loadDrivers().catch(() => {}); loadLock().then(renderBanner).catch(() => {}); loadAgentTasks().catch(() => {}); }
   else refreshAll();
 }, 5000);
 </script>
