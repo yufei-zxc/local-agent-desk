@@ -11,6 +11,12 @@
 #    父进程是 WmiPrvSE，脱离豆包生命周期，退出豆包也照常跑。
 #
 # 原则：绝不杀掉已在跑的面板（可能正在派单）。
+#
+# 3) 开页是有副作用的：原来结尾无条件 Start-Process $url，于是「面板早就在跑、
+#    只是被再调用一次」也会多开一个网页。自动化里反复重启就会攒出一堆标签页。
+#    现在加 -NoBrowser：脚本化调用一律带上，双击（不带参数）行为不变，照常开页。
+
+param([switch]$NoBrowser)
 
 $ErrorActionPreference = 'Continue'
 $root     = 'C:\Users\Lenovo\.dsh\agent-collab'
@@ -134,9 +140,14 @@ try {
 }
 
 Write-Host ''
-Write-Host "  正在打开 $url" -ForegroundColor Cyan
+if ($NoBrowser) {
+  Write-Host "  面板地址 $url（本次按 -NoBrowser 跳过开页）" -ForegroundColor Cyan
+  Write-Log "browser skipped (-NoBrowser) $url"
+} else {
+  Write-Host "  正在打开 $url" -ForegroundColor Cyan
+  Start-Process $url
+  Write-Log "browser opened $url"
+}
 Write-Host '  那个 node 黑窗口就是面板本体，关掉它面板就停了。' -ForegroundColor DarkGray
-Start-Process $url
-Write-Log "browser opened $url"
 Start-Sleep -Seconds 6
 exit 0
