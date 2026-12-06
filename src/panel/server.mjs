@@ -25,7 +25,7 @@ import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
 import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile } from './workbench.mjs';
-import { PresetStore, PresetError, expandPlan, ROLES } from './presets.mjs';
+import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -46,12 +46,13 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/job', query: ['id'], desc: '一张单跑到哪一步。phase 取 running、done、failed、interrupted 之一；pendingApprovals 是等待人工批准的数量' },
   { method: 'GET', path: '/api/approvals', desc: '所有会话里等待批准的任务' },
   { method: 'GET', path: '/api/route', query: ['id', 'taskId'], desc: '路由预览：这张任务会派给谁，其他成员为什么被淘汰' },
-  { method: 'GET', path: '/api/drivers', desc: '成员列表与探活结果' },
+  { method: 'GET', path: '/api/drivers', desc: '成员列表与探活结果，每项带 circuit（是否熔断、何时恢复、是不是手动熔断）' },
+  { method: 'POST', path: '/api/drivers/circuit', body: ['driverId', 'action', 'reason', 'cooldownMs'], desc: '手动熔断或解除某个成员。action 取 trip（熔断）或 reset（解除）' },
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
   { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
   { method: 'GET', path: '/api/artifact', query: ['id', 'taskId'], desc: '读取任务产物的文本' },
   { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false' },
-  { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回' },
+  { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回；同一会话已有续跑在执行时返回 409，code 为 resume-in-progress' },
   { method: 'GET', path: '/api/agent-tasks', query: ['id'], desc: '助手自己的任务拆解与进度' },
   { method: 'POST', path: '/api/agent-tasks', body: ['id', 'title', 'note', 'tasks'], desc: '新建或合并一个进度批次' },
   { method: 'POST', path: '/api/agent-tasks/status', body: ['runId', 'taskId', 'status', 'detail'], desc: '更新一条进度的状态' },
@@ -63,7 +64,9 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/plans', body: ['id', 'name', 'objective', 'teamId', 'roles', 'rules', 'handoff', 'tasks'], desc: '新建或修改方案' },
   { method: 'DELETE', path: '/api/plans', query: ['id'], desc: '删除方案' },
   { method: 'POST', path: '/api/plans/clone', body: ['srcId', 'id', 'name'], desc: '复制方案' },
-  { method: 'GET', path: '/api/plan-preview', query: ['id'], desc: '方案展开预览：会下发成哪些任务，不建会话' },
+  { method: 'GET', path: '/api/plan-preview', query: ['id'], desc: '方案展开预览：会下发成哪些任务，不建会话。gates 给出每条就绪门槛是否通过' },
+  { method: 'POST', path: '/api/gates/confirm', body: ['planId', 'gateId', 'by'], desc: '确认方案的一条就绪门槛已满足（用于系统查不出来的项目，例如积分余额）' },
+  { method: 'DELETE', path: '/api/gates/confirm', query: ['planId', 'gateId'], desc: '取消一条门槛确认' },
 ];
 
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/;
@@ -218,6 +221,34 @@ export function describeJob(sessionsRoot, jobs, lock, id) {
   };
 }
 
+/**
+ * 把派单会话的账本事件翻译成进度批次里对应任务的状态。
+ * 批次 id 与 workbench.dispatch 生成批次时用的规则一致：`dispatch-<会话号>`。
+ */
+export function syncProgressFromLedger(agentTasks, sessionId, entry) {
+  if (!agentTasks || !entry || typeof entry.taskId !== 'string' || !entry.taskId) return false;
+  let status;
+  let detail;
+  switch (entry.step) {
+    case 'task.assigned': status = 'in_progress'; detail = `成员 ${entry.driver}`; break;
+    case 'task.pending': status = 'in_progress'; detail = '等待人工批准'; break;
+    case 'task.unroutable':
+      status = 'blocked';
+      detail = `无人接单：${(entry.rejected ?? []).map((r) => `${r.driverId}（${r.reason}）`).join('；') || '没有可用成员'}`;
+      break;
+    case 'task.assign-failed': status = 'blocked'; detail = `派单失败：${entry.error ?? ''}`; break;
+    case 'task.failed': status = 'blocked'; detail = entry.timeout ? '执行超时' : `执行失败：${entry.detail ?? ''}`; break;
+    case 'task.blocked': status = 'blocked'; detail = `成员声明受阻：${entry.reason ?? ''}`; break;
+    case 'task.verified':
+      if (entry.ok) { status = 'completed'; detail = entry.verdict ?? '验收通过'; }
+      else { status = 'blocked'; detail = `验收不通过：${entry.verdict ?? ''}`; }
+      break;
+    default: return false;
+  }
+  agentTasks.setStatus(`dispatch-${sessionId}`, entry.taskId, status, String(detail).slice(0, 300));
+  return true;
+}
+
 export function listSessions(sessionsRoot) {
   if (!existsSync(sessionsRoot)) return [];
   return readdirSync(sessionsRoot, { withFileTypes: true })
@@ -291,6 +322,8 @@ export function createPanelServer(opts) {
   const log = opts.log ?? (() => {});
   /** 同一会话的 resume 串行锁：双击「批准并续跑」不能跑两遍。 */
   const locks = new Map();
+  /** 正在续跑的会话目录。与 locks 的区别：locks 让后来的排队，这里让后来的直接 409。 */
+  const resuming = new Set();
 
   // ---- 方案 / 团队预设。落盘位置默认跟会话根走，CLI 会显式指到 config/presets.json。
   const driverKindOf = (id) => controller.drivers.find((d) => d.id === id)?.kind ?? null;
@@ -315,6 +348,11 @@ export function createPanelServer(opts) {
   controller.onEvent = (evt) => {
     prevEvent(evt);
     forwardEvent(evt, { controller, jobs, hub, lock, log });
+    // 进度只是给人看的附属信息：同步失败只记日志，不能影响上面两步
+    if (evt?.type === 'ledger.append' && typeof evt.sessionId === 'string') {
+      try { syncProgressFromLedger(agentTasks, evt.sessionId, evt.entry); }
+      catch (error) { log({ at: new Date().toISOString(), action: 'progress-sync-failed', sessionId: evt.sessionId, error: error?.message ?? String(error) }); }
+    }
   };
 
   function withLock(key, fn) {
@@ -388,7 +426,23 @@ export function createPanelServer(opts) {
         // 前端「选产品」下拉的可选项：只列真实注册进来的成员，不硬编码
         products: controller.drivers.map((d) => ({ id: d.id, kind: d.kind })),
         presetsPath: presets.path,
+        // 就绪门槛的人工确认记录：{ 方案 id: { 门槛 id: { by, at } } }
+        gateConfirms: presets.gateConfirms(),
       });
+    }
+
+    // ---- 就绪门槛的人工确认 -----------------------------------------------
+    if (req.method === 'POST' && pathname === '/api/gates/confirm') {
+      const body = await readBody(req);
+      const confirm = presets.confirmGate(String(body.planId ?? ''), String(body.gateId ?? ''), body.by);
+      log({ at: new Date().toISOString(), action: 'gate-confirmed', planId: String(body.planId), gateId: String(body.gateId), by: confirm.by });
+      try { hub.broadcast('presets.changed', { reason: 'gate-confirmed' }); } catch { /* 通知失败不影响结果 */ }
+      return sendJson(res, 200, { ok: true, confirm });
+    }
+    if (req.method === 'DELETE' && pathname === '/api/gates/confirm') {
+      presets.unconfirmGate(String(q.get('planId') ?? ''), String(q.get('gateId') ?? ''));
+      try { hub.broadcast('presets.changed', { reason: 'gate-unconfirmed' }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true });
     }
 
     if (req.method === 'GET' && pathname === '/api/teams') {
@@ -438,7 +492,10 @@ export function createPanelServer(opts) {
         ? { tasks: [{ title: '（示例任务）', brief: '（这里换成你派单时填的指令）' }] }
         : {};
       const out = expandPlan(plan, team, seed, { driverKindOf });
-      return sendJson(res, 200, { planId: plan.id, teamId: team?.id ?? null, sample, ...out });
+      // 就绪门槛：探活类看成员当前能不能连上，人工确认类看有没有人确认过
+      const probes = Object.fromEntries((await controller.probeDrivers()).map((p) => [p.id, p]));
+      const gates = evaluateGates(plan, { health: probes, confirms: presets.gateConfirms() });
+      return sendJson(res, 200, { planId: plan.id, teamId: team?.id ?? null, sample, gates, ...out });
     }
 
     if (req.method === 'POST' && pathname === '/api/dispatch') {
@@ -463,7 +520,7 @@ export function createPanelServer(opts) {
       // cost 最低的未校准成员仍会胜出（2026-12-06 实测 dsh 跑一半报选择器未校准）。
       // 这里先探活，让不合格成员落到「探活失败」硬约束上被真淘汰。
       await controller.probeDrivers();
-      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body);
+      const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks }, body);
       return sendJson(res, r.status, r.payload);
     }
 
@@ -483,6 +540,31 @@ export function createPanelServer(opts) {
     if (req.method === 'GET' && pathname === '/api/drivers') {
       const probes = await controller.probeDrivers();
       return sendJson(res, 200, { drivers: probes });
+    }
+
+    // ---- 手动熔断 / 解除 ---------------------------------------------------
+    if (req.method === 'POST' && pathname === '/api/drivers/circuit') {
+      const body = await readBody(req);
+      const driverId = String(body.driverId ?? '');
+      if (!controller.drivers.some((d) => d.id === driverId)) {
+        return sendJson(res, 400, { error: `没有这个成员：${driverId || '(空)'}`, field: 'driverId' });
+      }
+      const action = body.action === 'trip' || body.action === 'reset' ? body.action : null;
+      // 动作写错时不能默认成熔断：一个拼写错误不该把成员挡掉
+      if (!action) return sendJson(res, 400, { error: 'action 只能是 trip（熔断）或 reset（解除）', field: 'action' });
+      let circuit;
+      if (action === 'reset') {
+        controller.circuit.reset(driverId);
+        circuit = controller.circuit.describe(driverId);
+      } else {
+        circuit = controller.circuit.trip(driverId, body.reason, body.cooldownMs);
+      }
+      log({
+        at: new Date().toISOString(), action: action === 'reset' ? 'circuit-reset' : 'circuit-trip',
+        driverId, by: String(body.by ?? '').slice(0, 80) || null, reason: body.reason ?? null,
+      });
+      try { hub.broadcast('drivers.changed', { driverId, action, circuit }); } catch { /* 通知失败不影响操作结果 */ }
+      return sendJson(res, 200, { ok: true, action, driverId, circuit });
     }
 
     if (req.method === 'GET' && pathname === '/api/session') {
@@ -554,33 +636,57 @@ export function createPanelServer(opts) {
         return sendJson(res, 200, { ok: true, resumed: false, applied });
       }
 
-      const result = await withLock(dir, () => controller.resume({
-        sessionDir: dir,
-        decisions: taskIds.map((taskId) => ({
-          taskId,
-          decision,
-          decidedBy: body.decidedBy ?? 'panel',
-          note: body.note ?? null,
-        })),
-      }));
-      log({ at: new Date().toISOString(), action: 'decide+resume', dir, taskIds, decision });
+      // 同一会话同一时刻只允许一次续跑。以前后来的请求会排队，调用方超时后重试，
+      // 就会在第一轮结束后再跑一轮；现在直接 409，进度让调用方用 /api/job 查。
+      // 检查与登记之间没有 await，两个同时到达的请求不会都通过。
+      if (resuming.has(dir)) {
+        return sendJson(res, 409, {
+          error: '这个会话已有一次续跑在执行，等它结束再提交；进度用 GET /api/job 查询',
+          code: 'resume-in-progress',
+          sessionId: body.sessionId,
+        });
+      }
+      resuming.add(dir);
+      const resumeSessionId = dir.split(/[\\/]/).pop();
+      try {
+        // 续跑也登记为一次执行，/api/job 才看得到「批准之后又在跑」
+        jobs.start({ sessionId: resumeSessionId, dir, taskCount: taskIds.length, taskIds, gui: null, driverId: null });
+        const result = await withLock(dir, () => controller.resume({
+          sessionDir: dir,
+          decisions: taskIds.map((taskId) => ({
+            taskId,
+            decision,
+            decidedBy: body.decidedBy ?? 'panel',
+            note: body.note ?? null,
+          })),
+        }));
+        log({ at: new Date().toISOString(), action: 'decide+resume', dir, taskIds, decision });
 
-      return sendJson(res, 200, {
-        ok: result.ok,
-        resumed: true,
-        session: { id: result.session.id, dir: result.session.dir },
-        results: (result.results ?? []).map((r) => ({
-          taskId: r.task.taskId,
-          title: r.task.title,
-          status: r.status,
-          accepted: r.accepted,
-          reason: r.reason,
-          driverId: r.driverId ?? null,
-          routing: r.routing ?? null,
-        })),
-        pendingApprovals: result.pendingApprovals?.length ?? 0,
-        summaryPath: result.summaryPath,
-      });
+        const pendingApprovals = result.pendingApprovals?.length ?? 0;
+        jobs.finish(resumeSessionId, { ok: result.ok, pendingApprovals });
+        return sendJson(res, 200, {
+          ok: result.ok,
+          resumed: true,
+          session: { id: result.session.id, dir: result.session.dir },
+          results: (result.results ?? []).map((r) => ({
+            taskId: r.task.taskId,
+            title: r.task.title,
+            status: r.status,
+            accepted: r.accepted,
+            reason: r.reason,
+            driverId: r.driverId ?? null,
+            routing: r.routing ?? null,
+          })),
+          pendingApprovals,
+          summaryPath: result.summaryPath,
+        });
+      } catch (error) {
+        try { jobs.abort(resumeSessionId, { error: error?.message ?? String(error) }); }
+        catch (e) { log({ at: new Date().toISOString(), action: 'resume-abort-failed', error: e?.message ?? String(e) }); }
+        throw error;
+      } finally {
+        resuming.delete(dir);
+      }
     }
 
     return sendJson(res, 404, { error: `未知接口 ${req.method} ${pathname}` });

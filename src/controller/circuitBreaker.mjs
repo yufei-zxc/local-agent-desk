@@ -63,8 +63,13 @@ export class CircuitBreaker {
     return { tripped: true, matched: true, state: this.stateOf(driverId) };
   }
 
-  /** 成功一次即解除：额度恢复后不该继续罚它。 */
+  /**
+   * 成功一次即解除自动熔断：额度恢复后不该继续罚它。
+   * 手动熔断不解除：那是人下的判断，熔断之前就在跑的任务跑成功，说明不了额度已恢复，
+   * 只能等冷却到期或手动解除。
+   */
   noteSuccess(driverId) {
+    if (this.#tripped.get(driverId)?.manual === true) return false;
     return this.#tripped.delete(driverId);
   }
 
@@ -85,6 +90,7 @@ export class CircuitBreaker {
       cooldownMs: s.cooldownMs,
       remainingMs,
       hits: s.hits,
+      manual: s.manual === true,
     };
   }
 
@@ -97,6 +103,29 @@ export class CircuitBreaker {
     return this.stateOf(driverId) ?? { tripped: false };
   }
 
+  /**
+   * 手动熔断：不等这个成员自己失败一次，由人立刻把它挡住一段时间。
+   * 用途是已知的额度不足或行为异常。与自动熔断共用状态和到期规则，解除同样走 reset。
+   * @returns {object|null} 熔断后的状态；driverId 为空时返回 null
+   */
+  trip(driverId, reason, cooldownMs) {
+    if (!driverId) return null;
+    const n = Number(cooldownMs);
+    const ms = Number.isFinite(n) && n > 0 ? Math.floor(n) : this.cooldownMs;
+    const t = this.now();
+    const why = typeof reason === 'string' ? reason.trim().slice(0, 200) : '';
+    this.#tripped.set(driverId, {
+      driverId,
+      reason: `手动熔断：${why || '未填写原因'}`,
+      trippedAt: t,
+      expiresAt: t + ms,
+      cooldownMs: ms,
+      hits: 1,
+      manual: true,
+    });
+    return this.stateOf(driverId);
+  }
+
   list() {
     const out = [];
     for (const id of [...this.#tripped.keys()]) {
@@ -106,7 +135,7 @@ export class CircuitBreaker {
     return out;
   }
 
-  /** 手动解除（运维用）。不写盘。 */
+  /** 解除熔断（手动或到期后的清理都走这里）。不写盘。不带 driverId 时解除全部。 */
   reset(driverId) {
     if (driverId === undefined) { this.#tripped.clear(); return true; }
     return this.#tripped.delete(driverId);

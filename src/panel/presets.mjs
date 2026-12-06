@@ -237,7 +237,7 @@ export class PresetStore {
     this.path = path;
     this.log = opts.log ?? (() => {});
     this.driverKindOf = opts.driverKindOf ?? (() => null);
-    this.data = { version: 1, teams: [], plans: [] };
+    this.data = { version: 1, teams: [], plans: [], gateConfirms: {} };
     this.load();
   }
 
@@ -249,12 +249,14 @@ export class PresetStore {
         version: 1,
         teams: Array.isArray(raw.teams) ? raw.teams : [],
         plans: Array.isArray(raw.plans) ? raw.plans : [],
+        gateConfirms: raw.gateConfirms && typeof raw.gateConfirms === 'object' && !Array.isArray(raw.gateConfirms)
+          ? raw.gateConfirms : {},
       };
     } catch (error) {
       // 坏文件不能静默当成空：那会让用户以为预设丢了。留原文备份并显式报错到日志。
       try { copyFileSync(this.path, `${this.path}.corrupt-${Date.now()}`); } catch { /* 备份失败不阻断 */ }
       this.log({ at: new Date().toISOString(), action: 'presets-load-failed', error: error.message, path: this.path });
-      this.data = { version: 1, teams: [], plans: [] };
+      this.data = { version: 1, teams: [], plans: [], gateConfirms: {} };
     }
     return this.data;
   }
@@ -342,6 +344,71 @@ export class PresetStore {
     if (!src) throw new PresetError(`源方案不存在：${srcId}`, 'id');
     return this.upsertPlan({ ...src, id: newId, name: newName ?? `${src.name}（副本）`, builtin: false });
   }
+
+  // ---- 就绪门槛的人工确认
+
+  /** 全部确认记录：{ 方案 id: { 门槛 id: { by, at } } }。 */
+  gateConfirms() { return this.data.gateConfirms ?? (this.data.gateConfirms = {}); }
+
+  #findGate(planId, gateId) {
+    const plan = this.getPlan(planId);
+    if (!plan) throw new PresetError(`方案不存在：${planId}`, 'planId');
+    const gate = (plan.gates ?? []).find((g) => g.id === gateId);
+    if (!gate) throw new PresetError(`方案 ${planId} 里没有门槛 ${gateId}`, 'gateId');
+    return gate;
+  }
+
+  /** 记下「某人于某时确认这条门槛已满足」。只对需要人工确认的门槛有意义，但不强拦。 */
+  confirmGate(planId, gateId, by) {
+    this.#findGate(planId, gateId);
+    const table = this.gateConfirms();
+    const planTable = table[planId] && typeof table[planId] === 'object' ? table[planId] : (table[planId] = {});
+    const rec = { by: String(by ?? '').trim().slice(0, 80) || '未署名', at: new Date().toISOString() };
+    planTable[gateId] = rec;
+    this.save();
+    return rec;
+  }
+
+  unconfirmGate(planId, gateId) {
+    this.#findGate(planId, gateId);
+    const planTable = this.gateConfirms()[planId];
+    if (planTable) delete planTable[gateId];
+    this.save();
+  }
+}
+
+/**
+ * 判定一个方案的每条就绪门槛是否通过。
+ *  - 探活类（kind = health）：看该成员最近一次探活结果；
+ *  - 人工确认类（kind = manual）：系统查不出来（例如积分余额），只认人确认过的记录。
+ * 返回的每项在原门槛字段上追加 ok、detail、confirmedBy、confirmedAt。
+ *
+ * @param {object} plan 已归一化方案
+ * @param {{health?: Object<string, {ok: boolean, detail?: string}>, confirms?: object}} [state]
+ *   health：成员 id → 探活结果；confirms：PresetStore.gateConfirms() 的返回
+ */
+export function evaluateGates(plan, { health = {}, confirms = {} } = {}) {
+  const done = confirms?.[plan.id] ?? {};
+  return (plan.gates ?? []).map((g) => {
+    const conf = done[g.id] ?? null;
+    if (g.kind === 'health') {
+      const h = g.driverId ? health[g.driverId] ?? null : null;
+      return {
+        ...g,
+        ok: Boolean(h?.ok),
+        detail: h ? (h.ok ? (h.detail ?? '探活通过') : `探活失败：${h.detail ?? '不可用'}`) : '还没有这个成员的探活结果',
+        confirmedBy: null,
+        confirmedAt: null,
+      };
+    }
+    return {
+      ...g,
+      ok: Boolean(conf),
+      detail: conf ? `${conf.by} 于 ${conf.at} 确认` : '等待人工确认',
+      confirmedBy: conf?.by ?? null,
+      confirmedAt: conf?.at ?? null,
+    };
+  });
 }
 
 // ------------------------------------------------------------------ 展开成派单

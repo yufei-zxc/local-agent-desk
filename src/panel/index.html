@@ -64,6 +64,12 @@
   .dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(63,185,80,.6); }
   .dot.bad { background: var(--bad); }
   .dot.warn { background: var(--warn); }
+  #drivers .tripped { color: var(--warn); }
+  #members-sec { margin: 4px 0 2px; }
+  #members-sec > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  #members-sec > table { margin-top: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  .prow.gate { grid-template-columns: 16px 1fr auto; margin-bottom: 8px; }
+  .prow.gate .dot { margin: 0; margin-top: 5px; }
 
   /* ---- S1：桌面占用横幅 / 连接模式 ---- */
   #gui-banner {
@@ -287,6 +293,11 @@
 </header>
 <div id="gui-banner" hidden></div>
 
+<details id="members-sec">
+  <summary>成员状态（探活与熔断）</summary>
+  <div id="members-body"></div>
+</details>
+
 <main>
   <section id="agent-sec">
     <h2>任务执行 <span class="count" id="agent-percent">—</span></h2>
@@ -347,6 +358,11 @@
         <h4>任务模板（派单时可直接套用）</h4>
         <div id="plan-tasks"></div>
         <button class="ghost" data-pact="plan-add-task" style="margin-top:6px">+ 加一个模板任务</button>
+      </div>
+      <div class="pbox" id="plan-gates-box" style="margin-top:10px" hidden>
+        <h4>就绪门槛</h4>
+        <div id="plan-gates"></div>
+        <p class="pnote">标「探活」的门槛每次刷新时重新探测成员能不能连上。标「人工确认」的门槛系统查不出来（例如积分余额），由你确认，记下确认人和时间。门槛没通过不会阻止派单，只在这里提示。</p>
       </div>
       <div id="preset-err"></div>
       <div id="plan-preview-out"></div>
@@ -1164,6 +1180,50 @@ async function loadPresets() {
   if (!planDraft) planDraft = presetsData.plans[0] ? structuredClone(presetsData.plans[0]) : newPlanDraft();
   renderPresets();
   renderDispatchPickers();
+  await loadGates(planDraft?.id);
+}
+
+// ---- 就绪门槛：每条门槛过没过，由服务端判定（探活类看成员状态，人工确认类看确认记录）
+
+let gateCache = {}; // 方案 id -> 门槛状态数组
+
+async function loadGates(planId) {
+  if (!planId) { renderGates(); return; }
+  try {
+    const d = await api('/api/plan-preview?id=' + encodeURIComponent(planId));
+    gateCache[planId] = d.gates ?? [];
+  } catch {
+    // 方案还没保存（或已删除）时没有门槛可查：按「未刷新」显示方案里列出的门槛
+    gateCache[planId] = null;
+  }
+  renderGates();
+}
+
+function renderGates() {
+  const box = $('plan-gates-box');
+  const el = $('plan-gates');
+  const plan = planDraft;
+  const cached = plan ? gateCache[plan.id] : null;
+  const gates = cached ?? ((plan?.gates ?? []).map((g) => ({ ...g, ok: false, detail: '状态还没刷新' })));
+  box.hidden = !gates.length;
+  if (!gates.length) { el.innerHTML = ''; return; }
+  el.innerHTML = gates.map((g) => {
+    const manual = g.kind !== 'health';
+    const action = manual
+      ? (g.ok
+        ? `<button class="ghost" data-gact="unconfirm">取消确认</button>`
+        : '<button class="ghost" data-gact="confirm">我已确认</button>')
+      : '<button class="ghost" data-gact="recheck">重新探活</button>';
+    return `<div class="prow gate" data-gid="${esc(g.id)}">
+      <span class="dot ${g.ok ? 'ok' : 'warn'}"></span>
+      <span>
+        <span>${esc(g.label || g.id)}</span> <span class="fp">${manual ? '人工确认' : '探活'}${g.driverId ? ` · ${esc(g.driverId)}` : ''}</span>
+        ${g.how ? `<div class="fp">${esc(g.how)}</div>` : ''}
+        <div class="fp">${esc(g.detail || '')}</div>
+      </span>
+      ${action}
+    </div>`;
+  }).join('') + `<p class="pnote">已通过 ${gates.filter((g) => g.ok).length} / ${gates.length}</p>`;
 }
 
 function newTeamDraft() {
@@ -1404,6 +1464,7 @@ $('presets-sec').addEventListener('change', (ev) => {
     $('plan-preview-out').innerHTML = '';
     presetError('');
     renderPresets();
+    loadGates(planDraft.id).catch(() => {});
     return;
   }
   if (el.id === 'plan-team') { planDraft.teamId = el.value || null; renderPresets(); return; }
@@ -1425,6 +1486,40 @@ $('presets-sec').addEventListener('change', (ev) => {
 });
 
 $('presets-sec').addEventListener('click', async (ev) => {
+  // 就绪门槛的按钮不走 data-pact：确认不是修改方案，内置只读方案也能确认
+  const gBtn = ev.target.closest('button[data-gact]');
+  if (gBtn) {
+    const gateId = gBtn.closest('.prow.gate')?.dataset.gid;
+    const act = gBtn.dataset.gact;
+    if (act === 'recheck') { await loadGates(planDraft.id); return; }
+    if (!gateId || !planDraft?.id) return;
+    let by = operatorName();
+    if (act === 'confirm') {
+      const entered = window.prompt('确认人署名（会记下名字和时间）', by);
+      if (entered === null) return; // 点了取消：不记录
+      by = entered;
+      try { localStorage.setItem('collab-operator', by); } catch { /* 存不了就只在本次生效 */ }
+    }
+    gBtn.disabled = true;
+    try {
+      if (act === 'confirm') {
+        await api('/api/gates/confirm', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ planId: planDraft.id, gateId, by }),
+        });
+        toast('已记录确认');
+      } else {
+        await api(`/api/gates/confirm?planId=${encodeURIComponent(planDraft.id)}&gateId=${encodeURIComponent(gateId)}`, { method: 'DELETE' });
+        toast('已取消确认');
+      }
+    } catch (e) {
+      toast(e.message, true);
+      gBtn.disabled = false;
+      return;
+    }
+    await loadGates(planDraft.id);
+    return;
+  }
   const btn = ev.target.closest('button[data-pact]');
   if (!btn) return;
   const act = btn.dataset.pact;
@@ -1474,6 +1569,9 @@ $('presets-sec').addEventListener('click', async (ev) => {
   if (act === 'plan-preview') {
     try {
       const d = await api('/api/plan-preview?id=' + encodeURIComponent(planDraft.id));
+      // 预览响应里带着门槛状态，顺手刷新，省一次请求
+      gateCache[planDraft.id] = d.gates ?? [];
+      renderGates();
       $('plan-preview-out').innerHTML = `<div class="pbox" style="margin-top:10px">
         <h4>下发预览（${d.tasks.length} 个任务，不会建会话）${d.sample ? ' · 该方案无模板任务，下面用示例任务演示注入内容' : ''}</h4>
         <pre class="art">${esc(d.tasks[0]?.brief ?? '')}</pre></div>`;
@@ -1529,6 +1627,9 @@ function connectSSE() {
   });
   es.addEventListener('session.updated', () => scheduleRefresh());
   es.addEventListener('agentTasks.updated', () => { loadAgentTasks(); });
+  // 手动熔断、门槛确认之后服务端会发这两种事件，这里只刷新对应的区块
+  es.addEventListener('drivers.changed', () => { loadDrivers().catch(() => {}); });
+  es.addEventListener('presets.changed', () => { loadGates(planDraft?.id).catch(() => {}); });
   es.onerror = () => {
     // SSE 不可用 → 退回 5s 轮询（现有逻辑保留），15s 后尝试重连
     es.close();
@@ -1542,15 +1643,78 @@ function connectSSE() {
 
 // ---------------------------------------------------------------- 启动
 
+let driversData = [];
+
 async function loadDrivers() {
   try {
     const { drivers } = await api('/api/drivers');
-    $('drivers').innerHTML = drivers.map((d) =>
-      `<span class="dot ${d.ok ? 'ok' : 'bad'}"></span>${esc(d.id)}`).join('&nbsp;&nbsp;');
-    $('drivers').title = drivers.map((d) => `${d.id}(${d.kind}) ${d.ok ? '可用' : '不可用'} ${d.detail || ''}`).join('\n');
-    if (!drivers.length) $('drivers').textContent = '未配置成员';
+    driversData = drivers ?? [];
+    // 熔断的成员用黄色标出，并把原因和恢复时间放进悬停提示
+    $('drivers').innerHTML = driversData.map((d) => {
+      const c = d.circuit ?? { tripped: false };
+      const cls = c.tripped ? 'warn' : (d.ok ? 'ok' : 'bad');
+      const tip = c.tripped ? `已熔断：${c.reason}，${fmtTime(c.expiresAt)} 恢复` : `${d.ok ? '可用' : '不可用'} ${d.detail || ''}`;
+      return `<span class="${c.tripped ? 'tripped' : ''}" title="${esc(tip)}"><span class="dot ${cls}"></span>${esc(d.id)}${c.tripped ? '（熔断）' : ''}</span>`;
+    }).join('&nbsp;&nbsp;');
+    $('drivers').title = driversData.map((d) => `${d.id}(${d.kind}) ${d.ok ? '可用' : '不可用'} ${d.detail || ''}`).join('\n');
+    if (!driversData.length) $('drivers').textContent = '未配置成员';
+    renderMembers();
   } catch { /* 驱动探活失败不影响主流程 */ }
 }
+
+function renderMembers() {
+  const el = $('members-body');
+  if (!el) return;
+  if (!driversData.length) { el.innerHTML = '<div class="empty">没有配置成员</div>'; return; }
+  el.innerHTML = `<table><thead><tr><th>成员</th><th>类型</th><th>探活</th><th>熔断</th><th></th></tr></thead><tbody>
+    ${driversData.map((d) => {
+      const c = d.circuit ?? { tripped: false };
+      const state = c.tripped
+        ? `<span class="pill warn">${c.manual ? '手动熔断' : '已熔断'}</span>
+           <div class="fp">${esc(c.reason)}</div><div class="fp">${fmtTime(c.expiresAt)} 自动恢复</div>`
+        : '<span class="fp">正常</span>';
+      return `<tr data-driver="${esc(d.id)}">
+        <td class="mono">${esc(d.id)}</td>
+        <td class="mono">${esc(d.kind)}</td>
+        <td>${d.ok ? '<span class="dot ok"></span>可用' : '<span class="dot bad"></span>不可用'}${d.detail ? `<div class="fp">${esc(d.detail)}</div>` : ''}</td>
+        <td>${state}</td>
+        <td style="white-space:nowrap">${c.tripped
+          ? '<button class="ghost" data-mact="reset">解除</button>'
+          : '<button class="ghost" data-mact="trip">熔断</button>'}</td>
+      </tr>`;
+    }).join('')}
+  </tbody></table>`;
+}
+
+/** 操作人署名：门槛确认和手动熔断都记这个名字。只存在本机浏览器里。 */
+function operatorName() {
+  try { return localStorage.getItem('collab-operator') || ''; } catch { return ''; }
+}
+
+$('members-sec').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-mact]');
+  if (!btn) return;
+  const driverId = btn.closest('tr[data-driver]')?.dataset.driver;
+  const act = btn.dataset.mact;
+  let reason = null;
+  if (act === 'trip') {
+    reason = window.prompt(`熔断 ${driverId} 的原因（会显示在成员状态里，别人能看到为什么）`, '');
+    if (reason === null) return;
+  }
+  btn.disabled = true;
+  try {
+    await api('/api/drivers/circuit', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ driverId, action: act, reason, by: operatorName() }),
+    });
+    toast(act === 'trip' ? `已熔断 ${driverId}：冷却期内不会派单给它` : `已解除 ${driverId} 的熔断`);
+  } catch (e) {
+    toast(e.message, true);
+    btn.disabled = false;
+    return;
+  }
+  await loadDrivers();
+});
 
 async function refreshAll() {
   try {

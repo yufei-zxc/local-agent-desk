@@ -72,6 +72,25 @@ console.log('\n[2] 熔断状态机（用假时钟，不真等 30 分钟）');
   cb.reset('wb');
   ok('手动 reset 生效', !cb.isTripped('wb'));
 }
+{
+  let t = 0;
+  const cb = new CircuitBreaker({ cooldownMs: 60000, now: () => t });
+  const s = cb.trip('wb', '积分不足');
+  ok('手动熔断立即生效并标记为手动', s?.tripped === true && s.manual === true);
+  ok('手动熔断原因带前缀', s.reason === '手动熔断：积分不足', s.reason);
+  const blank = cb.trip('wb2', '');
+  ok('没填原因也有说明', blank?.reason === '手动熔断：未填写原因', blank?.reason);
+  cb.noteSuccess('wb');
+  ok('熔断前就在跑的任务跑成功，不会解除手动熔断', cb.isTripped('wb'));
+  t += 59_000;
+  ok('手动熔断冷却未到仍在', cb.isTripped('wb'));
+  t += 2_000;
+  ok('手动熔断到期自动解除', !cb.isTripped('wb'));
+  cb.trip('wb', 'again');
+  cb.reset('wb');
+  ok('手动熔断可以手动解除', !cb.isTripped('wb'));
+  ok('成员 id 为空时不熔断，返回 null', cb.trip('', 'x') === null && !cb.isTripped(''));
+}
 
 console.log('\n[3] 路由硬约束：熔断期内不得选中');
 {

@@ -245,8 +245,9 @@ GET  /api/plan-preview?id=<id>          方案展开预览
 
 1. **目录穿越防护**：`sessionId` 只允许 `[0-9A-Za-z_-]`，解析后还要再校验落在 `sessionsRoot` 内。
    面板能批准不可逆动作，`?id=../../` 读到别人的 `approvals.json` 就等于绕过闸门。
-2. **同会话串行锁**：双击「批准并续跑」只会真派单一次，第二次报 `already-decided`。
-   P3 测试断言 `driver.calls.assign` 增量为 1。
+2. **同会话串行锁**：双击「批准并续跑」只会真派单一次。第二次点击发生在续跑还没结束时，入口直接返回 409（`code: resume-in-progress`），
+   不排队，调用方超时重试也不会多跑一轮；续跑结束后再批同一个任务，报 `already-decided`。
+   P3 测试断言 `driver.calls.assign` 增量为 1。续跑同样登记为一次执行，`GET /api/job` 能看到它。
 3. **端口先探后绑**：先 `net` 探测可用端口再建 controller，否则端口顺延后通知里的深链指向旧端口，
    变成死链接。这类错在日志里看不出来，只能在顺序上避开。
 4. **请求来源校验**：写请求只收 `application/json`（否则 415）；带 `Origin` 的请求，`Origin` 必须是本机面板地址，

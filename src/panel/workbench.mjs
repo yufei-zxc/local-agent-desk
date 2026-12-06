@@ -306,8 +306,20 @@ export class JobRegistry {
  * 校验 → 预览路由判 GUI → 拿锁 → 建会话写 tasks.json → 后台 run。
  * 同步返回 {status, payload}；run 的 promise 在内部接住，绝不冒泡成未处理拒绝。
  * 校验/拿锁失败时不建会话目录，不留空骨架。
+ *
+ * @param {object} deps
+ * @param {object} deps.controller
+ * @param {string} deps.sessionsRoot
+ * @param {object} deps.lock GuiLock
+ * @param {object} deps.jobs JobRegistry
+ * @param {object} deps.hub SseHub
+ * @param {Function} deps.log
+ * @param {import('./agentTasks.mjs').AgentTaskStore} [deps.agentTasks] 传了就为这次派单生成一个进度批次
+ * @param {object} body 派单请求
+ * @param {{onSettled?: Function}} [hooks] onSettled(sessionId, {ok, error, pendingApprovals})：
+ *   这一单收尾、桌面锁释放之后调用。同步执行，抛错只记日志。
  */
-export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
+export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks = null }, body, hooks = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { status: 400, payload: { error: '请求体必须是对象', field: 'root' } };
   }
@@ -433,6 +445,17 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     throw error;
   }
 
+  // 派单即生成进度批次：一条任务对应一项，之后由任务事件推进状态。
+  // 放在回滚段之外：进度记失败不应该连带撤销一次已经成立的派单。
+  try {
+    agentTasks?.startRun({
+      id: `dispatch-${session.id}`,
+      title: objective,
+      note: `派单会话 ${session.id}`,
+      tasks: tasks.map((t) => ({ id: t.taskId, subject: t.title, status: 'pending' })),
+    });
+  } catch (error) { safeLog('dispatch-agent-tasks-failed', error); }
+
   // 纪律：不 await。run 的结果/异常都在这里接住并释放锁。
   //  1) 用 then(onOk, onErr) 双参形式 —— onOk 自身抛错不会被 onErr 接住，
   //     否则成功单会被当成失败单二次 finish，把 phase/error 改写成收尾错误；
@@ -441,6 +464,8 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
   const settle = (opts) => {
     try { jobs.finish(session.id, opts); } catch (error) { safeLog('dispatch-finish-failed', error); }
     try { lock.release(session.id); } catch (error) { safeLog('dispatch-release-failed', error); }
+    // 必须在锁释放之后再通知：接手方（例如紧接着派的审查单）不能被这一单的桌面锁挡住
+    try { hooks.onSettled?.(session.id, opts); } catch (error) { safeLog('dispatch-onsettled-failed', error); }
   };
   // 取值本身也要保护：settle({ ok: result.ok }) 的参数求值发生在 settle 之外，
   // run 若 resolve 成 null / reject 成非 Error，取值即抛，settle 根本不会被调用，

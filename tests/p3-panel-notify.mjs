@@ -202,11 +202,14 @@ console.log('\n[3] 一键批准续跑与并发锁');
     body: JSON.stringify({ sessionId: id, taskIds, decision: 'approve', decidedBy: 'panel' }),
   }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
 
-  // 同一个会话同时点两次「批准并续跑」：只能真跑一遍
+  // 同一个会话同时点两次「批准并续跑」：只能真跑一遍。
+  // 第二个请求到达时第一个续跑还在执行，入口直接 409，不再排队等它结束后再跑一轮。
   const before = driver.calls.assign;
   const [a, b] = await Promise.all([decide(['task-wipe']), decide(['task-wipe'])]);
   const statuses = [a.status, b.status].sort();
-  eq('并发批准：一次成功一次被拒', statuses, [200, 500]);
+  eq('并发批准：一次成功，另一次被 409 挡在入口', statuses, [200, 409]);
+  const rejected = [a, b].find((r) => r.status === 409);
+  eq('409 带 code 与会话号', [rejected?.body?.code, rejected?.body?.sessionId], ['resume-in-progress', id]);
 
   const assignedDelta = driver.calls.assign - before;
   eq('并发批准只真派单一次', assignedDelta, 1);
