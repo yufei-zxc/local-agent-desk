@@ -28,14 +28,28 @@ function Write-Log($msg) {
   Add-Content -LiteralPath $log -Value $line -Encoding UTF8
 }
 
-# 扫 base..base+9，认「有 lock 字段」这个面板指纹，避免把别的服务当成面板
+# 扫 base..base+9，认「有 lock 字段」这个面板指纹，避免把别的服务当成面板。
+# -Confirm：判定「已在跑」时用。taskkill 是异步的，进程正在终止时端口仍可能应答一次，
+#   单次探测会把将死进程当成健康实例 → 不启新面板 → 旧进程随后退出 → 面板整个没了。
+#   （实测过：杀完睡 2 秒就跑启动器，打印「[就绪] 已在运行」，随后面板消失。）
+#   所以隔 1.5 秒再探一次，两次都通才算活着。启动轮询不用 -Confirm，新起的进程不会正在死。
 function Find-PanelPort {
+  param([switch]$Confirm)
   for ($p = $basePort; $p -lt ($basePort + 10); $p++) {
     try {
       $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$p/api/health" -TimeoutSec 2
       if ($r.StatusCode -ne 200) { continue }
       $j = $r.Content | ConvertFrom-Json
-      if ($null -ne $j.PSObject.Properties['lock']) { return $p }
+      if ($null -eq $j.PSObject.Properties['lock']) { continue }
+      if ($Confirm) {
+        Start-Sleep -Milliseconds 1500
+        try {
+          $r2 = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$p/api/health" -TimeoutSec 2
+          $j2 = $r2.Content | ConvertFrom-Json
+          if ($r2.StatusCode -ne 200 -or $null -eq $j2.PSObject.Properties['lock']) { continue }
+        } catch { continue }
+      }
+      return $p
     } catch { }
   }
   return $null
@@ -62,7 +76,7 @@ if (-not (Test-Path -LiteralPath $root)) {
   exit 1
 }
 
-$port = Find-PanelPort
+$port = Find-PanelPort -Confirm
 
 if ($port) {
   Write-Host "  [就绪] 面板已在运行（端口 $port），不动它。" -ForegroundColor Green

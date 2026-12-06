@@ -3199,31 +3199,63 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, body) {
       };
     }
   }
-  mkdirSync6(artifactsDir, { recursive: true });
-  writeFileSync5(join7(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
-  jobs.start({
-    sessionId: session.id,
-    dir: session.dir,
-    taskCount: tasks.length,
-    taskIds: tasks.map((t) => t.taskId),
-    gui,
-    driverId: guiDriver
-  });
-  hub.broadcast("session.updated", { sessionId: session.id });
-  log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch", sessionId: session.id, taskCount: tasks.length, gui });
+  try {
+    mkdirSync6(artifactsDir, { recursive: true });
+    writeFileSync5(join7(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
+    jobs.start({
+      sessionId: session.id,
+      dir: session.dir,
+      taskCount: tasks.length,
+      taskIds: tasks.map((t) => t.taskId),
+      gui,
+      driverId: guiDriver
+    });
+    hub.broadcast("session.updated", { sessionId: session.id });
+    log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch", sessionId: session.id, taskCount: tasks.length, gui });
+  } catch (error) {
+    try {
+      jobs.abort(session.id, { error: error.message });
+    } catch {
+    }
+    try {
+      lock.release(session.id);
+    } catch {
+    }
+    throw error;
+  }
+  const safeLog = (action, error) => {
+    try {
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action, sessionId: session.id, error: error?.message ?? String(error) });
+    } catch {
+    }
+  };
+  const settle = (opts) => {
+    try {
+      jobs.finish(session.id, opts);
+    } catch (error) {
+      safeLog("dispatch-finish-failed", error);
+    }
+    try {
+      lock.release(session.id);
+    } catch (error) {
+      safeLog("dispatch-release-failed", error);
+    }
+  };
   controller.run({
     objective,
     tasks,
     session,
     skipDiscussion: body.skipDiscussion ?? true,
     approveIrreversible: false
-  }).then((result) => {
-    jobs.finish(session.id, { ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 });
-    lock.release(session.id);
-  }).catch((error) => {
-    jobs.finish(session.id, { ok: false, error: error.message });
-    lock.release(session.id);
-    log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dispatch-run-failed", sessionId: session.id, error: error.message });
+  }).then(
+    (result) => {
+      settle({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 });
+    },
+    (error) => {
+      settle({ ok: false, error: error.message });
+      safeLog("dispatch-run-failed", error);
+    }
+  ).catch(() => {
   });
   return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
 }
@@ -3361,7 +3393,7 @@ var init_workbench = __esm({
         }
         this.state = { driverId, sessionId, busySince: (/* @__PURE__ */ new Date()).toISOString(), pid: this.pid };
         this.#persist();
-        this.onChange(this.snapshot());
+        this.#notify("acquire");
         return { ok: true };
       }
       /** 只释放自己持有的锁：别的会话结束不能误放当前占用。 */
@@ -3369,7 +3401,7 @@ var init_workbench = __esm({
         if (this.state && this.state.sessionId === sessionId) {
           this.state = null;
           this.#persist();
-          this.onChange(this.snapshot());
+          this.#notify("release");
         }
       }
       /** 面板进程退出时释放本进程的锁，避免留下死锁文件。 */
@@ -3377,7 +3409,23 @@ var init_workbench = __esm({
         if (this.state && this.state.pid === this.pid) {
           this.state = null;
           this.#persist();
+          this.#notify("releaseProcess");
+        }
+      }
+      /**
+       * 通知是纯副作用：锁状态此时已定（内存 + 落盘都已完成），
+       * onChange 抛错既不能回滚锁，也不该让调用方误判 acquire/release 失败。
+       * 不隔离的话：acquire 处抛错会在 dispatch 的 try 之外逃逸 → 锁泄漏；
+       * release 处抛错会阻断调用方后续收尾 → 漏锁 / 顶替原错误。
+       */
+      #notify(where) {
+        try {
           this.onChange(this.snapshot());
+        } catch (error) {
+          try {
+            this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-notify-failed", where, error: error.message });
+          } catch {
+          }
         }
       }
       #persist() {
@@ -3490,8 +3538,40 @@ data: ${JSON.stringify(payload)}
         rec.endedAt = (/* @__PURE__ */ new Date()).toISOString();
         rec.error = error;
         rec.pendingApprovals = pendingApprovals;
-        this.hub.broadcast("job.phase", rec);
-        this.hub.broadcast("session.updated", { sessionId });
+        try {
+          this.hub.broadcast("job.phase", rec);
+        } catch {
+        }
+        try {
+          this.hub.broadcast("session.updated", { sessionId });
+        } catch {
+        }
+        return rec;
+      }
+      /**
+       * 派单同步段失败时回滚：start 已登记但 run 永不启动，
+       * 不收尾就会留下 phase='running' 的僵尸记录，前端顶栏一直显示「在跑」。
+       * 与 finish 的区别：abort 额外清理 taskIndex，避免 sessionOfTask 指向一个从未跑过的会话。
+       * 对不存在的记录返回 null（start 自身抛错时记录可能尚未建立），不抛异常。
+       */
+      abort(sessionId, { error = null } = {}) {
+        const rec = this.jobs.get(sessionId);
+        if (!rec) return null;
+        rec.phase = "failed";
+        rec.endedAt = (/* @__PURE__ */ new Date()).toISOString();
+        rec.error = error;
+        rec.pendingApprovals = 0;
+        for (const [taskId, sid] of this.taskIndex) {
+          if (sid === sessionId) this.taskIndex.delete(taskId);
+        }
+        try {
+          this.hub.broadcast("job.phase", rec);
+        } catch {
+        }
+        try {
+          this.hub.broadcast("session.updated", { sessionId });
+        } catch {
+        }
         return rec;
       }
       sessionOfTask(taskId) {

@@ -97,7 +97,7 @@ export class GuiLock {
     }
     this.state = { driverId, sessionId, busySince: new Date().toISOString(), pid: this.pid };
     this.#persist();
-    this.onChange(this.snapshot());
+    this.#notify('acquire');
     return { ok: true };
   }
 
@@ -106,7 +106,7 @@ export class GuiLock {
     if (this.state && this.state.sessionId === sessionId) {
       this.state = null;
       this.#persist();
-      this.onChange(this.snapshot());
+      this.#notify('release');
     }
   }
 
@@ -115,7 +115,23 @@ export class GuiLock {
     if (this.state && this.state.pid === this.pid) {
       this.state = null;
       this.#persist();
+      this.#notify('releaseProcess');
+    }
+  }
+
+  /**
+   * 通知是纯副作用：锁状态此时已定（内存 + 落盘都已完成），
+   * onChange 抛错既不能回滚锁，也不该让调用方误判 acquire/release 失败。
+   * 不隔离的话：acquire 处抛错会在 dispatch 的 try 之外逃逸 → 锁泄漏；
+   * release 处抛错会阻断调用方后续收尾 → 漏锁 / 顶替原错误。
+   */
+  #notify(where) {
+    try {
       this.onChange(this.snapshot());
+    } catch (error) {
+      try {
+        this.log({ at: new Date().toISOString(), action: 'gui-lock-notify-failed', where, error: error.message });
+      } catch { /* 日志本身抛错也不得影响锁 */ }
     }
   }
 
@@ -228,8 +244,32 @@ export class JobRegistry {
     rec.endedAt = new Date().toISOString();
     rec.error = error;
     rec.pendingApprovals = pendingApprovals;
-    this.hub.broadcast('job.phase', rec);
-    this.hub.broadcast('session.updated', { sessionId });
+    // 记录状态到此已完整落定，广播只是通知：抛错不得让调用方以为 finish 失败，
+    // 更不得阻断调用方后续的 lock.release（否则 GUI 锁泄漏）。
+    try { this.hub.broadcast('job.phase', rec); } catch { /* 保留记录，仅丢通知 */ }
+    try { this.hub.broadcast('session.updated', { sessionId }); } catch { /* 同上 */ }
+    return rec;
+  }
+
+  /**
+   * 派单同步段失败时回滚：start 已登记但 run 永不启动，
+   * 不收尾就会留下 phase='running' 的僵尸记录，前端顶栏一直显示「在跑」。
+   * 与 finish 的区别：abort 额外清理 taskIndex，避免 sessionOfTask 指向一个从未跑过的会话。
+   * 对不存在的记录返回 null（start 自身抛错时记录可能尚未建立），不抛异常。
+   */
+  abort(sessionId, { error = null } = {}) {
+    const rec = this.jobs.get(sessionId);
+    if (!rec) return null;
+    rec.phase = 'failed';
+    rec.endedAt = new Date().toISOString();
+    rec.error = error;
+    rec.pendingApprovals = 0;
+    for (const [taskId, sid] of this.taskIndex) {
+      if (sid === sessionId) this.taskIndex.delete(taskId);
+    }
+    // 广播失败正是触发本方法的常见原因之一：这里绝不能再因广播抛错而掩盖原始异常。
+    try { this.hub.broadcast('job.phase', rec); } catch { /* 吞掉，保留原错误 */ }
+    try { this.hub.broadcast('session.updated', { sessionId }); } catch { /* 同上 */ }
     return rec;
   }
 
@@ -321,30 +361,56 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log }, bod
     }
   }
 
-  mkdirSync(artifactsDir, { recursive: true });
-  writeFileSync(join(session.dir, 'tasks.json'), JSON.stringify(tasks, null, 2), 'utf8');
-  jobs.start({
-    sessionId: session.id, dir: session.dir, taskCount: tasks.length,
-    taskIds: tasks.map((t) => t.taskId), gui, driverId: guiDriver,
-  });
-  hub.broadcast('session.updated', { sessionId: session.id });
-  log({ at: new Date().toISOString(), action: 'dispatch', sessionId: session.id, taskCount: tasks.length, gui });
+  // 拿锁之后的同步段必须自保：任一步抛异常都不能把已获取的 GUI 锁带出去，
+  // 否则锁永久泄漏、后续所有 GUI 派单被 409 gui-busy 挡死，只能重启面板。
+  try {
+    mkdirSync(artifactsDir, { recursive: true });
+    writeFileSync(join(session.dir, 'tasks.json'), JSON.stringify(tasks, null, 2), 'utf8');
+    jobs.start({
+      sessionId: session.id, dir: session.dir, taskCount: tasks.length,
+      taskIds: tasks.map((t) => t.taskId), gui, driverId: guiDriver,
+    });
+    hub.broadcast('session.updated', { sessionId: session.id });
+    log({ at: new Date().toISOString(), action: 'dispatch', sessionId: session.id, taskCount: tasks.length, gui });
+  } catch (error) {
+    // 回滚必须尽力而为：任一步的二次异常都不得阻断另一步，也不得顶替原始错误。
+    // 顺序上先 abort 再 release，且各自隔离 —— 否则 release 的 onChange 抛错会让
+    // abort 永不执行，僵尸记录照旧产生（复审 M1 实测到的失效模式）。
+    try { jobs.abort(session.id, { error: error.message }); } catch { /* 保留原错误 */ }
+    try { lock.release(session.id); } catch { /* 保留原错误 */ }
+    throw error;
+  }
 
   // 纪律：不 await。run 的结果/异常都在这里接住并释放锁。
+  //  1) 用 then(onOk, onErr) 双参形式 —— onOk 自身抛错不会被 onErr 接住，
+  //     否则成功单会被当成失败单二次 finish，把 phase/error 改写成收尾错误；
+  //  2) finish 与 release 各自隔离，任一步抛错都不阻断另一步（release 漏执行 = 锁泄漏）；
+  //  3) 尾部 .catch 兜底，保证任何残余异常都不冒泡成未处理拒绝（Node 默认会终止进程）。
+  const safeLog = (action, error) => {
+    try {
+      log({ at: new Date().toISOString(), action, sessionId: session.id, error: error?.message ?? String(error) });
+    } catch { /* 日志通道抛错不得影响收尾与锁 */ }
+  };
+  const settle = (opts) => {
+    try { jobs.finish(session.id, opts); } catch (error) { safeLog('dispatch-finish-failed', error); }
+    try { lock.release(session.id); } catch (error) { safeLog('dispatch-release-failed', error); }
+  };
+
   controller.run({
     objective,
     tasks,
     session,
     skipDiscussion: body.skipDiscussion ?? true,
     approveIrreversible: false,
-  }).then((result) => {
-    jobs.finish(session.id, { ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 });
-    lock.release(session.id);
-  }).catch((error) => {
-    jobs.finish(session.id, { ok: false, error: error.message });
-    lock.release(session.id);
-    log({ at: new Date().toISOString(), action: 'dispatch-run-failed', sessionId: session.id, error: error.message });
-  });
+  }).then(
+    (result) => {
+      settle({ ok: result.ok, pendingApprovals: result.pendingApprovals?.length ?? 0 });
+    },
+    (error) => {
+      settle({ ok: false, error: error.message });
+      safeLog('dispatch-run-failed', error);
+    },
+  ).catch(() => { /* 收尾已全隔离，这里只做未处理拒绝的最后闸门 */ });
 
   return { status: 200, payload: { sessionId: session.id, taskCount: tasks.length } };
 }
