@@ -6884,6 +6884,7 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
     --bad-bg: #2a1414;  --bad-line: #4a2020;  --bad-text: #ff7b72;
     --accent-bg: #1f3a63; --accent-line: #2d5590; --accent-text: #cfe2ff;
     --font-ui: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --fs-banner: 12.5px;
     --fs-body: 13px; --fs-h1: 14px; --fs-sec: 12px; --fs-mono: 12px; --fs-pill: 11px; --fs-table: 11.5px;
     --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
     --radius: 6px; --radius-card: 8px;
@@ -6952,7 +6953,7 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
   /* ---- S1\uFF1A\u684C\u9762\u5360\u7528\u6A2A\u5E45 / \u8FDE\u63A5\u6A21\u5F0F ---- */
   #gui-banner {
     padding: 8px 20px; background: #241d0c; border-bottom: 1px solid #4a3a12;
-    color: #e3b341; font-size: 12.5px; display: flex; gap: 10px; align-items: center;
+    color: #e3b341; font-size: var(--fs-banner); display: flex; gap: 10px; align-items: center;
   }
   #gui-banner .mono { color: #c9a13b; }
   #conn-mode.ok { color: #7ee787; border-color: #23482c; background: #12210f; }
@@ -7093,6 +7094,8 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
     background: var(--panel); border-left: 1px solid var(--line);
     box-shadow: -12px 0 32px rgba(0,0,0,.45); display: flex; flex-direction: column;
   }
+  /* \u534A\u900F\u660E\u906E\u7F69\uFF1A\u62BD\u5C49\u5F00\u7740\u65F6\u538B\u4F4F\u4E09\u680F\uFF0C\u70B9\u4E00\u4E0B\u5373\u5173\uFF08\u8BBE\u8BA1\u7A3F 1.1\uFF09 */
+  #drawer-mask { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 39; }
   #drawer .head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   #drawer .head .t { flex: 1; font-weight: 600; }
   #drawer .body { padding: 14px 16px; overflow: auto; }
@@ -7385,6 +7388,7 @@ globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\r\n  "$comment": "agen
   </section>
 </div>
 
+<div id="drawer-mask" hidden></div>
 <aside id="drawer" hidden>
   <div class="head">
     <span class="t" id="drawer-title">\u4EFB\u52A1</span>
@@ -7535,6 +7539,8 @@ async function api(path, opts) {
 const statusPill = (r) => {
   if (r.accepted) return '<span class="pill ok">\u901A\u8FC7</span>';
   if (r.status === 'pending') return '<span class="pill warn">\u5F85\u6279\u51C6</span>';
+  // blocked \u662F\u6210\u5458\u4E3B\u52A8\u8BF4\u300C\u5361\u4F4F\u4E86\u300D\uFF0C\u4E0D\u662F\u505A\u574F\u4E86\uFF1A\u9EC4\u8272\u8B66\u62A5\uFF0C\u4E0D\u662F\u7EA2\u8272\u5931\u8D25\uFF08\u670D\u52A1\u7AEF\u4E5F\u4E0D\u6263\u7194\u65AD\uFF09
+  if (r.status === 'blocked') return '<span class="pill warn">\u53D7\u963B</span>';
   if (r.status === 'done') return '<span class="pill ok">\u5B8C\u6210</span>';
   if (r.status === 'aborted') return '<span class="pill bad">\u5DF2\u62D2\u7EDD</span>';
   return '<span class="pill bad">' + esc(r.status) + '</span>';
@@ -7915,7 +7921,7 @@ function renderBoard() {
   box.innerHTML = cols.map(([k, label]) => \`
     <div class="bcol"><h3>\${label}<span class="count">\${buckets[k].length}</span></h3>
       <div class="body">\${buckets[k].map(({ t, r, live }) => {
-        const cls = r ? (r.accepted ? 'good' : (r.status === 'pending' ? 'await' : 'bad'))
+        const cls = r ? (r.accepted ? 'good' : (r.status === 'pending' || r.status === 'blocked' ? 'await' : 'bad'))
           : (live?.phase === 'running' || live?.phase === 'verifying' ? 'run' : (live?.phase === 'approval' ? 'await' : ''));
         const pill = r ? statusPill(r)
           : live?.phase === 'running' ? '<span class="pill">\u6267\u884C\u4E2D</span>'
@@ -7949,7 +7955,7 @@ async function openDrawer(taskId) {
   const task = d?.tasks?.find((t) => t.taskId === taskId);
   const result = d?.results?.find((r) => r.taskId === taskId);
   $('drawer-title').textContent = task?.title ?? taskId;
-  $('drawer').hidden = false;
+  setDrawer(true);
   const body = $('drawer-body');
   const checks = (result?.verification?.checks || []).map((c) =>
     \`<li><span class="\${c.ok ? 'y' : 'n'}">\${c.ok ? '\u2713' : '\u2717'}</span> \${esc(c.name)}\uFF1A\${esc(c.detail)}</li>\`).join('');
@@ -7998,9 +8004,15 @@ async function openDrawer(taskId) {
   }
 }
 
+function setDrawer(open) {
+  $('drawer').hidden = !open;
+  $('drawer-mask').hidden = !open;
+}
+
 $('drawer').addEventListener('click', (ev) => {
-  if (ev.target.closest('button[data-act="close-drawer"]')) $('drawer').hidden = true;
+  if (ev.target.closest('button[data-act="close-drawer"]')) setDrawer(false);
 });
+$('drawer-mask').addEventListener('click', () => setDrawer(false));
 
 // ---------------------------------------------------------------- S1 \u6D3E\u5355\u8868\u5355
 
