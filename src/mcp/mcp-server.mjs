@@ -158,6 +158,103 @@ const TOOL_DEFS = [
       additionalProperties: true,
     },
   },
+  {
+    name: 'request_help',
+    description: 'V2.3 自主求助：当自己缺少能力/工具或需要复核时，向工作台发起结构化求助；服务端会做权限校验、成员匹配、邀请或策略自动接受并创建临时动态编队。功能开关默认关闭，关闭时返回 FEATURE_DISABLED。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parentTaskId: { type: 'string', description: '发起求助的父任务 id' },
+        requesterId: { type: 'string', description: '求助方成员 id' },
+        reason: { type: 'string', description: '求助原因：MISSING_CAPABILITY/MISSING_TOOL/NEED_REVIEW/TASK_COMPLEXITY/MEMBER_UNAVAILABLE' },
+        requiredCapabilities: { type: 'array', items: { type: 'string' }, description: '需要的能力（硬条件）' },
+        requiredTools: { type: 'array', items: { type: 'string' }, description: '需要协作方具备的工具权限（硬条件，禁止 * / admin 等绕过值）' },
+        taskDescription: { type: 'string', description: '必填：任务目标说明' },
+        expectedOutput: { type: 'string', description: '必填：期望产出' },
+        priority: { type: 'string', description: '优先级 low/normal/high/urgent' },
+        deadline: { type: 'string', description: '截止时间 ISO 字符串（可选）' },
+        requestedTempRole: { type: 'string', description: '临时角色（只在动态编队内有效）' },
+      },
+      required: ['parentTaskId', 'requesterId', 'taskDescription', 'expectedOutput'],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'dynamic_status',
+    description: 'V2.3 动态协作状态：读取功能开关与真实持久化的求助请求、邀请、临时编队、子任务和策略快照（只读真实状态，不伪造）。',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'number', description: '可选：每类最多返回条数，默认 50' } },
+      required: [],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'respond_invitation',
+    description: 'V2.3 响应动态协作邀请：ACCEPT 接受（服务端创建临时动态编队）或 REJECT 拒绝（服务端切下一候选或结束请求）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        invitationId: { type: 'string', description: '必填：邀请 id' },
+        response: { type: 'string', description: '必填：ACCEPT 或 REJECT' },
+        by: { type: 'string', description: '响应方成员 id（默认取邀请的 inviteeId）' },
+        reason: { type: 'string', description: '可选：响应说明' },
+      },
+      required: ['invitationId', 'response'],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'dispatch_dynamic_subtask',
+    description: 'V2.3 动态子任务派发：在 ACTIVE 临时编队内向已接受邀请的协作成员派发子任务；服务端校验权限/循环/预算并复用 TaskEngine 幂等执行。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        formationId: { type: 'string', description: '必填：动态编队 id' },
+        assigneeId: { type: 'string', description: '必填：执行成员 id（必须在该动态编队内）' },
+        objective: { type: 'string', description: '必填：子任务目标' },
+        inputRefs: { type: 'array', items: { type: 'string' }, description: '最小必要输入引用' },
+        expectedOutput: { type: 'string', description: '必填：预期输出' },
+        allowedTools: { type: 'array', items: { type: 'string' }, description: '允许使用的工具' },
+        forbiddenActions: { type: 'array', items: { type: 'string' }, description: '禁止动作' },
+        idempotencyKey: { type: 'string', description: '可选：幂等键' },
+        timeoutMs: { type: 'number', description: '可选：超时毫秒' },
+      },
+      required: ['formationId', 'assigneeId', 'objective', 'expectedOutput'],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'verify_dynamic_subtask',
+    description: 'V2.3 验证动态子任务结果：ACCEPT 通过或 REJECT 退回返工；必须由父任务负责人或独立验证人调用，执行者不能自审。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        subtaskId: { type: 'string', description: '必填：子任务 id' },
+        accepted: { type: 'boolean', description: '必填：true 通过 / false 退回' },
+        by: { type: 'string', description: '验证人 id（不能等于执行者）' },
+        reason: { type: 'string', description: '可选：验证说明' },
+        evidence: { type: 'string', description: '可选：验证证据' },
+      },
+      required: ['subtaskId', 'accepted'],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'cancel_dynamic_collab',
+    description: 'V2.3 取消动态协作：停止新派单、撤销临时授权并保留审计；临时授权撤销失败会返回错误且不宣称结束。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        requestId: { type: 'string', description: '必填：求助请求 id' },
+        by: { type: 'string', description: '取消方标识' },
+        reason: { type: 'string', description: '可选：取消原因' },
+        inFlight: { type: 'string', description: '可选：cancel（立即终止在途）或 wait（等在途任务结束后收尾）' },
+      },
+      required: ['requestId'],
+      additionalProperties: true,
+    },
+  },
 ];
 
 function textResult(obj, isError = false) {
@@ -242,8 +339,76 @@ async function callTool(name, args = {}) {
     return textResult(r.data, !r.ok);
   }
 
+  if (name === 'request_help') {
+    const missing = ['parentTaskId', 'requesterId', 'taskDescription', 'expectedOutput'].filter((k) => !args[k]);
+    if (missing.length) return textResult({ ok: false, error: `缺少必填字段：${missing.join(', ')}` }, true);
+    const r = await panelRequest('POST', '/api/formation/dynamic/request-help', {
+      parentTaskId: String(args.parentTaskId), requesterId: String(args.requesterId),
+      reason: args.reason ? String(args.reason) : undefined,
+      requiredCapabilities: Array.isArray(args.requiredCapabilities) ? args.requiredCapabilities : undefined,
+      requiredTools: Array.isArray(args.requiredTools) ? args.requiredTools : undefined,
+      taskDescription: String(args.taskDescription), expectedOutput: String(args.expectedOutput),
+      priority: args.priority ? String(args.priority) : undefined,
+      deadline: args.deadline ? String(args.deadline) : undefined,
+      requestedTempRole: args.requestedTempRole ? String(args.requestedTempRole) : undefined,
+    });
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, requestId: r.data?.request?.requestId ?? null, code: r.data?.code ?? r.data?.error ?? null });
+    return textResult(r.data, !r.ok);
+  }
+  if (name === 'dynamic_status') {
+    const qs = args.limit !== undefined ? `?limit=${encodeURIComponent(String(args.limit))}` : '';
+    const r = await panelRequest('GET', `/api/formation/dynamic/overview${qs}`);
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, enabled: r.data?.enabled ?? null });
+    return textResult(r.data, !r.ok);
+  }
+  if (name === 'respond_invitation') {
+    if (!args.invitationId) return textResult({ ok: false, error: 'invitationId 必填' }, true);
+    const response = String(args.response ?? '').toUpperCase();
+    if (!['ACCEPT', 'REJECT', 'ACCEPTED', 'REJECTED'].includes(response)) return textResult({ ok: false, error: 'response 必须是 ACCEPT 或 REJECT' }, true);
+    const r = await panelRequest('POST', '/api/formation/dynamic/respond-invitation', {
+      invitationId: String(args.invitationId), response,
+      by: args.by ? String(args.by) : undefined, reason: args.reason ? String(args.reason) : undefined,
+    });
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, invitationId: String(args.invitationId), code: r.data?.code ?? r.data?.error ?? null });
+    return textResult(r.data, !r.ok);
+  }
+  if (name === 'dispatch_dynamic_subtask') {
+    const missing = ['formationId', 'assigneeId', 'objective', 'expectedOutput'].filter((k) => !args[k]);
+    if (missing.length) return textResult({ ok: false, error: `缺少必填字段：${missing.join(', ')}` }, true);
+    const r = await panelRequest('POST', '/api/formation/dynamic/dispatch-subtask', {
+      formationId: String(args.formationId), assigneeId: String(args.assigneeId),
+      objective: String(args.objective), expectedOutput: String(args.expectedOutput),
+      inputRefs: Array.isArray(args.inputRefs) ? args.inputRefs : undefined,
+      allowedTools: Array.isArray(args.allowedTools) ? args.allowedTools : undefined,
+      forbiddenActions: Array.isArray(args.forbiddenActions) ? args.forbiddenActions : undefined,
+      idempotencyKey: args.idempotencyKey ? String(args.idempotencyKey) : undefined,
+      timeoutMs: args.timeoutMs, budgetUnits: args.budgetUnits,
+    });
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, subtaskId: r.data?.subtask?.subtaskId ?? null });
+    return textResult(r.data, !r.ok);
+  }
+  if (name === 'verify_dynamic_subtask') {
+    if (!args.subtaskId) return textResult({ ok: false, error: 'subtaskId 必填' }, true);
+    if (typeof args.accepted !== 'boolean') return textResult({ ok: false, error: 'accepted 必须是 true 或 false' }, true);
+    const r = await panelRequest('POST', '/api/formation/dynamic/verify-subtask', {
+      subtaskId: String(args.subtaskId), accepted: args.accepted,
+      by: args.by ? String(args.by) : 'doubao-captain', reason: args.reason ? String(args.reason) : undefined, evidence: args.evidence ?? undefined,
+    });
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, subtaskId: String(args.subtaskId) });
+    return textResult(r.data, !r.ok);
+  }
+  if (name === 'cancel_dynamic_collab') {
+    if (!args.requestId) return textResult({ ok: false, error: 'requestId 必填' }, true);
+    const r = await panelRequest('POST', '/api/formation/dynamic/cancel', {
+      requestId: String(args.requestId), by: args.by ? String(args.by) : 'doubao-captain', reason: args.reason ? String(args.reason) : undefined,
+      inFlight: args.inFlight ? String(args.inFlight) : undefined,
+    });
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, requestId: String(args.requestId) });
+    return textResult(r.data, !r.ok);
+  }
+
   audit({ event: 'unknown_tool', tool: String(name) });
-  return textResult(`未知工具：${name}（可用：hello_workspace / list_agents / ask_agent / get_result / cancel_task）`, true);
+  return textResult(`未知工具：${name}（可用：hello_workspace / list_agents / ask_agent / get_result / cancel_task / request_help / dynamic_status / respond_invitation / dispatch_dynamic_subtask / verify_dynamic_subtask / cancel_dynamic_collab）`, true);
 }
 
 async function handle(msg) {

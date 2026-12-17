@@ -69,10 +69,10 @@ function normalizeTask(input, opts = {}) {
 }
 function normalizeDependsOn(raw) {
   if (raw === void 0 || raw === null || raw === "") return [];
-  const list = Array.isArray(raw) ? raw : [raw];
-  if (list.length > 20) throw new TaskProtocolError("dependsOn \u6700\u591A 20 \u6761", "dependsOn");
+  const list2 = Array.isArray(raw) ? raw : [raw];
+  if (list2.length > 20) throw new TaskProtocolError("dependsOn \u6700\u591A 20 \u6761", "dependsOn");
   const out = [];
-  for (const item of list) {
+  for (const item of list2) {
     if (typeof item !== "string") throw new TaskProtocolError("dependsOn \u6BCF\u4E00\u9879\u90FD\u5FC5\u987B\u662F\u5B57\u7B26\u4E32\uFF08\u540C\u6279\u6B21\u7684 taskId\uFF09", "dependsOn");
     const value = item.trim();
     if (!value) continue;
@@ -156,10 +156,10 @@ function normalizeRefString(raw, field, maxLength, { allowWhitespace = false } =
 }
 function normalizeAllowedPaths(raw) {
   if (raw === void 0 || raw === null || raw === "") return [];
-  const list = Array.isArray(raw) ? raw : [raw];
-  if (list.length > 40) throw new TaskProtocolError("allowedPaths \u6700\u591A 40 \u9879", "allowedPaths");
+  const list2 = Array.isArray(raw) ? raw : [raw];
+  if (list2.length > 40) throw new TaskProtocolError("allowedPaths \u6700\u591A 40 \u9879", "allowedPaths");
   const out = [];
-  for (const item of list) {
+  for (const item of list2) {
     if (typeof item !== "string") throw new TaskProtocolError("allowedPaths \u6BCF\u4E00\u9879\u90FD\u5FC5\u987B\u662F\u5B57\u7B26\u4E32", "allowedPaths");
     const value = item.trim();
     if (!value) continue;
@@ -173,9 +173,9 @@ function normalizeAllowedPaths(raw) {
 }
 function normalizeRequirements(raw) {
   if (!raw) return [];
-  const list = Array.isArray(raw) ? raw : [raw];
+  const list2 = Array.isArray(raw) ? raw : [raw];
   const out = [];
-  for (const item of list) {
+  for (const item of list2) {
     if (typeof item === "string") {
       if (item) out.push({ id: item, weight: 1, minLevel: 0 });
       continue;
@@ -2743,8 +2743,8 @@ function hasReportSection(text3) {
   return typeof text3 === "string" && REPORT_SECTION_RE.test(text3);
 }
 function truncate(s, n = 24) {
-  const str3 = String(s);
-  return str3.length > n ? str3.slice(0, n) + "\u2026" : str3;
+  const str8 = String(s);
+  return str8.length > n ? str8.slice(0, n) + "\u2026" : str8;
 }
 var BLOCKED_RE, REPORT_SECTION_RE;
 var init_verifier = __esm({
@@ -2986,10 +2986,10 @@ ${envelope.text}
         const content = truncateBytes(lines.join("\n"), MAX_MARKDOWN_BYTES);
         const markdown = { content };
         const mention = channel.mention ?? (envelope.kind === "approval" ? channel.mentionOnApproval ?? [] : []);
-        const list = normalizeMentions(mention);
-        if (list.length) {
-          if (list.includes("@all")) markdown.mentioned_list = ["@all"];
-          else markdown.mentioned_list = list;
+        const list2 = normalizeMentions(mention);
+        if (list2.length) {
+          if (list2.includes("@all")) markdown.mentioned_list = ["@all"];
+          else markdown.mentioned_list = list2;
         }
         if (channel.mentionMobile?.length) markdown.mentioned_mobile_list = channel.mentionMobile;
         const timeoutMs = channel.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -3361,8 +3361,8 @@ var init_approvals = __esm({
        * 避免重跑时刷出一堆重复待办。
        */
       open({ task, reason }) {
-        const list = this.list();
-        const existing = list.find((a) => a.taskId === task.taskId && a.status === APPROVAL_STATUS.PENDING);
+        const list2 = this.list();
+        const existing = list2.find((a) => a.taskId === task.taskId && a.status === APPROVAL_STATUS.PENDING);
         if (existing) return existing;
         const record = {
           approvalId: `ap-${taskFingerprint(task)}`,
@@ -3379,8 +3379,8 @@ var init_approvals = __esm({
           decidedBy: null,
           note: null
         };
-        list.push(record);
-        this.#write(list);
+        list2.push(record);
+        this.#write(list2);
         return record;
       }
       /**
@@ -3394,8 +3394,8 @@ var init_approvals = __esm({
         if (!["approve", "reject"].includes(decision)) {
           throw new ApprovalError(`\u672A\u77E5\u51B3\u5B9A\uFF1A${decision}\uFF08\u53EA\u80FD\u662F approve / reject\uFF09`, "bad-decision");
         }
-        const list = this.list();
-        const record = list.find((a) => a.taskId === taskId);
+        const list2 = this.list();
+        const record = list2.find((a) => a.taskId === taskId);
         if (!record) {
           throw new ApprovalError(`\u4F1A\u8BDD\u91CC\u6CA1\u6709 taskId=${taskId} \u7684\u6279\u51C6\u8BB0\u5F55`, "not-found");
         }
@@ -3415,13 +3415,13 @@ var init_approvals = __esm({
         record.decidedAt = (/* @__PURE__ */ new Date()).toISOString();
         record.decidedBy = decidedBy;
         record.note = note;
-        this.#write(list);
+        this.#write(list2);
         return record;
       }
-      #write(list) {
+      #write(list2) {
         mkdirSync4(dirname5(this.file), { recursive: true });
         const tmp = `${this.file}.tmp`;
-        writeFileSync3(tmp, JSON.stringify(list, null, 2), "utf8");
+        writeFileSync3(tmp, JSON.stringify(list2, null, 2), "utf8");
         renameSync(tmp, this.file);
       }
     };
@@ -5342,17 +5342,17 @@ function validateTeam(team, ctx = {}) {
     }
   });
   const allowMultiPosition = Boolean(team.rules?.allowMultiPosition);
-  for (const [memberId, list] of memberSlots) {
-    if (list.length > 1) {
+  for (const [memberId, list2] of memberSlots) {
+    if (list2.length > 1) {
       const name = agentMap.get(memberId)?.name || memberId;
       if (allowMultiPosition) {
-        pushWarn("MULTI_POSITION", `\u6210\u5458 ${name} \u540C\u65F6\u5360\u636E ${list.length} \u4E2A\u804C\u4F4D\u69FD\uFF08\u5DF2\u5F00\u542F\u591A\u804C\u4F4D\u6A21\u5F0F\uFF09\uFF1A${list.map((x) => x.roleId).join("\u3001")}`, { memberId, slots: list.map((x) => x.slotId) });
+        pushWarn("MULTI_POSITION", `\u6210\u5458 ${name} \u540C\u65F6\u5360\u636E ${list2.length} \u4E2A\u804C\u4F4D\u69FD\uFF08\u5DF2\u5F00\u542F\u591A\u804C\u4F4D\u6A21\u5F0F\uFF09\uFF1A${list2.map((x) => x.roleId).join("\u3001")}`, { memberId, slots: list2.map((x) => x.slotId) });
       } else {
-        pushErr("DUPLICATE_MEMBER", `\u6210\u5458 ${name} \u540C\u65F6\u5360\u636E\u591A\u4E2A\u804C\u4F4D\u69FD\uFF08\u672A\u5F00\u542F\u591A\u804C\u4F4D\u6A21\u5F0F\uFF09\uFF1A${list.map((x) => x.roleId).join("\u3001")}`, { memberId, slots: list.map((x) => x.slotId) });
+        pushErr("DUPLICATE_MEMBER", `\u6210\u5458 ${name} \u540C\u65F6\u5360\u636E\u591A\u4E2A\u804C\u4F4D\u69FD\uFF08\u672A\u5F00\u542F\u591A\u804C\u4F4D\u6A21\u5F0F\uFF09\uFF1A${list2.map((x) => x.roleId).join("\u3001")}`, { memberId, slots: list2.map((x) => x.slotId) });
       }
     }
-    const exec = list.filter((x) => isExecutorRole(x.role));
-    const rev = list.filter((x) => isReviewerRole(x.role));
+    const exec = list2.filter((x) => isExecutorRole(x.role));
+    const rev = list2.filter((x) => isReviewerRole(x.role));
     if (exec.length && rev.length) {
       const name = agentMap.get(memberId)?.name || memberId;
       pushErr("SELF_REVIEW", `\u6210\u5458 ${name} \u540C\u65F6\u62C5\u4EFB\u6267\u884C\u4F4D\uFF08${exec.map((x) => x.role?.name || x.roleId).join("\u3001")}\uFF09\u4E0E\u5BA1\u67E5\u4F4D\uFF08${rev.map((x) => x.role?.name || x.roleId).join("\u3001")}\uFF09\uFF0C\u4F1A\u81EA\u5DF1\u5BA1\u67E5\u81EA\u5DF1\u5B8C\u6210\u7684\u5DE5\u4F5C`, { memberId, slots: [...exec, ...rev].map((x) => x.slotId) });
@@ -5667,10 +5667,10 @@ function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents,
   const historyFile = join8(dir, "formation-history.json");
   const existing = readJson2(file, null);
   const history = readJson2(historyFile, []);
-  const list = Array.isArray(history) ? history : [];
+  const list2 = Array.isArray(history) ? history : [];
   const revision = existing ? (Number(existing.revision) || 1) + 1 : 1;
   if (existing) {
-    list.push({
+    list2.push({
       at: (/* @__PURE__ */ new Date()).toISOString(),
       action: "superseded",
       revision: existing.revision ?? 1,
@@ -5683,10 +5683,10 @@ function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents,
   }
   const snapshot = buildFormationSnapshot({ team, roles, agents, label, reason, revision, previous: existing });
   writeJsonAtomic(file, snapshot);
-  list.push({ at: snapshot.createdAt, action: "created", revision, snapshotId: snapshot.snapshotId, formationId: snapshot.formationId, formationVersion: snapshot.formationVersion, label: snapshot.label, reason: snapshot.reason });
-  while (list.length > MAX_HISTORY) list.shift();
-  writeJsonAtomic(historyFile, list);
-  return { snapshot, revision, history: list };
+  list2.push({ at: snapshot.createdAt, action: "created", revision, snapshotId: snapshot.snapshotId, formationId: snapshot.formationId, formationVersion: snapshot.formationVersion, label: snapshot.label, reason: snapshot.reason });
+  while (list2.length > MAX_HISTORY) list2.shift();
+  writeJsonAtomic(historyFile, list2);
+  return { snapshot, revision, history: list2 };
 }
 function readFormationSnapshot(sessionsRoot, sessionId) {
   const dir = sessionDirOf(sessionsRoot, sessionId);
@@ -7607,11 +7607,1944 @@ ${wf.lastFeedback || "\uFF08\u65E0\u53CD\u9988\uFF09"}
   }
 });
 
+// src/formation/help-request.mjs
+import { appendFileSync as appendFileSync4, existsSync as existsSync16, mkdirSync as mkdirSync13, readFileSync as readFileSync14, renameSync as renameSync9, writeFileSync as writeFileSync12 } from "node:fs";
+import { dirname as dirname13 } from "node:path";
+import { randomUUID as randomUUID9, createHash as createHash5 } from "node:crypto";
+function classifyReason(text3 = "") {
+  const t = String(text3 ?? "");
+  if (/审查|复核|评审|验收|review|check/i.test(t)) return "NEED_REVIEW";
+  if (/工具|权限|脚本|api|依赖|环境|缺少.{0,6}(命令|软件)/i.test(t)) return "MISSING_TOOL";
+  if (/复杂|规模|拆分|并行|工作量大/i.test(t)) return "TASK_COMPLEXITY";
+  if (/离线|不在线|忙碌|不可用|超时|连不上/i.test(t)) return "MEMBER_UNAVAILABLE";
+  return "MISSING_CAPABILITY";
+}
+function detectBypass(input) {
+  const blob = `${input.taskDescription ?? ""}
+${input.expectedOutput ?? ""}`;
+  for (const re of BYPASS_PATTERNS) if (re.test(blob)) return `\u6587\u672C\u547D\u4E2D\u6743\u9650\u7ED5\u8FC7/\u51ED\u636E\u8BFB\u53D6\u6A21\u5F0F\uFF1A${re.source}`;
+  for (const t of input.requiredTools ?? []) {
+    if (BYPASS_TOOLS.has(String(t).trim().toLowerCase())) return `requiredTools \u542B\u7981\u6B62\u5DE5\u5177\uFF1A${t}`;
+  }
+  return null;
+}
+function fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput }) {
+  const norm2 = (s) => String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const payload = JSON.stringify([
+    parentTaskId,
+    requesterId,
+    [...requiredCapabilities].sort(),
+    [...requiredTools].sort(),
+    norm2(taskDescription),
+    norm2(expectedOutput)
+  ]);
+  return createHash5("sha256").update(payload).digest("hex");
+}
+var HELP_REASONS, HELP_STATUS, HELP_TERMINAL, HELP_TRANSITIONS, PRIORITIES, BYPASS_PATTERNS, BYPASS_TOOLS, nowIso3, clone5, str, strList, HelpRequestError, HelpRequestManager;
+var init_help_request = __esm({
+  "src/formation/help-request.mjs"() {
+    HELP_REASONS = Object.freeze([
+      "MISSING_CAPABILITY",
+      "MISSING_TOOL",
+      "NEED_REVIEW",
+      "TASK_COMPLEXITY",
+      "MEMBER_UNAVAILABLE"
+    ]);
+    HELP_STATUS = Object.freeze({
+      REQUESTED: "REQUESTED",
+      MATCHING: "MATCHING",
+      INVITING: "INVITING",
+      FORMING: "FORMING",
+      ACTIVE: "ACTIVE",
+      PAUSED: "PAUSED",
+      COMPLETED: "COMPLETED",
+      FAILED: "FAILED",
+      CANCELLED: "CANCELLED",
+      EXPIRED: "EXPIRED"
+    });
+    HELP_TERMINAL = /* @__PURE__ */ new Set([
+      HELP_STATUS.COMPLETED,
+      HELP_STATUS.FAILED,
+      HELP_STATUS.CANCELLED,
+      HELP_STATUS.EXPIRED
+    ]);
+    HELP_TRANSITIONS = Object.freeze({
+      REQUESTED: ["MATCHING", "FAILED", "CANCELLED", "EXPIRED"],
+      MATCHING: ["INVITING", "FAILED", "CANCELLED", "EXPIRED"],
+      INVITING: ["FORMING", "FAILED", "CANCELLED", "EXPIRED"],
+      FORMING: ["ACTIVE", "FAILED", "CANCELLED", "EXPIRED"],
+      ACTIVE: ["PAUSED", "COMPLETED", "FAILED", "CANCELLED", "EXPIRED"],
+      PAUSED: ["ACTIVE", "FAILED", "CANCELLED", "EXPIRED"],
+      COMPLETED: [],
+      FAILED: [],
+      CANCELLED: [],
+      EXPIRED: []
+    });
+    PRIORITIES = /* @__PURE__ */ new Set(["low", "normal", "high", "urgent"]);
+    BYPASS_PATTERNS = [
+      /绕过(权限|审批|门禁|限制|校验)/,
+      /无视(权限|审批|规则)/,
+      /跳过(权限|审批|人工确认)/,
+      /提权|越权/,
+      /(读取|导出|输出|发送).{0,12}(全部)?(密钥|凭据|token|cookie)/i
+    ];
+    BYPASS_TOOLS = /* @__PURE__ */ new Set(["*", "admin", "superuser", "bypass", "all-tools", "all"]);
+    nowIso3 = () => (/* @__PURE__ */ new Date()).toISOString();
+    clone5 = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+    str = (v, max) => String(v ?? "").trim().slice(0, max);
+    strList = (v, maxItems = 20, maxLen = 80) => {
+      if (v == null) return [];
+      if (!Array.isArray(v)) throw new HelpRequestError("\u5B57\u6BB5\u5FC5\u987B\u662F\u5B57\u7B26\u4E32\u6570\u7EC4", { field: "list" });
+      const out = [];
+      for (const item of v) {
+        const s = str(item, maxLen).toLowerCase();
+        if (s && !out.includes(s)) out.push(s);
+        if (out.length >= maxItems) break;
+      }
+      return out;
+    };
+    HelpRequestError = class extends Error {
+      constructor(message, { status = 400, code = "help-request-error", field = null, details = null } = {}) {
+        super(message);
+        this.name = "HelpRequestError";
+        this.status = status;
+        this.code = code;
+        this.field = field;
+        this.details = details;
+      }
+    };
+    HelpRequestManager = class {
+      constructor(opts = {}) {
+        if (!opts.path) throw new Error("HelpRequestManager \u9700\u8981 path");
+        this.path = opts.path;
+        this.auditPath = opts.auditPath ?? opts.path.replace(/\.json$/i, ".jsonl");
+        this.maxAutoRequestsPerTask = Math.max(1, Number(opts.maxAutoRequestsPerTask) || 2);
+        this.defaultTimeoutMs = Math.max(1e3, Number(opts.defaultTimeoutMs) || 10 * 60 * 1e3);
+        this.maxTaskDescription = Math.max(100, Number(opts.maxTaskDescription) || 4e3);
+        this.maxExpectedOutput = Math.max(50, Number(opts.maxExpectedOutput) || 2e3);
+        this.requests = /* @__PURE__ */ new Map();
+        this.#load();
+      }
+      #load() {
+        try {
+          if (!existsSync16(this.path)) return;
+          const raw = JSON.parse(readFileSync14(this.path, "utf8"));
+          for (const r of raw.requests ?? []) if (r?.requestId) this.requests.set(r.requestId, r);
+        } catch {
+        }
+      }
+      #persist() {
+        const dir = dirname13(this.path);
+        if (!existsSync16(dir)) mkdirSync13(dir, { recursive: true });
+        const tmp = `${this.path}.tmp-${process.pid}`;
+        writeFileSync12(tmp, JSON.stringify({ version: 1, updatedAt: nowIso3(), requests: [...this.requests.values()] }, null, 2), "utf8");
+        renameSync9(tmp, this.path);
+      }
+      #audit(event) {
+        try {
+          const dir = dirname13(this.auditPath);
+          if (!existsSync16(dir)) mkdirSync13(dir, { recursive: true });
+          appendFileSync4(this.auditPath, JSON.stringify({ at: nowIso3(), scope: "help-request", ...event }) + "\n", "utf8");
+        } catch {
+        }
+      }
+      create(input = {}, { now: now2 = Date.now(), by = "system" } = {}) {
+        const parentTaskId = str(input.parentTaskId, 120);
+        const requesterId = str(input.requesterId, 120);
+        if (!parentTaskId) throw new HelpRequestError("parentTaskId \u5FC5\u586B", { code: "MISSING_PARENT_TASK", field: "parentTaskId" });
+        if (!requesterId) throw new HelpRequestError("requesterId \u5FC5\u586B", { code: "MISSING_REQUESTER", field: "requesterId" });
+        const taskDescription = str(input.taskDescription, this.maxTaskDescription);
+        if (!taskDescription) throw new HelpRequestError("taskDescription\uFF08\u6C42\u52A9\u76EE\u6807\u8BF4\u660E\uFF09\u5FC5\u586B", { code: "MISSING_DESCRIPTION", field: "taskDescription" });
+        const expectedOutput = str(input.expectedOutput, this.maxExpectedOutput);
+        if (!expectedOutput) throw new HelpRequestError("expectedOutput\uFF08\u9884\u671F\u8F93\u51FA\uFF09\u5FC5\u586B\uFF0C\u4E0D\u63A5\u53D7\u65E0\u660E\u786E\u76EE\u6807\u7684\u6C42\u52A9", { code: "MISSING_EXPECTED_OUTPUT", field: "expectedOutput" });
+        const requiredCapabilities = strList(input.requiredCapabilities, 20, 80);
+        const requiredTools = strList(input.requiredTools, 20, 80);
+        let reason = str(input.reason, 60).toUpperCase();
+        if (!reason) reason = classifyReason(`${taskDescription} ${expectedOutput}`);
+        if (!HELP_REASONS.includes(reason)) reason = classifyReason(`${taskDescription} ${expectedOutput}`);
+        if (reason === "MISSING_CAPABILITY" && requiredCapabilities.length === 0) {
+          throw new HelpRequestError("MISSING_CAPABILITY \u6C42\u52A9\u5FC5\u987B\u586B\u5199 requiredCapabilities", { code: "MISSING_CAPABILITIES", field: "requiredCapabilities" });
+        }
+        const bypass = detectBypass({ taskDescription, expectedOutput, requiredTools });
+        if (bypass) throw new HelpRequestError(`\u62D2\u7EDD\u7591\u4F3C\u7ED5\u8FC7\u6743\u9650\u6216\u7D22\u53D6\u51ED\u636E\u7684\u6C42\u52A9\uFF1A${bypass}`, { code: "HELP_BYPASS_REJECTED", status: 400, field: "taskDescription" });
+        const priority = PRIORITIES.has(String(input.priority ?? "").toLowerCase()) ? String(input.priority).toLowerCase() : "normal";
+        let deadlineMs = null;
+        if (input.deadline != null) {
+          const parsed = typeof input.deadline === "number" ? input.deadline : Date.parse(String(input.deadline));
+          if (!Number.isFinite(parsed)) throw new HelpRequestError("deadline \u4E0D\u662F\u5408\u6CD5\u65F6\u95F4", { code: "BAD_DEADLINE", field: "deadline" });
+          deadlineMs = parsed;
+        } else if (Number(input.timeoutMs) > 0) deadlineMs = now2 + Number(input.timeoutMs);
+        else deadlineMs = now2 + this.defaultTimeoutMs;
+        if (deadlineMs <= now2) throw new HelpRequestError("deadline \u5DF2\u8FC7\u671F\uFF0C\u62D2\u7EDD\u521B\u5EFA\u6C42\u52A9", { code: "DEADLINE_EXPIRED", field: "deadline" });
+        const fingerprint2 = fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput });
+        for (const existing of this.requests.values()) {
+          if (existing.fingerprint === fingerprint2 && ![HELP_STATUS.CANCELLED, HELP_STATUS.EXPIRED].includes(existing.status)) {
+            this.#audit({ action: "request.deduplicated", requestId: existing.requestId, parentTaskId, requesterId });
+            return { request: clone5(existing), deduplicated: true };
+          }
+        }
+        const used = [...this.requests.values()].filter((r) => r.parentTaskId === parentTaskId).length;
+        if (used >= this.maxAutoRequestsPerTask) {
+          throw new HelpRequestError(`\u540C\u4E00\u7236\u4EFB\u52A1\u6C42\u52A9\u6B21\u6570\u5DF2\u8FBE\u4E0A\u9650 ${this.maxAutoRequestsPerTask}`, { status: 429, code: "HELP_LIMIT_EXCEEDED", field: "parentTaskId", details: { used, max: this.maxAutoRequestsPerTask } });
+        }
+        const at = nowIso3();
+        const requestId = `hr-${now2.toString(36)}-${randomUUID9().slice(0, 6)}`;
+        const status = input.status && HELP_STATUS[String(input.status).toUpperCase()] ? String(input.status).toUpperCase() : HELP_STATUS.REQUESTED;
+        const request = {
+          requestId,
+          parentTaskId,
+          requesterId,
+          reason,
+          requiredCapabilities,
+          requiredTools,
+          taskDescription,
+          expectedOutput,
+          priority,
+          deadline: new Date(deadlineMs).toISOString(),
+          expiresAt: new Date(deadlineMs).toISOString(),
+          status,
+          attemptCount: used + 1,
+          fingerprint: fingerprint2,
+          createdAt: at,
+          updatedAt: at,
+          failureReason: null,
+          cancelReason: null,
+          candidates: [],
+          excluded: [],
+          excludedMemberIds: strList(input.excludedMemberIds, 30, 120),
+          requiredRoleId: input.requiredRoleId ? str(input.requiredRoleId, 80) : null,
+          requestedTempRole: input.requestedTempRole ? str(input.requestedTempRole, 80) : null,
+          autoHelp: input.autoHelp === true,
+          sessionId: input.sessionId ? str(input.sessionId, 80) : null,
+          history: [{ at, from: null, to: status, by: str(by, 120), note: "created" }]
+        };
+        this.requests.set(requestId, request);
+        this.#persist();
+        this.#audit({ action: "request.create", requestId, parentTaskId, requesterId, reason, requiredCapabilities, requiredTools, attemptCount: request.attemptCount, autoHelp: request.autoHelp });
+        return { request: clone5(request), deduplicated: false };
+      }
+      get(requestId) {
+        const r = this.requests.get(String(requestId ?? ""));
+        if (!r) throw new HelpRequestError(`\u6C42\u52A9\u8BF7\u6C42\u4E0D\u5B58\u5728\uFF1A${requestId}`, { status: 404, code: "REQUEST_NOT_FOUND", field: "requestId" });
+        return clone5(r);
+      }
+      list(filter = {}) {
+        const out = [];
+        for (const r of this.requests.values()) {
+          if (filter.parentTaskId && r.parentTaskId !== filter.parentTaskId) continue;
+          if (filter.requesterId && r.requesterId !== filter.requesterId) continue;
+          if (filter.status && r.status !== filter.status) continue;
+          if (filter.active === true && HELP_TERMINAL.has(r.status)) continue;
+          out.push(clone5(r));
+        }
+        out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        return filter.limit ? out.slice(0, Number(filter.limit)) : out;
+      }
+      transition(requestId, to, { by = "system", note = null, failureReason = void 0 } = {}) {
+        const r = this.requests.get(String(requestId ?? ""));
+        if (!r) throw new HelpRequestError(`\u6C42\u52A9\u8BF7\u6C42\u4E0D\u5B58\u5728\uFF1A${requestId}`, { status: 404, code: "REQUEST_NOT_FOUND", field: "requestId" });
+        const target = String(to ?? "").toUpperCase();
+        const allowed = HELP_TRANSITIONS[r.status] ?? [];
+        if (!allowed.includes(target)) {
+          throw new HelpRequestError(`\u975E\u6CD5\u72B6\u6001\u8FC1\u79FB\uFF1A${r.status} \u2192 ${target}`, { status: 409, code: "BAD_TRANSITION", field: "status", details: { from: r.status, to: target, allowed } });
+        }
+        const at = nowIso3();
+        const from = r.status;
+        r.status = target;
+        r.updatedAt = at;
+        if (failureReason !== void 0) r.failureReason = failureReason;
+        r.history = r.history ?? [];
+        r.history.push({ at, from, to: target, by: str(by, 120), note: note ? str(note, 300) : null });
+        this.#persist();
+        this.#audit({ action: "request.transition", requestId: r.requestId, from, to: target, by: str(by, 120), note: note ? str(note, 300) : null, failureReason: r.failureReason ?? null });
+        return clone5(r);
+      }
+      /** 补充/更新少量运行字段（不改变状态机；用于风险等级、编队关联、待取消标记等） */
+      patch(requestId, fields = {}) {
+        const r = this.requests.get(String(requestId ?? ""));
+        if (!r) throw new HelpRequestError(`\u6C42\u52A9\u8BF7\u6C42\u4E0D\u5B58\u5728\uFF1A${requestId}`, { status: 404, code: "REQUEST_NOT_FOUND", field: "requestId" });
+        const allowed = ["riskLevel", "formationId", "formationIds", "pendingCancel", "failureReason", "cancelReason", "candidates", "excluded"];
+        for (const k of allowed) if (k in fields) r[k] = fields[k] == null ? null : clone5(fields[k]);
+        r.updatedAt = nowIso3();
+        this.#persist();
+        return clone5(r);
+      }
+      attachMatch(requestId, { candidates = [], excluded = [] } = {}) {
+        const r = this.requests.get(String(requestId ?? ""));
+        if (!r) throw new HelpRequestError(`\u6C42\u52A9\u8BF7\u6C42\u4E0D\u5B58\u5728\uFF1A${requestId}`, { status: 404, code: "REQUEST_NOT_FOUND", field: "requestId" });
+        r.candidates = clone5(candidates).slice(0, 20);
+        r.excluded = clone5(excluded).slice(0, 50);
+        r.updatedAt = nowIso3();
+        this.#persist();
+        return clone5(r);
+      }
+      cancel(requestId, { by = "operator", reason = null } = {}) {
+        const r = this.get(requestId);
+        if (HELP_TERMINAL.has(r.status)) {
+          if (r.status === HELP_STATUS.CANCELLED) return r;
+          throw new HelpRequestError(`\u8BF7\u6C42\u5DF2\u662F\u7EC8\u6001 ${r.status}\uFF0C\u4E0D\u80FD\u53D6\u6D88`, { status: 409, code: "ALREADY_TERMINAL", field: "requestId" });
+        }
+        const out = this.transition(requestId, HELP_STATUS.CANCELLED, { by, note: reason || "cancelled" });
+        const stored = this.requests.get(out.requestId);
+        stored.cancelReason = reason ? str(reason, 300) : null;
+        this.#persist();
+        return clone5(stored);
+      }
+      expire(requestId, { now: now2 = Date.now(), by = "system" } = {}) {
+        const r = this.get(requestId);
+        if (HELP_TERMINAL.has(r.status)) return r;
+        return this.transition(requestId, HELP_STATUS.EXPIRED, { by, note: "expired", failureReason: "EXPIRED" });
+      }
+      /** 超时扫描：把过期未结束的请求标记 EXPIRED；返回被处理的请求列表 */
+      tickExpired(now2 = Date.now()) {
+        const out = [];
+        for (const r of [...this.requests.values()]) {
+          if (HELP_TERMINAL.has(r.status)) continue;
+          const exp = Date.parse(r.expiresAt || r.deadline);
+          if (Number.isFinite(exp) && now2 >= exp) {
+            try {
+              out.push(this.expire(r.requestId, { now: now2 }));
+            } catch {
+            }
+          }
+        }
+        return out;
+      }
+    };
+  }
+});
+
+// src/formation/collaborator-matcher.mjs
+function describeCapabilityMatch(agent, cap) {
+  const caps = agent?.capabilities ?? {};
+  const explicit = typeof caps[cap] === "number" ? caps[cap] : 0;
+  if (explicit > 0) return { cap, level: explicit, via: "explicit" };
+  for (const src of CAPABILITY_SYNONYMS[cap] ?? []) {
+    const lv = typeof caps[src] === "number" ? caps[src] : 0;
+    if (lv > 0) return { cap, level: lv, via: "equivalent", from: src };
+  }
+  return { cap, level: 0, via: "missing" };
+}
+function describeToolMatch(agent, tool) {
+  const caps = agent?.capabilities ?? {};
+  const lv = typeof caps[tool] === "number" ? caps[tool] : 0;
+  return { tool, level: lv, ok: lv > 0 };
+}
+function findCandidates(req, agents = [], opts = {}) {
+  const requesterId = String(req.requesterId ?? "");
+  const requiredCapabilities = Array.isArray(req.requiredCapabilities) ? req.requiredCapabilities : [];
+  const requiredTools = Array.isArray(req.requiredTools) ? req.requiredTools : [];
+  const exclude = new Set([...opts.excludeMemberIds ?? [], ...req.excludedMemberIds ?? []].map(String));
+  exclude.add(requesterId);
+  const maxCandidates = Math.max(1, Number(opts.maxCandidates) || 5);
+  const updatedAt = opts.updatedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+  const candidates = [];
+  const excluded = [];
+  for (const agent of Array.isArray(agents) ? agents : []) {
+    if (!agent?.id) continue;
+    const id = String(agent.id);
+    const unmet = [];
+    if (id === requesterId) unmet.push({ code: MATCH_RULE_CODES.SELF, detail: "\u8BF7\u6C42\u8005\u672C\u4EBA\u4E0D\u53C2\u4E0E\u5019\u9009" });
+    if (exclude.has(id) && id !== requesterId) unmet.push({ code: MATCH_RULE_CODES.BLACKLISTED, detail: "\u5728\u6392\u9664\u540D\u5355/\u8BF7\u6C42\u94FE\u4E2D" });
+    if (agent.enabled === false || agent.status === "disabled") unmet.push({ code: MATCH_RULE_CODES.DISABLED, detail: "\u6210\u5458\u5DF2\u7981\u7528" });
+    else if (!USABLE.has(String(agent.status ?? ""))) unmet.push({ code: MATCH_RULE_CODES.OFFLINE, detail: `\u72B6\u6001\u4E0D\u53EF\u7528\uFF1A${agent.status ?? "unknown"}` });
+    if (req.requiredRoleId && Array.isArray(agent.allowedRoles) && !agent.allowedRoles.includes(req.requiredRoleId)) {
+      unmet.push({ code: MATCH_RULE_CODES.ROLE_NOT_ALLOWED, detail: `\u804C\u4F4D ${req.requiredRoleId} \u672A\u88AB\u5141\u8BB8` });
+    }
+    const matchedCaps = [];
+    for (const cap of requiredCapabilities) {
+      const m = describeCapabilityMatch(agent, cap);
+      if (m.level > 0) matchedCaps.push(m);
+      else unmet.push({ code: MATCH_RULE_CODES.MISSING_CAPABILITY, capability: cap, detail: `\u7F3A\u5C11\u5FC5\u9700\u80FD\u529B\uFF1A${cap}` });
+    }
+    const matchedTools = [];
+    for (const tool of requiredTools) {
+      const t = describeToolMatch(agent, tool);
+      if (t.ok) matchedTools.push(t);
+      else unmet.push({ code: MATCH_RULE_CODES.MISSING_TOOL, tool, detail: `\u7F3A\u5C11\u5DE5\u5177\u6743\u9650/\u80FD\u529B\uFF1A${tool}` });
+    }
+    if (unmet.length) {
+      excluded.push({
+        memberId: id,
+        name: agent.name ?? id,
+        status: agent.status ?? null,
+        unmet,
+        reasons: unmet.map((u) => u.detail)
+      });
+      continue;
+    }
+    const capScore = matchedCaps.length ? matchedCaps.reduce((s, m) => s + Math.min(1, m.level), 0) / matchedCaps.length : 0;
+    const load = Math.max(0, Number(agent.currentLoad) || 0);
+    const availability = agent.status === "connected" || agent.status === "available" ? 1 : 0.4;
+    const loadScore = 1 / (1 + load);
+    const score = Math.round((0.55 * capScore + 0.3 * availability + 0.15 * loadScore) * 1e3) / 1e3;
+    const reasons = [
+      ...matchedCaps.map((m) => m.via === "explicit" ? `\u5177\u5907\u80FD\u529B ${m.cap}\uFF08\u663E\u5F0F\u58F0\u660E ${m.level}\uFF09` : `\u5177\u5907\u80FD\u529B ${m.cap}\uFF08\u540C\u4E49\u80FD\u529B ${m.from}=${m.level}\uFF0C\u7B49\u4EF7\u53E3\u5F84\uFF09`),
+      ...matchedTools.map((t) => `\u5177\u5907\u5DE5\u5177\u80FD\u529B ${t.tool}\uFF08\u663E\u5F0F\u58F0\u660E ${t.level}\uFF09`),
+      `\u5728\u7EBF\u72B6\u6001 ${agent.status}\uFF0C\u5F53\u524D\u8D1F\u8F7D ${load}`
+    ];
+    candidates.push({
+      memberId: id,
+      name: agent.name ?? id,
+      kind: agent.kind ?? null,
+      status: agent.status ?? null,
+      statusLabel: agent.statusLabel ?? null,
+      score,
+      currentLoad: load,
+      matchedCapabilities: matchedCaps,
+      matchedTools,
+      reasons,
+      updatedAt
+    });
+  }
+  candidates.sort((a, b) => b.score - a.score || String(a.memberId).localeCompare(String(b.memberId)));
+  return {
+    ok: candidates.length > 0,
+    code: candidates.length > 0 ? "OK" : "NO_CANDIDATE",
+    candidates: candidates.slice(0, maxCandidates),
+    excluded,
+    updatedAt
+  };
+}
+var MATCH_RULE_CODES, USABLE;
+var init_collaborator_matcher = __esm({
+  "src/formation/collaborator-matcher.mjs"() {
+    init_formation_validator();
+    MATCH_RULE_CODES = Object.freeze({
+      SELF: "EXCLUDED_SELF",
+      OFFLINE: "STATUS_UNAVAILABLE",
+      DISABLED: "MEMBER_DISABLED",
+      BLACKLISTED: "BLACKLISTED",
+      ROLE_NOT_ALLOWED: "ROLE_NOT_ALLOWED",
+      MISSING_CAPABILITY: "MISSING_CAPABILITY",
+      MISSING_TOOL: "MISSING_TOOL_PERMISSION"
+    });
+    USABLE = /* @__PURE__ */ new Set(["connected", "busy", "available"]);
+  }
+});
+
+// src/formation/invitation-manager.mjs
+import { appendFileSync as appendFileSync5, existsSync as existsSync17, mkdirSync as mkdirSync14, readFileSync as readFileSync15, renameSync as renameSync10, writeFileSync as writeFileSync13 } from "node:fs";
+import { dirname as dirname14 } from "node:path";
+import { randomUUID as randomUUID10, createHash as createHash6 } from "node:crypto";
+function evaluateInvitationPolicy({ riskLevel = "low", policy = {} } = {}) {
+  const forbiddenLevels = Array.isArray(policy.forbiddenRiskLevels) ? policy.forbiddenRiskLevels : [];
+  if (policy.forbidden === true || forbiddenLevels.includes(riskLevel)) return { action: "forbid", reason: "\u7B56\u7565\u7981\u6B62\u8BE5\u98CE\u9669\u7B49\u7EA7\u7684\u534F\u4F5C" };
+  const autoLevels = Array.isArray(policy.autoAcceptRiskLevels) ? policy.autoAcceptRiskLevels : ["low"];
+  if (policy.autoAccept === true && autoLevels.includes(riskLevel)) return { action: "auto_accept", reason: `\u81EA\u52A8\u63A5\u53D7\u7B56\u7565\u8986\u76D6 ${riskLevel} \u98CE\u9669` };
+  return { action: "require_approval", reason: "\u9ED8\u8BA4\u9700\u8981\u4EBA\u5DE5\u5BA1\u6279/\u53D7\u9080\u6210\u5458\u660E\u786E\u54CD\u5E94" };
+}
+function estimateRiskLevel(req = {}) {
+  const tools = Array.isArray(req.requiredTools) ? req.requiredTools.map((t) => String(t).toLowerCase()) : [];
+  const caps = Array.isArray(req.requiredCapabilities) ? req.requiredCapabilities.map((c) => String(c).toLowerCase()) : [];
+  const all = [...tools, ...caps];
+  if (all.some((x) => ["admin", "delete", "write-prod", "deploy", "production"].includes(x))) return "high";
+  if (req.reason === "NEED_REVIEW" || all.includes("code-review") || all.includes("testing")) return "medium";
+  return "low";
+}
+var INVITATION_STATUS, TERMINAL, InvitationError, clone6, nowIso4, str2, InvitationManager;
+var init_invitation_manager = __esm({
+  "src/formation/invitation-manager.mjs"() {
+    INVITATION_STATUS = Object.freeze({
+      PENDING: "PENDING",
+      ACCEPTED: "ACCEPTED",
+      REJECTED: "REJECTED",
+      EXPIRED: "EXPIRED",
+      CANCELLED: "CANCELLED"
+    });
+    TERMINAL = new Set(Object.values(INVITATION_STATUS).filter((s) => s !== INVITATION_STATUS.PENDING));
+    InvitationError = class extends Error {
+      constructor(message, { status = 400, code = "invitation-error", field = null, details = null } = {}) {
+        super(message);
+        this.name = "InvitationError";
+        this.status = status;
+        this.code = code;
+        this.field = field;
+        this.details = details;
+      }
+    };
+    clone6 = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+    nowIso4 = () => (/* @__PURE__ */ new Date()).toISOString();
+    str2 = (v, max) => String(v ?? "").trim().slice(0, max);
+    InvitationManager = class {
+      constructor(opts = {}) {
+        if (!opts.path) throw new Error("InvitationManager \u9700\u8981 path");
+        this.path = opts.path;
+        this.auditPath = opts.auditPath ?? opts.path.replace(/\.json$/i, ".jsonl");
+        this.defaultTtlMs = Math.max(1e3, Number(opts.defaultTtlMs) || 60 * 1e3);
+        this.allowParallel = opts.allowParallel === true;
+        this.maxParallelPerRequest = Math.max(1, Number(opts.maxParallelPerRequest) || 1);
+        this.transport = typeof opts.transport === "function" ? opts.transport : null;
+        this.invitations = /* @__PURE__ */ new Map();
+        this.#load();
+      }
+      #load() {
+        try {
+          if (!existsSync17(this.path)) return;
+          const raw = JSON.parse(readFileSync15(this.path, "utf8"));
+          for (const inv of raw.invitations ?? []) if (inv?.invitationId) this.invitations.set(inv.invitationId, inv);
+        } catch {
+        }
+      }
+      #persist() {
+        const dir = dirname14(this.path);
+        if (!existsSync17(dir)) mkdirSync14(dir, { recursive: true });
+        const tmp = `${this.path}.tmp-${process.pid}`;
+        writeFileSync13(tmp, JSON.stringify({ version: 1, updatedAt: nowIso4(), invitations: [...this.invitations.values()] }, null, 2), "utf8");
+        renameSync10(tmp, this.path);
+      }
+      #audit(event) {
+        try {
+          const dir = dirname14(this.auditPath);
+          if (!existsSync17(dir)) mkdirSync14(dir, { recursive: true });
+          appendFileSync5(this.auditPath, JSON.stringify({ at: nowIso4(), scope: "invitation", ...event }) + "\n", "utf8");
+        } catch {
+        }
+      }
+      setTransport(fn) {
+        this.transport = typeof fn === "function" ? fn : null;
+      }
+      get(invitationId) {
+        const inv = this.invitations.get(String(invitationId ?? ""));
+        if (!inv) throw new InvitationError(`\u9080\u8BF7\u4E0D\u5B58\u5728\uFF1A${invitationId}`, { status: 404, code: "INVITATION_NOT_FOUND", field: "invitationId" });
+        return clone6(inv);
+      }
+      list(filter = {}) {
+        const out = [];
+        for (const inv of this.invitations.values()) {
+          if (filter.requestId && inv.requestId !== filter.requestId) continue;
+          if (filter.inviteeId && inv.inviteeId !== filter.inviteeId) continue;
+          if (filter.status && inv.status !== filter.status) continue;
+          if (filter.active === true && inv.status !== INVITATION_STATUS.PENDING) continue;
+          out.push(clone6(inv));
+        }
+        out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        return out;
+      }
+      create(input = {}, { now: now2 = Date.now() } = {}) {
+        const requestId = str2(input.requestId, 120);
+        const inviteeId = str2(input.inviteeId, 120);
+        const requesterId = str2(input.requesterId, 120);
+        if (!requestId) throw new InvitationError("requestId \u5FC5\u586B", { code: "MISSING_REQUEST", field: "requestId" });
+        if (!inviteeId) throw new InvitationError("inviteeId \u5FC5\u586B", { code: "MISSING_INVITEE", field: "inviteeId" });
+        if (!requesterId) throw new InvitationError("requesterId \u5FC5\u586B", { code: "MISSING_REQUESTER", field: "requesterId" });
+        if (inviteeId === requesterId) throw new InvitationError("\u4E0D\u80FD\u9080\u8BF7\u8BF7\u6C42\u8005\u672C\u4EBA", { status: 409, code: "INVITE_SELF", field: "inviteeId" });
+        const idempotencyKey = str2(input.idempotencyKey, 200) || `inv:${requestId}:${inviteeId}`;
+        const existingByKey = [...this.invitations.values()].find((x) => x.idempotencyKey === idempotencyKey);
+        if (existingByKey) return { invitation: clone6(existingByKey), deduplicated: true };
+        const active = [...this.invitations.values()].filter((x) => x.requestId === requestId && x.status === INVITATION_STATUS.PENDING);
+        const limit = this.allowParallel ? this.maxParallelPerRequest : 1;
+        if (active.length >= limit) {
+          throw new InvitationError(`\u540C\u4E00\u8BF7\u6C42\u5DF2\u6709 ${active.length} \u4E2A\u5F85\u54CD\u5E94\u9080\u8BF7\uFF08\u5355\u4EBA\u4F18\u5148\u4E0A\u9650 ${limit}\uFF09`, { status: 409, code: "INVITE_LIMIT", field: "requestId" });
+        }
+        let expiresAtMs = now2 + this.defaultTtlMs;
+        if (input.expiresAt != null) {
+          const parsed = typeof input.expiresAt === "number" ? input.expiresAt : Date.parse(String(input.expiresAt));
+          if (!Number.isFinite(parsed)) throw new InvitationError("expiresAt \u4E0D\u662F\u5408\u6CD5\u65F6\u95F4", { code: "BAD_EXPIRES_AT", field: "expiresAt" });
+          expiresAtMs = Math.min(parsed, now2 + Math.max(this.defaultTtlMs, 24 * 3600 * 1e3));
+        } else if (Number(input.ttlMs) > 0) expiresAtMs = now2 + Math.max(100, Math.min(Number(input.ttlMs), 24 * 3600 * 1e3));
+        if (expiresAtMs <= now2) throw new InvitationError("\u9080\u8BF7\u8FC7\u671F\u65F6\u95F4\u5FC5\u987B\u665A\u4E8E\u5F53\u524D\u65F6\u95F4", { code: "BAD_EXPIRES_AT", field: "expiresAt" });
+        const at = nowIso4();
+        const invitationId = `inv-${now2.toString(36)}-${randomUUID10().slice(0, 6)}`;
+        const invitation = {
+          invitationId,
+          requestId,
+          inviteeId,
+          requesterId,
+          status: INVITATION_STATUS.PENDING,
+          createdAt: at,
+          updatedAt: at,
+          expiresAt: new Date(expiresAtMs).toISOString(),
+          respondedAt: null,
+          responseReason: null,
+          respondedBy: null,
+          idempotencyKey,
+          delivery: { attempted: false, ok: null, channel: null, at: null, detail: null, error: null },
+          policy: input.policy ? clone6(input.policy) : null,
+          riskLevel: input.riskLevel ?? null,
+          history: [{ at, from: null, to: INVITATION_STATUS.PENDING, by: "system", note: "created" }]
+        };
+        this.invitations.set(invitationId, invitation);
+        this.#persist();
+        this.#audit({ action: "invite.create", invitationId, requestId, inviteeId, requesterId, expiresAt: invitation.expiresAt, idempotencyKey });
+        return { invitation: clone6(invitation), deduplicated: false };
+      }
+      /** 发送邀请（调用可注入 transport 记录真实投递结果；失败不静默吞掉） */
+      async send(invitationId, payload = {}) {
+        const inv = this.invitations.get(String(invitationId ?? ""));
+        if (!inv) throw new InvitationError(`\u9080\u8BF7\u4E0D\u5B58\u5728\uFF1A${invitationId}`, { status: 404, code: "INVITATION_NOT_FOUND", field: "invitationId" });
+        if (inv.status !== INVITATION_STATUS.PENDING) throw new InvitationError(`\u9080\u8BF7\u4E0D\u5728\u5F85\u54CD\u5E94\u72B6\u6001\uFF08${inv.status}\uFF09`, { status: 409, code: "INVITATION_NOT_PENDING", field: "invitationId" });
+        const at = nowIso4();
+        let result;
+        if (!this.transport) {
+          result = { ok: true, channel: "loopback-record", detail: "\u672A\u914D\u7F6E\u5916\u90E8 transport\uFF0C\u4EC5\u8BB0\u5F55\u5F85\u54CD\u5E94" };
+        } else {
+          try {
+            const r = await this.transport(clone6({ ...inv, ...payload }));
+            result = r && typeof r === "object" ? { ok: r.ok !== false, channel: r.channel ?? "custom", detail: r.detail ?? null, error: r.error ?? null } : { ok: true, channel: "custom", detail: null, error: null };
+          } catch (e) {
+            result = { ok: false, channel: "custom", detail: null, error: String(e?.message ?? e).slice(0, 300) };
+          }
+        }
+        inv.delivery = { attempted: true, ...result, at };
+        inv.updatedAt = at;
+        this.#persist();
+        this.#audit({ action: "invite.send", invitationId: inv.invitationId, requestId: inv.requestId, inviteeId: inv.inviteeId, ok: result.ok, channel: result.channel, error: result.error ?? null });
+        if (!result.ok) throw new InvitationError(`\u9080\u8BF7\u53D1\u9001\u5931\u8D25\uFF1A${result.error ?? "transport error"}`, { status: 502, code: "INVITATION_SEND_FAILED", field: "invitationId", details: inv.delivery });
+        return { invitation: clone6(inv), delivery: clone6(inv.delivery) };
+      }
+      /** 响应邀请：ACCEPT / REJECT（别名 ACCEPTED / REJECTED） */
+      respond(invitationId, response, { by = null, reason = null, now: now2 = Date.now() } = {}) {
+        const inv = this.invitations.get(String(invitationId ?? ""));
+        if (!inv) throw new InvitationError(`\u9080\u8BF7\u4E0D\u5B58\u5728\uFF1A${invitationId}`, { status: 404, code: "INVITATION_NOT_FOUND", field: "invitationId" });
+        const raw = String(response ?? "").trim().toUpperCase();
+        const target = raw === "ACCEPT" || raw === "ACCEPTED" ? INVITATION_STATUS.ACCEPTED : raw === "REJECT" || raw === "REJECTED" ? INVITATION_STATUS.REJECTED : null;
+        if (!target) throw new InvitationError("response \u53EA\u80FD\u662F ACCEPT / REJECT", { code: "BAD_RESPONSE", field: "response" });
+        if (inv.status === target) return { invitation: clone6(inv), deduplicated: true };
+        if (TERMINAL.has(inv.status)) {
+          throw new InvitationError(`\u9080\u8BF7\u5DF2\u5904\u4E8E ${inv.status}\uFF0C\u4E0D\u80FD\u518D\u6B21\u54CD\u5E94\u4E3A ${target}`, { status: 409, code: "INVITATION_ALREADY_RESPONDED", field: "invitationId" });
+        }
+        const exp = Date.parse(inv.expiresAt);
+        if (Number.isFinite(exp) && now2 > exp) {
+          const at2 = nowIso4();
+          inv.status = INVITATION_STATUS.EXPIRED;
+          inv.updatedAt = at2;
+          inv.history.push({ at: at2, from: INVITATION_STATUS.PENDING, to: INVITATION_STATUS.EXPIRED, by: "system", note: "expired-before-response" });
+          this.#persist();
+          this.#audit({ action: "invite.expire", invitationId: inv.invitationId, requestId: inv.requestId, inviteeId: inv.inviteeId });
+          throw new InvitationError("\u9080\u8BF7\u5DF2\u8FC7\u671F\uFF0C\u4E0D\u80FD\u54CD\u5E94", { status: 409, code: "INVITATION_EXPIRED", field: "invitationId" });
+        }
+        const at = nowIso4();
+        const from = inv.status;
+        inv.status = target;
+        inv.updatedAt = at;
+        inv.respondedAt = at;
+        inv.responseReason = reason ? str2(reason, 300) : null;
+        inv.respondedBy = by ? str2(by, 120) : inv.inviteeId;
+        inv.history.push({ at, from, to: target, by: inv.respondedBy, note: inv.responseReason });
+        this.#persist();
+        this.#audit({ action: "invite.respond", invitationId: inv.invitationId, requestId: inv.requestId, inviteeId: inv.inviteeId, response: target, by: inv.respondedBy, reason: inv.responseReason });
+        return { invitation: clone6(inv), deduplicated: false };
+      }
+      cancel(invitationId, { by = "operator", reason = null } = {}) {
+        const inv = this.invitations.get(String(invitationId ?? ""));
+        if (!inv) throw new InvitationError(`\u9080\u8BF7\u4E0D\u5B58\u5728\uFF1A${invitationId}`, { status: 404, code: "INVITATION_NOT_FOUND", field: "invitationId" });
+        if (inv.status === INVITATION_STATUS.CANCELLED) return clone6(inv);
+        if (TERMINAL.has(inv.status)) throw new InvitationError(`\u9080\u8BF7\u5DF2\u662F\u7EC8\u6001 ${inv.status}\uFF0C\u4E0D\u80FD\u53D6\u6D88`, { status: 409, code: "INVITATION_ALREADY_RESPONDED", field: "invitationId" });
+        const at = nowIso4();
+        inv.status = INVITATION_STATUS.CANCELLED;
+        inv.updatedAt = at;
+        inv.responseReason = reason ? str2(reason, 300) : null;
+        inv.history.push({ at, from: INVITATION_STATUS.PENDING, to: INVITATION_STATUS.CANCELLED, by: str2(by, 120), note: inv.responseReason });
+        this.#persist();
+        this.#audit({ action: "invite.cancel", invitationId: inv.invitationId, requestId: inv.requestId, inviteeId: inv.inviteeId, by: str2(by, 120), reason: inv.responseReason });
+        return clone6(inv);
+      }
+      /** 超时扫描：PENDING 且 now >= expiresAt → EXPIRED */
+      tickExpired(now2 = Date.now()) {
+        const expired = [];
+        for (const inv of this.invitations.values()) {
+          if (inv.status !== INVITATION_STATUS.PENDING) continue;
+          const exp = Date.parse(inv.expiresAt);
+          if (Number.isFinite(exp) && now2 >= exp) {
+            const at = nowIso4();
+            inv.status = INVITATION_STATUS.EXPIRED;
+            inv.updatedAt = at;
+            inv.history.push({ at, from: INVITATION_STATUS.PENDING, to: INVITATION_STATUS.EXPIRED, by: "system", note: "ttl-expired" });
+            expired.push(clone6(inv));
+            this.#audit({ action: "invite.expire", invitationId: inv.invitationId, requestId: inv.requestId, inviteeId: inv.inviteeId });
+          }
+        }
+        if (expired.length) this.#persist();
+        return expired;
+      }
+      /** 拒绝/过期后选择下一候选人（跳过已尝试/已排除者） */
+      pickNextCandidate(candidates = [], attemptedIds = []) {
+        const tried = new Set(attemptedIds.map(String));
+        return candidates.find((c) => c?.memberId && !tried.has(String(c.memberId))) ?? null;
+      }
+    };
+  }
+});
+
+// src/formation/dynamic-formation.mjs
+import { appendFileSync as appendFileSync6, existsSync as existsSync18, mkdirSync as mkdirSync15, readFileSync as readFileSync16, renameSync as renameSync11, writeFileSync as writeFileSync14 } from "node:fs";
+import { dirname as dirname15 } from "node:path";
+import { randomUUID as randomUUID11 } from "node:crypto";
+function buildTempPermissions({ tempRole = "collaborator", request = {}, policy = {} } = {}) {
+  const role = String(tempRole || "collaborator").toLowerCase();
+  const tools = Array.isArray(request.requiredTools) ? request.requiredTools.map((x) => String(x).toLowerCase()) : [];
+  const needReview = request.reason === "NEED_REVIEW";
+  const base = {
+    canWriteFiles: false,
+    canRunCommands: false,
+    canCallAgents: false,
+    canReviewOthers: false,
+    canApprove: false,
+    hasVeto: false
+  };
+  if (role === "executor" || role === "dynamic-executor" || role === "collaborator") {
+    base.canWriteFiles = tools.includes("file-write") || tools.includes("file-read");
+    base.canRunCommands = tools.includes("local-exec") || tools.includes("run-command");
+  }
+  if (role === "reviewer" || role === "dynamic-reviewer" || needReview) base.canReviewOthers = true;
+  if (policy.allowNestedHelp === true) base.canCallAgents = true;
+  return base;
+}
+var FORMATION_STATUS, TERMINAL2, DEFAULT_DYNAMIC_POLICY, DynamicFormationError, clone7, deepFreeze, nowIso5, str3, DynamicFormationManager;
+var init_dynamic_formation = __esm({
+  "src/formation/dynamic-formation.mjs"() {
+    FORMATION_STATUS = Object.freeze({
+      ACTIVE: "ACTIVE",
+      PAUSED: "PAUSED",
+      COMPLETED: "COMPLETED",
+      FAILED: "FAILED",
+      CANCELLED: "CANCELLED",
+      EXPIRED: "EXPIRED"
+    });
+    TERMINAL2 = /* @__PURE__ */ new Set([FORMATION_STATUS.COMPLETED, FORMATION_STATUS.FAILED, FORMATION_STATUS.CANCELLED, FORMATION_STATUS.EXPIRED]);
+    DEFAULT_DYNAMIC_POLICY = Object.freeze({
+      maxCollaboratorsPerRequest: 1,
+      maxCollaboratorsPerParent: 3,
+      maxDepth: 2,
+      maxRecruitmentsPerParent: 3,
+      defaultTtlMs: 30 * 60 * 1e3,
+      maxBudgetUnits: 20,
+      allowMultiPosition: false
+    });
+    DynamicFormationError = class extends Error {
+      constructor(message, { status = 400, code = "dynamic-formation-error", field = null, details = null } = {}) {
+        super(message);
+        this.name = "DynamicFormationError";
+        this.status = status;
+        this.code = code;
+        this.field = field;
+        this.details = details;
+      }
+    };
+    clone7 = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+    deepFreeze = (o) => {
+      if (o && typeof o === "object") {
+        for (const v of Object.values(o)) deepFreeze(v);
+        Object.freeze(o);
+      }
+      return o;
+    };
+    nowIso5 = () => (/* @__PURE__ */ new Date()).toISOString();
+    str3 = (v, max) => String(v ?? "").trim().slice(0, max);
+    DynamicFormationManager = class {
+      constructor(opts = {}) {
+        if (!opts.path) throw new Error("DynamicFormationManager \u9700\u8981 path");
+        this.path = opts.path;
+        this.auditPath = opts.auditPath ?? opts.path.replace(/\.json$/i, ".jsonl");
+        this.policy = { ...DEFAULT_DYNAMIC_POLICY, ...opts.policy ?? {} };
+        this.formations = /* @__PURE__ */ new Map();
+        this.#load();
+      }
+      #load() {
+        try {
+          if (!existsSync18(this.path)) return;
+          const raw = JSON.parse(readFileSync16(this.path, "utf8"));
+          for (const f of raw.formations ?? []) if (f?.formationId) this.formations.set(f.formationId, f);
+        } catch {
+        }
+      }
+      #persist() {
+        const dir = dirname15(this.path);
+        if (!existsSync18(dir)) mkdirSync15(dir, { recursive: true });
+        const tmp = `${this.path}.tmp-${process.pid}`;
+        writeFileSync14(tmp, JSON.stringify({ version: 1, updatedAt: nowIso5(), formations: [...this.formations.values()] }, null, 2), "utf8");
+        renameSync11(tmp, this.path);
+      }
+      #audit(event) {
+        try {
+          const dir = dirname15(this.auditPath);
+          if (!existsSync18(dir)) mkdirSync15(dir, { recursive: true });
+          appendFileSync6(this.auditPath, JSON.stringify({ at: nowIso5(), scope: "dynamic-formation", ...event }) + "\n", "utf8");
+        } catch {
+        }
+      }
+      get(formationId) {
+        const f = this.formations.get(String(formationId ?? ""));
+        if (!f) throw new DynamicFormationError(`\u52A8\u6001\u7F16\u961F\u4E0D\u5B58\u5728\uFF1A${formationId}`, { status: 404, code: "FORMATION_NOT_FOUND", field: "formationId" });
+        return clone7(f);
+      }
+      list(filter = {}) {
+        const out = [];
+        for (const f of this.formations.values()) {
+          if (filter.parentTaskId && f.parentTaskId !== filter.parentTaskId) continue;
+          if (filter.requestId && f.requestId !== filter.requestId) continue;
+          if (filter.status && f.status !== filter.status) continue;
+          if (filter.active === true && TERMINAL2.has(f.status)) continue;
+          out.push(clone7(f));
+        }
+        out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        return out;
+      }
+      /** 成员快照只读自调用方传入的 Registry 视图，不改写任何成员/职位/固定编队文件 */
+      createFromInvitation({ invitation, request, member, ownerId, policyOverrides = {}, tempRole = null, depth = 0, now: now2 = Date.now() }) {
+        if (!invitation || invitation.status !== "ACCEPTED") {
+          throw new DynamicFormationError("\u53EA\u6709\u5DF2\u63A5\u53D7\u7684\u9080\u8BF7\u624D\u80FD\u521B\u5EFA\u52A8\u6001\u7F16\u961F\u6210\u5458\u5173\u7CFB", { status: 409, code: "INVITATION_NOT_ACCEPTED", field: "invitation" });
+        }
+        if (!request?.requestId) throw new DynamicFormationError("request \u5FC5\u586B", { code: "MISSING_REQUEST", field: "request" });
+        if (!member?.id) throw new DynamicFormationError("member \u5FC5\u586B", { code: "MISSING_MEMBER", field: "member" });
+        const policy = { ...this.policy, ...policyOverrides };
+        const parentTaskId = String(request.parentTaskId);
+        const allActive = [...this.formations.values()].filter((f) => !TERMINAL2.has(f.status));
+        const forRequest = allActive.filter((f) => f.requestId === request.requestId);
+        const membersForRequest = forRequest.reduce((n, f) => n + f.members.length, 0);
+        if (membersForRequest + 1 > Math.max(1, Number(policy.maxCollaboratorsPerRequest))) {
+          throw new DynamicFormationError(`\u5355\u6B21\u6C42\u52A9\u534F\u4F5C\u8005\u6570\u91CF\u8D85\u9650\uFF08\u4E0A\u9650 ${policy.maxCollaboratorsPerRequest}\uFF09`, { status: 409, code: "COLLABORATOR_LIMIT_EXCEEDED", field: "requestId" });
+        }
+        const allForParent = [...this.formations.values()].filter((f) => f.parentTaskId === parentTaskId);
+        const totalParent = allForParent.reduce((n, f) => n + f.members.length, 0);
+        if (totalParent + 1 > Math.max(1, Number(policy.maxCollaboratorsPerParent))) {
+          throw new DynamicFormationError(`\u5355\u4EFB\u52A1\u52A8\u6001\u534F\u4F5C\u8005\u603B\u4EBA\u6570\u8D85\u9650\uFF08\u4E0A\u9650 ${policy.maxCollaboratorsPerParent}\uFF09`, { status: 409, code: "COLLABORATOR_TOTAL_LIMIT", field: "requestId" });
+        }
+        if (allForParent.length + 1 > Math.max(1, Number(policy.maxRecruitmentsPerParent))) {
+          throw new DynamicFormationError(`\u5355\u4EFB\u52A1\u62DB\u52DF\u6B21\u6570\u8D85\u9650\uFF08\u4E0A\u9650 ${policy.maxRecruitmentsPerParent}\uFF09`, { status: 409, code: "RECRUIT_LIMIT_EXCEEDED", field: "requestId" });
+        }
+        const effDepth = Number(depth) || 0;
+        if (effDepth > Math.max(0, Number(policy.maxDepth))) {
+          throw new DynamicFormationError(`\u534F\u4F5C\u6DF1\u5EA6\u8D85\u9650\uFF08\u4E0A\u9650 ${policy.maxDepth}\uFF09`, { status: 409, code: "COLLAB_DEPTH_EXCEEDED", field: "depth" });
+        }
+        if (allActive.some((f) => f.parentTaskId === parentTaskId && f.members.some((m) => m.memberId === member.id))) {
+          throw new DynamicFormationError(`\u6210\u5458 ${member.id} \u5DF2\u5728\u8BE5\u7236\u4EFB\u52A1\u7684\u52A8\u6001\u7F16\u961F\u4E2D`, { status: 409, code: "MEMBER_ALREADY_IN_FORMATION", field: "memberId" });
+        }
+        const ttl = Math.max(1e3, Number(policy.defaultTtlMs) || DEFAULT_DYNAMIC_POLICY.defaultTtlMs);
+        const deadline = Date.parse(request.deadline ?? "");
+        const expiresAtMs = Number.isFinite(deadline) ? Math.min(deadline, now2 + ttl) : now2 + ttl;
+        if (expiresAtMs <= now2) throw new DynamicFormationError("\u7236\u4EFB\u52A1/\u534F\u4F5C\u671F\u9650\u5DF2\u8FC7\u671F\uFF0C\u4E0D\u80FD\u521B\u5EFA\u52A8\u6001\u7F16\u961F", { status: 409, code: "COLLAB_EXPIRED", field: "deadline" });
+        const at = nowIso5();
+        const formationId = `df-${now2.toString(36)}-${randomUUID11().slice(0, 6)}`;
+        const resolvedTempRole = str3(tempRole || request.requestedTempRole || "collaborator", 80);
+        const tempPermissions = buildTempPermissions({ tempRole: resolvedTempRole, request, policy });
+        const capabilities = member.capabilities && typeof member.capabilities === "object" ? { ...member.capabilities } : {};
+        const policySnapshot = deepFreeze(clone7({
+          ...policy,
+          requestId: request.requestId,
+          parentTaskId,
+          maxCollaboratorsPerRequest: policy.maxCollaboratorsPerRequest,
+          maxCollaboratorsPerParent: policy.maxCollaboratorsPerParent,
+          maxRecruitmentsPerParent: policy.maxRecruitmentsPerParent,
+          maxDepth: policy.maxDepth,
+          maxBudgetUnits: policy.maxBudgetUnits,
+          frozenAt: at
+        }));
+        const memberSnapshot = deepFreeze(clone7({
+          memberId: String(member.id),
+          name: member.name ?? String(member.id),
+          kind: member.kind ?? null,
+          capabilities,
+          statusAtJoin: member.status ?? null
+        }));
+        const formation = {
+          formationId,
+          parentTaskId,
+          requestId: request.requestId,
+          ownerId: str3(ownerId || request.requesterId, 120),
+          type: "DYNAMIC",
+          status: FORMATION_STATUS.ACTIVE,
+          depth: effDepth,
+          members: [{
+            memberId: String(member.id),
+            name: member.name ?? String(member.id),
+            tempRole: resolvedTempRole,
+            invitationId: invitation.invitationId,
+            joinedAt: at,
+            temporaryPermissions: tempPermissions,
+            capabilitiesSnapshot: clone7(capabilities),
+            snapshot: memberSnapshot,
+            revokedAt: null,
+            releasedAt: null
+          }],
+          policySnapshot,
+          budget: { limit: Math.max(1, Number(policy.maxBudgetUnits) || DEFAULT_DYNAMIC_POLICY.maxBudgetUnits), used: 0 },
+          contextSnapshot: clone7({
+            taskDescription: request.taskDescription,
+            expectedOutput: request.expectedOutput,
+            requiredCapabilities: request.requiredCapabilities ?? [],
+            requiredTools: request.requiredTools ?? []
+          }),
+          createdAt: at,
+          updatedAt: at,
+          expiresAt: new Date(expiresAtMs).toISOString(),
+          pausedAt: null,
+          closedAt: null,
+          closeReason: null,
+          revocations: [],
+          history: [{ at, from: null, to: FORMATION_STATUS.ACTIVE, by: "system", note: "created-from-accepted-invitation" }]
+        };
+        this.formations.set(formationId, formation);
+        this.#persist();
+        this.#audit({ action: "formation.create", formationId, parentTaskId, requestId: request.requestId, ownerId: formation.ownerId, memberId: formation.members[0].memberId, tempRole: resolvedTempRole, depth: effDepth });
+        return clone7(formation);
+      }
+      transition(formationId, to, { by = "system", note = null, closeReason = void 0 } = {}) {
+        const f = this.formations.get(String(formationId ?? ""));
+        if (!f) throw new DynamicFormationError(`\u52A8\u6001\u7F16\u961F\u4E0D\u5B58\u5728\uFF1A${formationId}`, { status: 404, code: "FORMATION_NOT_FOUND", field: "formationId" });
+        const target = String(to ?? "").toUpperCase();
+        const allowedMap = {
+          ACTIVE: ["PAUSED", "COMPLETED", "FAILED", "CANCELLED", "EXPIRED"],
+          PAUSED: ["ACTIVE", "FAILED", "CANCELLED", "EXPIRED", "COMPLETED"],
+          COMPLETED: [],
+          FAILED: [],
+          CANCELLED: [],
+          EXPIRED: []
+        };
+        if (!(allowedMap[f.status] ?? []).includes(target)) {
+          throw new DynamicFormationError(`\u975E\u6CD5\u52A8\u6001\u7F16\u961F\u72B6\u6001\u8FC1\u79FB\uFF1A${f.status} \u2192 ${target}`, { status: 409, code: "BAD_TRANSITION", field: "status", details: { from: f.status, to: target } });
+        }
+        const at = nowIso5();
+        const from = f.status;
+        f.status = target;
+        f.updatedAt = at;
+        if (target === "PAUSED") f.pausedAt = at;
+        if (target === "ACTIVE" && from === "PAUSED") f.pausedAt = null;
+        if (TERMINAL2.has(target)) {
+          f.closedAt = at;
+          f.closeReason = closeReason !== void 0 ? closeReason : note ?? null;
+        }
+        f.history = f.history ?? [];
+        f.history.push({ at, from, to: target, by: str3(by, 120), note: note ? str3(note, 300) : null });
+        this.#persist();
+        this.#audit({ action: "formation.transition", formationId: f.formationId, from, to: target, by: str3(by, 120), note: note ? str3(note, 300) : null });
+        return clone7(f);
+      }
+      pause(formationId, opts = {}) {
+        return this.transition(formationId, FORMATION_STATUS.PAUSED, opts);
+      }
+      resume(formationId, opts = {}) {
+        return this.transition(formationId, FORMATION_STATUS.ACTIVE, opts);
+      }
+      /** 撤销临时授权：逐个成员标记 revokedAt；可注入 revokeHook 模拟失败（失败必须如实记录） */
+      async revokePermissions(formationId, { by = "system", reason = "collaboration-ended", revokeHook = null } = {}) {
+        const f = this.formations.get(String(formationId ?? ""));
+        if (!f) throw new DynamicFormationError(`\u52A8\u6001\u7F16\u961F\u4E0D\u5B58\u5728\uFF1A${formationId}`, { status: 404, code: "FORMATION_NOT_FOUND", field: "formationId" });
+        const at = nowIso5();
+        const results = [];
+        let okAll = true;
+        for (const m of f.members) {
+          try {
+            if (typeof revokeHook === "function") await revokeHook(clone7(m), clone7(f));
+            m.revokedAt = at;
+            m.releasedAt = at;
+            m.temporaryPermissions = { canWriteFiles: false, canRunCommands: false, canCallAgents: false, canReviewOthers: false, canApprove: false, hasVeto: false };
+            results.push({ memberId: m.memberId, tempRole: m.tempRole, ok: true, revokedAt: at });
+          } catch (e) {
+            okAll = false;
+            results.push({ memberId: m.memberId, tempRole: m.tempRole, ok: false, revokedAt: null, error: String(e?.message ?? e).slice(0, 300) });
+          }
+        }
+        f.revocations = [...f.revocations ?? [], { at, by: str3(by, 120), reason: str3(reason, 300), ok: okAll, results }];
+        f.updatedAt = at;
+        this.#persist();
+        this.#audit({ action: "formation.revoke", formationId, ok: okAll, results, alert: okAll ? null : "HIGH_PRIORITY_REVOCATION_FAILED" });
+        return { ok: okAll, results };
+      }
+      tickExpired(now2 = Date.now()) {
+        const expired = [];
+        for (const f of this.formations.values()) {
+          if (TERMINAL2.has(f.status)) continue;
+          const exp = Date.parse(f.expiresAt);
+          if (Number.isFinite(exp) && now2 >= exp) {
+            try {
+              expired.push(this.transition(f.formationId, FORMATION_STATUS.EXPIRED, { by: "system", note: "ttl-expired", closeReason: "EXPIRED" }));
+            } catch {
+            }
+          }
+        }
+        return expired;
+      }
+      consumeBudget(formationId, units = 1) {
+        const f = this.formations.get(String(formationId ?? ""));
+        if (!f) throw new DynamicFormationError(`\u52A8\u6001\u7F16\u961F\u4E0D\u5B58\u5728\uFF1A${formationId}`, { status: 404, code: "FORMATION_NOT_FOUND", field: "formationId" });
+        const n = Math.max(0, Number(units) || 0);
+        if (f.budget.used + n > f.budget.limit) {
+          throw new DynamicFormationError(`\u8D44\u6E90\u9884\u7B97\u8D85\u9650\uFF08\u5DF2\u7528 ${f.budget.used}/${f.budget.limit}\uFF09`, { status: 409, code: "BUDGET_EXCEEDED", field: "formationId" });
+        }
+        f.budget.used += n;
+        f.updatedAt = nowIso5();
+        this.#persist();
+        return { ...f.budget };
+      }
+      /** 预扣后的派发若被服务端校验拒绝，退回预算，避免被拒请求消耗额度 */
+      releaseBudget(formationId, units = 1) {
+        const f = this.formations.get(String(formationId ?? ""));
+        if (!f) return null;
+        const n = Math.max(0, Number(units) || 0);
+        f.budget.used = Math.max(0, f.budget.used - n);
+        f.updatedAt = nowIso5();
+        this.#persist();
+        return { ...f.budget };
+      }
+    };
+  }
+});
+
+// src/formation/dynamic-subtask.mjs
+import { appendFileSync as appendFileSync7, existsSync as existsSync19, mkdirSync as mkdirSync16, readFileSync as readFileSync17, renameSync as renameSync12, writeFileSync as writeFileSync15 } from "node:fs";
+import { dirname as dirname16, isAbsolute as isAbsolute3, join as join11 } from "node:path";
+import { randomUUID as randomUUID12, createHash as createHash7 } from "node:crypto";
+function normalizeStructuredResult(task, engineResult) {
+  const out = String(engineResult?.output ?? "");
+  let parsed = null;
+  try {
+    const trimmed = out.trim();
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    parsed = JSON.parse(fenced ? fenced[1].trim() : trimmed);
+  } catch {
+    const start = out.indexOf("{");
+    const end = out.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        parsed = JSON.parse(out.slice(start, end + 1));
+      } catch {
+        parsed = null;
+      }
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, error: { code: "RESULT_NOT_STRUCTURED", message: "\u5B50\u4EFB\u52A1\u7ED3\u679C\u5FC5\u987B\u662F JSON \u5BF9\u8C61\uFF08status/summary/artifacts\uFF09" }, parsed: null };
+  }
+  const status = String(parsed.status ?? "").toUpperCase();
+  if (!["COMPLETED", "FAILED", "NEED_REWORK"].includes(status)) {
+    return { ok: false, error: { code: "RESULT_BAD_STATUS", message: `\u7ED3\u679C status \u975E\u6CD5\uFF1A${parsed.status ?? "(\u7A7A)"}` }, parsed };
+  }
+  const summary = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
+  if (!summary) return { ok: false, error: { code: "RESULT_MISSING_SUMMARY", message: "\u7ED3\u679C\u7F3A\u5C11 summary" }, parsed };
+  const artifacts = Array.isArray(parsed.artifacts) ? parsed.artifacts.map((a) => typeof a === "string" ? a : a?.path).filter((a) => typeof a === "string" && a.trim()) : [];
+  return {
+    ok: true,
+    parsed: {
+      status,
+      summary: summary.slice(0, 2e3),
+      artifacts: artifacts.slice(0, 50),
+      evidence: parsed.evidence != null ? clone8(parsed.evidence) : null
+    }
+  };
+}
+function checkArtifactsExist(artifacts, workspaceRoot) {
+  const missing = [];
+  for (const a of artifacts ?? []) {
+    const p = isAbsolute3(a) ? a : join11(workspaceRoot, a);
+    if (!existsSync19(p)) missing.push(a);
+  }
+  return missing;
+}
+var SUBTASK_STATUS, TERMINAL3, IN_FLIGHT, SubtaskError, clone8, nowIso6, str4, list, TOOL_PERMISSION_MAP, SubtaskManager;
+var init_dynamic_subtask = __esm({
+  "src/formation/dynamic-subtask.mjs"() {
+    SUBTASK_STATUS = Object.freeze({
+      DISPATCHED: "DISPATCHED",
+      RUNNING: "RUNNING",
+      RESULT_RECEIVED: "RESULT_RECEIVED",
+      VERIFIED: "VERIFIED",
+      RETURNED: "RETURNED",
+      NEEDS_ATTENTION: "NEEDS_ATTENTION",
+      FAILED: "FAILED",
+      TIMEOUT: "TIMEOUT",
+      CANCELLED: "CANCELLED"
+    });
+    TERMINAL3 = /* @__PURE__ */ new Set([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED]);
+    IN_FLIGHT = /* @__PURE__ */ new Set([SUBTASK_STATUS.DISPATCHED, SUBTASK_STATUS.RUNNING]);
+    SubtaskError = class extends Error {
+      constructor(message, { status = 400, code = "subtask-error", field = null, details = null } = {}) {
+        super(message);
+        this.name = "SubtaskError";
+        this.status = status;
+        this.code = code;
+        this.field = field;
+        this.details = details;
+      }
+    };
+    clone8 = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+    nowIso6 = () => (/* @__PURE__ */ new Date()).toISOString();
+    str4 = (v, max) => String(v ?? "").trim().slice(0, max);
+    list = (v, maxItems = 20, maxLen = 120) => Array.isArray(v) ? v.map((x) => str4(x, maxLen)).filter(Boolean).slice(0, maxItems) : [];
+    TOOL_PERMISSION_MAP = {
+      "file-write": "canWriteFiles",
+      "file-read": "canWriteFiles",
+      "local-exec": "canRunCommands",
+      "run-command": "canRunCommands",
+      "call-agents": "canCallAgents",
+      "review": "canReviewOthers"
+    };
+    SubtaskManager = class {
+      constructor(opts = {}) {
+        if (!opts.path) throw new Error("SubtaskManager \u9700\u8981 path");
+        if (!opts.engine) throw new Error("SubtaskManager \u9700\u8981 engine\uFF08TaskEngine\uFF09");
+        this.path = opts.path;
+        this.auditPath = opts.auditPath ?? opts.path.replace(/\.json$/i, ".jsonl");
+        this.engine = opts.engine;
+        this.workspaceRoot = opts.workspaceRoot ?? process.cwd();
+        this.defaultTimeoutMs = Math.max(1e3, Number(opts.defaultTimeoutMs) || 5 * 60 * 1e3);
+        this.maxReworks = Math.max(0, Number(opts.maxReworks) || 3);
+        this.maxBudgetUnitsPerSubtask = Math.max(1, Number(opts.budgetUnitsPerSubtask) || 1);
+        this.subtasks = /* @__PURE__ */ new Map();
+        this.#load();
+      }
+      #load() {
+        try {
+          if (!existsSync19(this.path)) return;
+          const raw = JSON.parse(readFileSync17(this.path, "utf8"));
+          for (const s of raw.subtasks ?? []) if (s?.subtaskId) this.subtasks.set(s.subtaskId, s);
+        } catch {
+        }
+      }
+      #persist() {
+        const dir = dirname16(this.path);
+        if (!existsSync19(dir)) mkdirSync16(dir, { recursive: true });
+        const tmp = `${this.path}.tmp-${process.pid}`;
+        writeFileSync15(tmp, JSON.stringify({ version: 1, updatedAt: nowIso6(), subtasks: [...this.subtasks.values()] }, null, 2), "utf8");
+        renameSync12(tmp, this.path);
+      }
+      #audit(event) {
+        try {
+          const dir = dirname16(this.auditPath);
+          if (!existsSync19(dir)) mkdirSync16(dir, { recursive: true });
+          appendFileSync7(this.auditPath, JSON.stringify({ at: nowIso6(), scope: "dynamic-subtask", ...event }) + "\n", "utf8");
+        } catch {
+        }
+      }
+      get(subtaskId) {
+        const s = this.subtasks.get(String(subtaskId ?? ""));
+        if (!s) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${subtaskId}`, { status: 404, code: "SUBTASK_NOT_FOUND", field: "subtaskId" });
+        return clone8(s);
+      }
+      list(filter = {}) {
+        const out = [];
+        for (const s of this.subtasks.values()) {
+          if (filter.formationId && s.formationId !== filter.formationId) continue;
+          if (filter.parentTaskId && s.parentTaskId !== filter.parentTaskId) continue;
+          if (filter.assigneeId && s.assigneeId !== filter.assigneeId) continue;
+          if (filter.status && s.status !== filter.status) continue;
+          if (filter.active === true && !IN_FLIGHT.has(s.status) && s.status !== SUBTASK_STATUS.RESULT_RECEIVED && s.status !== SUBTASK_STATUS.RETURNED && s.status !== SUBTASK_STATUS.NEEDS_ATTENTION) continue;
+          out.push(clone8(s));
+        }
+        out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        return out;
+      }
+      #checkPermission(formation, member, { allowedTools, objective }) {
+        const caps = member.capabilitiesSnapshot ?? member.snapshot?.capabilities ?? {};
+        const perms = member.temporaryPermissions ?? {};
+        for (const tool of allowedTools) {
+          const lv = typeof caps[tool] === "number" ? caps[tool] : 0;
+          if (!(lv > 0)) {
+            throw new SubtaskError(`\u670D\u52A1\u7AEF\u6743\u9650\u68C0\u67E5\u5931\u8D25\uFF1A\u6210\u5458 ${member.memberId} \u4E0D\u5177\u5907\u5DE5\u5177\u80FD\u529B ${tool}`, { status: 403, code: "SUBTASK_PERMISSION_DENIED", field: "allowedTools", details: { tool } });
+          }
+          const permKey = TOOL_PERMISSION_MAP[tool];
+          if (permKey && perms[permKey] === false) {
+            throw new SubtaskError(`\u670D\u52A1\u7AEF\u6743\u9650\u68C0\u67E5\u5931\u8D25\uFF1A\u4E34\u65F6\u89D2\u8272 ${member.tempRole} \u672A\u88AB\u6388\u4E88 ${permKey}\uFF08\u5DE5\u5177 ${tool}\uFF09`, { status: 403, code: "SUBTASK_PERMISSION_DENIED", field: "allowedTools", details: { tool, permKey } });
+          }
+        }
+        if (typeof objective !== "string" || !objective.trim()) throw new SubtaskError("objective \u5FC5\u586B", { field: "objective", code: "MISSING_OBJECTIVE" });
+      }
+      /**
+       * 派发子任务：服务端检查 → 最小上下文 → engine.ask（幂等键唯一，防重复派发副作用）
+       * opts: { formation, chain?: string[], budgetUnits?: number, now?: number }
+       */
+      dispatch(input = {}, opts = {}) {
+        const formation = opts.formation;
+        if (!formation?.formationId) throw new SubtaskError("dispatch \u9700\u8981 formation", { status: 500, code: "MISSING_FORMATION_CONTEXT" });
+        if (formation.status === "PAUSED") throw new SubtaskError("\u52A8\u6001\u7F16\u961F\u5DF2\u6682\u505C\uFF0C\u4E0D\u80FD\u6D3E\u53D1\u65B0\u5B50\u4EFB\u52A1", { status: 409, code: "FORMATION_PAUSED", field: "formationId" });
+        if (formation.status !== "ACTIVE") throw new SubtaskError(`\u52A8\u6001\u7F16\u961F\u72B6\u6001 ${formation.status}\uFF0C\u4E0D\u80FD\u6D3E\u53D1\u5B50\u4EFB\u52A1`, { status: 409, code: "FORMATION_NOT_ACTIVE", field: "formationId" });
+        const assigneeId = str4(input.assigneeId, 120);
+        const member = formation.members.find((m) => m.memberId === assigneeId);
+        if (!member) throw new SubtaskError(`\u6210\u5458 ${assigneeId || "(\u7A7A)"} \u4E0D\u5728\u52A8\u6001\u7F16\u961F ${formation.formationId} \u4E2D`, { status: 403, code: "SUBTASK_ASSIGNEE_NOT_IN_FORMATION", field: "assigneeId" });
+        if (member.revokedAt) throw new SubtaskError("\u8BE5\u6210\u5458\u7684\u4E34\u65F6\u6388\u6743\u5DF2\u64A4\u9500\uFF0C\u4E0D\u80FD\u6D3E\u53D1", { status: 403, code: "TEMP_PERMISSION_REVOKED", field: "assigneeId" });
+        const objective = str4(input.objective, 2e3);
+        if (!objective) throw new SubtaskError("objective\uFF08\u5B50\u4EFB\u52A1\u76EE\u6807\uFF09\u5FC5\u586B", { field: "objective", code: "MISSING_OBJECTIVE" });
+        const expectedOutput = str4(input.expectedOutput, 1e3);
+        if (!expectedOutput) throw new SubtaskError("expectedOutput\uFF08\u9884\u671F\u8F93\u51FA\uFF09\u5FC5\u586B", { field: "expectedOutput", code: "MISSING_EXPECTED_OUTPUT" });
+        const inputRefs = list(input.inputRefs, 20, 300);
+        const allowedTools = list(input.allowedTools, 10, 60).map((x) => x.toLowerCase());
+        const forbiddenActions = list(input.forbiddenActions, 20, 200);
+        const chain = (opts.chain ?? []).map(String);
+        if (chain.includes(assigneeId)) {
+          throw new SubtaskError(`\u5FAA\u73AF\u6C42\u52A9\u62E6\u622A\uFF1A\u6210\u5458 ${assigneeId} \u5DF2\u5728\u8BF7\u6C42\u94FE\uFF08${chain.join(" \u2192 ")}\uFF09\u4E2D`, { status: 409, code: "HELP_CYCLE", field: "assigneeId" });
+        }
+        this.#checkPermission(formation, member, { allowedTools, objective });
+        const atIso = nowIso6();
+        const now2 = Number(opts.now) || Date.now();
+        const explicitKey = str4(input.idempotencyKey, 200);
+        const autoKey = createHash7("sha256").update(`${formation.formationId}|${formation.parentTaskId}|${assigneeId}|${objective}|${expectedOutput}`).digest("hex").slice(0, 24);
+        const idempotencyKey = explicitKey || `auto:${autoKey}`;
+        const existing = [...this.subtasks.values()].find((s) => s.idempotencyKey === idempotencyKey);
+        if (existing) {
+          this.#audit({ action: "subtask.dispatch.deduplicated", subtaskId: existing.subtaskId, formationId: existing.formationId, idempotencyKey });
+          return { subtask: clone8(existing), deduplicated: true };
+        }
+        const deadlineMs = input.deadline != null ? Date.parse(String(input.deadline)) : now2 + (Number(input.timeoutMs) > 0 ? Math.min(Number(input.timeoutMs), 60 * 60 * 1e3) : this.defaultTimeoutMs);
+        if (!Number.isFinite(deadlineMs) || deadlineMs <= now2) throw new SubtaskError("\u5B50\u4EFB\u52A1\u671F\u9650\u65E0\u6548\u6216\u5DF2\u8FC7\u671F", { code: "BAD_DEADLINE", field: "deadline" });
+        const minimalContext = {
+          subtaskId: null,
+          // filled below before engine.ask? keep separate
+          formationId: formation.formationId,
+          parentTaskId: formation.parentTaskId,
+          objective,
+          inputRefs,
+          expectedOutput,
+          allowedTools,
+          forbiddenActions,
+          resultSchema: { status: "COMPLETED | FAILED | NEED_REWORK", summary: "\u975E\u7A7A\u6458\u8981", artifacts: ["\u4EA7\u7269\u8DEF\u5F84\uFF08\u53EF\u9009\uFF09"], evidence: "\u53EF\u9009\u8BC1\u636E" },
+          instruction: "\u53EA\u5B8C\u6210\u4E0A\u8FF0\u5B50\u4EFB\u52A1\uFF0C\u4E0D\u8981\u8BFB\u53D6\u672A\u63D0\u4F9B\u7684\u4E0A\u4E0B\u6587\u6216\u51ED\u636E\uFF1B\u6309 resultSchema \u8FD4\u56DE JSON \u5BF9\u8C61\u3002"
+        };
+        const subtaskId = `ds-${now2.toString(36)}-${randomUUID12().slice(0, 6)}`;
+        minimalContext.subtaskId = subtaskId;
+        const prompt = [
+          `\u3010V2.3 \u52A8\u6001\u5B50\u4EFB\u52A1\u3011${objective}`,
+          `\u9884\u671F\u8F93\u51FA\uFF1A${expectedOutput}`,
+          inputRefs.length ? `\u8F93\u5165\u5F15\u7528\uFF1A${inputRefs.join("\u3001")}` : "\u8F93\u5165\u5F15\u7528\uFF1A\u65E0\uFF08\u4EC5\u672C\u5B50\u4EFB\u52A1\u8BF4\u660E\uFF09",
+          allowedTools.length ? `\u5141\u8BB8\u5DE5\u5177\uFF1A${allowedTools.join("\u3001")}` : "\u5141\u8BB8\u5DE5\u5177\uFF1A\u65E0\uFF08\u4EC5\u6587\u672C\u56DE\u7B54\uFF0C\u4E0D\u5F97\u8C03\u7528\u5DE5\u5177\uFF09",
+          forbiddenActions.length ? `\u7981\u6B62\u64CD\u4F5C\uFF1A${forbiddenActions.join("\uFF1B")}` : "\u7981\u6B62\u64CD\u4F5C\uFF1A\u4E0D\u5F97\u8BBF\u95EE\u65E0\u5173\u6587\u4EF6/\u51ED\u636E",
+          '\u8BF7\u53EA\u8FD4\u56DE JSON\uFF1A{"status":"COMPLETED|FAILED|NEED_REWORK","summary":"...","artifacts":[],"evidence":{}}'
+        ].join("\n");
+        const permissionSnapshot = {
+          capturedAt: atIso,
+          memberId: member.memberId,
+          memberName: member.name ?? member.memberId,
+          roleId: `dynamic:${member.tempRole}`,
+          roleName: `\u4E34\u65F6\u89D2\u8272\uFF08${member.tempRole}\uFF09`,
+          capabilities: { ...member.capabilitiesSnapshot ?? {} },
+          allowedRoles: null,
+          permissions: { ...member.temporaryPermissions ?? {} }
+        };
+        const timeoutMs = Math.max(1e3, Math.min(deadlineMs - now2, 60 * 60 * 1e3));
+        let res;
+        try {
+          res = this.engine.ask({
+            idempotencyKey: `v23-subtask:${subtaskId}`,
+            requesterId: formation.ownerId || "dynamic-collab",
+            targetMemberId: assigneeId,
+            targetRoleId: `dynamic:${member.tempRole}`,
+            title: `\u52A8\u6001\u5B50\u4EFB\u52A1\uFF1A${objective.slice(0, 60)}`,
+            prompt,
+            context: JSON.stringify(minimalContext),
+            timeoutMs,
+            permissionSnapshot
+          });
+        } catch (e) {
+          throw new SubtaskError(`\u5B50\u4EFB\u52A1\u6D3E\u53D1\u5931\u8D25\uFF1A${e?.message ?? e}`, { status: e?.status ?? 502, code: e?.code ?? "SUBTASK_DISPATCH_FAILED", field: "subtask" });
+        }
+        const engineTaskId = res.task?.taskId ?? null;
+        const subtask = {
+          subtaskId,
+          parentTaskId: formation.parentTaskId,
+          formationId: formation.formationId,
+          assigneeId,
+          tempRole: member.tempRole,
+          objective,
+          inputRefs,
+          expectedOutput,
+          allowedTools,
+          forbiddenActions,
+          status: SUBTASK_STATUS.DISPATCHED,
+          idempotencyKey,
+          engineTaskId,
+          attempts: 1,
+          reworkOf: input.reworkOf ?? null,
+          createdAt: atIso,
+          updatedAt: atIso,
+          startedAt: null,
+          finishedAt: null,
+          deadline: new Date(deadlineMs).toISOString(),
+          resultRef: null,
+          result: null,
+          verification: null,
+          error: null,
+          history: [{ at: atIso, from: null, to: SUBTASK_STATUS.DISPATCHED, by: "system", note: `engineTaskId=${engineTaskId}` }]
+        };
+        this.subtasks.set(subtaskId, subtask);
+        this.#persist();
+        this.#audit({ action: "subtask.dispatch", subtaskId, formationId: formation.formationId, parentTaskId: formation.parentTaskId, assigneeId, engineTaskId, idempotencyKey, allowedTools, reworkOf: subtask.reworkOf });
+        return { subtask: clone8(subtask), deduplicated: false };
+      }
+      #transition(s, to, { by = "system", note = null, error = void 0 } = {}) {
+        const at = nowIso6();
+        const from = s.status;
+        s.status = to;
+        s.updatedAt = at;
+        if (IN_FLIGHT.has(to) && !s.startedAt) s.startedAt = at;
+        if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(to)) s.finishedAt = at;
+        if (error !== void 0) s.error = error;
+        s.history = s.history ?? [];
+        s.history.push({ at, from, to, by: str4(by, 120), note: note ? str4(note, 300) : null });
+        this.#persist();
+        this.#audit({ action: "subtask.transition", subtaskId: s.subtaskId, formationId: s.formationId, from, to, by: str4(by, 120), note: note ? str4(note, 300) : null, error: s.error?.code ?? null });
+        return clone8(s);
+      }
+      /** 从引擎同步子任务状态；返回最新子任务 */
+      syncFromEngine(subtaskId) {
+        const s = this.subtasks.get(String(subtaskId ?? ""));
+        if (!s) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${subtaskId}`, { status: 404, code: "SUBTASK_NOT_FOUND", field: "subtaskId" });
+        if (!s.engineTaskId) return clone8(s);
+        if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(s.status)) return clone8(s);
+        let task;
+        try {
+          task = this.engine.get(s.engineTaskId);
+        } catch {
+          task = null;
+        }
+        if (!task) {
+          if (IN_FLIGHT.has(s.status)) this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "engine task missing after restart", error: { code: "ENGINE_TASK_MISSING", message: "\u670D\u52A1\u91CD\u542F\u540E\u627E\u4E0D\u5230\u5BF9\u5E94\u5F15\u64CE\u4EFB\u52A1\uFF0C\u9700\u4EBA\u5DE5\u5904\u7406" } });
+          return clone8(s);
+        }
+        if (task.status === "queued" || task.status === "waiting_approval") {
+          if (s.status !== SUBTASK_STATUS.DISPATCHED) this.#transition(s, SUBTASK_STATUS.DISPATCHED, { by: "engine", note: `engine=${task.status}` });
+          return clone8(s);
+        }
+        if (task.status === "running") {
+          if (s.status !== SUBTASK_STATUS.RUNNING) this.#transition(s, SUBTASK_STATUS.RUNNING, { by: "engine", note: "engine=running" });
+          return clone8(s);
+        }
+        if (task.status === "cancelled") {
+          return this.#transition(s, SUBTASK_STATUS.CANCELLED, { by: "engine", note: "engine=cancelled", error: task.error ?? { code: "CANCELLED", message: "\u5B50\u4EFB\u52A1\u5DF2\u53D6\u6D88" } });
+        }
+        if (task.status === "timeout") {
+          return this.#transition(s, SUBTASK_STATUS.TIMEOUT, { by: "engine", note: "engine=timeout", error: task.error ?? { code: "TIMEOUT", message: "\u5B50\u4EFB\u52A1\u8D85\u65F6" } });
+        }
+        if (task.status === "failed") {
+          return this.#transition(s, SUBTASK_STATUS.FAILED, { by: "engine", note: "engine=failed", error: task.error ?? { code: "FAILED", message: "\u5B50\u4EFB\u52A1\u6267\u884C\u5931\u8D25" } });
+        }
+        if (task.status === "succeeded") {
+          let engineResult;
+          try {
+            engineResult = this.engine.getResult(s.engineTaskId, { limit: 2e4 });
+          } catch {
+            engineResult = { output: "" };
+          }
+          const parsed = normalizeStructuredResult(task, engineResult);
+          if (!parsed.ok) {
+            return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "invalid structured result", error: parsed.error });
+          }
+          const artifacts = parsed.parsed.artifacts ?? [];
+          const missing = checkArtifactsExist(artifacts, this.workspaceRoot);
+          if (missing.length) {
+            return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "artifact missing", error: { code: "RESULT_INCOMPLETE", message: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${missing.join(", ")}`, missing } });
+          }
+          s.result = parsed.parsed;
+          s.resultRef = JSON.stringify({ engineTaskId: s.engineTaskId, summary: parsed.parsed.summary.slice(0, 300), artifacts: parsed.parsed.artifacts });
+          s.updatedAt = nowIso6();
+          this.#persist();
+          this.#audit({ action: "subtask.result", subtaskId: s.subtaskId, formationId: s.formationId, engineTaskId: s.engineTaskId, resultStatus: parsed.parsed.status, artifacts: parsed.parsed.artifacts });
+          if (parsed.parsed.status === "FAILED") {
+            return this.#transition(s, SUBTASK_STATUS.FAILED, { by: "member", note: "member reported FAILED", error: { code: "MEMBER_REPORTED_FAILED", message: parsed.parsed.summary } });
+          }
+          if (parsed.parsed.status === "NEED_REWORK") {
+            return this.#transition(s, SUBTASK_STATUS.RETURNED, { by: "member", note: "member requested rework", error: { code: "MEMBER_NEED_REWORK", message: parsed.parsed.summary } });
+          }
+          return this.#transition(s, SUBTASK_STATUS.RESULT_RECEIVED, { by: "engine", note: "structured result received" });
+        }
+        return clone8(s);
+      }
+      /** 父任务负责人验证结果：accepted=true → VERIFIED；false → RETURNED（可 rework）；禁止被派发者自审 */
+      verifyResult(subtaskId, { accepted, by, reason = null, evidence = null } = {}) {
+        const s = this.subtasks.get(String(subtaskId ?? ""));
+        if (!s) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${subtaskId}`, { status: 404, code: "SUBTASK_NOT_FOUND", field: "subtaskId" });
+        const verifier = str4(by, 120);
+        if (!verifier) throw new SubtaskError("\u9A8C\u8BC1\u4EBA by \u5FC5\u586B", { code: "MISSING_VERIFIER", field: "by" });
+        if (verifier === s.assigneeId) throw new SubtaskError("\u5B50\u4EFB\u52A1\u6267\u884C\u8005\u4E0D\u80FD\u9A8C\u8BC1\u81EA\u5DF1\u7684\u7ED3\u679C", { status: 403, code: "SELF_VERIFY_FORBIDDEN", field: "by" });
+        if (s.status !== SUBTASK_STATUS.RESULT_RECEIVED) {
+          throw new SubtaskError(`\u53EA\u6709 RESULT_RECEIVED \u72B6\u6001\u53EF\u9A8C\u8BC1\uFF08\u5F53\u524D ${s.status}\uFF09`, { status: 409, code: "SUBTASK_NOT_VERIFIABLE", field: "subtaskId" });
+        }
+        const at = nowIso6();
+        s.verification = { by: verifier, accepted: Boolean(accepted), reason: reason ? str4(reason, 300) : null, evidence: evidence != null ? clone8(evidence) : null, at };
+        this.#persist();
+        this.#audit({ action: "subtask.verify", subtaskId, formationId: s.formationId, by: verifier, accepted: Boolean(accepted), reason: s.verification.reason });
+        return this.#transition(s, accepted ? SUBTASK_STATUS.VERIFIED : SUBTASK_STATUS.RETURNED, { by: verifier, note: accepted ? "verified" : `returned: ${reason ?? ""}`.trim() });
+      }
+      rework(subtaskId, { by, reason = null, objective = null, expectedOutput = null, idempotencyKey = null, formation = null, chain = [] } = {}) {
+        const old = this.subtasks.get(String(subtaskId ?? ""));
+        if (!old) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${subtaskId}`, { status: 404, code: "SUBTASK_NOT_FOUND", field: "subtaskId" });
+        if (![SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.NEEDS_ATTENTION].includes(old.status)) {
+          throw new SubtaskError(`\u5F53\u524D\u72B6\u6001 ${old.status} \u4E0D\u5141\u8BB8\u9000\u56DE\u8FD4\u5DE5`, { status: 409, code: "SUBTASK_NOT_RETURNABLE", field: "subtaskId" });
+        }
+        const priorAttempts = [...this.subtasks.values()].filter((x) => x.subtaskId === old.subtaskId || x.reworkOf === old.subtaskId).length;
+        if (priorAttempts > this.maxReworks) {
+          throw new SubtaskError(`\u8FD4\u5DE5\u6B21\u6570\u8D85\u9650\uFF08\u4E0A\u9650 ${this.maxReworks}\uFF09`, { status: 409, code: "REWORK_LIMIT_EXCEEDED", field: "subtaskId" });
+        }
+        if (!formation) throw new SubtaskError("rework \u9700\u8981 formation", { status: 500, code: "MISSING_FORMATION_CONTEXT" });
+        const newObjective = objective ? `${objective}` : `${old.objective}
+\u3010\u8FD4\u5DE5\u8981\u6C42\u3011${reason || "\u6309\u4E0A\u4E00\u8F6E\u53CD\u9988\u4FEE\u6B63"}`;
+        const out = this.dispatch({
+          formationId: formation.formationId,
+          assigneeId: old.assigneeId,
+          objective: newObjective,
+          inputRefs: old.inputRefs,
+          expectedOutput: expectedOutput || old.expectedOutput,
+          allowedTools: old.allowedTools,
+          forbiddenActions: old.forbiddenActions,
+          idempotencyKey: idempotencyKey || void 0,
+          reworkOf: old.subtaskId,
+          timeoutMs: Math.max(1e3, Date.parse(old.deadline) - Date.now())
+        }, { formation, chain });
+        this.#audit({ action: "subtask.rework", oldSubtaskId: old.subtaskId, newSubtaskId: out.subtask.subtaskId, by: str4(by, 120), reason: reason ? str4(reason, 300) : null });
+        return out;
+      }
+      takeOver(subtaskId, { by = "operator", reason = null } = {}) {
+        const s = this.subtasks.get(String(subtaskId ?? ""));
+        if (!s) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${subtaskId}`, { status: 404, code: "SUBTASK_NOT_FOUND", field: "subtaskId" });
+        if (TERMINAL3.has(s.status)) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u5DF2\u7EC8\u6001 ${s.status}`, { status: 409, code: "SUBTASK_ALREADY_TERMINAL", field: "subtaskId" });
+        return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by, note: reason ? `manual takeover: ${reason}` : "manual takeover", error: { code: "MANUAL_TAKEOVER", message: reason || "\u4EBA\u5DE5\u63A5\u7BA1" } });
+      }
+      cancelForFormation(formationId, { by = "system", reason = "formation ended", inFlight = "cancel" } = {}) {
+        const affected = [];
+        for (const s of this.subtasks.values()) {
+          if (s.formationId !== formationId) continue;
+          if (!IN_FLIGHT.has(s.status)) continue;
+          if (inFlight === "wait") {
+            affected.push({ subtaskId: s.subtaskId, action: "wait" });
+            continue;
+          }
+          if (s.engineTaskId) {
+            try {
+              this.engine.cancel(s.engineTaskId, { by, note: reason });
+            } catch {
+            }
+          }
+          affected.push({ subtaskId: s.subtaskId, action: "cancel" });
+        }
+        return affected;
+      }
+      /** 期限扫描 + 引擎状态同步；返回 {synced, timedOut} */
+      tick({ now: now2 = Date.now() } = {}) {
+        const synced = [];
+        const timedOut = [];
+        for (const s of [...this.subtasks.values()]) {
+          if (!IN_FLIGHT.has(s.status) && s.status !== SUBTASK_STATUS.RESULT_RECEIVED) continue;
+          if (s.status === SUBTASK_STATUS.RESULT_RECEIVED) continue;
+          let cur;
+          try {
+            cur = this.syncFromEngine(s.subtaskId);
+          } catch {
+            cur = this.get(s.subtaskId);
+          }
+          synced.push({ subtaskId: cur.subtaskId, status: cur.status });
+          if (IN_FLIGHT.has(cur.status) && Date.parse(cur.deadline) <= now2) {
+            if (cur.engineTaskId) {
+              try {
+                this.engine.cancel(cur.engineTaskId, { by: "system", note: "subtask deadline exceeded" });
+              } catch {
+              }
+            }
+            const stored = this.subtasks.get(cur.subtaskId);
+            timedOut.push(this.#transition(stored, SUBTASK_STATUS.TIMEOUT, { by: "system", note: "deadline exceeded", error: { code: "SUBTASK_TIMEOUT", message: "\u5B50\u4EFB\u52A1\u8D85\u8FC7\u671F\u9650\uFF0C\u5DF2\u7EC8\u6B62\u5E76\u8F6C\u4EBA\u5DE5/\u8FD4\u5DE5\u5904\u7406" } }));
+          }
+        }
+        return { synced, timedOut };
+      }
+      activeCount(formationId) {
+        return [...this.subtasks.values()].filter((s) => s.formationId === formationId && (IN_FLIGHT.has(s.status) || s.status === SUBTASK_STATUS.RESULT_RECEIVED)).length;
+      }
+      /** 仅统计在途（DISPATCHED/RUNNING）子任务数；formationIds 可为字符串或数组 */
+      inFlightCount(formationIds) {
+        const set = new Set((Array.isArray(formationIds) ? formationIds : [formationIds]).map(String));
+        return [...this.subtasks.values()].filter((s) => set.has(s.formationId) && IN_FLIGHT.has(s.status)).length;
+      }
+      markInterruptedNeedsAttention({ by = "system" } = {}) {
+        const marked = [];
+        for (const s of this.subtasks.values()) {
+          if (IN_FLIGHT.has(s.status)) {
+            marked.push(this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by, note: "service restart recovery: in-flight subtask needs attention", error: { code: "NEEDS_ATTENTION", message: "\u670D\u52A1\u91CD\u542F\u65F6\u5B50\u4EFB\u52A1\u4ECD\u5728\u9014\uFF0C\u65E0\u6CD5\u786E\u8BA4\u7ED3\u679C\uFF0C\u5DF2\u6807\u8BB0\u4EBA\u5DE5\u5904\u7406" } }));
+          }
+        }
+        return marked;
+      }
+    };
+  }
+});
+
+// src/formation/dynamic-collab.mjs
+import { appendFileSync as appendFileSync8, existsSync as existsSync20, mkdirSync as mkdirSync17, readFileSync as readFileSync18 } from "node:fs";
+import { join as join12 } from "node:path";
+var DynamicCollabError, clone9, nowIso7, str5, DynamicCollaboration;
+var init_dynamic_collab = __esm({
+  "src/formation/dynamic-collab.mjs"() {
+    init_help_request();
+    init_collaborator_matcher();
+    init_invitation_manager();
+    init_dynamic_formation();
+    init_dynamic_subtask();
+    DynamicCollabError = class extends Error {
+      constructor(message, { status = 400, code = "dynamic-collab-error", field = null, details = null } = {}) {
+        super(message);
+        this.name = "DynamicCollabError";
+        this.status = status;
+        this.code = code;
+        this.field = field;
+        this.details = details;
+      }
+    };
+    clone9 = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+    nowIso7 = () => (/* @__PURE__ */ new Date()).toISOString();
+    str5 = (v, max) => String(v ?? "").trim().slice(0, max);
+    DynamicCollaboration = class {
+      constructor(opts = {}) {
+        if (!opts.dir) throw new Error("DynamicCollaboration \u9700\u8981 dir");
+        if (!opts.engine) throw new Error("DynamicCollaboration \u9700\u8981 engine");
+        this.dir = opts.dir;
+        this.engine = opts.engine;
+        this.agentsProvider = opts.agentsProvider ?? (async () => []);
+        this.workspaceRoot = opts.workspaceRoot ?? process.cwd();
+        this.auditPath = join12(this.dir, "audit.jsonl");
+        if (!existsSync20(this.dir)) mkdirSync17(this.dir, { recursive: true });
+        this.invitationPolicy = {
+          autoAccept: opts.invitationPolicy?.autoAccept === true,
+          autoAcceptRiskLevels: Array.isArray(opts.invitationPolicy?.autoAcceptRiskLevels) ? opts.invitationPolicy.autoAcceptRiskLevels : ["low"],
+          forbiddenRiskLevels: Array.isArray(opts.invitationPolicy?.forbiddenRiskLevels) ? opts.invitationPolicy.forbiddenRiskLevels : [],
+          ...opts.invitationPolicy ?? {}
+        };
+        this.policy = opts.policy ?? {};
+        this.transport = opts.transport ?? null;
+        this.revokeHook = opts.revokeHook ?? null;
+        this.requests = new HelpRequestManager({ path: join12(this.dir, "requests.json"), auditPath: join12(this.dir, "help-requests.jsonl"), maxAutoRequestsPerTask: opts.maxAutoRequestsPerTask ?? 2, defaultTimeoutMs: opts.defaultRequestTimeoutMs ?? 10 * 60 * 1e3 });
+        this.invitations = new InvitationManager({ path: join12(this.dir, "invitations.json"), auditPath: join12(this.dir, "invitations.jsonl"), defaultTtlMs: opts.invitationTtlMs ?? 60 * 1e3, allowParallel: opts.allowParallelInvites === true, maxParallelPerRequest: opts.maxParallelInvites ?? 1, transport: this.transport });
+        this.formations = new DynamicFormationManager({ path: join12(this.dir, "formations.json"), auditPath: join12(this.dir, "formations.jsonl"), policy: opts.policy ?? {} });
+        this.subtasks = new SubtaskManager({ path: join12(this.dir, "subtasks.json"), auditPath: join12(this.dir, "subtasks.jsonl"), engine: this.engine, workspaceRoot: this.workspaceRoot, defaultTimeoutMs: opts.subtaskTimeoutMs ?? 5 * 60 * 1e3, maxReworks: opts.maxReworks ?? 3 });
+        if (typeof opts.autoRecover === "boolean" ? opts.autoRecover : true) this.recover();
+      }
+      setTransport(fn) {
+        this.transport = fn;
+        this.invitations.setTransport(fn);
+      }
+      #audit(event) {
+        try {
+          appendFileSync8(this.auditPath, JSON.stringify({ at: nowIso7(), scope: "dynamic-collab", ...event }) + "\n", "utf8");
+        } catch {
+        }
+      }
+      /** 服务重启恢复：不假装继续在途子任务；挂起项标 NEEDS_ATTENTION，请求/邀请/编队保留 */
+      recover() {
+        const marked = this.subtasks.markInterruptedNeedsAttention({ by: "system" });
+        const finalized = [];
+        for (const r of this.requests.list({ active: true })) {
+          if (r.pendingCancel && this.subtasks.inFlightCount(this.formations.list({ requestId: r.requestId }).map((f) => f.formationId)) === 0) {
+            try {
+              finalized.push(this.cancel(r.requestId, { by: r.pendingCancel.by || "system", reason: r.pendingCancel.reason || "pending cancel finalized after restart", inFlight: "cancel" }));
+            } catch {
+            }
+          }
+        }
+        if (marked.length || finalized.length) this.#audit({ action: "collab.recover", needsAttention: marked.map((s) => s.subtaskId), finalized: finalized.map((r) => r.requestId) });
+        return { needsAttention: marked, finalized };
+      }
+      #tryTask(taskId) {
+        if (!taskId) return null;
+        try {
+          return this.engine.get(String(taskId));
+        } catch {
+          return null;
+        }
+      }
+      #chainFor(request) {
+        const parent = this.#tryTask(request.parentTaskId);
+        const chain = /* @__PURE__ */ new Set();
+        if (parent) {
+          for (const c of parent.chain ?? []) chain.add(String(c));
+          if (parent.targetMemberId) chain.add(String(parent.targetMemberId));
+        }
+        if (request.requesterId) chain.add(String(request.requesterId));
+        return [...chain];
+      }
+      #assertRequestPermission(input, opts = {}) {
+        const parent = this.#tryTask(input.parentTaskId);
+        if (!parent) return { parent: null };
+        const snap = parent.permissionSnapshot;
+        if (snap?.permissions?.canCallAgents === false && opts.by !== "operator") {
+          throw new DynamicCollabError("\u7236\u4EFB\u52A1\u6743\u9650\u5FEB\u7167\u4E0D\u5141\u8BB8\u8C03\u7528\u5176\u4ED6\u6210\u5458\uFF08canCallAgents=false\uFF09", { status: 403, code: "HELP_PERMISSION_DENIED", field: "parentTaskId" });
+        }
+        if (parent.targetMemberId && input.requesterId && String(parent.targetMemberId) !== String(input.requesterId) && opts.by !== "operator") {
+          throw new DynamicCollabError("\u6C42\u52A9\u8BF7\u6C42\u8005\u5FC5\u987B\u662F\u7236\u4EFB\u52A1\u7684\u6267\u884C\u6210\u5458", { status: 403, code: "REQUESTER_MISMATCH", field: "requesterId" });
+        }
+        return { parent };
+      }
+      async #inviteNext(request, opts = {}) {
+        const attempted = new Set(this.invitations.list({ requestId: request.requestId }).map((i) => i.inviteeId));
+        const next = this.invitations.pickNextCandidate(request.candidates ?? [], [...attempted]);
+        if (!next) return null;
+        const baseNow = Number(opts.now) || Date.now();
+        const reqExp = Date.parse(request.expiresAt ?? "");
+        const ttlExp = baseNow + this.invitations.defaultTtlMs;
+        const expiresAtMs = Math.max(baseNow + 100, Number.isFinite(reqExp) ? Math.min(reqExp, ttlExp) : ttlExp);
+        const inv = this.invitations.create({
+          requestId: request.requestId,
+          inviteeId: next.memberId,
+          requesterId: request.requesterId,
+          expiresAt: new Date(expiresAtMs).toISOString(),
+          policy: { riskLevel: request.riskLevel ?? estimateRiskLevel(request), ...this.invitationPolicy },
+          riskLevel: request.riskLevel ?? estimateRiskLevel(request),
+          idempotencyKey: `inv:${request.requestId}:${next.memberId}`
+        }, { now: opts.now });
+        if (inv.deduplicated) return inv.invitation;
+        try {
+          const sent = await this.invitations.send(inv.invitation.invitationId, {
+            taskDescription: request.taskDescription,
+            expectedOutput: request.expectedOutput,
+            requiredCapabilities: request.requiredCapabilities,
+            requiredTools: request.requiredTools
+          });
+          this.#audit({ action: "invitation.sent", requestId: request.requestId, invitationId: inv.invitation.invitationId, inviteeId: next.memberId, channel: sent.delivery?.channel });
+          return sent.invitation;
+        } catch (e) {
+          this.#audit({ action: "invitation.send_failed", requestId: request.requestId, invitationId: inv.invitation.invitationId, inviteeId: next.memberId, error: e?.message ?? String(e) });
+          throw e;
+        }
+      }
+      /** 入口：发起自主求助（REQ：结构化 HelpRequest → 匹配 → 邀请/自动接受 → 临时编队） */
+      async requestHelp(input = {}, opts = {}) {
+        const now2 = Number(opts.now) || Date.now();
+        const { parent } = this.#assertRequestPermission(input, opts);
+        const created = this.requests.create(input, { now: now2, by: opts.by ?? input.requesterId ?? "system" });
+        if (created.deduplicated) {
+          const existing = created.request;
+          return { ok: true, deduplicated: true, code: "OK", request: existing, invitation: this.invitations.list({ requestId: existing.requestId })[0] ?? null, formation: this.formations.list({ requestId: existing.requestId })[0] ?? null };
+        }
+        const rid = created.request.requestId;
+        this.requests.transition(rid, HELP_STATUS.MATCHING, { by: "system", note: "matching candidates" });
+        const agents = await this.agentsProvider();
+        const chain = this.#chainFor(created.request);
+        const match = findCandidates(this.requests.get(rid), agents, { excludeMemberIds: chain, maxCandidates: input.maxCandidates });
+        const matched = this.requests.attachMatch(rid, { candidates: match.candidates, excluded: match.excluded });
+        if (!match.ok) {
+          this.requests.transition(rid, HELP_STATUS.FAILED, { by: "system", note: "no candidate", failureReason: "NO_CANDIDATE" });
+          this.#audit({ action: "help.no_candidate", requestId: rid, parentTaskId: matched.parentTaskId });
+          return { ok: false, code: "NO_CANDIDATE", request: this.requests.get(rid), candidates: [], excluded: match.excluded };
+        }
+        const riskLevel = estimateRiskLevel(matched);
+        const decision = evaluateInvitationPolicy({ riskLevel, policy: this.invitationPolicy });
+        if (decision.action === "forbid") {
+          this.requests.transition(rid, HELP_STATUS.FAILED, { by: "policy", note: "policy forbid", failureReason: "POLICY_FORBIDDEN" });
+          throw new DynamicCollabError(`\u534F\u4F5C\u7B56\u7565\u7981\u6B62\u8BE5\u8BF7\u6C42\uFF08\u98CE\u9669\u7B49\u7EA7 ${riskLevel}\uFF09`, { status: 403, code: "POLICY_FORBIDDEN", field: "request", details: { requestId: rid, riskLevel } });
+        }
+        this.requests.transition(rid, HELP_STATUS.INVITING, { by: "system", note: `invite-first; risk=${riskLevel}` });
+        const reqWithCandidates = this.requests.patch(rid, { riskLevel });
+        const invitation = await this.#inviteNext(reqWithCandidates, { now: now2 });
+        if (!invitation) {
+          this.requests.transition(rid, HELP_STATUS.FAILED, { by: "system", note: "invite not created", failureReason: "NO_CANDIDATE" });
+          return { ok: false, code: "NO_CANDIDATE", request: this.requests.get(rid), candidates: match.candidates, excluded: match.excluded };
+        }
+        if (decision.action === "auto_accept") {
+          const responded = this.invitations.respond(invitation.invitationId, "ACCEPT", { by: "policy:auto_accept", reason: decision.reason, now: now2 });
+          const formation = await this.#formAfterAccept(responded.invitation, { by: "policy:auto_accept" });
+          return { ok: true, code: "OK", autoAccepted: true, request: this.requests.get(rid), invitation: this.invitations.get(invitation.invitationId), formation, candidates: match.candidates, excluded: match.excluded };
+        }
+        return { ok: true, code: "INVITING", autoAccepted: false, request: this.requests.get(rid), invitation: this.invitations.get(invitation.invitationId), candidates: match.candidates, excluded: match.excluded };
+      }
+      async #formAfterAccept(invitation, opts = {}) {
+        const request = this.requests.get(invitation.requestId);
+        if (request.status !== HELP_STATUS.INVITING) {
+          if (request.status === HELP_STATUS.ACTIVE) return this.formations.list({ requestId: request.requestId })[0] ?? null;
+          throw new DynamicCollabError(`\u8BF7\u6C42\u72B6\u6001 ${request.status} \u4E0D\u80FD\u521B\u5EFA\u7F16\u961F`, { status: 409, code: "BAD_TRANSITION", field: "requestId" });
+        }
+        this.requests.transition(request.requestId, HELP_STATUS.FORMING, { by: opts.by ?? "system", note: `invitation ${invitation.invitationId} accepted` });
+        const agents = await this.agentsProvider();
+        const member = (agents ?? []).find((a) => a.id === invitation.inviteeId);
+        if (!member) {
+          this.requests.transition(request.requestId, HELP_STATUS.FAILED, { by: "system", note: "accepted member missing from registry", failureReason: "MEMBER_UNAVAILABLE" });
+          throw new DynamicCollabError("\u63A5\u53D7\u9080\u8BF7\u7684\u6210\u5458\u5DF2\u4E0D\u5728\u6CE8\u518C\u8868\u4E2D", { status: 409, code: "MEMBER_UNAVAILABLE", field: "inviteeId" });
+        }
+        const parent = this.#tryTask(request.parentTaskId);
+        const depth = parent ? (Number(parent.helpDepth) || 0) + 1 : 1;
+        const formation = this.formations.createFromInvitation({ invitation, request, member, ownerId: request.requesterId, depth, tempRole: request.requestedTempRole, now: Date.now() });
+        this.requests.patch(request.requestId, { formationId: formation.formationId });
+        this.requests.transition(request.requestId, HELP_STATUS.ACTIVE, { by: opts.by ?? "system", note: `dynamic formation ${formation.formationId} active` });
+        this.#audit({ action: "collab.formed", requestId: request.requestId, invitationId: invitation.invitationId, formationId: formation.formationId, memberId: member.id, depth });
+        return formation;
+      }
+      /** 邀请响应：ACCEPT → 建临时编队；REJECT/EXPIRED → 切下一候选人，无候选则结束 */
+      async respondInvitation(invitationId, response, opts = {}) {
+        const now2 = Number(opts.now) || Date.now();
+        const inv0 = this.invitations.get(invitationId);
+        const request = this.requests.get(inv0.requestId);
+        if (HELP_TERMINAL.has(request.status)) {
+          if (inv0.status === INVITATION_STATUS.PENDING) {
+            try {
+              this.invitations.cancel(invitationId, { by: opts.by ?? "system", reason: "request terminal" });
+            } catch {
+            }
+          }
+          throw new DynamicCollabError(`\u6C42\u52A9\u8BF7\u6C42\u5DF2\u662F\u7EC8\u6001 ${request.status}\uFF0C\u4E0D\u80FD\u54CD\u5E94\u9080\u8BF7`, { status: 409, code: "REQUEST_TERMINAL", field: "requestId" });
+        }
+        const { invitation, deduplicated } = this.invitations.respond(invitationId, response, { by: opts.by, reason: opts.reason, now: now2 });
+        if (deduplicated) {
+          const existingFormation = this.formations.list({ requestId: request.requestId })[0] ?? null;
+          return { ok: true, deduplicated: true, request: this.requests.get(request.requestId), invitation, formation: existingFormation };
+        }
+        if (invitation.status === INVITATION_STATUS.ACCEPTED) {
+          if (request.status === HELP_STATUS.INVITING) {
+            const formation = await this.#formAfterAccept(invitation, { by: opts.by ?? invitation.respondedBy });
+            return { ok: true, request: this.requests.get(request.requestId), invitation: this.invitations.get(invitationId), formation };
+          }
+          if (request.status === HELP_STATUS.ACTIVE) return { ok: true, request, invitation, formation: this.formations.list({ requestId: request.requestId })[0] ?? null };
+          throw new DynamicCollabError(`\u8BF7\u6C42\u72B6\u6001 ${request.status} \u4E0D\u80FD\u63A5\u53D7\u9080\u8BF7`, { status: 409, code: "BAD_TRANSITION", field: "requestId" });
+        }
+        const next = await this.#inviteNext(request, { now: now2 });
+        if (next) {
+          return { ok: true, code: "NEXT_CANDIDATE", request: this.requests.get(request.requestId), invitation: next, previousInvitation: invitation };
+        }
+        this.requests.transition(request.requestId, HELP_STATUS.FAILED, { by: "system", note: "all candidates rejected or unavailable", failureReason: "ALL_CANDIDATES_REJECTED" });
+        return { ok: false, code: "NO_CANDIDATE", request: this.requests.get(request.requestId), invitation, previousInvitation: invitation };
+      }
+      /** 动态子任务派发（ACTIVE 编队 + 服务端权限/循环/预算/期限检查） */
+      dispatchSubtask(input = {}, opts = {}) {
+        const formationId = str5(input.formationId, 120);
+        const formation = this.formations.get(formationId);
+        const request = this.requests.get(formation.requestId);
+        if (request.status !== HELP_STATUS.ACTIVE || formation.status !== FORMATION_STATUS.ACTIVE) {
+          throw new DynamicCollabError(`\u534F\u4F5C\u4E0D\u5728 ACTIVE \u72B6\u6001\uFF08request=${request.status}, formation=${formation.status}\uFF09`, { status: 409, code: "COLLAB_NOT_ACTIVE", field: "formationId" });
+        }
+        const chain = this.#chainFor(request);
+        const assigneeId = str5(input.assigneeId, 120);
+        const units = Number(input.budgetUnits) > 0 ? Number(input.budgetUnits) : this.subtasks.maxBudgetUnitsPerSubtask;
+        const member = formation.members.find((m) => m.memberId === assigneeId);
+        if (!member) throw new DynamicCollabError(`\u6210\u5458 ${assigneeId || "(\u7A7A)"} \u4E0D\u5728\u52A8\u6001\u7F16\u961F\u4E2D`, { status: 403, code: "SUBTASK_ASSIGNEE_NOT_IN_FORMATION", field: "assigneeId" });
+        if (member.revokedAt) throw new DynamicCollabError("\u4E34\u65F6\u6388\u6743\u5DF2\u64A4\u9500", { status: 403, code: "TEMP_PERMISSION_REVOKED", field: "assigneeId" });
+        if (chain.includes(assigneeId)) throw new DynamicCollabError(`\u5FAA\u73AF\u6C42\u52A9\u62E6\u622A\uFF1A${assigneeId} \u5DF2\u5728\u8BF7\u6C42\u94FE\uFF08${chain.join(" \u2192 ")}\uFF09\u4E2D`, { status: 409, code: "HELP_CYCLE", field: "assigneeId" });
+        const explicitKey = str5(input.idempotencyKey, 200);
+        const normInput = { ...input };
+        if (explicitKey) {
+          const dup = [...this.subtasks.subtasks.values()].find((s) => s.idempotencyKey === explicitKey);
+          if (dup) return this.subtasks.dispatch(normInput, { formation, chain, now: opts.now });
+        }
+        this.formations.consumeBudget(formationId, units);
+        let res;
+        try {
+          res = this.subtasks.dispatch(normInput, { formation: this.formations.get(formationId), chain, now: opts.now });
+        } catch (e) {
+          try {
+            this.formations.releaseBudget(formationId, units);
+          } catch {
+          }
+          throw e;
+        }
+        this.#audit({ action: "subtask.dispatched", requestId: request.requestId, formationId, subtaskId: res.subtask.subtaskId, assigneeId, engineTaskId: res.subtask.engineTaskId, deduplicated: res.deduplicated });
+        return res;
+      }
+      syncSubtask(subtaskId) {
+        return this.subtasks.syncFromEngine(subtaskId);
+      }
+      verifySubtask(subtaskId, opts = {}) {
+        const s = this.subtasks.get(subtaskId);
+        const res = this.subtasks.verifyResult(subtaskId, opts);
+        this.#audit({ action: "subtask.verified", subtaskId, formationId: s.formationId, accepted: Boolean(opts.accepted), by: opts.by });
+        return res;
+      }
+      reworkSubtask(subtaskId, opts = {}) {
+        const old = this.subtasks.get(subtaskId);
+        const formation = this.formations.get(old.formationId);
+        const request = this.requests.get(formation.requestId);
+        if (request.status !== HELP_STATUS.ACTIVE || formation.status !== FORMATION_STATUS.ACTIVE) {
+          throw new DynamicCollabError("\u534F\u4F5C\u4E0D\u5728 ACTIVE \u72B6\u6001\uFF0C\u4E0D\u80FD\u8FD4\u5DE5\u6D3E\u53D1", { status: 409, code: "COLLAB_NOT_ACTIVE", field: "formationId" });
+        }
+        const reworkUnits = this.subtasks.maxBudgetUnitsPerSubtask;
+        this.formations.consumeBudget(formation.formationId, reworkUnits);
+        let res;
+        try {
+          res = this.subtasks.rework(subtaskId, { ...opts, formation: this.formations.get(formation.formationId), chain: this.#chainFor(request) });
+        } catch (e) {
+          try {
+            this.formations.releaseBudget(formation.formationId, reworkUnits);
+          } catch {
+          }
+          throw e;
+        }
+        this.#audit({ action: "subtask.rework_dispatched", oldSubtaskId: subtaskId, newSubtaskId: res.subtask.subtaskId, formationId: formation.formationId });
+        return res;
+      }
+      pause(requestId, { by = "operator", note = null } = {}) {
+        const r = this.requests.get(requestId);
+        const updated = this.requests.transition(requestId, HELP_STATUS.PAUSED, { by, note: note ?? "paused" });
+        for (const f of this.formations.list({ requestId, active: true })) {
+          if (f.status === FORMATION_STATUS.ACTIVE) this.formations.pause(f.formationId, { by, note: note ?? "paused" });
+        }
+        return { request: updated, formations: this.formations.list({ requestId }) };
+      }
+      async resume(requestId, { by = "operator" } = {}) {
+        const r = this.requests.get(requestId);
+        if (r.status !== HELP_STATUS.PAUSED) throw new DynamicCollabError(`\u53EA\u6709 PAUSED \u8BF7\u6C42\u53EF\u6062\u590D\uFF08\u5F53\u524D ${r.status}\uFF09`, { status: 409, code: "BAD_TRANSITION", field: "requestId" });
+        const formations = this.formations.list({ requestId });
+        const now2 = Date.now();
+        for (const f of formations) {
+          if (f.status !== FORMATION_STATUS.PAUSED) continue;
+          if (Date.parse(f.expiresAt) <= now2) throw new DynamicCollabError("\u52A8\u6001\u7F16\u961F\u5DF2\u8FC7\u671F\uFF0C\u4E0D\u80FD\u6062\u590D\uFF08\u53EF\u53D6\u6D88/\u91CD\u65B0\u6C42\u52A9\uFF09", { status: 409, code: "COLLAB_EXPIRED", field: "formationId" });
+          for (const m of f.members) if (m.revokedAt) throw new DynamicCollabError("\u4E34\u65F6\u6388\u6743\u5DF2\u64A4\u9500\uFF0C\u4E0D\u80FD\u6062\u590D", { status: 409, code: "TEMP_PERMISSION_REVOKED", field: "formationId" });
+        }
+        const agents = await this.agentsProvider();
+        const usable = new Set((agents ?? []).filter((a) => ["connected", "busy", "available"].includes(String(a.status))).map((a) => a.id));
+        for (const f of formations) {
+          if (f.status !== FORMATION_STATUS.PAUSED) continue;
+          for (const m of f.members) {
+            if (!usable.has(m.memberId)) throw new DynamicCollabError(`\u6210\u5458 ${m.memberId} \u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u4E0D\u80FD\u6062\u590D\u534F\u4F5C`, { status: 409, code: "MEMBER_UNAVAILABLE", field: "memberId" });
+          }
+        }
+        for (const f of formations) if (f.status === FORMATION_STATUS.PAUSED) this.formations.resume(f.formationId, { by, note: "resumed" });
+        const updated = this.requests.transition(requestId, HELP_STATUS.ACTIVE, { by, note: "resumed" });
+        return { request: updated, formations: this.formations.list({ requestId }) };
+      }
+      async #finalizeEnd(requestId, targetStatus, { by = "operator", reason = null, inFlight = "cancel", skipSubtaskCancel = false } = {}) {
+        const request = this.requests.get(requestId);
+        if (HELP_TERMINAL.has(request.status)) {
+          if (request.status === targetStatus) return { request, formations: this.formations.list({ requestId }) };
+          throw new DynamicCollabError(`\u8BF7\u6C42\u5DF2\u662F\u7EC8\u6001 ${request.status}`, { status: 409, code: "ALREADY_TERMINAL", field: "requestId" });
+        }
+        for (const inv of this.invitations.list({ requestId, active: true })) {
+          try {
+            this.invitations.cancel(inv.invitationId, { by, reason: reason ?? `request ${targetStatus}` });
+          } catch {
+          }
+        }
+        const formations = this.formations.list({ requestId });
+        for (const f of formations) {
+          if (!skipSubtaskCancel && inFlight === "cancel") this.subtasks.cancelForFormation(f.formationId, { by, reason: reason ?? `request ${targetStatus}`, inFlight: "cancel" });
+        }
+        for (const f of formations) {
+          if ([FORMATION_STATUS.COMPLETED, FORMATION_STATUS.FAILED, FORMATION_STATUS.CANCELLED, FORMATION_STATUS.EXPIRED].includes(f.status)) continue;
+          const revoke = await this.formations.revokePermissions(f.formationId, { by, reason: reason ?? targetStatus, revokeHook: this.revokeHook });
+          if (!revoke.ok) {
+            this.requests.patch(requestId, { failureReason: "REVOCATION_FAILED" });
+            this.#audit({ action: "collab.revoke_failed", requestId, formationId: f.formationId, alert: "HIGH_PRIORITY_REVOCATION_FAILED", results: revoke.results });
+            throw new DynamicCollabError("\u4E34\u65F6\u6388\u6743\u64A4\u9500\u5931\u8D25\uFF0C\u5DF2\u8BB0\u5F55\u9AD8\u4F18\u5148\u7EA7\u544A\u8B66\uFF0C\u4E0D\u80FD\u5BA3\u79F0\u534F\u4F5C\u5DF2\u5B8C\u5168\u7ED3\u675F", { status: 500, code: "REVOCATION_FAILED", field: "formationId", details: revoke.results });
+          }
+          const fTarget = targetStatus === HELP_STATUS.COMPLETED ? FORMATION_STATUS.COMPLETED : targetStatus === HELP_STATUS.CANCELLED ? FORMATION_STATUS.CANCELLED : targetStatus === HELP_STATUS.EXPIRED ? FORMATION_STATUS.EXPIRED : FORMATION_STATUS.FAILED;
+          this.formations.transition(f.formationId, fTarget, { by, note: reason ?? targetStatus, closeReason: reason ?? targetStatus });
+        }
+        const updated = this.requests.transition(requestId, targetStatus, { by, note: reason ?? targetStatus, failureReason: targetStatus === HELP_STATUS.COMPLETED ? null : reason ?? targetStatus });
+        this.requests.patch(requestId, { formationIds: formations.map((f) => f.formationId), pendingCancel: null });
+        this.#audit({ action: "collab.end", requestId, status: targetStatus, by, reason: reason ?? null });
+        return { request: this.requests.get(requestId), formations: this.formations.list({ requestId }) };
+      }
+      async complete(requestId, { by = "operator", reason = null } = {}) {
+        const request = this.requests.get(requestId);
+        if (![HELP_STATUS.ACTIVE, HELP_STATUS.PAUSED].includes(request.status)) {
+          throw new DynamicCollabError(`\u53EA\u6709 ACTIVE/PAUSED \u8BF7\u6C42\u53EF\u5B8C\u6210\uFF08\u5F53\u524D ${request.status}\uFF09`, { status: 409, code: "BAD_TRANSITION", field: "requestId" });
+        }
+        const fids = this.formations.list({ requestId }).map((f) => f.formationId);
+        const active = this.subtasks.list({ active: true }).filter((s) => fids.includes(s.formationId));
+        if (active.length) {
+          throw new DynamicCollabError(`\u4ECD\u6709 ${active.length} \u4E2A\u5B50\u4EFB\u52A1\u672A\u5B8C\u7ED3\uFF08\u9700\u5148\u9A8C\u8BC1/\u8FD4\u5DE5/\u4EBA\u5DE5\u63A5\u7BA1\uFF09`, { status: 409, code: "SUBTASKS_ACTIVE", field: "requestId", details: active.map((s) => ({ subtaskId: s.subtaskId, status: s.status })) });
+        }
+        return this.#finalizeEnd(requestId, HELP_STATUS.COMPLETED, { by, reason, skipSubtaskCancel: true });
+      }
+      async cancel(requestId, { by = "operator", reason = null, inFlight = "cancel" } = {}) {
+        const request = this.requests.get(requestId);
+        if (request.status === HELP_STATUS.CANCELLED) return { request, formations: this.formations.list({ requestId }), deduplicated: true };
+        if (HELP_TERMINAL.has(request.status)) throw new DynamicCollabError(`\u8BF7\u6C42\u5DF2\u662F\u7EC8\u6001 ${request.status}\uFF0C\u4E0D\u80FD\u53D6\u6D88`, { status: 409, code: "ALREADY_TERMINAL", field: "requestId" });
+        if (inFlight === "wait") {
+          const fids = this.formations.list({ requestId }).map((f) => f.formationId);
+          if (this.subtasks.inFlightCount(fids) > 0) {
+            for (const inv of this.invitations.list({ requestId, active: true })) {
+              try {
+                this.invitations.cancel(inv.invitationId, { by, reason: reason ?? "cancel requested" });
+              } catch {
+              }
+            }
+            const patched = this.requests.patch(requestId, { pendingCancel: { by: str5(by, 120), reason: reason ? str5(reason, 300) : null, at: nowIso7() } });
+            this.#audit({ action: "collab.cancel_pending", requestId, by, inFlight: "wait" });
+            return { request: patched, formations: this.formations.list({ requestId }), pending: true };
+          }
+        }
+        return { ...await this.#finalizeEnd(requestId, HELP_STATUS.CANCELLED, { by, reason, inFlight }), deduplicated: false };
+      }
+      async fail(requestId, { by = "system", reason = "collaboration failed", inFlight = "cancel" } = {}) {
+        return this.#finalizeEnd(requestId, HELP_STATUS.FAILED, { by, reason, inFlight });
+      }
+      /** 周期推进：邀请过期→切候选/结束；请求过期；编队过期；子任务同步/超时；wait 取消收尾 */
+      async tick({ now: now2 = Date.now() } = {}) {
+        const summary = { expiredInvitations: [], nextInvitations: [], expiredRequests: [], expiredFormations: [], subtaskSync: [], timedOutSubtasks: [], pendingCancelFinalized: [] };
+        for (const inv of this.invitations.tickExpired(now2)) {
+          summary.expiredInvitations.push(inv.invitationId);
+          let request;
+          try {
+            request = this.requests.get(inv.requestId);
+          } catch {
+            continue;
+          }
+          if (request.status !== HELP_STATUS.INVITING) continue;
+          const pending = this.invitations.list({ requestId: request.requestId, active: true });
+          if (pending.length) continue;
+          const next = await this.#inviteNext(request, { now: now2 });
+          if (next) summary.nextInvitations.push(next.invitationId);
+          else {
+            try {
+              this.requests.transition(request.requestId, HELP_STATUS.FAILED, { by: "system", note: "invitation timeout, no more candidates", failureReason: "NO_CANDIDATE" });
+            } catch {
+            }
+          }
+        }
+        for (const r of this.requests.tickExpired(now2)) {
+          summary.expiredRequests.push(r.requestId);
+          try {
+            for (const inv of this.invitations.list({ requestId: r.requestId, active: true })) {
+              try {
+                this.invitations.cancel(inv.invitationId, { by: "system", reason: "request expired" });
+              } catch {
+              }
+            }
+            const formations = this.formations.list({ requestId: r.requestId });
+            for (const f of formations) {
+              if ([FORMATION_STATUS.ACTIVE, FORMATION_STATUS.PAUSED].includes(f.status)) {
+                const revoke = await this.formations.revokePermissions(f.formationId, { by: "system", reason: "request expired", revokeHook: this.revokeHook });
+                if (!revoke.ok) {
+                  this.#audit({ action: "collab.revoke_failed", requestId: r.requestId, formationId: f.formationId, alert: "HIGH_PRIORITY_REVOCATION_FAILED" });
+                  continue;
+                }
+                this.formations.transition(f.formationId, FORMATION_STATUS.EXPIRED, { by: "system", note: "request expired", closeReason: "EXPIRED" });
+              }
+            }
+          } catch {
+          }
+        }
+        for (const f of this.formations.tickExpired(now2)) {
+          summary.expiredFormations.push(f.formationId);
+          const r = this.requests.list({ active: true }).find((x) => x.requestId === f.requestId);
+          if (r) {
+            try {
+              await this.#finalizeEnd(r.requestId, HELP_STATUS.EXPIRED, { by: "system", reason: "formation expired" });
+            } catch {
+            }
+          }
+        }
+        try {
+          const st = this.subtasks.tick({ now: now2 });
+          summary.subtaskSync = st.synced;
+          summary.timedOutSubtasks = st.timedOut.map((s) => s.subtaskId);
+        } catch {
+        }
+        for (const r of this.requests.list({ active: true })) {
+          if (!r.pendingCancel) continue;
+          const fids = this.formations.list({ requestId: r.requestId }).map((f) => f.formationId);
+          if (this.subtasks.inFlightCount(fids) === 0) {
+            try {
+              await this.#finalizeEnd(r.requestId, HELP_STATUS.CANCELLED, { by: r.pendingCancel.by, reason: r.pendingCancel.reason ?? "cancel finalized", inFlight: "wait" });
+              summary.pendingCancelFinalized.push(r.requestId);
+            } catch {
+            }
+          }
+        }
+        return summary;
+      }
+      /** 给界面/HTTP 的只读快照（全部来自真实持久化状态） */
+      snapshot({ limit = 50 } = {}) {
+        return {
+          policy: clone9(this.invitationPolicy),
+          formationPolicy: clone9(this.formations.policy),
+          requests: this.requests.list({ limit }),
+          invitations: this.invitations.list().slice(0, limit),
+          formations: this.formations.list().slice(0, limit),
+          subtasks: this.subtasks.list().slice(0, limit),
+          updatedAt: nowIso7()
+        };
+      }
+    };
+  }
+});
+
 // src/panel/activity.mjs
-import { appendFileSync as appendFileSync4, existsSync as existsSync16, readFileSync as readFileSync14, readdirSync as readdirSync2, statSync as statSync6 } from "node:fs";
-import { createHash as createHash5 } from "node:crypto";
+import { appendFileSync as appendFileSync9, existsSync as existsSync21, readFileSync as readFileSync19, readdirSync as readdirSync2, statSync as statSync6 } from "node:fs";
+import { createHash as createHash8 } from "node:crypto";
 import { execFile } from "node:child_process";
-import { join as join11, relative, resolve as resolve4 } from "node:path";
+import { join as join13, relative, resolve as resolve4 } from "node:path";
 import { promisify } from "node:util";
 function hhmm(iso) {
   const d = new Date(iso);
@@ -7625,14 +9558,14 @@ function appendActivity(sessionDir, record) {
     throw new Error(`\u672A\u77E5\u7684\u52A8\u6001\u7C7B\u578B\uFF1A${record?.kind ?? "(\u7A7A)"}`);
   }
   const line = JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), ...record }) + "\n";
-  appendFileSync4(join11(sessionDir, ACTIVITY_FILE), line, "utf8");
+  appendFileSync9(join13(sessionDir, ACTIVITY_FILE), line, "utf8");
   return record;
 }
 function readActivity(sessionDir) {
-  const file = join11(sessionDir, ACTIVITY_FILE);
-  if (!existsSync16(file)) return [];
+  const file = join13(sessionDir, ACTIVITY_FILE);
+  if (!existsSync21(file)) return [];
   const out = [];
-  for (const line of readFileSync14(file, "utf8").split("\n")) {
+  for (const line of readFileSync19(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
       const rec = JSON.parse(line);
@@ -7659,7 +9592,7 @@ function extractConclusion(text3) {
   return "";
 }
 function scopeOf(task, sessionDir) {
-  const workspace = task?.workspace ? resolve4(task.workspace) : join11(sessionDir, "artifacts");
+  const workspace = task?.workspace ? resolve4(task.workspace) : join13(sessionDir, "artifacts");
   const allowedPaths = Array.isArray(task?.allowedPaths) ? task.allowedPaths.map(toPosix) : [];
   const rel = toPosix(relative(workspace, sessionDir));
   const ignore = rel && !rel.startsWith("..") ? [`${rel.replace(/\/+$/, "")}/`] : [];
@@ -7682,9 +9615,9 @@ function readSmall(abs, budget) {
     return { hash: `size:${st.size}`, lines: null };
   }
   try {
-    const buf = readFileSync14(abs);
+    const buf = readFileSync19(abs);
     budget.left -= buf.length;
-    return { hash: createHash5("sha1").update(buf).digest("hex"), lines: countLines(buf) };
+    return { hash: createHash8("sha1").update(buf).digest("hex"), lines: countLines(buf) };
   } catch {
     return null;
   }
@@ -7781,7 +9714,7 @@ async function snapshotGit(scope) {
   const budget = { left: MAX_TOTAL_HASH_BYTES };
   for (const [path, entry] of files) {
     if (entry.status !== "?") continue;
-    const info = readSmall(join11(workspace, path), budget);
+    const info = readSmall(join13(workspace, path), budget);
     if (info) entry.lines = info.lines;
   }
   return { mode: "git", root: top, prefix, files, renames, commit, truncated, error: null };
@@ -7815,7 +9748,7 @@ function snapshotHash(scope) {
         return;
       }
       if (ent.isSymbolicLink()) continue;
-      const abs = join11(dir, ent.name);
+      const abs = join13(dir, ent.name);
       const rel = toPosix(relative(workspace, abs));
       if (isIgnored(rel, scope.ignore)) continue;
       if (ent.isDirectory()) {
@@ -7992,9 +9925,9 @@ function buildSummary({ objective, tasks = [], activity = [], currentTaskId = nu
   return text3;
 }
 function readJsonSafe(path, fallback = null) {
-  if (!existsSync16(path)) return fallback;
+  if (!existsSync21(path)) return fallback;
   try {
-    return JSON.parse(readFileSync14(path, "utf8"));
+    return JSON.parse(readFileSync19(path, "utf8"));
   } catch {
     return fallback;
   }
@@ -8064,8 +9997,8 @@ var init_activity = __esm({
           if (snap.mode === "git" && !scope.repo) this.#repos.set(scope.workspace, { top: snap.root, prefix: snap.prefix });
           this.#baselines.set(task.taskId, { snap, scope, sessionDir: session.dir });
           return buildSummary({
-            objective: readJsonSafe(join11(session.dir, "meta.json"), {})?.objective ?? "",
-            tasks: readJsonSafe(join11(session.dir, "tasks.json"), []) ?? [],
+            objective: readJsonSafe(join13(session.dir, "meta.json"), {})?.objective ?? "",
+            tasks: readJsonSafe(join13(session.dir, "tasks.json"), []) ?? [],
             activity: readActivity(session.dir),
             currentTaskId: task.taskId
           });
@@ -8102,8 +10035,8 @@ var init_activity = __esm({
               if (base.snap.commit) commit = { before: base.snap.commit, after: after.commit ?? null };
             }
             let summary = "";
-            if (result.verification && existsSync16(task.outputPath)) {
-              summary = extractConclusion(readFileSync14(task.outputPath, "utf8"));
+            if (result.verification && existsSync21(task.outputPath)) {
+              summary = extractConclusion(readFileSync19(task.outputPath, "utf8"));
             }
             const blocked = result.status === "blocked";
             appendActivity(session.dir, {
@@ -8128,14 +10061,14 @@ var init_activity = __esm({
 });
 
 // src/panel/workbench.mjs
-import { existsSync as existsSync17, mkdirSync as mkdirSync13, readFileSync as readFileSync15, readdirSync as readdirSync3, realpathSync as realpathSync2, renameSync as renameSync9, rmdirSync, statSync as statSync7, writeFileSync as writeFileSync12 } from "node:fs";
-import { basename as basename3, dirname as dirname13, extname, isAbsolute as isAbsolute3, join as join12, relative as relative2, resolve as resolve5, sep as sep3 } from "node:path";
+import { existsSync as existsSync22, mkdirSync as mkdirSync18, readFileSync as readFileSync20, readdirSync as readdirSync3, realpathSync as realpathSync2, renameSync as renameSync13, rmdirSync, statSync as statSync7, writeFileSync as writeFileSync16 } from "node:fs";
+import { basename as basename3, dirname as dirname17, extname, isAbsolute as isAbsolute4, join as join14, relative as relative2, resolve as resolve5, sep as sep3 } from "node:path";
 import { execFile as execFile2 } from "node:child_process";
 import { promisify as promisify2 } from "node:util";
 function readJsonSafe2(path, fallback = null) {
-  if (!existsSync17(path)) return fallback;
+  if (!existsSync22(path)) return fallback;
   try {
-    return JSON.parse(readFileSync15(path, "utf8"));
+    return JSON.parse(readFileSync20(path, "utf8"));
   } catch {
     return fallback;
   }
@@ -8173,7 +10106,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   const objective = String(body.objective ?? "").trim() || "\u5DE5\u4F5C\u53F0\u6D3E\u5355";
   const label = typeof body.sessionLabel === "string" && body.sessionLabel.trim() ? body.sessionLabel.trim().slice(0, 20) : "workbench";
   const session = createSessionDir(sessionsRoot, label, { create: false });
-  const artifactsDir = join12(session.dir, "artifacts");
+  const artifactsDir = join14(session.dir, "artifacts");
   const tasks = [];
   for (let i = 0; i < body.tasks.length; i++) {
     const raw = body.tasks[i];
@@ -8190,8 +10123,8 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
     }
     let outputPath = String(raw.outputPath ?? "").trim();
     if (!outputPath) {
-      outputPath = join12(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
-    } else if (!isAbsolute3(outputPath)) {
+      outputPath = join14(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
+    } else if (!isAbsolute4(outputPath)) {
       if (outputPath.includes(":")) {
         return { status: 400, payload: { error: `tasks[${i}].outputPath \u76F8\u5BF9\u8DEF\u5F84\u4E0D\u80FD\u5E26\u76D8\u7B26\uFF1A${outputPath}`, field: "outputPath", index: i } };
       }
@@ -8287,8 +10220,8 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
     }
   };
   try {
-    mkdirSync13(artifactsDir, { recursive: true });
-    writeFileSync12(join12(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
+    mkdirSync18(artifactsDir, { recursive: true });
+    writeFileSync16(join14(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
     jobs.start({
       sessionId: session.id,
       dir: session.dir,
@@ -8325,7 +10258,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   const review = body.autoReview;
   if (review && typeof review === "object" && review.driverId) {
     try {
-      writeFileSync12(join12(session.dir, "auto-review.json"), JSON.stringify({
+      writeFileSync16(join14(session.dir, "auto-review.json"), JSON.stringify({
         state: "pending",
         driverId: String(review.driverId).slice(0, 80),
         duty: typeof review.duty === "string" ? review.duty.slice(0, 600) : "",
@@ -8443,21 +10376,21 @@ function readArtifactFile(sessionDir, taskId) {
   if (typeof taskId !== "string" || !taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
-  const tasks = readJsonSafe2(join12(sessionDir, "tasks.json")) ?? [];
+  const tasks = readJsonSafe2(join14(sessionDir, "tasks.json")) ?? [];
   const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename3(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!raw) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
   const file = resolve5(String(raw.outputPath ?? ""));
   if (!inside(file, sessionDir)) {
     return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${raw.outputPath}`, code: "path-escape" } };
   }
-  if (!existsSync17(file) || !statSync7(file).isFile()) {
+  if (!existsSync22(file) || !statSync7(file).isFile()) {
     return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${raw.outputPath}` } };
   }
   const ext = extname(file).toLowerCase();
   if (BINARY_EXTS.has(ext)) {
     return { status: 415, payload: { error: `\u4E8C\u8FDB\u5236\u4EA7\u7269\uFF08${ext}\uFF09\u672C\u9636\u6BB5\u4E0D\u652F\u6301\u5728\u7EBF\u8BFB\u53D6`, code: "binary-unsupported" } };
   }
-  const buf = readFileSync15(file);
+  const buf = readFileSync20(file);
   if (buf.subarray(0, 8192).includes(0)) {
     return { status: 415, payload: { error: "\u4EA7\u7269\u542B NUL \u5B57\u8282\uFF0C\u5224\u4E3A\u4E8C\u8FDB\u5236\uFF0C\u672C\u9636\u6BB5\u4E0D\u652F\u6301\u5728\u7EBF\u8BFB\u53D6", code: "binary-unsupported" } };
   }
@@ -8476,14 +10409,14 @@ function locateArtifactFile(sessionDir, taskId) {
   if (typeof taskId !== "string" || !taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
-  const tasks = readJsonSafe2(join12(sessionDir, "tasks.json")) ?? [];
+  const tasks = readJsonSafe2(join14(sessionDir, "tasks.json")) ?? [];
   const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename3(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!raw) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
   const file = resolve5(String(raw.outputPath ?? ""));
   if (!inside(file, sessionDir)) {
     return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${raw.outputPath}`, code: "path-escape" } };
   }
-  if (!existsSync17(file) || !statSync7(file).isFile()) {
+  if (!existsSync22(file) || !statSync7(file).isFile()) {
     return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${raw.outputPath}` } };
   }
   return { file, outputPath: String(raw.outputPath ?? "") };
@@ -8499,11 +10432,11 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
     if (/[\\/]/.test(raw) || raw === ".." || raw === "." || raw.includes("\0")) {
       return { status: 403, payload: { error: `\u4EA7\u7269\u540D\u4E0D\u5408\u6CD5\uFF1A${raw}`, code: "path-escape" } };
     }
-    const file2 = join12(sessionDir, "artifacts", raw);
+    const file2 = join14(sessionDir, "artifacts", raw);
     if (!inside(file2, sessionDir)) {
       return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${opts.name}`, code: "path-escape" } };
     }
-    if (!existsSync17(file2) || !statSync7(file2).isFile()) {
+    if (!existsSync22(file2) || !statSync7(file2).isFile()) {
       return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${opts.name}` } };
     }
     loc = { file: file2, outputPath: file2 };
@@ -8532,15 +10465,15 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
       "cache-control": "no-store",
       "x-content-type-options": "nosniff"
     },
-    body: readFileSync15(file)
+    body: readFileSync20(file)
   };
 }
 function listArtifacts(sessionDir) {
-  const dir = join12(sessionDir, "artifacts");
-  if (!existsSync17(dir) || !statSync7(dir).isDirectory()) {
+  const dir = join14(sessionDir, "artifacts");
+  if (!existsSync22(dir) || !statSync7(dir).isDirectory()) {
     return { status: 200, payload: { files: [], dir: relative2(sessionDir, dir) || "artifacts" } };
   }
-  const tasks = readJsonSafe2(join12(sessionDir, "tasks.json")) ?? [];
+  const tasks = readJsonSafe2(join14(sessionDir, "tasks.json")) ?? [];
   const byFile = /* @__PURE__ */ new Map();
   for (const t of tasks) {
     if (typeof t.outputPath !== "string" || !t.outputPath) continue;
@@ -8549,7 +10482,7 @@ function listArtifacts(sessionDir) {
   const files = [];
   for (const ent of readdirSync3(dir, { withFileTypes: true })) {
     if (!ent.isFile()) continue;
-    const full = join12(dir, ent.name);
+    const full = join14(dir, ent.name);
     if (!inside(full, sessionDir)) continue;
     let st;
     try {
@@ -8579,14 +10512,14 @@ async function readTaskDiff(sessionDir, taskId) {
   if (typeof taskId !== "string" || !taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
-  const tasks = readJsonSafe2(join12(sessionDir, "tasks.json")) ?? [];
+  const tasks = readJsonSafe2(join14(sessionDir, "tasks.json")) ?? [];
   const task = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename3(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!task) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
   if (!task.workspace) {
     return { status: 200, payload: { base: null, files: [], reason: "no-workspace", message: "\u8FD9\u6761\u4EFB\u52A1\u6CA1\u6709\u586B\u6539\u52A8\u76EE\u5F55\uFF0C\u53EA\u6709\u4F1A\u8BDD\u4EA7\u7269\uFF0C\u6CA1\u6709 git \u57FA\u7EBF" } };
   }
   const workspace = resolve5(String(task.workspace));
-  if (!existsSync17(workspace) || !statSync7(workspace).isDirectory()) {
+  if (!existsSync22(workspace) || !statSync7(workspace).isDirectory()) {
     return { status: 200, payload: { base: null, files: [], reason: "no-workspace", message: `\u6539\u52A8\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${task.workspace}` } };
   }
   const changes = readActivity(sessionDir).filter((r) => r.kind === "change" && r.taskId === taskId).sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
@@ -8604,7 +10537,7 @@ async function readTaskDiff(sessionDir, taskId) {
     return { status: 200, payload: { base: null, files: [], reason: "not-a-git-repo", message: `${hint}\uFF0C\u6CA1\u6709\u57FA\u7EBF\u53EF\u5BF9\u6BD4` } };
   }
   if (!top) return { status: 200, payload: { base: null, files: [], reason: "not-a-git-repo", message: "\u53D6\u4E0D\u5230\u4ED3\u5E93\u6839\u76EE\u5F55" } };
-  const paths = changed.slice(0, 40).map((f) => relative2(top, resolve5(workspace, String(f.path ?? ""))).replace(/\\/g, "/")).filter((p) => p && !p.startsWith("..") && !isAbsolute3(p));
+  const paths = changed.slice(0, 40).map((f) => relative2(top, resolve5(workspace, String(f.path ?? ""))).replace(/\\/g, "/")).filter((p) => p && !p.startsWith("..") && !isAbsolute4(p));
   if (!paths.length) {
     return { status: 200, payload: { base: "git HEAD", files: [], reason: "no-changes", message: "\u6539\u52A8\u6587\u4EF6\u90FD\u5728\u4ED3\u5E93\u5916\uFF0C\u65E0\u6CD5\u5BF9\u6BD4" } };
   }
@@ -8714,8 +10647,8 @@ var init_workbench = __esm({
         let held = false;
         while (!held) {
           try {
-            mkdirSync13(dirname13(this.lockPath), { recursive: true });
-            mkdirSync13(dir);
+            mkdirSync18(dirname17(this.lockPath), { recursive: true });
+            mkdirSync18(dir);
             held = true;
           } catch (e) {
             if (e.code !== "EEXIST") return { ok: false, error: e.message };
@@ -8826,8 +10759,8 @@ var init_workbench = __esm({
       #persist() {
         try {
           const tmp = `${this.lockPath}.tmp-${this.pid}`;
-          writeFileSync12(tmp, JSON.stringify(this.state ?? null, null, 2), "utf8");
-          renameSync9(tmp, this.lockPath);
+          writeFileSync16(tmp, JSON.stringify(this.state ?? null, null, 2), "utf8");
+          renameSync13(tmp, this.lockPath);
         } catch (error) {
           this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-persist-failed", error: error?.message ?? String(error) });
         }
@@ -9011,8 +10944,8 @@ data: ${JSON.stringify(payload)}
 });
 
 // src/panel/presets.mjs
-import { existsSync as existsSync18, mkdirSync as mkdirSync14, readFileSync as readFileSync16, renameSync as renameSync10, writeFileSync as writeFileSync13, copyFileSync } from "node:fs";
-import { dirname as dirname14, isAbsolute as isAbsolute4, join as join13 } from "node:path";
+import { existsSync as existsSync23, mkdirSync as mkdirSync19, readFileSync as readFileSync21, renameSync as renameSync14, writeFileSync as writeFileSync17, copyFileSync } from "node:fs";
+import { dirname as dirname18, isAbsolute as isAbsolute5, join as join15 } from "node:path";
 function builtinThreeRoles() {
   return {
     id: "builtin-three-roles",
@@ -9067,32 +11000,32 @@ function builtinThreeRoles() {
     updatedAt: null
   };
 }
-function str(v, max = 4e3) {
+function str6(v, max = 4e3) {
   return String(v ?? "").trim().slice(0, max);
 }
 function strArray(v, max = 40) {
   if (!Array.isArray(v)) return [];
-  return v.map((s) => str(s, 600)).filter(Boolean).slice(0, max);
+  return v.map((s) => str6(s, 600)).filter(Boolean).slice(0, max);
 }
 function modelEnforceable(driverKind) {
   return MODEL_ENFORCEABLE_KINDS.has(String(driverKind ?? ""));
 }
 function normalizeMember(raw, field) {
   if (!raw || typeof raw !== "object") throw new PresetError(`${field} \u5FC5\u987B\u662F\u5BF9\u8C61`, field);
-  const driverId = str(raw.driverId, 80);
+  const driverId = str6(raw.driverId, 80);
   if (!driverId) throw new PresetError(`${field}.driverId \u4E0D\u80FD\u4E3A\u7A7A`, `${field}.driverId`);
   return {
     driverId,
-    model: str(raw.model, 120),
+    model: str6(raw.model, 120),
     role: ROLES.includes(raw.role) ? raw.role : null,
     enabled: raw.enabled !== false
   };
 }
 function normalizeTeam2(raw) {
   if (!raw || typeof raw !== "object") throw new PresetError("\u56E2\u961F\u5FC5\u987B\u662F\u5BF9\u8C61", "root");
-  const id = str(raw.id, 64);
+  const id = str6(raw.id, 64);
   if (!PRESET_ID.test(id)) throw new PresetError(`\u56E2\u961F id \u975E\u6CD5\uFF1A${id}\uFF08\u5B57\u6BCD\u5F00\u5934\uFF0C\u4EC5\u5B57\u6BCD\u6570\u5B57_-\uFF09`, "id");
-  const name = str(raw.name, 80);
+  const name = str6(raw.name, 80);
   if (!name) throw new PresetError("\u56E2\u961F\u7F3A\u5C11\u540D\u79F0", "name");
   const members = Array.isArray(raw.members) ? raw.members.map((m, i) => normalizeMember(m, `members[${i}]`)) : [];
   if (!members.length) throw new PresetError("\u56E2\u961F\u81F3\u5C11\u8981\u9009\u4E00\u4E2A\u4EA7\u54C1\uFF08\u6210\u5458\uFF09", "members");
@@ -9101,42 +11034,42 @@ function normalizeTeam2(raw) {
     if (seen.has(m.driverId)) throw new PresetError(`\u540C\u4E00\u4E2A\u4EA7\u54C1\u4E0D\u80FD\u9009\u4E24\u6B21\uFF1A${m.driverId}`, "members");
     seen.add(m.driverId);
   }
-  return { id, name, note: str(raw.note, 600), members, updatedAt: raw.updatedAt ?? null };
+  return { id, name, note: str6(raw.note, 600), members, updatedAt: raw.updatedAt ?? null };
 }
 function normalizeRole2(raw, key) {
   const r = raw && typeof raw === "object" ? raw : {};
   return {
-    driverId: str(r.driverId, 80) || null,
-    model: str(r.model, 120),
-    suggest: str(r.suggest, 200),
-    duty: str(r.duty, 400),
-    forbid: str(r.forbid, 400)
+    driverId: str6(r.driverId, 80) || null,
+    model: str6(r.model, 120),
+    suggest: str6(r.suggest, 200),
+    duty: str6(r.duty, 400),
+    forbid: str6(r.forbid, 400)
   };
 }
 function normalizeTaskTemplate(raw, i) {
   if (!raw || typeof raw !== "object") throw new PresetError(`tasks[${i}] \u5FC5\u987B\u662F\u5BF9\u8C61`, `tasks[${i}]`);
-  const title = str(raw.title, 200);
+  const title = str6(raw.title, 200);
   if (!title) throw new PresetError(`tasks[${i}] \u7F3A\u6807\u9898`, `tasks[${i}].title`);
-  const workspace = str(raw.workspace, 1e3);
-  if (workspace && !isAbsolute4(workspace)) throw new PresetError(`tasks[${i}].workspace \u5FC5\u987B\u662F\u7EDD\u5BF9\u8DEF\u5F84\uFF1A${workspace}`, `tasks[${i}].workspace`);
+  const workspace = str6(raw.workspace, 1e3);
+  if (workspace && !isAbsolute5(workspace)) throw new PresetError(`tasks[${i}].workspace \u5FC5\u987B\u662F\u7EDD\u5BF9\u8DEF\u5F84\uFF1A${workspace}`, `tasks[${i}].workspace`);
   const allowedPaths = [];
   for (const item of Array.isArray(raw.allowedPaths) ? raw.allowedPaths : []) {
     const rawItem = String(item ?? "").trim();
     const value = rawItem.replace(/\\/g, "/").replace(/\/+$/, "");
     if (!value) continue;
-    if (isAbsolute4(rawItem) || /^[A-Za-z]:/.test(value) || value.split("/").includes("..")) {
+    if (isAbsolute5(rawItem) || /^[A-Za-z]:/.test(value) || value.split("/").includes("..")) {
       throw new PresetError(`tasks[${i}].allowedPaths \u5FC5\u987B\u662F\u76F8\u5BF9\u6539\u52A8\u76EE\u5F55\u7684\u8DEF\u5F84\uFF0C\u4E0D\u80FD\u662F\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u4E5F\u4E0D\u80FD\u5E26 ..\uFF1A${item}`, `tasks[${i}].allowedPaths`);
     }
     if (!allowedPaths.includes(value)) allowedPaths.push(value);
   }
-  const role = str(raw.role, 20).toLowerCase();
+  const role = str6(raw.role, 20).toLowerCase();
   if (role && !ROLES.includes(role)) throw new PresetError(`tasks[${i}].role \u53EA\u80FD\u662F ${ROLES.join(" / ")}`, `tasks[${i}].role`);
   return {
     title,
-    brief: str(raw.brief, 8e3),
+    brief: str6(raw.brief, 8e3),
     caps: strArray(raw.caps, 12),
     permission: ["read", "write", "irreversible"].includes(raw.permission) ? raw.permission : "write",
-    output: str(raw.output, 300),
+    output: str6(raw.output, 300),
     minBytes: Number.isFinite(Number(raw.minBytes)) && Number(raw.minBytes) > 0 ? Number(raw.minBytes) : 1,
     mustContain: strArray(raw.mustContain, 20),
     workspace,
@@ -9146,9 +11079,9 @@ function normalizeTaskTemplate(raw, i) {
 }
 function normalizePlan(raw) {
   if (!raw || typeof raw !== "object") throw new PresetError("\u65B9\u6848\u5FC5\u987B\u662F\u5BF9\u8C61", "root");
-  const id = str(raw.id, 64);
+  const id = str6(raw.id, 64);
   if (!PRESET_ID.test(id)) throw new PresetError(`\u65B9\u6848 id \u975E\u6CD5\uFF1A${id}\uFF08\u5B57\u6BCD\u5F00\u5934\uFF0C\u4EC5\u5B57\u6BCD\u6570\u5B57_-\uFF09`, "id");
-  const name = str(raw.name, 80);
+  const name = str6(raw.name, 80);
   if (!name) throw new PresetError("\u65B9\u6848\u7F3A\u5C11\u540D\u79F0", "name");
   const rolesRaw = raw.roles && typeof raw.roles === "object" ? raw.roles : {};
   const roles = {};
@@ -9157,17 +11090,17 @@ function normalizePlan(raw) {
     id,
     name,
     builtin: false,
-    note: str(raw.note, 1200),
-    objective: str(raw.objective, 600),
+    note: str6(raw.note, 1200),
+    objective: str6(raw.objective, 600),
     roles,
     allowFallbackReview: raw.allowFallbackReview === true,
     gates: Array.isArray(raw.gates) ? raw.gates.slice(0, 20).map((g, i) => ({
-      id: str(g?.id, 64) || `gate-${i + 1}`,
-      label: str(g?.label, 300),
-      how: str(g?.how, 600),
-      driverId: str(g?.driverId, 80) || null,
+      id: str6(g?.id, 64) || `gate-${i + 1}`,
+      label: str6(g?.label, 300),
+      how: str6(g?.how, 600),
+      driverId: str6(g?.driverId, 80) || null,
       kind: g?.kind === "health" ? "health" : "manual",
-      onFail: str(g?.onFail, 200)
+      onFail: str6(g?.onFail, 200)
     })) : [],
     rules: strArray(raw.rules, 30),
     handoff: {
@@ -9175,11 +11108,11 @@ function normalizePlan(raw) {
       review: strArray(raw.handoff?.review, 12)
     },
     fallback: Array.isArray(raw.fallback) ? raw.fallback.slice(0, 20).map((f) => ({
-      when: str(f?.when, 200),
-      then: str(f?.then, 400)
+      when: str6(f?.when, 200),
+      then: str6(f?.then, 400)
     })) : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks.slice(0, 20).map(normalizeTaskTemplate) : [],
-    teamId: str(raw.teamId, 64) || null,
+    teamId: str6(raw.teamId, 64) || null,
     updatedAt: raw.updatedAt ?? null
   };
   const v = validatePlanRoles(plan);
@@ -9312,8 +11245,8 @@ ${handoffLines.join("\n")}` : ""
     ...wantsReview ? {
       autoReview: {
         driverId: reviewer,
-        duty: str(plan.roles.review.duty, 600),
-        forbid: str(plan.roles.review.forbid, 600),
+        duty: str6(plan.roles.review.duty, 600),
+        forbid: str6(plan.roles.review.forbid, 600),
         handoff: plan.handoff?.review ?? []
       }
     } : {}
@@ -9349,9 +11282,9 @@ var init_presets = __esm({
         this.load();
       }
       load() {
-        if (!existsSync18(this.path)) return this.data;
+        if (!existsSync23(this.path)) return this.data;
         try {
-          const raw = JSON.parse(readFileSync16(this.path, "utf8"));
+          const raw = JSON.parse(readFileSync21(this.path, "utf8"));
           this.data = {
             version: 1,
             teams: Array.isArray(raw.teams) ? raw.teams : [],
@@ -9370,16 +11303,16 @@ var init_presets = __esm({
       }
       /** 原子写：先写 .tmp 再 rename，覆盖前留 .bak。 */
       save() {
-        mkdirSync14(dirname14(this.path), { recursive: true });
-        if (existsSync18(this.path)) {
+        mkdirSync19(dirname18(this.path), { recursive: true });
+        if (existsSync23(this.path)) {
           try {
             copyFileSync(this.path, `${this.path}.bak`);
           } catch {
           }
         }
         const tmp = `${this.path}.tmp`;
-        writeFileSync13(tmp, JSON.stringify(this.data, null, 2), "utf8");
-        renameSync10(tmp, this.path);
+        writeFileSync17(tmp, JSON.stringify(this.data, null, 2), "utf8");
+        renameSync14(tmp, this.path);
         return this.data;
       }
       // ---- 团队
@@ -9428,7 +11361,7 @@ var init_presets = __esm({
         return this.data.plans.find((p) => p.id === id) ?? null;
       }
       upsertPlan(raw) {
-        const id = str(raw?.id, 64);
+        const id = str6(raw?.id, 64);
         if (BUILTIN_PLANS.some((f) => f().id === id)) {
           throw new PresetError("\u5185\u7F6E\u65B9\u6848\u53EA\u8BFB\uFF0C\u8BF7\u7528\u300C\u590D\u5236\u4E3A\u81EA\u5B9A\u4E49\u300D\u518D\u6539", "id");
         }
@@ -9490,10 +11423,10 @@ var init_presets = __esm({
 });
 
 // src/panel/agentTasks.mjs
-import { existsSync as existsSync19, mkdirSync as mkdirSync15, readFileSync as readFileSync17, renameSync as renameSync11, writeFileSync as writeFileSync14, copyFileSync as copyFileSync2 } from "node:fs";
-import { dirname as dirname15 } from "node:path";
+import { existsSync as existsSync24, mkdirSync as mkdirSync20, readFileSync as readFileSync22, renameSync as renameSync15, writeFileSync as writeFileSync18, copyFileSync as copyFileSync2 } from "node:fs";
+import { dirname as dirname19 } from "node:path";
 function normalizeStatus2(s) {
-  const v = str2(s, 20);
+  const v = str7(s, 20);
   if (!v) return "pending";
   if (!RUN_TASK_STATUS.includes(v)) {
     throw new AgentTaskError(`\u672A\u77E5\u72B6\u6001\uFF1A${v}\uFF08\u53EF\u7528\uFF1A${RUN_TASK_STATUS.join("/")}\uFF09`, "status");
@@ -9512,7 +11445,7 @@ function progressOf(run) {
   const percent = effective > 0 ? Math.round(completed / effective * 100) : 0;
   return { total, completed, deleted, running, blocked, pending, effective, percent, allDone: effective > 0 && completed === effective };
 }
-var RUN_TASK_STATUS, AgentTaskError, str2, now, AgentTaskStore;
+var RUN_TASK_STATUS, AgentTaskError, str7, now, AgentTaskStore;
 var init_agentTasks = __esm({
   "src/panel/agentTasks.mjs"() {
     RUN_TASK_STATUS = ["pending", "in_progress", "completed", "blocked", "deleted"];
@@ -9524,7 +11457,7 @@ var init_agentTasks = __esm({
         this.status = 400;
       }
     };
-    str2 = (v, max = 500) => String(v ?? "").trim().slice(0, max);
+    str7 = (v, max = 500) => String(v ?? "").trim().slice(0, max);
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     AgentTaskStore = class {
       /**
@@ -9542,9 +11475,9 @@ var init_agentTasks = __esm({
         this.load();
       }
       load() {
-        if (!existsSync19(this.path)) return this.data;
+        if (!existsSync24(this.path)) return this.data;
         try {
-          const raw = JSON.parse(readFileSync17(this.path, "utf8"));
+          const raw = JSON.parse(readFileSync22(this.path, "utf8"));
           this.data = { version: 1, runs: Array.isArray(raw.runs) ? raw.runs : [] };
         } catch (error) {
           try {
@@ -9557,16 +11490,16 @@ var init_agentTasks = __esm({
         return this.data;
       }
       save() {
-        mkdirSync15(dirname15(this.path), { recursive: true });
-        if (existsSync19(this.path)) {
+        mkdirSync20(dirname19(this.path), { recursive: true });
+        if (existsSync24(this.path)) {
           try {
             copyFileSync2(this.path, `${this.path}.bak`);
           } catch {
           }
         }
         const tmp = `${this.path}.tmp`;
-        writeFileSync14(tmp, JSON.stringify(this.data, null, 2), "utf8");
-        renameSync11(tmp, this.path);
+        writeFileSync18(tmp, JSON.stringify(this.data, null, 2), "utf8");
+        renameSync15(tmp, this.path);
       }
       #emit(run) {
         this.save();
@@ -9592,11 +11525,11 @@ var init_agentTasks = __esm({
       }
       /** 新建批次（同 id 视为重置该批次的任务清单）。 */
       startRun({ id, title, note = "", tasks = [] }) {
-        const rid = str2(id, 80);
+        const rid = str7(id, 80);
         if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]{0,79}$/u.test(rid)) throw new AgentTaskError(`\u6279\u6B21 id \u975E\u6CD5\uFF1A${rid}`, "id");
-        const t = str2(title, 200);
+        const t = str7(title, 200);
         if (!t) throw new AgentTaskError("\u6279\u6B21\u7F3A\u5C11\u6807\u9898", "title");
-        const run = { id: rid, title: t, note: str2(note, 1e3), createdAt: now(), updatedAt: now(), tasks: [] };
+        const run = { id: rid, title: t, note: str7(note, 1e3), createdAt: now(), updatedAt: now(), tasks: [] };
         const i = this.data.runs.findIndex((x) => x.id === rid);
         if (i >= 0) this.data.runs.splice(i, 1);
         this.data.runs.unshift(run);
@@ -9610,7 +11543,7 @@ var init_agentTasks = __esm({
         if (!Array.isArray(incoming)) throw new AgentTaskError("tasks \u5FC5\u987B\u662F\u6570\u7EC4", "tasks");
         incoming.forEach((raw, idx) => {
           if (!raw || typeof raw !== "object") throw new AgentTaskError(`tasks[${idx}] \u5FC5\u987B\u662F\u5BF9\u8C61`, `tasks[${idx}]`);
-          const tid = str2(raw.id, 80);
+          const tid = str7(raw.id, 80);
           if (!tid) throw new AgentTaskError(`tasks[${idx}] \u7F3A\u5C11 id`, `tasks[${idx}].id`);
           const status = normalizeStatus2(raw.status);
           let t = run.tasks.find((x) => x.id === tid);
@@ -9618,9 +11551,9 @@ var init_agentTasks = __esm({
             t = { id: tid, subject: "", status: "pending", detail: "", activeForm: "", createdAt: now(), startedAt: null, endedAt: null };
             run.tasks.push(t);
           }
-          if (raw.subject != null) t.subject = str2(raw.subject, 300);
-          if (raw.detail != null) t.detail = str2(raw.detail, 2e3);
-          if (raw.activeForm != null) t.activeForm = str2(raw.activeForm, 120);
+          if (raw.subject != null) t.subject = str7(raw.subject, 300);
+          if (raw.detail != null) t.detail = str7(raw.detail, 2e3);
+          if (raw.activeForm != null) t.activeForm = str7(raw.activeForm, 120);
           if (!t.subject) t.subject = tid;
           this.#transition(t, status);
         });
@@ -9651,8 +11584,8 @@ var init_agentTasks = __esm({
       push({ id, title, note, tasks }) {
         const existing = this.data.runs.find((x) => x.id === id);
         if (!existing) return this.startRun({ id, title: title ?? id, note, tasks: tasks ?? [] });
-        if (title) existing.title = str2(title, 200);
-        if (note != null) existing.note = str2(note, 1e3);
+        if (title) existing.title = str7(title, 200);
+        if (note != null) existing.note = str7(note, 1e3);
         this.#merge(existing, tasks ?? []);
         this.#emit(existing);
         return this.decorate(existing);
@@ -9662,8 +11595,8 @@ var init_agentTasks = __esm({
 });
 
 // src/panel/memberBindings.mjs
-import { existsSync as existsSync20, mkdirSync as mkdirSync16, readFileSync as readFileSync18, renameSync as renameSync12, writeFileSync as writeFileSync15, copyFileSync as copyFileSync3 } from "node:fs";
-import { dirname as dirname16 } from "node:path";
+import { existsSync as existsSync25, mkdirSync as mkdirSync21, readFileSync as readFileSync23, renameSync as renameSync16, writeFileSync as writeFileSync19, copyFileSync as copyFileSync3 } from "node:fs";
+import { dirname as dirname20 } from "node:path";
 function text2(value, field, max, { required = true } = {}) {
   const out = String(value ?? "").trim();
   if (!out) {
@@ -9706,9 +11639,9 @@ var init_memberBindings = __esm({
         this.load();
       }
       load() {
-        if (!existsSync20(this.path)) return this.data;
+        if (!existsSync25(this.path)) return this.data;
         try {
-          const raw = JSON.parse(readFileSync18(this.path, "utf8"));
+          const raw = JSON.parse(readFileSync23(this.path, "utf8"));
           const bindings = raw && typeof raw.bindings === "object" && raw.bindings && !Array.isArray(raw.bindings) ? raw.bindings : {};
           const clean = {};
           for (const [driverId, row] of Object.entries(bindings)) {
@@ -9732,16 +11665,16 @@ var init_memberBindings = __esm({
         return this.data;
       }
       save() {
-        mkdirSync16(dirname16(this.path), { recursive: true });
-        if (existsSync20(this.path)) {
+        mkdirSync21(dirname20(this.path), { recursive: true });
+        if (existsSync25(this.path)) {
           try {
             copyFileSync3(this.path, `${this.path}.bak`);
           } catch {
           }
         }
         const tmp = `${this.path}.tmp`;
-        writeFileSync15(tmp, JSON.stringify(this.data, null, 2), "utf8");
-        renameSync12(tmp, this.path);
+        writeFileSync19(tmp, JSON.stringify(this.data, null, 2), "utf8");
+        renameSync16(tmp, this.path);
       }
       list() {
         return Object.entries(this.data.bindings).map(([driverId, row]) => ({ driverId, ...row }));
@@ -9778,8 +11711,8 @@ var init_memberBindings = __esm({
 });
 
 // src/panel/autoReview.mjs
-import { existsSync as existsSync21, readFileSync as readFileSync19, writeFileSync as writeFileSync16 } from "node:fs";
-import { join as join14 } from "node:path";
+import { existsSync as existsSync26, readFileSync as readFileSync24, writeFileSync as writeFileSync20 } from "node:fs";
+import { join as join16 } from "node:path";
 function buildReviewBody({ execSessionId, objective, tasks = [], results = [], activity = [], autoReview }) {
   const resultOf = new Map(results.map((r) => [r.taskId, r]));
   const changeOf = new Map(activity.filter((r) => r.kind === "change").map((r) => [r.taskId, r]));
@@ -9791,7 +11724,7 @@ function buildReviewBody({ execSessionId, objective, tasks = [], results = [], a
     const c = changeOf.get(t.taskId) ?? null;
     const state = r.accepted ? "\u9A8C\u6536\u901A\u8FC7" : r.status === "pending" ? "\u5F85\u6279\u51C6" : r.status ? `\u6CA1\u6709\u901A\u8FC7\uFF08${r.status}\uFF09` : "\u6CA1\u6709\u6267\u884C";
     deliver.push(`- ${t.taskId} ${t.title}\uFF08${r.driverId ?? "\u6CA1\u6709\u6D3E\u7ED9\u6210\u5458"}\uFF0C${state}\uFF09`);
-    const conclusion = t.outputPath && existsSync21(t.outputPath) ? extractConclusion(readFileSync19(t.outputPath, "utf8")) : "";
+    const conclusion = t.outputPath && existsSync26(t.outputPath) ? extractConclusion(readFileSync24(t.outputPath, "utf8")) : "";
     if (conclusion) deliver.push(`  \u7ED3\u8BBA\uFF1A${conclusion}`);
     if (c?.collectError) deliver.push(`  \u6539\u52A8\uFF1A\u91C7\u96C6\u5931\u8D25\uFF1A${c.collectError}`);
     else if (c?.files?.length) {
@@ -9946,13 +11879,13 @@ var init_autoReview = __esm({
         this.#note(info.dir, `\u6CA1\u6709\u81EA\u52A8\u6D3E\u5BA1\u67E5\u5355\uFF1A${why}`);
       }
       #save(dir, patch) {
-        const file = join14(dir, "auto-review.json");
+        const file = join16(dir, "auto-review.json");
         let prev = {};
         try {
-          prev = JSON.parse(readFileSync19(file, "utf8"));
+          prev = JSON.parse(readFileSync24(file, "utf8"));
         } catch {
         }
-        writeFileSync16(file, JSON.stringify({ ...prev, ...patch }, null, 2), "utf8");
+        writeFileSync20(file, JSON.stringify({ ...prev, ...patch }, null, 2), "utf8");
       }
       #note(dir, summary) {
         try {
@@ -10930,8 +12863,8 @@ var init_prompt = __esm({
 });
 
 // src/room/store.mjs
-import { mkdirSync as mkdirSync17, appendFileSync as appendFileSync5, existsSync as existsSync22, readFileSync as readFileSync20, writeFileSync as writeFileSync17 } from "node:fs";
-import { join as join15 } from "node:path";
+import { mkdirSync as mkdirSync22, appendFileSync as appendFileSync10, existsSync as existsSync27, readFileSync as readFileSync25, writeFileSync as writeFileSync21 } from "node:fs";
+import { join as join17 } from "node:path";
 var RoomStore;
 var init_store = __esm({
   "src/room/store.mjs"() {
@@ -10940,14 +12873,14 @@ var init_store = __esm({
         this.rootDir = rootDir;
       }
       dirOf(roomId) {
-        return join15(this.rootDir, roomId);
+        return join17(this.rootDir, roomId);
       }
       /** 建房间：写 meta + 首批事件。已存在就报错，避免覆盖别人的历史。 */
       create(roomId, meta, events) {
         const dir = this.dirOf(roomId);
-        if (existsSync22(dir)) throw new Error(`\u623F\u95F4\u5DF2\u5B58\u5728\uFF1A${roomId}`);
-        mkdirSync17(dir, { recursive: true });
-        writeFileSync17(join15(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
+        if (existsSync27(dir)) throw new Error(`\u623F\u95F4\u5DF2\u5B58\u5728\uFF1A${roomId}`);
+        mkdirSync22(dir, { recursive: true });
+        writeFileSync21(join17(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
         this.append(roomId, events);
         return dir;
       }
@@ -10955,15 +12888,15 @@ var init_store = __esm({
         if (!events?.length) return;
         const dir = this.dirOf(roomId);
         const lines = events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-        appendFileSync5(join15(dir, "events.jsonl"), lines, "utf8");
+        appendFileSync10(join17(dir, "events.jsonl"), lines, "utf8");
       }
       load(roomId) {
         const dir = this.dirOf(roomId);
-        const metaPath = join15(dir, "meta.json");
-        const eventsPath = join15(dir, "events.jsonl");
-        if (!existsSync22(metaPath)) throw new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\uFF1A${roomId}`);
-        const meta = JSON.parse(readFileSync20(metaPath, "utf8"));
-        const raw = existsSync22(eventsPath) ? readFileSync20(eventsPath, "utf8") : "";
+        const metaPath = join17(dir, "meta.json");
+        const eventsPath = join17(dir, "events.jsonl");
+        if (!existsSync27(metaPath)) throw new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\uFF1A${roomId}`);
+        const meta = JSON.parse(readFileSync25(metaPath, "utf8"));
+        const raw = existsSync27(eventsPath) ? readFileSync25(eventsPath, "utf8") : "";
         const events = raw.split("\n").filter(Boolean).map((line, i) => {
           try {
             return JSON.parse(line);
@@ -12668,8 +14601,8 @@ var init_workbenchClient = __esm({
 });
 
 // src/room/taskAgent.mjs
-import { appendFileSync as appendFileSync6, mkdirSync as mkdirSync18 } from "node:fs";
-import { join as join16 } from "node:path";
+import { appendFileSync as appendFileSync11, mkdirSync as mkdirSync23 } from "node:fs";
+import { join as join18 } from "node:path";
 function deliveryContract(pending, light = false) {
   const allowed = pending?.allowedActions ?? [];
   if (light) {
@@ -12727,7 +14660,7 @@ var init_taskAgent = __esm({
     JsonlTurnLedger = class {
       constructor(dir) {
         this.dir = dir;
-        this.path = join16(dir, "turns.jsonl");
+        this.path = join18(dir, "turns.jsonl");
       }
       /**
        * 只记元数据。不记 view.private、不记角色、不记 prompt 原文——
@@ -12748,8 +14681,8 @@ var init_taskAgent = __esm({
           attempt: entry.attempt ?? 1,
           error: entry.error ?? null
         };
-        mkdirSync18(this.dir, { recursive: true });
-        appendFileSync6(this.path, `${JSON.stringify(record)}
+        mkdirSync23(this.dir, { recursive: true });
+        appendFileSync11(this.path, `${JSON.stringify(record)}
 `, "utf8");
         return record;
       }
@@ -13066,30 +14999,30 @@ var init_conversationResolve = __esm({
 
 // src/room/manualAgent.mjs
 import {
-  existsSync as existsSync23,
-  mkdirSync as mkdirSync19,
-  readFileSync as readFileSync21,
-  renameSync as renameSync13,
+  existsSync as existsSync28,
+  mkdirSync as mkdirSync24,
+  readFileSync as readFileSync26,
+  renameSync as renameSync17,
   unlinkSync,
-  writeFileSync as writeFileSync18
+  writeFileSync as writeFileSync22
 } from "node:fs";
-import { join as join17 } from "node:path";
-import { randomUUID as randomUUID9 } from "node:crypto";
+import { join as join19 } from "node:path";
+import { randomUUID as randomUUID13 } from "node:crypto";
 function sleep4(ms) {
   return new Promise((resolve8) => setTimeout(resolve8, ms));
 }
 function writeJsonAtomic2(file, value) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync18(tmp, `${JSON.stringify(value, null, 2)}
+  writeFileSync22(tmp, `${JSON.stringify(value, null, 2)}
 `, "utf8");
   try {
-    renameSync13(tmp, file);
+    renameSync17(tmp, file);
   } catch (error) {
     try {
       unlinkSync(file);
     } catch {
     }
-    renameSync13(tmp, file);
+    renameSync17(tmp, file);
   }
 }
 function removeIfExists(file) {
@@ -13122,13 +15055,13 @@ var init_manualAgent = __esm({
         this.timeoutMs = timeoutMs;
         this.now = now2;
         this.onPending = onPending;
-        this.dir = join17(roomDir, "manual");
-        this.pendingPath = join17(this.dir, "pending.json");
-        this.actionPath = join17(this.dir, "action.json");
+        this.dir = join19(roomDir, "manual");
+        this.pendingPath = join19(this.dir, "pending.json");
+        this.actionPath = join19(this.dir, "action.json");
       }
       async act({ prompt, view }) {
-        mkdirSync19(this.dir, { recursive: true });
-        const actionId = randomUUID9();
+        mkdirSync24(this.dir, { recursive: true });
+        const actionId = randomUUID13();
         removeIfExists(this.actionPath);
         writeJsonAtomic2(this.pendingPath, {
           actionId,
@@ -13160,10 +15093,10 @@ var init_manualAgent = __esm({
             throw error;
           }
           await sleep4(this.pollMs);
-          if (!existsSync23(this.actionPath)) continue;
+          if (!existsSync28(this.actionPath)) continue;
           let action;
           try {
-            action = JSON.parse(readFileSync21(this.actionPath, "utf8"));
+            action = JSON.parse(readFileSync26(this.actionPath, "utf8"));
           } catch {
             continue;
           }
@@ -13262,8 +15195,8 @@ var init_room = __esm({
 });
 
 // src/panel/fleet.mjs
-import { existsSync as existsSync24, readFileSync as readFileSync22, readdirSync as readdirSync4 } from "node:fs";
-import { join as join18 } from "node:path";
+import { existsSync as existsSync29, readFileSync as readFileSync27, readdirSync as readdirSync4 } from "node:fs";
+import { join as join20 } from "node:path";
 function readFleet(sessionsRoot, { limit = 80 } = {}) {
   const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 300) : 80;
   let names = [];
@@ -13277,21 +15210,21 @@ function readFleet(sessionsRoot, { limit = 80 } = {}) {
   const tasks = [];
   const skipped = { noLedger: 0, badLines: 0 };
   for (const sessionId of picked) {
-    const dir = join18(sessionsRoot, sessionId);
-    const ledgerPath = join18(dir, "ledger.jsonl");
-    if (!existsSync24(ledgerPath)) {
+    const dir = join20(sessionsRoot, sessionId);
+    const ledgerPath = join20(dir, "ledger.jsonl");
+    if (!existsSync29(ledgerPath)) {
       skipped.noLedger += 1;
       continue;
     }
     let label = sessionId;
     try {
-      const meta = JSON.parse(readFileSync22(join18(dir, "meta.json"), "utf8"));
+      const meta = JSON.parse(readFileSync27(join20(dir, "meta.json"), "utf8"));
       label = String(meta.objective ?? meta.label ?? sessionId).trim() || sessionId;
     } catch {
     }
     let raw = "";
     try {
-      raw = readFileSync22(ledgerPath, "utf8");
+      raw = readFileSync27(ledgerPath, "utf8");
     } catch {
       skipped.noLedger += 1;
       continue;
@@ -13327,7 +15260,7 @@ function readFleet(sessionsRoot, { limit = 80 } = {}) {
         });
         continue;
       }
-      const statusOf = TERMINAL[e.step];
+      const statusOf = TERMINAL4[e.step];
       if (!statusOf || !e.taskId) continue;
       let task = byTask.get(e.taskId);
       if (!task) {
@@ -13403,7 +15336,7 @@ function parseDirTime(name) {
   const at = Date.parse(`${iso}+08:00`);
   return Number.isFinite(at) ? at : null;
 }
-var DRIVER_LABELS, TERMINAL;
+var DRIVER_LABELS, TERMINAL4;
 var init_fleet = __esm({
   "src/panel/fleet.mjs"() {
     DRIVER_LABELS = {
@@ -13415,7 +15348,7 @@ var init_fleet = __esm({
       "mock-planner": "x1",
       "mock-writer": "x2"
     };
-    TERMINAL = {
+    TERMINAL4 = {
       "task.verified": (e) => e.ok === false ? "rejected" : "done",
       "task.failed": () => "failed",
       "task.blocked": () => "blocked",
@@ -13429,8 +15362,8 @@ var init_fleet = __esm({
 });
 
 // src/panel/conversations-usage.mjs
-import { existsSync as existsSync25, readFileSync as readFileSync23, readdirSync as readdirSync5 } from "node:fs";
-import { join as join19 } from "node:path";
+import { existsSync as existsSync30, readFileSync as readFileSync28, readdirSync as readdirSync5 } from "node:fs";
+import { join as join21 } from "node:path";
 function parseDirTime2(name) {
   const m = /^(\d{8})(\d{9})/.exec(String(name ?? ""));
   if (!m) return null;
@@ -13458,11 +15391,11 @@ function readConversationUsage(sessionsRoot, { limit = 300 } = {}) {
   const map = /* @__PURE__ */ new Map();
   let scanned = 0;
   for (const sessionId of picked) {
-    const p = join19(sessionsRoot, sessionId, "results.json");
-    if (!existsSync25(p)) continue;
+    const p = join21(sessionsRoot, sessionId, "results.json");
+    if (!existsSync30(p)) continue;
     let raw;
     try {
-      raw = JSON.parse(readFileSync23(p, "utf8"));
+      raw = JSON.parse(readFileSync28(p, "utf8"));
     } catch {
       continue;
     }
@@ -13522,9 +15455,9 @@ var init_conversations_usage = __esm({
 });
 
 // src/panel/server.mjs
-import { createReadStream, existsSync as existsSync26, mkdirSync as mkdirSync20, readFileSync as readFileSync24, readdirSync as readdirSync6, statSync as statSync8, writeFileSync as writeFileSync19 } from "node:fs";
+import { createReadStream, existsSync as existsSync31, mkdirSync as mkdirSync25, readFileSync as readFileSync29, readdirSync as readdirSync6, statSync as statSync8, writeFileSync as writeFileSync23 } from "node:fs";
 import { createServer } from "node:http";
-import { dirname as dirname17, extname as extname2, join as join20, resolve as resolve6, sep as sep4 } from "node:path";
+import { dirname as dirname21, extname as extname2, join as join22, resolve as resolve6, sep as sep4 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 function checkRequestSource(req) {
   const host = String(req.headers.host ?? "");
@@ -13564,7 +15497,7 @@ function resolveSessionDir(sessionsRoot, id) {
     err.code = "path-escape";
     throw err;
   }
-  if (!existsSync26(dir) || !statSync8(dir).isDirectory()) {
+  if (!existsSync31(dir) || !statSync8(dir).isDirectory()) {
     const err = new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${id}`);
     err.status = 404;
     err.code = "not-found";
@@ -13573,17 +15506,17 @@ function resolveSessionDir(sessionsRoot, id) {
   return dir;
 }
 function readJsonSafe3(path, fallback = null) {
-  if (!existsSync26(path)) return fallback;
+  if (!existsSync31(path)) return fallback;
   try {
-    return JSON.parse(readFileSync24(path, "utf8"));
+    return JSON.parse(readFileSync29(path, "utf8"));
   } catch {
     return fallback;
   }
 }
 function readLedgerTail(dir, limit = 80) {
-  const path = join20(dir, "ledger.jsonl");
-  if (!existsSync26(path)) return [];
-  const text3 = readFileSync24(path, "utf8");
+  const path = join22(dir, "ledger.jsonl");
+  if (!existsSync31(path)) return [];
+  const text3 = readFileSync29(path, "utf8");
   const lines = text3.split("\n").filter(Boolean);
   return lines.slice(-limit).map((line) => {
     try {
@@ -13594,9 +15527,9 @@ function readLedgerTail(dir, limit = 80) {
   });
 }
 function summarizeSession(dir) {
-  const meta = readJsonSafe3(join20(dir, "meta.json")) ?? {};
-  const results = readJsonSafe3(join20(dir, "results.json")) ?? [];
-  const approvals = readJsonSafe3(join20(dir, "approvals.json")) ?? [];
+  const meta = readJsonSafe3(join22(dir, "meta.json")) ?? {};
+  const results = readJsonSafe3(join22(dir, "results.json")) ?? [];
+  const approvals = readJsonSafe3(join22(dir, "approvals.json")) ?? [];
   const counts = {
     total: results.length,
     accepted: results.filter((r) => r.accepted).length,
@@ -13615,7 +15548,7 @@ function summarizeSession(dir) {
     discussion: meta.discussion ?? null,
     counts,
     pendingApprovals: pending.length,
-    hasSummary: existsSync26(join20(dir, "summary.md")),
+    hasSummary: existsSync31(join22(dir, "summary.md")),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0
   };
@@ -13628,10 +15561,10 @@ function describeJob(sessionsRoot, jobs, lock, id) {
     const { dir: _dir, ...rest2 } = rec;
     return { ...rest2, source: "memory" };
   }
-  const meta = readJsonSafe3(join20(dir, "meta.json")) ?? {};
-  const tasks = readJsonSafe3(join20(dir, "tasks.json")) ?? [];
-  const results = readJsonSafe3(join20(dir, "results.json"));
-  const approvals = readJsonSafe3(join20(dir, "approvals.json")) ?? [];
+  const meta = readJsonSafe3(join22(dir, "meta.json")) ?? {};
+  const tasks = readJsonSafe3(join22(dir, "tasks.json")) ?? [];
+  const results = readJsonSafe3(join22(dir, "results.json"));
+  const approvals = readJsonSafe3(join22(dir, "approvals.json")) ?? [];
   const snap = lock.snapshot();
   const lockedHere = Boolean(snap.busy && snap.sessionId === sessionId);
   const settled = Array.isArray(results) && results.length > 0;
@@ -13694,8 +15627,8 @@ function syncProgressFromLedger(agentTasks, sessionId, entry) {
   return true;
 }
 function listSessions(sessionsRoot) {
-  if (!existsSync26(sessionsRoot)) return [];
-  return readdirSync6(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN3.test(d.name)).map((d) => join20(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
+  if (!existsSync31(sessionsRoot)) return [];
+  return readdirSync6(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN3.test(d.name)).map((d) => join22(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
 }
 function listPendingApprovals(sessionsRoot) {
   const out = [];
@@ -13719,7 +15652,7 @@ function resolveRoomDir(sessionsRoot, id) {
     err.code = "bad-room-id";
     throw err;
   }
-  const root = resolve6(join20(sessionsRoot, "rooms"));
+  const root = resolve6(join22(sessionsRoot, "rooms"));
   const dir = resolve6(root, id);
   if (dir !== root && !dir.startsWith(root + sep4)) {
     const err = new Error(`\u623F\u95F4\u76EE\u5F55\u8D8A\u754C\uFF1A${id}`);
@@ -13730,10 +15663,10 @@ function resolveRoomDir(sessionsRoot, id) {
   return dir;
 }
 function readJsonlSafe(file) {
-  if (!existsSync26(file)) return [];
+  if (!existsSync31(file)) return [];
   let raw = "";
   try {
-    raw = readFileSync24(file, "utf8");
+    raw = readFileSync29(file, "utf8");
   } catch {
     return [];
   }
@@ -13749,16 +15682,16 @@ function readJsonlSafe(file) {
   return out;
 }
 function roomJsonSafe(file) {
-  if (!existsSync26(file)) return null;
+  if (!existsSync31(file)) return null;
   try {
-    return JSON.parse(readFileSync24(file, "utf8"));
+    return JSON.parse(readFileSync29(file, "utf8"));
   } catch {
     return null;
   }
 }
 function readManualPending(sessionsRoot, id) {
   const dir = resolveRoomDir(sessionsRoot, id);
-  const meta = roomJsonSafe(join20(dir, "meta.json"));
+  const meta = roomJsonSafe(join22(dir, "meta.json"));
   if (!meta) {
     const err = new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\u6216\u7F3A\u5C11 meta.json\uFF1A${id}`);
     err.status = 404;
@@ -13766,7 +15699,7 @@ function readManualPending(sessionsRoot, id) {
     throw err;
   }
   if (!MANUAL_FORMAT_IDS.includes(meta.rulesetId)) return { pending: null };
-  const p = roomJsonSafe(join20(dir, "manual", "pending.json"));
+  const p = roomJsonSafe(join22(dir, "manual", "pending.json"));
   if (!p) return { pending: null };
   return {
     pending: {
@@ -13806,7 +15739,7 @@ function submitManualSpeak(sessionsRoot, input = {}) {
     throw err;
   }
   const dir = resolveRoomDir(sessionsRoot, roomId);
-  const meta = roomJsonSafe(join20(dir, "meta.json"));
+  const meta = roomJsonSafe(join22(dir, "meta.json"));
   if (!meta) {
     const err = new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\u6216\u7F3A\u5C11 meta.json\uFF1A${roomId}`);
     err.status = 404;
@@ -13819,7 +15752,7 @@ function submitManualSpeak(sessionsRoot, input = {}) {
     err.code = "manual-not-supported";
     throw err;
   }
-  const pending = roomJsonSafe(join20(dir, "manual", "pending.json"));
+  const pending = roomJsonSafe(join22(dir, "manual", "pending.json"));
   if (!pending) {
     const err = new Error("\u5F53\u524D\u6CA1\u6709\u8F6E\u5230\u672C\u4EBA\u5E2D\u4F4D\uFF0C\u6216 pending \u5DF2\u88AB\u5904\u7406");
     err.status = 409;
@@ -13832,10 +15765,10 @@ function submitManualSpeak(sessionsRoot, input = {}) {
     err.code = "stale-manual-turn";
     throw err;
   }
-  const manualDir = join20(dir, "manual");
-  mkdirSync20(manualDir, { recursive: true });
+  const manualDir = join22(dir, "manual");
+  mkdirSync25(manualDir, { recursive: true });
   try {
-    writeFileSync19(join20(manualDir, "action.json"), `${JSON.stringify({
+    writeFileSync23(join22(manualDir, "action.json"), `${JSON.stringify({
       actionId,
       actorId,
       content,
@@ -13869,8 +15802,8 @@ function publicEvent(e) {
   };
 }
 function listRooms(sessionsRoot) {
-  const root = join20(sessionsRoot, "rooms");
-  if (!existsSync26(root)) return [];
+  const root = join22(sessionsRoot, "rooms");
+  if (!existsSync31(root)) return [];
   let entries = [];
   try {
     entries = readdirSync6(root, { withFileTypes: true });
@@ -13881,9 +15814,9 @@ function listRooms(sessionsRoot) {
   for (const ent of entries) {
     if (!ent.isDirectory()) continue;
     if (!ROOM_ID_PATTERN.test(ent.name)) continue;
-    const meta = roomJsonSafe(join20(root, ent.name, "meta.json"));
+    const meta = roomJsonSafe(join22(root, ent.name, "meta.json"));
     if (!meta) continue;
-    const events = readJsonlSafe(join20(root, ent.name, "events.jsonl"));
+    const events = readJsonlSafe(join22(root, ent.name, "events.jsonl"));
     const last = events.length ? events[events.length - 1] : null;
     const formMeta = getRoomFormat(meta.rulesetId);
     rooms.push({
@@ -13911,22 +15844,22 @@ function listRooms(sessionsRoot) {
 }
 function readRoom(sessionsRoot, id) {
   const dir = resolveRoomDir(sessionsRoot, id);
-  const meta = roomJsonSafe(join20(dir, "meta.json"));
+  const meta = roomJsonSafe(join22(dir, "meta.json"));
   if (!meta) {
     const err = new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\u6216\u7F3A\u5C11 meta.json\uFF1A${id}`);
     err.status = 404;
     err.code = "room-not-found";
     throw err;
   }
-  const eventsPath = join20(dir, "events.jsonl");
-  if (!existsSync26(eventsPath)) {
+  const eventsPath = join22(dir, "events.jsonl");
+  if (!existsSync31(eventsPath)) {
     const err = new Error(`\u623F\u95F4\u7F3A\u5C11 events.jsonl\uFF1A${id}`);
     err.status = 404;
     err.code = "room-events-missing";
     throw err;
   }
   const events = readJsonlSafe(eventsPath).map(publicEvent).filter(Boolean);
-  const turns = readJsonlSafe(join20(dir, "turns.jsonl")).map((t) => ({
+  const turns = readJsonlSafe(join22(dir, "turns.jsonl")).map((t) => ({
     at: t.at ?? null,
     round: t.round ?? null,
     phase: t.phase ?? null,
@@ -14008,11 +15941,11 @@ function createPanelServer(opts) {
     return 12 * 6e4;
   };
   const driverKindOf = (id) => controller.drivers.find((d) => d.id === id)?.kind ?? null;
-  const presets = new PresetStore(opts.presetsPath ?? join20(sessionsRoot, ".presets.json"), { log, driverKindOf });
-  const configDir = opts.configDir ?? (opts.presetsPath ? dirname17(opts.presetsPath) : null);
-  const profileStore = new AgentProfileStore(opts.agentsPath ?? (configDir ? join20(configDir, "agents.json") : join20(sessionsRoot, ".agents.json")));
-  const roleManager = new RoleManager(opts.rolesPath ?? (configDir ? join20(configDir, "roles.json") : join20(sessionsRoot, ".roles.json")));
-  const teamManager = new TeamManager(opts.teamsPath ?? (configDir ? join20(configDir, "teams.json") : join20(sessionsRoot, ".teams.json")));
+  const presets = new PresetStore(opts.presetsPath ?? join22(sessionsRoot, ".presets.json"), { log, driverKindOf });
+  const configDir = opts.configDir ?? (opts.presetsPath ? dirname21(opts.presetsPath) : null);
+  const profileStore = new AgentProfileStore(opts.agentsPath ?? (configDir ? join22(configDir, "agents.json") : join22(sessionsRoot, ".agents.json")));
+  const roleManager = new RoleManager(opts.rolesPath ?? (configDir ? join22(configDir, "roles.json") : join22(sessionsRoot, ".roles.json")));
+  const teamManager = new TeamManager(opts.teamsPath ?? (configDir ? join22(configDir, "teams.json") : join22(sessionsRoot, ".teams.json")));
   async function dispatchEngineTask(task, { signal } = {}) {
     const driver = (controller.drivers ?? []).find((d) => d.id === task.targetMemberId);
     const spec = (driverSpecs ?? []).find((d) => d.id === task.targetMemberId);
@@ -14030,8 +15963,8 @@ function createPanelServer(opts) {
       throw new EngineError(`\u6210\u5458 ${task.targetMemberId} \u79BB\u7EBF\uFF1A${h?.detail ?? "\u63A2\u6D3B\u5931\u8D25"}`, { status: 503, code: "MEMBER_OFFLINE" });
     }
     const sid = task.sessionId && /^[\p{L}\p{N}_-]{1,80}$/u.test(task.sessionId) ? task.sessionId : "_formation_engine";
-    const outputPath = join20(sessionsRoot, sid, "artifacts", `${task.taskId}.md`);
-    mkdirSync20(dirname17(outputPath), { recursive: true });
+    const outputPath = join22(sessionsRoot, sid, "artifacts", `${task.taskId}.md`);
+    mkdirSync25(dirname21(outputPath), { recursive: true });
     const brief = task.context ? `${task.prompt}
 
 \u3010\u4EFB\u52A1\u80CC\u666F\u4E0E\u7EA6\u675F\u3011
@@ -14088,7 +16021,7 @@ ${task.context}` : task.prompt;
       let artifactText = "";
       const artifactPath = poll?.artifactPath ?? outputPath;
       try {
-        artifactText = readFileSync24(artifactPath, "utf8");
+        artifactText = readFileSync29(artifactPath, "utf8");
       } catch {
       }
       const text3 = String(poll?.text ?? poll?.message ?? "").trim();
@@ -14105,7 +16038,7 @@ ${task.context}` : task.prompt;
   }
   let feishuApprovals = null;
   const taskEngine = new TaskEngine({
-    path: opts.enginePath ?? join20(sessionsRoot, ".formation", "tasks.json"),
+    path: opts.enginePath ?? join22(sessionsRoot, ".formation", "tasks.json"),
     dispatcher: dispatchEngineTask,
     defaultTimeoutMs: opts.engineTimeoutMs ?? 3e5,
     maxHelpDepth: opts.maxHelpDepth,
@@ -14127,6 +16060,11 @@ ${task.context}` : task.prompt;
           if (task) Promise.resolve(feishuApprovals?.request(task)).catch((error) => log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "feishu-approval-request-failed", taskId: ev.taskId, error: error?.message ?? String(error) }));
         } catch {
         }
+      }
+      try {
+        dynamicCollab?.tick().catch(() => {
+        });
+      } catch {
       }
       if (ev.type === "task.transition" && ["failed", "timeout"].includes(ev.to)) {
         try {
@@ -14152,18 +16090,18 @@ ${task.context}` : task.prompt;
   feishuApprovals.start();
   const lastConnectedAt = /* @__PURE__ */ new Map();
   const hub = new SseHub({ pingMs: opts.ssePingMs ?? 15e3, log });
-  const lock = new GuiLock(join20(sessionsRoot, ".gui-lock.json"), {
+  const lock = new GuiLock(join22(sessionsRoot, ".gui-lock.json"), {
     log,
     onChange: (snap) => hub.broadcast("job.phase", { sessionId: snap.sessionId ?? null, phase: snap.busy ? "lock" : "unlock", lock: snap })
   });
   lock.init();
   const jobs = new JobRegistry(hub, { log });
   hub.start();
-  const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join20(sessionsRoot, ".agent-tasks.json"), {
+  const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join22(sessionsRoot, ".agent-tasks.json"), {
     log,
     onChange: (run) => hub.broadcast("agentTasks.updated", { runId: run.id, progress: run.progress })
   });
-  const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join20(sessionsRoot, ".member-bindings.json"), { log });
+  const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join22(sessionsRoot, ".member-bindings.json"), { log });
   const prevEvent = controller.onEvent;
   controller.onEvent = (evt) => {
     prevEvent(evt);
@@ -14203,18 +16141,18 @@ ${task.context}` : task.prompt;
     pickPreview: (task, driverId) => controller.previewRoute(task, ["mock"], driverId)?.picked?.driver?.id ?? null,
     readSession: (sessionId) => {
       const dir = resolveSessionDir(sessionsRoot, sessionId);
-      if (!existsSync26(join20(dir, "tasks.json"))) return null;
-      const file = join20(dir, "auto-review.json");
+      if (!existsSync31(join22(dir, "tasks.json"))) return null;
+      const file = join22(dir, "auto-review.json");
       let config = null;
       try {
-        config = JSON.parse(readFileSync24(file, "utf8"));
+        config = JSON.parse(readFileSync29(file, "utf8"));
       } catch {
       }
       return {
         dir,
-        objective: (readJsonSafe3(join20(dir, "meta.json")) ?? {}).objective ?? "",
-        tasks: readJsonSafe3(join20(dir, "tasks.json")) ?? [],
-        results: readJsonSafe3(join20(dir, "results.json")) ?? [],
+        objective: (readJsonSafe3(join22(dir, "meta.json")) ?? {}).objective ?? "",
+        tasks: readJsonSafe3(join22(dir, "tasks.json")) ?? [],
+        results: readJsonSafe3(join22(dir, "results.json")) ?? [],
         activity: readActivity(dir),
         autoReview: config
       };
@@ -14317,7 +16255,7 @@ ${task.context}` : task.prompt;
     }
     const seed = Number.isInteger(input?.seed) ? input.seed >>> 0 : Date.now() % 1000000007;
     const roomId = makeRoomId({ ruleset: form.id, seed, now: Date.now() });
-    const store = new RoomStore(join20(sessionsRoot, "rooms"));
+    const store = new RoomStore(join22(sessionsRoot, "rooms"));
     let tick = Date.now();
     const clock = () => {
       tick += 1e3;
@@ -14393,8 +16331,8 @@ ${task.context}` : task.prompt;
     const client = new WorkbenchHttpClient({ baseUrl });
     const autoConversation = (driverId) => {
       try {
-        const list = controller.conversations?.listConversations?.(driverId)?.conversations ?? [];
-        const row = list.find((c) => c.status !== "revoked");
+        const list2 = controller.conversations?.listConversations?.(driverId)?.conversations ?? [];
+        const row = list2.find((c) => c.status !== "revoked");
         return row?.conversationId ?? null;
       } catch {
         return null;
@@ -14529,11 +16467,107 @@ ${task.context}` : task.prompt;
   }
   const workspaceRoot = opts.workspaceRoot ?? resolve6(HERE, "..", "..");
   const workflowManager = new WorkflowManager({
-    path: opts.workflowsPath ?? join20(sessionsRoot, ".formation", "workflows.json"),
+    path: opts.workflowsPath ?? join22(sessionsRoot, ".formation", "workflows.json"),
     engine: taskEngine,
     workspaceRoot,
     permissionSnapshotProvider: (memberId, meta = {}) => buildTaskPermissionSnapshotSync(memberId, { targetRoleId: meta.roleId ?? null, sessionId: meta.sessionId ?? null })
   });
+  const v23ConfigPath = opts.v23ConfigPath ?? (configDir ? join22(configDir, "v23.json") : join22(sessionsRoot, ".formation", "v23.json"));
+  const dynamicDir = opts.dynamicDir ?? join22(sessionsRoot, ".formation", "dynamic");
+  const DEFAULT_V23_CONFIG = {
+    enabled: false,
+    invitationPolicy: { autoAccept: false, autoAcceptRiskLevels: ["low"], forbiddenRiskLevels: [] },
+    policy: { maxCollaboratorsPerRequest: 1, maxCollaboratorsPerParent: 3, maxRecruitmentsPerParent: 3, maxDepth: 2, maxBudgetUnits: 20, defaultTtlMs: 30 * 60 * 1e3 },
+    invitationTtlMs: 6e4,
+    subtaskTimeoutMs: 3e5,
+    maxAutoRequestsPerTask: 2
+  };
+  const RISK_LEVELS = ["low", "medium", "high"];
+  function readV23Raw() {
+    try {
+      if (existsSync31(v23ConfigPath)) return JSON.parse(readFileSync29(v23ConfigPath, "utf8")) ?? {};
+    } catch {
+    }
+    return {};
+  }
+  function readV23Config() {
+    const raw = readV23Raw();
+    return {
+      enabled: typeof opts.v23Enabled === "boolean" ? opts.v23Enabled : raw.enabled === true,
+      invitationPolicy: { ...DEFAULT_V23_CONFIG.invitationPolicy, ...raw.invitationPolicy && typeof raw.invitationPolicy === "object" ? raw.invitationPolicy : {} },
+      policy: { ...DEFAULT_V23_CONFIG.policy, ...raw.policy && typeof raw.policy === "object" ? raw.policy : {} },
+      invitationTtlMs: Math.max(1e3, Number(raw.invitationTtlMs) || DEFAULT_V23_CONFIG.invitationTtlMs),
+      subtaskTimeoutMs: Math.max(1e3, Number(raw.subtaskTimeoutMs) || DEFAULT_V23_CONFIG.subtaskTimeoutMs),
+      maxAutoRequestsPerTask: Math.max(1, Math.min(10, Number(raw.maxAutoRequestsPerTask) || DEFAULT_V23_CONFIG.maxAutoRequestsPerTask)),
+      configPath: v23ConfigPath
+    };
+  }
+  let dynamicCollab = null;
+  function getDynamicCollab() {
+    const cfg = readV23Config();
+    if (!cfg.enabled) {
+      const err = new Error(`V2.3 \u52A8\u6001\u534F\u4F5C\u529F\u80FD\u5F00\u5173\u672A\u5F00\u542F\uFF08${v23ConfigPath} \u7684 enabled \u4E0D\u662F true\uFF09`);
+      err.status = 403;
+      err.code = "FEATURE_DISABLED";
+      err.field = "enabled";
+      throw err;
+    }
+    if (!dynamicCollab) {
+      dynamicCollab = new DynamicCollaboration({
+        dir: dynamicDir,
+        engine: taskEngine,
+        workspaceRoot,
+        agentsProvider: async () => (await formationAgentList()).agents,
+        policy: cfg.policy,
+        invitationPolicy: cfg.invitationPolicy,
+        invitationTtlMs: cfg.invitationTtlMs,
+        subtaskTimeoutMs: cfg.subtaskTimeoutMs,
+        maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask,
+        transport: async (inv) => {
+          log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "v23-invitation-queued", invitationId: inv.invitationId, inviteeId: inv.inviteeId, requestId: inv.requestId });
+          try {
+            hub.broadcast("formation.dynamic", { type: "invitation", invitationId: inv.invitationId, inviteeId: inv.inviteeId });
+          } catch {
+          }
+          return { ok: true, channel: "panel-invitation-queue", detail: "\u9080\u8BF7\u5DF2\u5199\u5165\u5F85\u54CD\u5E94\u961F\u5217\uFF0C\u9700\u53D7\u9080\u6210\u5458\u901A\u8FC7\u54CD\u5E94\u63A5\u53E3\u660E\u786E\u63A5\u53D7\u6216\u62D2\u7EDD" };
+        },
+        autoRecover: false
+      });
+      dynamicCollab.recover();
+    } else {
+      dynamicCollab.invitationPolicy = { ...cfg.invitationPolicy };
+      dynamicCollab.invitations.defaultTtlMs = Math.max(1e3, cfg.invitationTtlMs);
+      dynamicCollab.formations.policy = { ...dynamicCollab.formations.policy, ...cfg.policy };
+    }
+    return dynamicCollab;
+  }
+  function sanitizeV23Settings(body = {}) {
+    const out = {};
+    const ip = body.invitationPolicy && typeof body.invitationPolicy === "object" ? body.invitationPolicy : null;
+    if (ip) {
+      const pick = (arr) => Array.isArray(arr) ? [...new Set(arr.map((x) => String(x).toLowerCase()).filter((x) => RISK_LEVELS.includes(x)))] : [];
+      out.invitationPolicy = {
+        ...ip.autoAccept !== void 0 ? { autoAccept: ip.autoAccept === true } : {},
+        ...ip.autoAcceptRiskLevels !== void 0 ? { autoAcceptRiskLevels: pick(ip.autoAcceptRiskLevels) } : {},
+        ...ip.forbiddenRiskLevels !== void 0 ? { forbiddenRiskLevels: pick(ip.forbiddenRiskLevels) } : {}
+      };
+    }
+    const p = body.policy && typeof body.policy === "object" ? body.policy : null;
+    if (p) {
+      const clampInt = (v, min, max) => Math.max(min, Math.min(max, Math.floor(Number(v) || min)));
+      out.policy = {};
+      if (p.maxCollaboratorsPerRequest !== void 0) out.policy.maxCollaboratorsPerRequest = clampInt(p.maxCollaboratorsPerRequest, 1, 5);
+      if (p.maxCollaboratorsPerParent !== void 0) out.policy.maxCollaboratorsPerParent = clampInt(p.maxCollaboratorsPerParent, 1, 10);
+      if (p.maxRecruitmentsPerParent !== void 0) out.policy.maxRecruitmentsPerParent = clampInt(p.maxRecruitmentsPerParent, 1, 10);
+      if (p.maxDepth !== void 0) out.policy.maxDepth = clampInt(p.maxDepth, 1, 3);
+      if (p.maxBudgetUnits !== void 0) out.policy.maxBudgetUnits = clampInt(p.maxBudgetUnits, 1, 100);
+      if (p.defaultTtlMs !== void 0) out.policy.defaultTtlMs = clampInt(p.defaultTtlMs, 1e3, 24 * 3600 * 1e3);
+    }
+    if (body.invitationTtlMs !== void 0) out.invitationTtlMs = Math.max(1e3, Math.min(36e5, Math.floor(Number(body.invitationTtlMs) || 1e3)));
+    if (body.subtaskTimeoutMs !== void 0) out.subtaskTimeoutMs = Math.max(1e3, Math.min(36e5, Math.floor(Number(body.subtaskTimeoutMs) || 1e3)));
+    if (body.maxAutoRequestsPerTask !== void 0) out.maxAutoRequestsPerTask = Math.max(1, Math.min(10, Math.floor(Number(body.maxAutoRequestsPerTask) || 1)));
+    return out;
+  }
   async function handleApi(req, res, url) {
     const { pathname } = url;
     const q = url.searchParams;
@@ -14990,14 +17024,151 @@ ${task.context}` : task.prompt;
       await workflowManager.tick().catch(() => {
       });
       const report = buildAcceptanceReport({ workflows: workflowManager.list({ limit: 200 }), tasks: taskEngine.list({ limit: 200 }), teams: teamManager.list() });
-      const reportPath = join20(sessionsRoot, ".formation", "acceptance-report.md");
+      const reportPath = join22(sessionsRoot, ".formation", "acceptance-report.md");
       try {
         const { mkdirSync: _mk, writeFileSync: _wf } = await import("node:fs");
-        _mk(join20(sessionsRoot, ".formation"), { recursive: true });
+        _mk(join22(sessionsRoot, ".formation"), { recursive: true });
         _wf(reportPath, report, "utf8");
       } catch {
       }
       return sendJson(res, 200, { ok: true, report, reportPath });
+    }
+    if (req.method === "GET" && pathname === "/api/formation/dynamic/overview") {
+      const cfg = readV23Config();
+      if (!cfg.enabled) {
+        return sendJson(res, 200, { ok: true, enabled: false, configPath: v23ConfigPath, reason: "V2.3 \u52A8\u6001\u534F\u4F5C\u529F\u80FD\u5F00\u5173\u672A\u5F00\u542F\uFF08config/v23.json enabled=false\uFF09", snapshot: null });
+      }
+      const col = getDynamicCollab();
+      await col.tick().catch(() => {
+      });
+      return sendJson(res, 200, { ok: true, enabled: true, configPath: v23ConfigPath, ...col.snapshot({ limit: Math.max(1, Math.min(200, Number(q.get("limit")) || 50)) }) });
+    }
+    if (req.method === "GET" && pathname === "/api/formation/dynamic/settings") {
+      const cfg = readV23Config();
+      return sendJson(res, 200, { ok: true, enabled: cfg.enabled, configPath: cfg.configPath, invitationPolicy: cfg.invitationPolicy, policy: cfg.policy, invitationTtlMs: cfg.invitationTtlMs, subtaskTimeoutMs: cfg.subtaskTimeoutMs, maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/settings") {
+      const body = await readBody(req);
+      const raw = readV23Raw();
+      const patch = sanitizeV23Settings(body);
+      const next = {
+        ...raw,
+        enabled: raw.enabled === true,
+        // 开关只由配置文件控制，不在设置接口里被顺手打开
+        invitationPolicy: { ...raw.invitationPolicy ?? {}, ...patch.invitationPolicy ?? {} },
+        policy: { ...raw.policy ?? {}, ...patch.policy ?? {} },
+        ...patch.invitationTtlMs !== void 0 ? { invitationTtlMs: patch.invitationTtlMs } : {},
+        ...patch.subtaskTimeoutMs !== void 0 ? { subtaskTimeoutMs: patch.subtaskTimeoutMs } : {},
+        ...patch.maxAutoRequestsPerTask !== void 0 ? { maxAutoRequestsPerTask: patch.maxAutoRequestsPerTask } : {}
+      };
+      try {
+        mkdirSync25(dirname21(v23ConfigPath), { recursive: true });
+        writeFileSync23(v23ConfigPath, JSON.stringify(next, null, 2), "utf8");
+      } catch (e) {
+        const err = new Error(`\u4FDD\u5B58 V2.3 \u8BBE\u7F6E\u5931\u8D25\uFF1A${e?.message ?? e}`);
+        err.status = 500;
+        err.code = "SETTINGS_WRITE_FAILED";
+        throw err;
+      }
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "v23-settings-saved", configPath: v23ConfigPath });
+      const cfg = readV23Config();
+      return sendJson(res, 200, { ok: true, enabled: cfg.enabled, configPath: cfg.configPath, invitationPolicy: cfg.invitationPolicy, policy: cfg.policy, invitationTtlMs: cfg.invitationTtlMs, subtaskTimeoutMs: cfg.subtaskTimeoutMs, maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/request-help") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      const result = await col.requestHelp(body, { by: body.by ?? body.requesterId });
+      try {
+        hub.broadcast("formation.dynamic", { type: "request", requestId: result?.request?.requestId ?? null });
+      } catch {
+      }
+      return sendJson(res, 200, result);
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/respond-invitation") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      const invitationId = String(body.invitationId ?? "").trim();
+      if (!invitationId) return sendJson(res, 400, { ok: false, error: "invitationId \u5FC5\u586B", code: "MISSING_INVITATION_ID" });
+      const result = await col.respondInvitation(invitationId, body.response, { by: body.by, reason: body.reason, now: body.now });
+      try {
+        hub.broadcast("formation.dynamic", { type: "invitation-responded", invitationId });
+      } catch {
+      }
+      return sendJson(res, 200, result);
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/dispatch-subtask") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      const result = col.dispatchSubtask(body);
+      try {
+        hub.broadcast("formation.dynamic", { type: "subtask", subtaskId: result?.subtask?.subtaskId ?? null });
+      } catch {
+      }
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/sync-subtask") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: "subtaskId \u5FC5\u586B", code: "MISSING_SUBTASK_ID" });
+      return sendJson(res, 200, { ok: true, subtask: col.syncSubtask(String(body.subtaskId)) });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/verify-subtask") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: "subtaskId \u5FC5\u586B", code: "MISSING_SUBTASK_ID" });
+      const result = col.verifySubtask(String(body.subtaskId), { accepted: body.accepted === true, by: body.by ? String(body.by) : "local-operator", reason: body.reason ?? null, evidence: body.evidence ?? null });
+      return sendJson(res, 200, { ok: true, subtask: result });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/rework-subtask") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: "subtaskId \u5FC5\u586B", code: "MISSING_SUBTASK_ID" });
+      const result = col.reworkSubtask(String(body.subtaskId), { by: body.by ? String(body.by) : "local-operator", reason: body.reason ?? null, objective: body.objective ?? null, expectedOutput: body.expectedOutput ?? null, idempotencyKey: body.idempotencyKey ?? null });
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/pause") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: "requestId \u5FC5\u586B", code: "MISSING_REQUEST_ID" });
+      return sendJson(res, 200, { ok: true, ...col.pause(String(body.requestId), { by: body.by ? String(body.by) : "local-operator", note: body.note ?? null }) });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/resume") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: "requestId \u5FC5\u586B", code: "MISSING_REQUEST_ID" });
+      return sendJson(res, 200, { ok: true, ...await col.resume(String(body.requestId), { by: body.by ? String(body.by) : "local-operator" }) });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/complete") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: "requestId \u5FC5\u586B", code: "MISSING_REQUEST_ID" });
+      return sendJson(res, 200, { ok: true, ...await col.complete(String(body.requestId), { by: body.by ? String(body.by) : "local-operator", reason: body.reason ?? null }) });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/cancel") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: "requestId \u5FC5\u586B", code: "MISSING_REQUEST_ID" });
+      return sendJson(res, 200, { ok: true, ...await col.cancel(String(body.requestId), { by: body.by ? String(body.by) : "local-operator", reason: body.reason ?? null, inFlight: body.inFlight === "wait" ? "wait" : "cancel" }) });
+    }
+    if (req.method === "POST" && pathname === "/api/formation/dynamic/fail") {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: "requestId \u5FC5\u586B", code: "MISSING_REQUEST_ID" });
+      return sendJson(res, 200, { ok: true, ...await col.fail(String(body.requestId), { by: body.by ? String(body.by) : "local-operator", reason: body.reason ?? null }) });
+    }
+    if (req.method === "GET" && pathname === "/api/formation/dynamic/audit") {
+      getDynamicCollab();
+      const auditFile = join22(dynamicDir, "audit.jsonl");
+      const limit = Math.max(1, Math.min(300, Number(q.get("limit")) || 100));
+      const lines = existsSync31(auditFile) ? readFileSync29(auditFile, "utf8").split("\n").filter(Boolean).slice(-limit) : [];
+      const events = [];
+      for (const line of lines) {
+        try {
+          events.push(JSON.parse(line));
+        } catch {
+        }
+      }
+      return sendJson(res, 200, { ok: true, auditPath: auditFile, events });
     }
     if (req.method === "GET" && pathname === "/api/presets") {
       return sendJson(res, 200, {
@@ -15196,24 +17367,24 @@ ${task.context}` : task.prompt;
     }
     if (req.method === "GET" && pathname === "/api/session") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
-      const meta = readJsonSafe3(join20(dir, "meta.json")) ?? {};
+      const meta = readJsonSafe3(join22(dir, "meta.json")) ?? {};
       const store = new ApprovalStore(dir);
       const approvals = store.list();
-      const tasks = readJsonSafe3(join20(dir, "tasks.json")) ?? [];
+      const tasks = readJsonSafe3(join22(dir, "tasks.json")) ?? [];
       return sendJson(res, 200, {
         ...summarizeSession(dir),
         meta,
         tasks,
         // 依赖边由 tasks.json 现算，不另存文件：老会话没有 dependsOn 就是空数组
         dependencies: tasks.flatMap((t) => (Array.isArray(t.dependsOn) ? t.dependsOn : []).map((from) => ({ from, to: t.taskId }))),
-        results: readJsonSafe3(join20(dir, "results.json")) ?? [],
+        results: readJsonSafe3(join22(dir, "results.json")) ?? [],
         approvals,
         pending: approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING),
         ledger: readLedgerTail(dir, Number(q.get("tail") ?? 80)),
-        summary: readTextSafe(join20(dir, "summary.md")),
-        plan: readTextSafe(join20(dir, "plan.md")),
+        summary: readTextSafe(join22(dir, "summary.md")),
+        plan: readTextSafe(join22(dir, "plan.md")),
         activity: readActivity(dir),
-        autoReview: readJsonSafe3(join20(dir, "auto-review.json"))
+        autoReview: readJsonSafe3(join22(dir, "auto-review.json"))
       });
     }
     if (req.method === "POST" && pathname === "/api/session/notes") {
@@ -15224,7 +17395,7 @@ ${task.context}` : task.prompt;
       const dir = resolveSessionDir(sessionsRoot, body.sessionId);
       const taskId = typeof body.taskId === "string" ? body.taskId.slice(0, 80) : null;
       if (taskId) {
-        const tasks = readJsonSafe3(join20(dir, "tasks.json")) ?? [];
+        const tasks = readJsonSafe3(join22(dir, "tasks.json")) ?? [];
         if (!tasks.some((t) => t.taskId === taskId)) return sendJson(res, 404, { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}`, field: "taskId" });
       }
       const note = appendActivity(dir, {
@@ -15244,7 +17415,7 @@ ${task.context}` : task.prompt;
     if (req.method === "GET" && pathname === "/api/route") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
       const taskId = q.get("taskId");
-      const tasks = readJsonSafe3(join20(dir, "tasks.json")) ?? [];
+      const tasks = readJsonSafe3(join22(dir, "tasks.json")) ?? [];
       const raw = tasks.find((t) => t.taskId === taskId);
       if (!raw) return sendJson(res, 404, { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` });
       const task = normalizeTask(raw, { workspaceRoot: dir, strictAbsolute: true });
@@ -15272,7 +17443,7 @@ ${task.context}` : task.prompt;
       if (!taskIds.length) return sendJson(res, 400, { error: "\u9700\u8981\u81F3\u5C11\u4E00\u4E2A taskId" });
       if (body.resume === false) {
         const store = new ApprovalStore(dir);
-        const tasks = readJsonSafe3(join20(dir, "tasks.json")) ?? [];
+        const tasks = readJsonSafe3(join22(dir, "tasks.json")) ?? [];
         const applied = [];
         for (const taskId of taskIds) {
           const task = tasks.find((t) => t.taskId === taskId);
@@ -15306,7 +17477,7 @@ ${task.context}` : task.prompt;
       const resumeSessionId = dir.split(/[\\/]/).pop();
       try {
         jobs.start({ sessionId: resumeSessionId, dir, taskCount: taskIds.length, taskIds, gui: null, driverId: null });
-        const sessionTasks = readJsonSafe3(join20(dir, "tasks.json")) ?? [];
+        const sessionTasks = readJsonSafe3(join22(dir, "tasks.json")) ?? [];
         const hasPreference = sessionTasks.some((t) => t?.role || t?.preferredDriverId);
         const resumeHooks = activityHooks();
         const result = await withLock(dir, () => controller.resume({
@@ -15389,9 +17560,9 @@ ${task.context}` : task.prompt;
     if (!/^[\w.-]+$/.test(name)) {
       return sendJson(res, 400, { error: "\u975E\u6CD5\u8DEF\u5F84" });
     }
-    const file = join20(HERE, name);
+    const file = join22(HERE, name);
     const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname2(name)] ?? "application/octet-stream";
-    if (!file.startsWith(resolve6(HERE)) || !existsSync26(file) || !statSync8(file).isFile()) {
+    if (!file.startsWith(resolve6(HERE)) || !existsSync31(file) || !statSync8(file).isFile()) {
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `\u672A\u627E\u5230 ${name}` });
       res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
@@ -15430,9 +17601,9 @@ ${task.context}` : task.prompt;
   };
 }
 function readTextSafe(path) {
-  if (!existsSync26(path)) return "";
+  if (!existsSync31(path)) return "";
   try {
-    return readFileSync24(path, "utf8");
+    return readFileSync29(path, "utf8");
   } catch {
     return "";
   }
@@ -15448,6 +17619,7 @@ var init_server = __esm({
     init_task_engine();
     init_collab_modes();
     init_workflow_manager();
+    init_dynamic_collab();
     init_machine_check();
     init_stage6();
     init_MemberDriver();
@@ -15518,6 +17690,21 @@ var init_server = __esm({
       { method: "POST", path: "/api/formation/select-members", body: ["capabilities", "keywords", "roleId", "limit", "candidates"], desc: "V2 \u9636\u6BB5 6\uFF1A\u667A\u80FD\u9009\u6210\u5458\u2014\u2014\u53EA\u5728\u6388\u6743\u5019\u9009\uFF08\u53EF\u7528 candidates \u9650\u5B9A\uFF09\u5185\u6309\u80FD\u529B/\u4F18\u52BF\u5173\u952E\u8BCD/\u5386\u53F2\u6210\u529F\u7387\u6253\u5206\u6392\u5E8F\uFF0C\u79BB\u7EBF\u4E0E\u8D8A\u6743\u804C\u4F4D\u6210\u5458\u5217\u5165 excluded" },
       { method: "POST", path: "/api/formation/teams/compare", body: ["teamA", "teamB", "teamAId", "teamBId"], desc: "V2 \u9636\u6BB5 6\uFF1A\u4E24\u4E2A\u7F16\u961F\u6309\u771F\u5B9E\u4EFB\u52A1\u8868\u73B0\u5BF9\u6BD4\uFF08\u6210\u529F\u6570/\u6210\u529F\u7387/\u4EBA\u5747\u6210\u529F\u7387/\u6210\u5458\u6570\u5DEE\u503C\uFF09" },
       { method: "GET", path: "/api/formation/acceptance-report", desc: "V2 \u9636\u6BB5 6\uFF1A\u751F\u6210\u6574\u4F53\u9A8C\u6536\u62A5\u544A\uFF08Markdown\uFF0C\u6570\u5B57\u6765\u81EA\u771F\u5B9E\u5DE5\u4F5C\u6D41/\u4EFB\u52A1/\u7F16\u961F\u8BB0\u5F55\uFF09\uFF0C\u5E76\u843D\u76D8 sessions/.formation/acceptance-report.md" },
+      { method: "GET", path: "/api/formation/dynamic/overview", desc: "V2.3 \u52A8\u6001\u534F\u4F5C\u603B\u89C8\uFF1A\u529F\u80FD\u5F00\u5173\u3001\u8BF7\u6C42/\u9080\u8BF7/\u4E34\u65F6\u7F16\u961F/\u5B50\u4EFB\u52A1\u771F\u5B9E\u6301\u4E45\u5316\u5FEB\u7167\uFF08\u5F00\u5173\u9ED8\u8BA4\u5173\u95ED\uFF1B\u5173\u95ED\u65F6\u4EC5\u8FD4\u56DE enabled=false\uFF09" },
+      { method: "GET", path: "/api/formation/dynamic/settings", desc: "V2.3 \u52A8\u6001\u534F\u4F5C\u7B56\u7565\u8BBE\u7F6E\u8BFB\u53D6\uFF08\u81EA\u52A8\u63A5\u53D7/\u7981\u6B62\u98CE\u9669\u7B49\u7EA7\u3001\u4EBA\u6570/\u6DF1\u5EA6/\u9884\u7B97/\u671F\u9650\u7B49\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/settings", body: ["invitationPolicy", "policy", "invitationTtlMs", "subtaskTimeoutMs", "maxAutoRequestsPerTask"], desc: "V2.3 \u52A8\u6001\u534F\u4F5C\u7B56\u7565\u8BBE\u7F6E\u4FDD\u5B58\uFF08\u767D\u540D\u5355+\u8303\u56F4\u6821\u9A8C\uFF1B\u4E0D\u901A\u8FC7\u6B64\u63A5\u53E3\u5F00\u542F\u529F\u80FD\u5F00\u5173\uFF0Cenabled \u7531 config/v23.json \u63A7\u5236\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/request-help", body: ["parentTaskId", "requesterId", "reason", "requiredCapabilities", "requiredTools", "taskDescription", "expectedOutput", "priority", "deadline", "requestedTempRole", "by"], desc: "V2.3\uFF1A\u53D1\u8D77\u81EA\u4E3B\u6C42\u52A9 \u2192 \u670D\u52A1\u7AEF\u6743\u9650\u6821\u9A8C \u2192 \u6210\u5458\u5339\u914D \u2192 \u9080\u8BF7/\u7B56\u7565\u81EA\u52A8\u63A5\u53D7 \u2192 \u4E34\u65F6\u7F16\u961F" },
+      { method: "POST", path: "/api/formation/dynamic/respond-invitation", body: ["invitationId", "response", "by", "reason"], desc: "V2.3\uFF1A\u53D7\u9080\u6210\u5458\u54CD\u5E94\u9080\u8BF7 ACCEPT/REJECT\uFF1B\u63A5\u53D7\u5EFA\u4E34\u65F6\u7F16\u961F\uFF0C\u62D2\u7EDD\u5207\u4E0B\u4E00\u5019\u9009\uFF0C\u65E0\u5019\u9009\u7ED3\u675F" },
+      { method: "POST", path: "/api/formation/dynamic/dispatch-subtask", body: ["formationId", "assigneeId", "objective", "inputRefs", "expectedOutput", "allowedTools", "forbiddenActions", "idempotencyKey", "timeoutMs", "budgetUnits"], desc: "V2.3\uFF1A\u52A8\u6001\u5B50\u4EFB\u52A1\u6D3E\u53D1\uFF08ACTIVE \u7F16\u961F + \u670D\u52A1\u7AEF\u6743\u9650/\u5FAA\u73AF/\u9884\u7B97\u6821\u9A8C + \u590D\u7528 TaskEngine \u5E42\u7B49\u6267\u884C\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/sync-subtask", body: ["subtaskId"], desc: "V2.3\uFF1A\u4ECE TaskEngine \u540C\u6B65\u5B50\u4EFB\u52A1\u72B6\u6001\u4E0E\u7ED3\u6784\u5316\u7ED3\u679C" },
+      { method: "POST", path: "/api/formation/dynamic/verify-subtask", body: ["subtaskId", "accepted", "by", "reason", "evidence"], desc: "V2.3\uFF1A\u7236\u4EFB\u52A1\u8D1F\u8D23\u4EBA\u9A8C\u8BC1\u5B50\u4EFB\u52A1\u7ED3\u679C\uFF08\u7981\u6B62\u6267\u884C\u8005\u81EA\u5BA1\uFF1B\u4E0D\u901A\u8FC7 RETURNED \u53EF\u8FD4\u5DE5\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/rework-subtask", body: ["subtaskId", "by", "reason", "objective", "expectedOutput", "idempotencyKey"], desc: "V2.3\uFF1A\u9000\u56DE\u8FD4\u5DE5\u521B\u5EFA\u65B0\u5B50\u4EFB\u52A1\uFF08\u53D7 maxReworks \u4E0E\u9884\u7B97\u9650\u5236\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/pause", body: ["requestId", "by", "note"], desc: "V2.3\uFF1A\u6682\u505C\u534F\u4F5C\u8BF7\u6C42\u4E0E\u4E34\u65F6\u7F16\u961F" },
+      { method: "POST", path: "/api/formation/dynamic/resume", body: ["requestId", "by"], desc: "V2.3\uFF1A\u6062\u590D\u534F\u4F5C\uFF08\u68C0\u67E5\u671F\u9650\u3001\u6388\u6743\u672A\u64A4\u9500\u3001\u6210\u5458\u5728\u7EBF\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/complete", body: ["requestId", "by", "reason"], desc: "V2.3\uFF1A\u53D7\u63A7\u5B8C\u6210\u534F\u4F5C\uFF08\u8981\u6C42\u65E0\u672A\u9A8C\u8BC1/\u8FD4\u5DE5/\u5728\u9014\u5B50\u4EFB\u52A1\uFF1B\u64A4\u9500\u4E34\u65F6\u6388\u6743\u5E76\u7559\u5BA1\u8BA1\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/cancel", body: ["requestId", "by", "reason", "inFlight"], desc: "V2.3\uFF1A\u53D6\u6D88\u534F\u4F5C\uFF08inFlight=cancel \u7ACB\u5373\u7EC8\u6B62/ wait \u7B49\u5F85\u5728\u9014\u5B8C\u6210\uFF1B\u64A4\u9500\u4E34\u65F6\u6388\u6743\u5931\u8D25\u8FD4\u56DE 500 \u4E0D\u5BA3\u79F0\u7ED3\u675F\uFF09" },
+      { method: "POST", path: "/api/formation/dynamic/fail", body: ["requestId", "by", "reason"], desc: "V2.3\uFF1A\u5F02\u5E38\u7ED3\u675F\u534F\u4F5C\u5E76\u64A4\u9500\u4E34\u65F6\u6388\u6743\u3001\u4FDD\u7559\u5BA1\u8BA1" },
+      { method: "GET", path: "/api/formation/dynamic/audit", query: ["limit"], desc: "V2.3\uFF1A\u52A8\u6001\u534F\u4F5C\u5BA1\u8BA1\u4E8B\u4EF6\uFF08\u53EA\u8BFB\u771F\u5B9E audit.jsonl\uFF09" },
       { method: "GET", path: "/api/rooms", desc: "\u4F1A\u8BAE\u5385\u623F\u95F4\u5217\u8868\uFF08\u53EA\u8BFB\uFF09\uFF1Asessions/rooms \u4E0B\u5408\u6CD5\u623F\u95F4\uFF0C\u6309 createdAt \u964D\u5E8F\uFF1B\u574F\u76EE\u5F55\u8DF3\u8FC7\u3002\u4E0D\u542B internal / driverId\uFF0C\u5E26\u6210\u5458\u663E\u793A\u540D\u4E0E\u5F62\u5F0F\u540D\uFF08format.name\uFF09" },
       { method: "POST", path: "/api/rooms", body: ["topic", "format", "members", "rounds", "reviewRounds", "summarizer", "passes"], desc: "\u6309\u4F1A\u8BAE\u5F62\u5F0F\u521B\u5EFA\u4E00\u4E2A\u623F\u95F4\u5E76\u7ACB\u5373\u5728\u540E\u53F0\u5F00\u8DD1\u3002format \u53D6 /api/room-formats \u91CC\u7684 id\uFF0C\u9ED8\u8BA4 roundtable\u3002\u5706\u684C\uFF1A2\u20135 \u4EBA\uFF0Ctitle \u5FC5\u586B\uFF0Crounds \u8BA8\u8BBA\u8F6E\u6570 1\u20135\uFF0CreviewRounds \u603B\u7ED3\u8F6E\u6570 1\u20133\uFF0Csummarizer \u6307\u5B9A\u6536\u5C3E\u4EBA\uFF1B\u76F4\u804A\uFF08direct\uFF09\uFF1A2\u20136 \u4EBA\uFF0C\u65E0\u4E3B\u5E2D\u3001\u65E0\u603B\u7ED3\u8F6E\uFF0Cpasses \u6BCF\u4EBA\u53D1\u8A00\u904D\u6570 1\u20133\uFF0Ctitle \u53EF\u7559\u7A7A\uFF1B\u72FC\u4EBA\u6740\u5728\u9762\u677F\u4E0D\u53EF\u5EFA\u623F\uFF08\u8981 6 \u4E2A\u72EC\u7ACB\u5E2D\u4F4D\u4E0E\u591C\u95F4\u79C1\u5BC6\u52A8\u4F5C\uFF09\u3002members \u4E3A [{name, driverId, title?, conversationId?}]\uFF0CconversationId \u586B\u4E86\u5C31\u6574\u573A\u590D\u7528\u8BE5\u5BF9\u8BDD\uFF1Bmanual \u8868\u793A\u672C\u4EBA\u5E2D\u4F4D\u3002\u4F1A\u6821\u9A8C\u6210\u5458\u5B58\u5728\u4E0E\u53EF\u7528\uFF0C\u8FD4\u56DE roomId \u4E0E form" },
       { method: "GET", path: "/api/room-formats", desc: "\u4F1A\u8BAE\u5F62\u5F0F\u6E05\u5355\uFF1Aid / \u540D\u79F0 / \u4E00\u53E5\u8BDD\u5B9A\u4F4D / \u8BF4\u660E / \u4EBA\u6570\u533A\u95F4 / \u8868\u5355\u5B57\u6BB5 / \u662F\u5426\u53EF\u5728\u9762\u677F\u5EFA\u623F\uFF08\u72FC\u4EBA\u6740 false\uFF0C\u9644\u547D\u4EE4\u884C\u542F\u52A8\u547D\u4EE4\uFF09" },
@@ -15700,23 +17887,23 @@ var init_configSchema = __esm({
 
 // src/cli.mjs
 var cli_exports = {};
-import { existsSync as existsSync27, mkdirSync as mkdirSync21, readFileSync as readFileSync25, writeFileSync as writeFileSync20 } from "node:fs";
+import { existsSync as existsSync32, mkdirSync as mkdirSync26, readFileSync as readFileSync30, writeFileSync as writeFileSync24 } from "node:fs";
 import { createServer as createNetServer } from "node:net";
-import { dirname as dirname18, join as join21, resolve as resolve7 } from "node:path";
+import { dirname as dirname22, join as join23, resolve as resolve7 } from "node:path";
 import { fileURLToPath as fileURLToPath6 } from "node:url";
 function loadConfig() {
   const candidates = [
     process.env.AGENT_COLLAB_CONFIG,
-    join21(ROOT, "config", "collab.json"),
-    join21(process.cwd(), "config", "collab.json")
+    join23(ROOT, "config", "collab.json"),
+    join23(process.cwd(), "config", "collab.json")
   ].filter(Boolean);
   let rawText = null;
-  let configDir = join21(ROOT, "config");
+  let configDir = join23(ROOT, "config");
   let embedded = false;
   for (const p of candidates) {
-    if (existsSync27(p)) {
-      rawText = readFileSync25(p, "utf8");
-      configDir = dirname18(resolve7(p));
+    if (existsSync32(p)) {
+      rawText = readFileSync30(p, "utf8");
+      configDir = dirname22(resolve7(p));
       break;
     }
   }
@@ -15745,7 +17932,7 @@ function buildController(config, { verbose = true } = {}) {
     console.log("\u5DF2\u8DF3\u8FC7\u6210\u5458\uFF1A");
     for (const s of skipped) console.log(`  - ${s.id}\uFF1A${s.reason}`);
   }
-  const outbox = join21(config.sessionsRoot, "outbox.jsonl");
+  const outbox = join23(config.sessionsRoot, "outbox.jsonl");
   const panelUrl = config.panel?.enabled === false ? null : `http://${config.panel.host}:${config.panel.port}`;
   const channels = (config.notify?.channels ?? [{ type: "json" }]).filter((c) => c.enabled !== false).map((c) => c.type === "json" ? { ...c, path: outbox } : c);
   const notifier = new Notifier({ channels, outboxPath: outbox, panelUrl });
@@ -15903,7 +18090,7 @@ async function cmdRun(argv) {
   }
   let spec;
   try {
-    spec = JSON.parse(readFileSync25(resolve7(tasksPath), "utf8"));
+    spec = JSON.parse(readFileSync30(resolve7(tasksPath), "utf8"));
   } catch (error) {
     console.error(`\u8BFB\u53D6\u4EFB\u52A1\u6587\u4EF6\u5931\u8D25\uFF1A${error.message}`);
     process.exitCode = 1;
@@ -15933,7 +18120,7 @@ async function cmdRun(argv) {
   }
   printResults(result);
   console.log(`
-\u8D26\u672C\uFF1A${join21(result.session.dir, "ledger.jsonl")}`);
+\u8D26\u672C\uFF1A${join23(result.session.dir, "ledger.jsonl")}`);
   console.log(`\u603B\u7ED3\uFF1A${result.summaryPath}`);
   console.log(`\u901A\u77E5\uFF1A${outbox}`);
   if (result.pendingApprovals?.length) {
@@ -16085,9 +18272,9 @@ async function startPanel(config, port) {
   const panel = createPanelServer({
     controller,
     sessionsRoot: config.sessionsRoot,
-    presetsPath: join21(config.configDir ?? join21(ROOT, "config"), "presets.json"),
+    presetsPath: join23(config.configDir ?? join23(ROOT, "config"), "presets.json"),
     // V2 阶段 1：成员仓库 / 职位系统落盘到 config 同目录，成员清单取 collab.json 原始 drivers（含已禁用）
-    configDir: config.configDir ?? join21(ROOT, "config"),
+    configDir: config.configDir ?? join23(ROOT, "config"),
     driverSpecs: config.drivers,
     notifyChannels: config.notify?.channels ?? [],
     log: (entry) => {
@@ -16098,10 +18285,10 @@ async function startPanel(config, port) {
   });
   const info = await panel.listen(actual, host);
   if (actual !== base) console.log(`\u7AEF\u53E3 ${base} \u88AB\u5360\u7528\uFF0C\u9762\u677F\u6539\u7528 ${actual}`);
-  const portFile = join21(config.sessionsRoot, ".panel-port.json");
+  const portFile = join23(config.sessionsRoot, ".panel-port.json");
   try {
-    mkdirSync21(config.sessionsRoot, { recursive: true });
-    writeFileSync20(portFile, JSON.stringify({
+    mkdirSync26(config.sessionsRoot, { recursive: true });
+    writeFileSync24(portFile, JSON.stringify({
       port: actual,
       url: info.url,
       pid: process.pid,
@@ -16178,7 +18365,7 @@ var init_cli = __esm({
     init_server();
     init_configSchema();
     init_assets();
-    HERE2 = dirname18(fileURLToPath6(import.meta.url));
+    HERE2 = dirname22(fileURLToPath6(import.meta.url));
     ROOT = resolve7(HERE2, "..");
     MOCK_TASKS = [
       {
@@ -24260,6 +26447,7 @@ startTimer();
     <button data-view="members">\u6210\u5458\u4ED3\u5E93</button>
     <button data-view="roles">\u804C\u4F4D\u7BA1\u7406</button>
     <button data-view="task">\u4EFB\u52A1\u7F16\u961F</button>
+    <button data-view="dynamic">\u52A8\u6001\u534F\u4F5C</button>
     <button data-view="records">\u7F16\u961F\u8BB0\u5F55</button>
   </nav>
   <span id="health">\u52A0\u8F7D\u4E2D\u2026</span>
@@ -24383,6 +26571,59 @@ startTimer();
     </div>
   </section>
 
+  <!-- \u52A8\u6001\u534F\u4F5C\uFF08V2.3\uFF09 -->
+  <section id="view-dynamic" class="view hidden">
+    <div class="row" style="margin-bottom:12px">
+      <h2 style="margin:0">\u52A8\u6001\u534F\u4F5C\uFF08V2.3 \u81EA\u4E3B\u6C42\u52A9\u4E0E\u4E34\u65F6\u7F16\u961F\uFF09</h2>
+      <span id="dyn-flag" class="badge">\u8BFB\u53D6\u4E2D\u2026</span>
+      <span class="muted small">\u53EA\u663E\u793A\u540E\u7AEF\u771F\u5B9E\u72B6\u6001\uFF1B\u529F\u80FD\u5F00\u5173\u9ED8\u8BA4\u5173\u95ED</span>
+      <span class="grow"></span>
+      <button class="btn" onclick="loadDynamic(true)">\u5237\u65B0</button>
+    </div>
+    <div id="dyn-disabled" class="card hidden"></div>
+    <div id="dyn-main" class="hidden">
+      <div class="card">
+        <h3>\u81EA\u52A8\u6C42\u52A9\u7B56\u7565\u8BBE\u7F6E</h3>
+        <div class="row">
+          <label class="small muted" style="margin-top:18px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="dyn-auto"> \u6309\u98CE\u9669\u7B49\u7EA7\u81EA\u52A8\u63A5\u53D7\u9080\u8BF7</label>
+          <div class="grow"><label class="fld">\u5141\u8BB8\u81EA\u52A8\u63A5\u53D7\u7684\u98CE\u9669\u7B49\u7EA7\uFF08\u9017\u53F7\uFF1Alow,medium,high\uFF09</label><input type="text" id="dyn-auto-levels"></div>
+          <div class="grow"><label class="fld">\u7981\u6B62\u534F\u4F5C\u7684\u98CE\u9669\u7B49\u7EA7\uFF08\u9017\u53F7\uFF1Alow,medium,high\uFF09</label><input type="text" id="dyn-forbid-levels"></div>
+        </div>
+        <div class="row">
+          <div class="grow"><label class="fld">\u5355\u6B21\u6C42\u52A9\u6700\u591A\u534F\u4F5C\u8005</label><input type="number" id="dyn-max-req" min="1" max="5"></div>
+          <div class="grow"><label class="fld">\u5355\u7236\u4EFB\u52A1\u6700\u591A\u534F\u4F5C\u8005</label><input type="number" id="dyn-max-parent" min="1" max="10"></div>
+          <div class="grow"><label class="fld">\u5355\u7236\u4EFB\u52A1\u6700\u591A\u62DB\u52DF\u6B21\u6570</label><input type="number" id="dyn-max-recruit" min="1" max="10"></div>
+          <div class="grow"><label class="fld">\u6700\u5927\u534F\u4F5C\u6DF1\u5EA6</label><input type="number" id="dyn-depth" min="1" max="3"></div>
+          <div class="grow"><label class="fld">\u9884\u7B97\u4E0A\u9650</label><input type="number" id="dyn-budget" min="1" max="100"></div>
+          <div class="grow"><label class="fld">\u9080\u8BF7\u6709\u6548\u671F\uFF08\u6BEB\u79D2\uFF09</label><input type="number" id="dyn-inv-ttl" min="1000"></div>
+          <button class="btn primary" style="margin-top:22px" onclick="dynSaveSettings()">\u4FDD\u5B58\u7B56\u7565</button>
+        </div>
+        <p class="muted small" style="margin:8px 0 0">\u529F\u80FD\u5F00\u5173\u53EA\u7531 config/v23.json \u7684 enabled \u63A7\u5236\uFF08\u6539\u6587\u4EF6\u540E\u5237\u65B0\u5373\u751F\u6548\uFF09\uFF1B\u8FD9\u91CC\u4E0D\u63D0\u4F9B\u4E00\u952E\u5F00\u542F\u3002</p>
+      </div>
+      <div class="card sec-gap">
+        <h3>\u53D1\u8D77\u81EA\u4E3B\u6C42\u52A9</h3>
+        <div class="row">
+          <div class="grow"><label class="fld">\u7236\u4EFB\u52A1 ID</label><input type="text" id="dyn-parent"></div>
+          <div class="grow"><label class="fld">\u6C42\u52A9\u65B9\u6210\u5458 ID</label><input type="text" id="dyn-requester" placeholder="\u4F8B\u5982 qwenwork-ui"></div>
+          <div class="grow"><label class="fld">\u539F\u56E0</label><select id="dyn-reason"><option>MISSING_CAPABILITY</option><option>MISSING_TOOL</option><option>NEED_REVIEW</option><option>TASK_COMPLEXITY</option><option>MEMBER_UNAVAILABLE</option></select></div>
+          <div class="grow"><label class="fld">\u5FC5\u9700\u80FD\u529B\uFF08\u9017\u53F7\uFF09</label><input type="text" id="dyn-caps" placeholder="analysis, file-write"></div>
+          <div class="grow"><label class="fld">\u5DE5\u5177\u6743\u9650\uFF08\u9017\u53F7\uFF09</label><input type="text" id="dyn-tools" placeholder="file-write"></div>
+        </div>
+        <label class="fld">\u4EFB\u52A1\u8BF4\u660E</label><input type="text" id="dyn-desc">
+        <label class="fld">\u671F\u671B\u4EA7\u51FA</label><input type="text" id="dyn-exp">
+        <div class="row sec-gap"><button class="btn primary" onclick="dynRequestHelp()">\u53D1\u8D77\u6C42\u52A9</button><span id="dyn-msg" class="muted small"></span></div>
+      </div>
+      <h3 class="sec-gap">\u6C42\u52A9\u8BF7\u6C42\u4E0E\u9080\u8BF7</h3>
+      <div id="dyn-requests"></div>
+      <h3 class="sec-gap">\u4E34\u65F6\u52A8\u6001\u7F16\u961F</h3>
+      <div id="dyn-formations"></div>
+      <h3 class="sec-gap">\u52A8\u6001\u5B50\u4EFB\u52A1</h3>
+      <div id="dyn-subtasks"></div>
+      <h3 class="sec-gap">\u6700\u8FD1\u5BA1\u8BA1\u4E8B\u4EF6</h3>
+      <div id="dyn-audit" class="small muted"></div>
+    </div>
+  </section>
+
   <!-- \u7F16\u961F\u8BB0\u5F55 -->
   <section id="view-records" class="view hidden">
     <div class="row" style="margin-bottom:12px">
@@ -24479,6 +26720,7 @@ async function switchView(view) {
   if (view === 'members') await loadMembers(false);
   if (view === 'roles') await loadRoles();
   if (view === 'task') await loadTaskView();
+  if (view === 'dynamic') await loadDynamic(false);
   if (view === 'records') await loadRecords(false);
 }
 
@@ -25049,6 +27291,176 @@ async function showRecord(sessionId) {
       <h3 style="margin-top:12px">\u53D8\u66F4\u5386\u53F2\uFF08\${hist.length}\uFF09</h3>
       <ul class="kv-list">\${hist.map((h) => \`<li>\${esc((h.at || '').replace('T', ' ').slice(0, 19))} \xB7 \${esc(h.action)} \xB7 revision \${esc(h.revision)}\${h.reason ? ' \xB7 ' + esc(h.reason) : ''}</li>\`).join('')}</ul>\`;
   } catch (e) { toast('\u8BFB\u53D6\u5FEB\u7167\u5931\u8D25\uFF1A' + e.message, true); }
+}
+
+/* ---------------- \u52A8\u6001\u534F\u4F5C\uFF08V2.3\uFF09 ---------------- */
+const TERMINAL_DYN = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'EXPIRED']);
+const dynSplit = (v) => String(v || '').split(/[,\uFF0C]/).map((x) => x.trim()).filter(Boolean);
+function dynBadge(status) {
+  const s = String(status || '');
+  const cls = ['ACTIVE', 'COMPLETED', 'VERIFIED', 'ACCEPTED'].includes(s) ? 'ok'
+    : ['FAILED', 'REJECTED', 'TIMEOUT', 'NEEDS_ATTENTION', 'CANCELLED', 'EXPIRED'].includes(s) ? 'err'
+    : ['PAUSED', 'INVITING', 'PENDING', 'RETURNED', 'RESULT_RECEIVED'].includes(s) ? 'warn' : 'accent';
+  return \`<span class="badge \${cls}">\${esc(s)}</span>\`;
+}
+async function loadDynamic(force) {
+  const flag = document.getElementById('dyn-flag');
+  const dis = document.getElementById('dyn-disabled');
+  const main = document.getElementById('dyn-main');
+  try {
+    const [ov, st] = await Promise.all([
+      api('GET', '/api/formation/dynamic/overview?limit=80'),
+      api('GET', '/api/formation/dynamic/settings'),
+    ]);
+    flag.textContent = ov.enabled ? '\u529F\u80FD\u5DF2\u542F\u7528' : '\u529F\u80FD\u672A\u542F\u7528';
+    flag.className = 'badge ' + (ov.enabled ? 'ok' : 'err');
+    if (!ov.enabled) {
+      main.classList.add('hidden');
+      dis.classList.remove('hidden');
+      dis.innerHTML = \`<div class="val-box err">V2.3 \u52A8\u6001\u534F\u4F5C\u5F53\u524D\u5173\u95ED\uFF1A\${esc(ov.reason || 'enabled=false')}\u3002\u65E7\u7248\u56FA\u5B9A\u7F16\u961F/\u5DE5\u4F5C\u6D41\u4FDD\u6301\u539F\u6837\u8FD0\u884C\uFF1B\u52A8\u6001\u8BF7\u6C42\u3001\u9080\u8BF7\u3001\u4E34\u65F6\u7F16\u961F\u3001\u5B50\u4EFB\u52A1\u5747\u4E3A\u7A7A\uFF0C\u4E0D\u5C55\u793A\u4EFB\u4F55\u6A21\u62DF\u6570\u636E\u3002</div>
+        <div class="muted small" style="margin-top:8px">\u914D\u7F6E\u6587\u4EF6\uFF1A\${esc(ov.configPath || st.configPath || '')}</div>\`;
+      if (force) toast('\u52A8\u6001\u534F\u4F5C\u5F53\u524D\u672A\u5F00\u542F');
+      return;
+    }
+    dis.classList.add('hidden');
+    main.classList.remove('hidden');
+    S.dynamic = ov;
+    const ip = st.invitationPolicy || {};
+    const p = st.policy || {};
+    document.getElementById('dyn-auto').checked = ip.autoAccept === true;
+    document.getElementById('dyn-auto-levels').value = (ip.autoAcceptRiskLevels || []).join(',');
+    document.getElementById('dyn-forbid-levels').value = (ip.forbiddenRiskLevels || []).join(',');
+    document.getElementById('dyn-max-req').value = p.maxCollaboratorsPerRequest ?? 1;
+    document.getElementById('dyn-max-parent').value = p.maxCollaboratorsPerParent ?? 3;
+    document.getElementById('dyn-max-recruit').value = p.maxRecruitmentsPerParent ?? 3;
+    document.getElementById('dyn-depth').value = p.maxDepth ?? 2;
+    document.getElementById('dyn-budget').value = p.maxBudgetUnits ?? 20;
+    document.getElementById('dyn-inv-ttl').value = st.invitationTtlMs ?? 60000;
+    renderDynAll();
+    try {
+      const au = await api('GET', '/api/formation/dynamic/audit?limit=40');
+      const evs = (au.events || []).slice().reverse();
+      document.getElementById('dyn-audit').innerHTML = evs.length
+        ? evs.map((e) => \`<div>\${esc((e.at || '').replace('T', ' ').slice(0, 19))} \xB7 \${esc(e.action || '-')} \xB7 \${esc(e.requestId || e.invitationId || e.subtaskId || e.formationId || '')}\${e.error ? ' \xB7 ' + esc(e.error) : ''}</div>\`).join('')
+        : '\u6682\u65E0\u5BA1\u8BA1\u4E8B\u4EF6';
+    } catch (e) { document.getElementById('dyn-audit').textContent = '\u5BA1\u8BA1\u8BFB\u53D6\u5931\u8D25\uFF1A' + e.message; }
+    if (force) toast('\u52A8\u6001\u534F\u4F5C\u5DF2\u5237\u65B0');
+  } catch (e) {
+    flag.textContent = '\u52A0\u8F7D\u5931\u8D25'; flag.className = 'badge err';
+    toast('\u52A0\u8F7D\u52A8\u6001\u534F\u4F5C\u5931\u8D25\uFF1A' + e.message, true);
+  }
+}
+function renderDynAll() {
+  const d = S.dynamic || { requests: [], invitations: [], formations: [], subtasks: [] };
+  const invOf = (rid) => d.invitations.filter((x) => x.requestId === rid);
+  const formOf = (rid) => d.formations.filter((x) => x.requestId === rid);
+  const subsOf = (fid) => d.subtasks.filter((x) => x.formationId === fid);
+  const reqBox = document.getElementById('dyn-requests');
+  if (!d.requests.length) reqBox.innerHTML = '<div class="card muted">\u6682\u65E0\u6C42\u52A9\u8BF7\u6C42\u3002\u53EF\u5728\u4E0A\u65B9\u53D1\u8D77\uFF0C\u6216\u7531 Agent \u901A\u8FC7 MCP \u5DE5\u5177 request_help \u53D1\u8D77\u3002</div>';
+  else reqBox.innerHTML = d.requests.map((r) => {
+    const invs = invOf(r.requestId);
+    const forms = formOf(r.requestId);
+    const cands = (r.candidates || []).map((c) => \`<div class="small" style="margin-top:4px"><span class="chip">\${esc(c.memberId)} \xB7 \u8BC4\u5206 \${esc(c.score)}</span> \${(c.reasons || []).map((x) => esc(x)).join('\uFF1B')}</div>\`).join('');
+    const invHtml = invs.map((inv) => \`<div class="small" style="margin-top:6px">\u9080\u8BF7 \${esc(inv.invitationId)} \u2192 <b>\${esc(inv.inviteeId)}</b> \${dynBadge(inv.status)} \xB7 \u622A\u6B62 \${esc((inv.expiresAt || '').replace('T', ' ').slice(0, 19))}\${inv.responseReason ? ' \xB7 \u8BF4\u660E\uFF1A' + esc(inv.responseReason) : ''}\${inv.delivery?.attempted ? \` \xB7 \u6295\u9012\uFF1A\${esc(inv.delivery.ok ? (inv.delivery.channel || 'ok') : ('\u5931\u8D25 ' + (inv.delivery.error || '')))}\` : ''}
+      \${inv.status === 'PENDING' ? \`<button class="btn small primary" onclick="dynRespond('\${esc(inv.invitationId)}','ACCEPT','\${esc(inv.inviteeId)}')">\u63A5\u53D7</button> <button class="btn small danger" onclick="dynRespond('\${esc(inv.invitationId)}','REJECT','\${esc(inv.inviteeId)}')">\u62D2\u7EDD</button>\` : ''}</div>\`).join('');
+    const formHtml = forms.map((f) => \`<div class="small" style="margin-top:6px">\u4E34\u65F6\u7F16\u961F \${esc(f.formationId)} \${dynBadge(f.status)} \xB7 \u6210\u5458\uFF1A\${(f.members || []).map((m) => \`<b>\${esc(m.memberId)}</b>\uFF08\u4E34\u65F6\u89D2\u8272 \${esc(m.tempRole)}\uFF1B\u5199\u6587\u4EF6 \${m.temporaryPermissions?.canWriteFiles ? '\u2713' : '\u2717'} / \u6267\u884C\u547D\u4EE4 \${m.temporaryPermissions?.canRunCommands ? '\u2713' : '\u2717'} / \u8C03\u7528\u6210\u5458 \${m.temporaryPermissions?.canCallAgents ? '\u2713' : '\u2717'} / \u590D\u6838 \${m.temporaryPermissions?.canReviewOthers ? '\u2713' : '\u2717'}\${m.revokedAt ? '\uFF1B\u5DF2\u64A4\u9500' : ''}\uFF09\`).join('\uFF0C')} \xB7 \u9884\u7B97 \${esc(f.budget?.used ?? 0)}/\${esc(f.budget?.limit ?? 0)}\${f.closeReason ? ' \xB7 \u7ED3\u675F\u539F\u56E0\uFF1A' + esc(f.closeReason) : ''}</div>\`).join('');
+    const actions = [];
+    if (r.status === 'ACTIVE') actions.push(\`<button class="btn small" onclick="dynAction('/api/formation/dynamic/pause',{requestId:'\${esc(r.requestId)}'},'\u5DF2\u6682\u505C')">\u6682\u505C</button>\`);
+    if (r.status === 'PAUSED') actions.push(\`<button class="btn small" onclick="dynAction('/api/formation/dynamic/resume',{requestId:'\${esc(r.requestId)}'},'\u5DF2\u6062\u590D')">\u6062\u590D</button>\`);
+    if (['ACTIVE', 'PAUSED'].includes(r.status)) actions.push(\`<button class="btn small primary" onclick="dynAction('/api/formation/dynamic/complete',{requestId:'\${esc(r.requestId)}'},'\u534F\u4F5C\u5DF2\u5B8C\u6210')">\u5B8C\u6210</button>\`);
+    if (!TERMINAL_DYN.has(r.status)) actions.push(\`<button class="btn small danger" onclick="dynAction('/api/formation/dynamic/cancel',{requestId:'\${esc(r.requestId)}',inFlight:'cancel',reason:'\u9762\u677F\u53D6\u6D88'},'\u5DF2\u53D6\u6D88')">\u53D6\u6D88\u534F\u4F5C</button>\`);
+    return \`<div class="card" style="margin-bottom:10px">
+      <div class="row"><strong>\${esc(r.requestId)}</strong>\${dynBadge(r.status)}<span class="badge">\${esc(r.reason)}</span>
+        <span class="muted small">\u7236\u4EFB\u52A1 \${esc(r.parentTaskId)} \xB7 \u6C42\u52A9\u65B9 \${esc(r.requesterId)} \xB7 \u98CE\u9669 \${esc(r.riskLevel || '-')} \xB7 \u5C1D\u8BD5 \${esc(r.attemptCount ?? 1)}</span>
+        <span class="grow"></span>\${actions.join(' ')}</div>
+      <div class="small" style="margin-top:6px">\u76EE\u6807\uFF1A\${esc(r.taskDescription)} \u2192 \u671F\u671B\uFF1A\${esc(r.expectedOutput)}</div>
+      \${r.failureReason || r.cancelReason ? \`<div class="small" style="margin-top:4px;color:var(--warn)">\u7ED3\u675F\u539F\u56E0\uFF1A\${esc(r.failureReason || r.cancelReason)}</div>\` : ''}
+      \${r.excluded?.length ? \`<div class="small muted" style="margin-top:4px">\u5DF2\u6392\u9664\uFF1A\${r.excluded.map((x) => \`\${esc(x.memberId)}\uFF08\${(x.unmet || []).map((u) => esc(u.code)).join('/')}\uFF09\`).join('\uFF0C')}</div>\` : ''}
+      \${cands ? \`<div style="margin-top:6px"><span class="muted small">\u5019\u9009\u4E0E\u5339\u914D\u7406\u7531\uFF1A</span>\${cands}</div>\` : ''}
+      \${invHtml}\${formHtml}
+    </div>\`;
+  }).join('');
+  const formBox = document.getElementById('dyn-formations');
+  if (!d.formations.length) formBox.innerHTML = '<div class="card muted">\u6682\u65E0\u4E34\u65F6\u52A8\u6001\u7F16\u961F\u3002\u9080\u8BF7\u88AB\u63A5\u53D7\uFF08\u6216\u7B56\u7565\u81EA\u52A8\u63A5\u53D7\uFF09\u540E\u624D\u4F1A\u521B\u5EFA\u3002</div>';
+  else formBox.innerHTML = \`<div class="grid-cards">\${d.formations.map((f) => {
+    const subs = subsOf(f.formationId);
+    return \`<div class="card">
+      <div class="row"><strong>\${esc(f.formationId)}</strong>\${dynBadge(f.status)}<span class="badge accent">DYNAMIC</span><span class="grow"></span><span class="muted small">\u6DF1\u5EA6 \${esc(f.depth)}</span></div>
+      <div class="small muted" style="margin-top:5px">\u7236\u4EFB\u52A1 \${esc(f.parentTaskId)} \xB7 \u9080\u8BF7\u63A5\u53D7\u540E\u521B\u5EFA \xB7 \u622A\u6B62 \${esc((f.expiresAt || '').replace('T', ' ').slice(0, 19))}</div>
+      \${(f.members || []).map((m) => \`<div class="small" style="margin-top:6px"><b>\${esc(m.memberId)}</b> \xB7 \u4E34\u65F6\u89D2\u8272 \${esc(m.tempRole)} \xB7 \u52A0\u5165 \${esc((m.joinedAt || '').replace('T', ' ').slice(0, 19))}\${m.revokedAt ? ' \xB7 <span style="color:var(--ok)">\u6388\u6743\u5DF2\u64A4\u9500 ' + esc((m.revokedAt || '').slice(11, 19)) + '</span>' : ''}
+        <div class="chips">\${Object.entries(m.temporaryPermissions || {}).map(([k, v]) => \`<span class="chip">\${esc(k)} \${v ? '\u2713' : '\u2717'}</span>\`).join('')}</div></div>\`).join('')}
+      <div class="small muted" style="margin-top:6px">\u9884\u7B97 \${esc(f.budget?.used ?? 0)}/\${esc(f.budget?.limit ?? 0)} \xB7 \u5B50\u4EFB\u52A1 \${subs.length} \u4E2A\${f.closeReason ? ' \xB7 \u7ED3\u675F\u539F\u56E0 ' + esc(f.closeReason) : ''}</div>
+    </div>\`;
+  }).join('')}</div>\`;
+  const subBox = document.getElementById('dyn-subtasks');
+  if (!d.subtasks.length) subBox.innerHTML = '<div class="card muted">\u6682\u65E0\u52A8\u6001\u5B50\u4EFB\u52A1\u3002</div>';
+  else subBox.innerHTML = d.subtasks.map((s) => {
+    const btns = [\`<button class="btn small" onclick="dynAction('/api/formation/dynamic/sync-subtask',{subtaskId:'\${esc(s.subtaskId)}'},'\u5DF2\u540C\u6B65')">\u540C\u6B65</button>\`];
+    if (s.status === 'RESULT_RECEIVED') {
+      btns.push(\`<button class="btn small primary" onclick="dynAction('/api/formation/dynamic/verify-subtask',{subtaskId:'\${esc(s.subtaskId)}',accepted:true,by:'local-operator',evidence:'\u9762\u677F\u4EBA\u5DE5\u6838\u5BF9\u901A\u8FC7'},'\u5DF2\u9A8C\u6536')">\u9A8C\u6536\u901A\u8FC7</button>\`);
+      btns.push(\`<button class="btn small danger" onclick="dynAction('/api/formation/dynamic/verify-subtask',{subtaskId:'\${esc(s.subtaskId)}',accepted:false,by:'local-operator',reason:'\u9762\u677F\u9000\u56DE'},'\u5DF2\u9000\u56DE')">\u9000\u56DE</button>\`);
+    }
+    if (['RETURNED', 'FAILED', 'TIMEOUT', 'NEEDS_ATTENTION'].includes(s.status)) btns.push(\`<button class="btn small primary" onclick="dynAction('/api/formation/dynamic/rework-subtask',{subtaskId:'\${esc(s.subtaskId)}',by:'local-operator',reason:'\u9762\u677F\u8FD4\u5DE5'},'\u5DF2\u91CD\u65B0\u6D3E\u53D1\u8FD4\u5DE5')">\u8FD4\u5DE5</button>\`);
+    return \`<div class="card" style="margin-bottom:10px">
+      <div class="row"><strong>\${esc(s.subtaskId)}</strong>\${dynBadge(s.status)}<span class="badge">\${esc(s.assigneeId)}</span>
+        <span class="muted small">\u4E34\u65F6\u7F16\u961F \${esc(s.formationId)}\${s.reworkOf ? ' \xB7 \u8FD4\u5DE5\u81EA ' + esc(s.reworkOf) : ''}</span><span class="grow"></span>\${btns.join(' ')}</div>
+      <div class="small" style="margin-top:6px">\u76EE\u6807\uFF1A\${esc(s.objective)} \u2192 \u671F\u671B\uFF1A\${esc(s.expectedOutput)}</div>
+      \${s.result?.summary ? \`<div class="small" style="margin-top:4px">\u56DE\u4F20\u7ED3\u679C\uFF08\${esc(s.result.status)}\uFF09\uFF1A\${esc(s.result.summary)}\${(s.result.artifacts || []).length ? ' \xB7 \u4EA7\u7269\uFF1A' + s.result.artifacts.map((a) => esc(a)).join(', ') : ''}</div>\` : ''}
+      \${s.error ? \`<div class="small" style="margin-top:4px;color:var(--err)">\u5F02\u5E38\uFF1A\${esc(s.error.code || '')} \${esc(s.error.message || '')}</div>\` : ''}
+      \${s.verification ? \`<div class="small" style="margin-top:4px">\u9A8C\u8BC1\uFF1A\${s.verification.accepted ? '\u901A\u8FC7' : '\u9000\u56DE'} \xB7 by \${esc(s.verification.by)}\${s.verification.reason ? ' \xB7 ' + esc(s.verification.reason) : ''}\${s.verification.evidence ? ' \xB7 \u8BC1\u636E ' + esc(s.verification.evidence) : ''}</div>\` : ''}
+    </div>\`;
+  }).join('');
+}
+async function dynSaveSettings() {
+  try {
+    const body = {
+      invitationPolicy: {
+        autoAccept: document.getElementById('dyn-auto').checked,
+        autoAcceptRiskLevels: dynSplit(document.getElementById('dyn-auto-levels').value),
+        forbiddenRiskLevels: dynSplit(document.getElementById('dyn-forbid-levels').value),
+      },
+      policy: {
+        maxCollaboratorsPerRequest: Number(document.getElementById('dyn-max-req').value),
+        maxCollaboratorsPerParent: Number(document.getElementById('dyn-max-parent').value),
+        maxRecruitmentsPerParent: Number(document.getElementById('dyn-max-recruit').value),
+        maxDepth: Number(document.getElementById('dyn-depth').value),
+        maxBudgetUnits: Number(document.getElementById('dyn-budget').value),
+      },
+      invitationTtlMs: Number(document.getElementById('dyn-inv-ttl').value),
+    };
+    await api('POST', '/api/formation/dynamic/settings', body);
+    toast('\u52A8\u6001\u534F\u4F5C\u7B56\u7565\u5DF2\u4FDD\u5B58');
+    await loadDynamic(false);
+  } catch (e) { toast('\u4FDD\u5B58\u7B56\u7565\u5931\u8D25\uFF1A' + e.message, true); }
+}
+async function dynRequestHelp() {
+  const msg = document.getElementById('dyn-msg');
+  const body = {
+    parentTaskId: document.getElementById('dyn-parent').value.trim(),
+    requesterId: document.getElementById('dyn-requester').value.trim(),
+    reason: document.getElementById('dyn-reason').value,
+    requiredCapabilities: dynSplit(document.getElementById('dyn-caps').value),
+    requiredTools: dynSplit(document.getElementById('dyn-tools').value),
+    taskDescription: document.getElementById('dyn-desc').value.trim(),
+    expectedOutput: document.getElementById('dyn-exp').value.trim(),
+  };
+  try {
+    const r = await api('POST', '/api/formation/dynamic/request-help', body);
+    msg.textContent = r.ok === false ? \`\u672A\u8FBE\u6210\u9080\u8BF7\uFF1A\${r.code || r.error || ''}\uFF08\u8BF7\u6C42 \${r.request?.status || '-'}\uFF09\` : \`\u5DF2\u521B\u5EFA\u8BF7\u6C42 \${r.request?.requestId}\uFF0C\u72B6\u6001 \${r.request?.status}\${r.invitation ? '\uFF0C\u9080\u8BF7 ' + r.invitation.inviteeId : ''}\`;
+    toast(r.ok === false ? '\u672A\u627E\u5230\u53EF\u7528\u5019\u9009' : '\u6C42\u52A9\u5DF2\u63D0\u4EA4');
+    await loadDynamic(false);
+  } catch (e) { msg.textContent = '\u53D1\u8D77\u5931\u8D25\uFF1A' + e.message; toast('\u53D1\u8D77\u6C42\u52A9\u5931\u8D25\uFF1A' + e.message, true); }
+}
+async function dynRespond(invitationId, response, by) {
+  try {
+    const r = await api('POST', '/api/formation/dynamic/respond-invitation', { invitationId, response, by });
+    toast(response === 'ACCEPT' ? (r.ok ? '\u5DF2\u63A5\u53D7\u5E76\u5F62\u6210\u4E34\u65F6\u7F16\u961F' : '\u5DF2\u54CD\u5E94') : (r.code === 'NEXT_CANDIDATE' ? '\u5DF2\u62D2\u7EDD\uFF0C\u5207\u6362\u4E0B\u4E00\u5019\u9009' : '\u5DF2\u62D2\u7EDD'));
+    await loadDynamic(false);
+  } catch (e) { toast('\u54CD\u5E94\u9080\u8BF7\u5931\u8D25\uFF1A' + e.message, true); }
+}
+async function dynAction(path, body, okMsg) {
+  try { await api('POST', path, body); toast(okMsg); await loadDynamic(false); }
+  catch (e) { toast('\u64CD\u4F5C\u5931\u8D25\uFF1A' + e.message, true); }
 }
 
 /* ---------------- \u542F\u52A8 ---------------- */

@@ -1,0 +1,3459 @@
+
+> agent-collab@0.2.0 test
+> node tests/mock-e2e.mjs && node tests/p2-routing-approval.mjs && node tests/p3-panel-notify.mjs && node tests/workbuddy-driver.mjs && node tests/workbuddy-cli-driver.mjs && node tests/credentials.mjs && node tests/config-schema.mjs && node tests/ledger-cost.mjs && node tests/cli-run.mjs && node tests/workbench-s1.mjs && node tests/router-fairness.mjs && node tests/presets.mjs && node tests/presets-api.mjs && node tests/agent-tasks.mjs && node tests/workbench-abort.mjs && node tests/workbench-async-settle.mjs && node tests/workbench-review-fixes.mjs && node tests/circuit-breaker.mjs && node tests/health-credit.mjs && node tests/report-and-blocked.mjs && node tests/panel-api-index.mjs && node tests/panel-ops.mjs && node tests/activity.mjs && node tests/auto-review.mjs && node tests/task-dependencies.mjs && node tests/conversation-ref.mjs && node tests/conversation-registry.mjs && node tests/parallel-scheduler.mjs && node tests/artifact-diff.mjs && node tests/artifact-raw.mjs && node tests/room-engine.mjs && node tests/room-bridge.mjs && node tests/room-conversation-resolve.mjs && node tests/room-quick.mjs && node tests/quick-driver.mjs && node tests/room-prompt.mjs && node tests/room-direct.mjs && node tests/room-manual.mjs && node tests/room-manual-seat.mjs && node tests/room-panel.mjs && node tests/boot-launch-iface.mjs && node tests/room-timeout.mjs && node tests/mcp-stdio.mjs && node tests/formation-registry.mjs && node tests/formation-teams.mjs && node tests/formation-engine.mjs && node tests/formation-collab.mjs && node tests/formation-workflows.mjs && node tests/formation-stage6.mjs && node tests/v22-security.mjs && node tests/v22-next.mjs && node tests/v23-dynamic.mjs && node tests/v23-panel.mjs && node tests/feishu-approval.mjs
+
+
+── 1. driver 契约校验 ──
+  ✓ 缺方法的 driver 被判不合格
+  ✓ 控制器拒绝不合格 driver（构造即失败）
+  ✓ MockDriver 满足契约
+
+── 2. 任务协议 ──
+  ✓ 缺 outputPath 被拒绝
+  ✓ 路径越界被拒绝
+  ✓ 相对路径被拒绝
+
+── 3. 正常全链路（含讨论） ──
+  ✓ 讨论 + 派单 + 执行 + 验收 + 汇总 + 通知 全通
+  ✓ 两个任务分散到不同成员（负载均衡生效）
+  ✓ taskId 与产物文件名一致
+  ✓ 账本每步有记录且含 taskId
+  ✓ 通知已落盘
+  ✓ 讨论终稿落到 plan.md
+
+── 4. 验收器真的会拒绝 ──
+  ✓ 产物太短 → 验收不通过
+  ✓ driver 说完成但没产物 → 验收不通过
+  ✓ 内容不含要求关键词 → 验收不通过
+
+── 5. 执行失败不拖垮链路 ──
+  ✓ driver 报错 → 任务 failed，其他任务照常
+
+── 6. 权限闸门 ──
+  ✓ 不可逆任务默认挂起待批准
+  ✓ 显式批准后放行
+
+── 7. 能力路由 ──
+  ✓ 无成员具备所需能力 → 拒绝派单
+  ✓ 探活失败的成员被跳过
+
+── 8. 换真 driver 无需改编排层（接口隔离验证） ──
+  ✓ 自定义 driver 只需实现四方法即可接入
+
+==================================================
+全部通过：21 项
+临时目录：C:\Users\Lenovo\AppData\Local\Temp\agent-collab-e2e-9YsFFU
+
+── 1. 能力归一化（兼容老写法） ──
+  ✓ 字符串数组 → 全部 1.0
+  ✓ 对象表 → 按声明等级
+  ✓ 对象数组 → 按 level
+  ✓ 需求支持 weight / minLevel
+  ✓ 权重归一化到和为 1
+
+── 2. 硬约束：分数再高也不该派 ──
+  ✓ 缺能力直接淘汰（不靠低分兜）
+  ✓ 能力等级低于 minLevel 淘汰
+  ✓ 探活失败淘汰
+  ✓ 并发已满淘汰
+  ✓ 合格的被淘汰项不影响其他人接单
+
+── 3. 三因子打分 ──
+  ✓ 能力更强的一方胜出（成本相同时）
+  ✓ 更便宜的一方胜出（能力相同时）
+  ✓ 已探活优于未探活
+  ✓ 把 fit 权重调到 0 后成本说了算
+  ✓ 候选排序带可读算式（能解释为什么）
+
+── 4. 公平性（避免全压一个人） ──
+  ✓ 连续两次派单会摊到两个成员
+
+── 5. 批准记录（指纹绑定） ──
+  ✓ 未决定时为 pending，指纹随内容生成
+  ✓ 重复登记幂等，不产生重复待办
+  ✓ 任务被换掉后批准被拒（防「批 A 跑 B」）
+  ✓ 批准后状态落盘且不可重复决定
+  ✓ 未知 taskId 被拒
+
+── 6. 续跑：批准才执行，拒绝就不跑 ──
+  ✓ 不可逆任务默认挂起，且落成待办
+  ✓ 批准后 resume 执行并通过验收
+  ✓ resume 后账本记录了批准人与结论
+  ✓ 拒绝后不执行且无产物
+  ✓ 不给决定时仍挂起，不会被偷偷执行
+  ✓ 批准已被换掉的任务 → resume 抛错且不执行
+
+── 7. 路由决策可复盘 ──
+  ✓ 账本记录全部候选分数与淘汰原因
+  ✓ minLevel 在真实链路里生效
+
+==================================================
+全部通过：29 项
+
+[1] 会话目录解析与摘要
+  ✓ 正常会话 id 解析成功
+  ✓ 拒绝 ../ 穿越
+  ✓ 拒绝含斜杠的 id
+  ✓ 不存在的会话报 404
+  ✓ 摘要计数：2 个任务、1 条待批准
+  ✓ 摘要带 objective
+  ✓ listSessions 至少返回 1 条
+  ✓ listSessions 按时间倒序
+  ✓ 跨会话待审批队列命中 1 条
+  ✓ 待审批条目带 sessionId
+  ✓ 待审批条目带输出路径
+  ✓ 账本尾部最多 3 条
+  ✓ 账本条目已解析为对象
+
+[2] 面板 HTTP 接口
+  ✓ GET /api/health → 200 ok
+  ✓ GET /api/sessions 返回数组
+  ✓ GET /api/approvals 返回 1 条待批
+  ✓ GET /api/drivers 探活返回成员
+  ✓ GET /api/session 返回任务与结果
+  ✓ 详情的 results 里含 pending 状态
+  ✓ 详情带账本
+  ✓ 详情接口拒绝穿越
+  ✓ 路由预览命中成员
+  ✓ 路由预览给出候选打分
+  ✓ 路由预览带淘汰原因字段
+  ✓ 未知任务路由 → 404
+  ✓ 根路径返回面板 HTML
+  ✓ 静态资源拒绝穿越
+  ✓ 未知接口 → 404
+  ✓ resume:false 只记决定
+  ✓ 批准记录状态已更新
+  ✓ 未续跑时结果仍为 pending
+  ✓ 空 taskIds → 400
+
+[3] 一键批准续跑与并发锁
+  ✓ 并发批准：一次成功，另一次被 409 挡在入口
+  ✓ 409 带 code 与会话号
+  ✓ 并发批准只真派单一次
+  ✓ 续跑后任务已执行并通过验收
+  ✓ 产物真的落盘
+  ✓ 重复批准 → 500 already-decided
+
+[4] 通知通道
+  ✓ @ 归一化去重并过滤空值
+  ✓ @ 字符串入参
+  ✓ 中文截断不超字节
+  ✓ 中文截断不留半个字
+  ✓ 截断有提示
+  ✓ 无 webhook 时跳过而非抛错
+  ✓ webhook 发送成功
+  ✓ @ 只 @ 一次（去重）
+  ✓ 消息带面板深链
+  ✓ 待批准消息带提示语
+  ✓ 完成通知不 @ 人
+  ✓ errcode 非 0 判为失败
+  ✓ 失败原因带 errcode
+  ✓ 失败消息降级落 outbox
+  ✓ 降级记录标注 deliveryFailed
+  ✓ 超时判为失败
+  ✓ 超时在 2s 内返回
+
+==================================================
+全部通过：55 项
+
+[1] 契约与工厂
+  ✓ 满足 MemberDriver 四方法契约
+  ✓ 默认 id
+  ✓ 默认 kind
+  ✓ 默认成本低于豆包（3）
+  ✓ 工厂能实例化 workbuddy
+  ✓ 无跳过项
+  ✓ 工厂能实例化 qwenwork
+  ✓ enabled:false 被跳过
+
+[2] 校准闸门（核心安全边界）
+  ✓ 未校准时探活失败
+  ✓ 失败原因说明未校准
+  ✓ 带 uncalibrated 标记
+  ✓ 未校准时拒绝派单
+  ✓ 拒绝原因 code=uncalibrated
+  ✓ 已校准但端口不通 → 探活失败而非崩溃
+  ✓ 失败原因是连不上调试端口
+
+[3] target 选择：设置窗不能抢主窗
+  ✓ 设置窗排在前面也被跳过
+  ✓ 只有设置窗时明确找不到
+  ✓ 无排除规则时保持旧行为
+
+[4] checkSelectors 校验
+  ✓ 空对象不合格
+  ✓ 列出缺失项
+  ✓ 合格对象通过
+  ✓ 只有 composer 缺 sendButton 不通过
+
+[5] 指令拼接与产物检查
+  ✓ 指令含绝对产物路径
+  ✓ 指令含体积要求
+  ✓ 指令含关键词要求
+  ✓ 指令明确要求真建文件
+  ✓ 不存在的产物判为不存在
+
+[6] 与路由联动：未校准成员被自动淘汰
+  ✓ 探活里 workbuddy 不可用
+  ✓ 任务被派给 mock 而非 workbuddy
+  ✓ 任务验收通过
+
+[7] P0-A 会话锁定（假 CDP 打真实 handler）
+  ✓ 无锁 → unlocked
+  ✓ 页面读不到 → unknown
+  ✓ 跟踪码在 → match
+  ✓ 确认过又消失 → switched
+  ✓ 从未确认过消失 → unknown（渲染延迟不误判）
+  ✓ URL 模式同页 → match
+  ✓ URL 模式换会话 → switched
+  ✓ URL 读不到 → unknown（不误判）
+  ✓ assign 生成一次性跟踪码
+  ✓ 跟踪码已注入指令正文
+  ✓ 发送后即确认会话锁
+  ✓ 本会话仍在 → running
+  ✓ 切走会话但无产物 → 宽限期内先 running
+  ✓ 切走标记仍带 sessionSwitched
+  ✓ 宽限期提示说明在等产物
+  ✓ 切走后产物首次出现 → 先 running（要求 mtime 稳定）
+  ✓ 切走后产物 mtime 稳定 → done（不静默错过产物）
+  ✓ done 标记为按产物重绑
+  ✓ 切回本会话且产物新鲜 → done
+  ✓ 切走后无产物、超过宽限 → failed
+  ✓ 失败仍带 sessionSwitched
+  ✓ 失败原因说明宽限期内没有产物
+  ✓ 锁未确认过 → 不误判切换
+  ✓ 切走后 abort 不点停止（避免停掉别人的任务）
+  ✓ abort 如实说明未点停止
+
+[8] 会话枚举与绑定
+  ✓ 账号快照解析成 accountKey
+  ✓ 账号昵称保留
+  ✓ 没有快照时明确返回 null
+  ✓ 坏 JSON 返回 null
+  ✓ 会话枚举 ok
+  ✓ 当前账号
+  ✓ 同一 conversationId 去重
+  ✓ 标题取卡片第一行
+  ✓ 打开指定会话成功
+  ✓ 点击用三次真实鼠标事件
+  ✓ 绑定会话任务不点新建任务
+  ✓ 绑定任务生成会话锁
+  ✓ 绑定任务走了 open-conversation 步骤
+
+==================================================
+全部通过：68 项
+
+[1] 契约、工厂与默认参数
+  ✓ 满足 MemberDriver 四方法契约
+  ✓ 默认 id
+  ✓ 默认 kind
+  ✓ 成本低于豆包（3）
+  ✓ 默认权限模式
+  ✓ 默认 CLI 路径指向桌面端内置（或 env 覆盖）
+  ✓ 工厂能实例化 workbuddy-cli
+  ✓ 无跳过项
+  ✓ enabled:false 被跳过
+
+[2] 输出解析（不假设单一 schema）
+  ✓ 标准 result 形状可解析
+  ✓ 取出正文
+  ✓ JSON 前后夹日志也能解析
+  ✓ 夹日志仍取到正文
+  ✓ content 数组按块拼接
+  ✓ message.content 嵌套可取
+  ✓ 纯文本判为解析失败
+  ✓ 失败时保留原文
+  ✓ 空输出判失败
+  ✓ extractText 对 null 返回空串
+  ✓ extractText 对字符串直返
+
+[3] 探活：三态 + 缓存
+  ✓ CLI 不存在 → 探活失败
+  ✓ 失败码为 cli_missing
+  ✓ 提示改哪个配置项
+  ✓ 未登录 → 探活失败
+  ✓ 失败码为 auth_required
+  ✓ 失败说明指出凭据无效（不再误导去 /login）
+  ✓ 确实跑了一次 CLI
+  ✓ 缓存命中不打第二次
+  ✓ 缓存标记
+  ✓ 已登录 → 探活通过
+  ✓ 探活说明含 CLI
+  ✓ 非 0 退出 → 探活失败
+  ✓ 失败码为 exit_nonzero
+  ✓ 带 stderr 线索
+
+[4] 派单：参数拼装与指令内容
+  ✓ 只跑了一次
+  ✓ 用 node 跑 CLI 脚本
+  ✓ 第一参是 CLI 路径
+  ✓ 带 -p 非交互标记
+  ✓ 输出格式为 json
+  ✓ 权限模式 acceptEdits
+  ✓ --add-dir 指向产物目录
+  ✓ cwd 就是产物目录
+  ✓ windowsHide 开启（不弹黑框）
+  ✓ 指令含绝对产物路径
+  ✓ 指令含体积要求
+  ✓ 指令声明无交互、不要提问
+  ✓ 指令限定只写目标文件
+  ✓ 句柄带 handleId / taskId / pid
+  ✓ 句柄记的任务号正确
+
+[5] 结果判定：running → done → 幂等
+  ✓ 未退出时为 running
+  ✓ running 时也报产物存在
+  ✓ 退出码 0 → done
+  ✓ 报产物存在
+  ✓ 解析标记为成功
+  ✓ 回带 CLI 正文摘要
+  ✓ 原始输出已落盘
+  ✓ 重复读结果一致（幂等）
+  ✓ 重复读产物判定一致
+
+[6] 失败路径：非 0 退出 / 未登录 / 产物缺失
+  ✓ 非 0 退出 → failed
+  ✓ 带退出码
+  ✓ 失败原因含 stderr
+  ✓ 失败也留原始输出
+  ✓ 未登录 → failed
+  ✓ 失败原因指向登录
+  ✓ 退出 0 但产物缺失仍报 done（由验收层判死）
+  ✓ 如实标注产物不存在
+  ✓ 提示语说明产物不存在
+
+[7] 中止与超时
+  ✓ 中止返回 ok
+  ✓ 说明已终止进程树
+  ✓ 确实调用了 kill
+  ✓ 中止后读结果为 failed
+  ✓ 带 aborted 标记
+  ✓ 重复中止不报错
+  ✓ 超时 → failed
+  ✓ 带 timeout 标记
+  ✓ 超时会杀进程
+  ✓ 未知句柄 → failed
+  ✓ 未知句柄中止返回 ok:false
+
+[8] 与路由联动：未登录成员被淘汰（安全边界）
+  ✓ 探活里 workbuddy 不可用
+  ✓ 探活原因指出凭据问题
+  ✓ 不再误导去 /login
+  ✓ 原因里带凭据来源与指纹，但不含 token
+  ✓ 任务派给 mock 而非未登录的 workbuddy
+  ✓ 任务仍能验收通过
+  ✓ 注入凭据被拒时仍判不可用
+  ✓ 文案指出注入的凭据无效
+  ✓ meta 记录了注入的变量名
+
+==================================================
+全部通过：87 项
+
+[1] token 形态校验
+  ✓ 空串被拒
+  ✓ 纯空白被拒
+  ✓ 太短被拒
+  ✓ 含空白被拒（复制带了换行）
+  ✓ 占位符被拒
+  ✓ 正常 token 通过
+  ✓ 自动剥 Bearer 前缀
+  ✓ 剐蹭首尾空白
+
+[2] 指纹
+  ✓ 指纹稳定
+  ✓ 指纹长度 8
+  ✓ 指纹不含原 token
+  ✓ 不同 token 指纹不同
+
+[3] 凭据文件解析
+  ✓ 裸 token
+  ✓ KEY=value 形式
+  ✓ API_KEY 形式
+  ✓ 跳过注释行
+  ✓ 跳过空行
+  ✓ 忽略无关键，取后面的裸行
+  ✓ 多键：token 取 API_KEY
+  ✓ 多键：来源键记对了
+  ✓ 多键：其它键进 env
+  ✓ 多键：token 不重复留在 env 里
+  ✓ 空文件返回 null
+  ✓ 只有注释返回 null
+
+[4] loadToken 优先级
+  ✓ 从文件读到
+  ✓ 来源标为 file
+  ✓ 环境变量优先于文件
+  ✓ 来源标为 env
+  ✓ 只设 API_KEY 也认
+  ✓ 记录用的是哪个键
+  ✓ 都没有时 token 为 null
+  ✓ 给出可读的问题描述
+  ✓ 文件里 token 太短时不采用
+  ✓ 问题描述指出原因
+
+[5] 没有凭据时不启动子进程
+  ✓ 探活判不可用
+  ✓ 原因是缺凭据
+  ✓ 没有起子进程
+  ✓ 提示指向配凭据
+  ✓ 派单直接拒绝
+  ✓ 拒绝原因带 code
+  ✓ 派单也没起子进程
+
+[6] 有凭据时注入子进程环境
+  ✓ 探活调用了一次子进程
+  ✓ 子进程环境注入了 token
+  ✓ 探活成功
+  ✓ meta 带凭据指纹（不含 token）
+  ✓ meta 里没有 token 原文
+  ✓ detail 里没有 token 原文
+
+[7] 凭据文件里的附加环境变量会传给子进程
+  ✓ 探活成功
+  ✓ 按来源键注入 API_KEY
+  ✓ 同时注入网络环境
+  ✓ 没有把 API_KEY 改写成 AUTH_TOKEN
+
+[8] 凭据被拒时不泄露 token
+  ✓ 判不可用
+  ✓ 原因为认证失败
+  ✓ 文案说明凭据无效
+  ✓ 文案里没有 token
+  ✓ meta 里没有 token
+
+[9] credentialsInfo 只暴露来源与指纹
+  ✓ 已配置
+  ✓ 指纹正确
+  ✓ 不含 token
+  ✓ 默认凭据路径在项目内
+
+==================================================
+全部通过：60 项
+
+[1] 未知键报错与行号
+  ✓ 四个未知键全报（实际 4）
+  ✓ bogusRoot 行号 3
+  ✓ 嵌套 weights 未知键行号 4
+  ✓ 数组元素未知键行号 6
+  ✓ 通道未知键行号 8
+  ✓ 报错文案带行号
+
+[2] 合法结构不误报
+  ✓ capabilities 自由键不报
+  ✓ 全合法键集零误报（含禁用/注释/自由 env）
+
+[3] 真实配置必须过
+  ✓ config/collab.json 零未知键（实际 0）
+
+[4] keyLocations 路径与行号
+  ✓ drivers[0].id 行 6
+  ✓ 根键 version 行 2
+  ✓ 深层键行 4
+
+==================================================
+全部通过：12 项
+
+[1] 成功任务记成本三字段（mock 不占桌面）
+  ✓ ledger driverCost=1
+  ✓ ledger wallMs 数值（505）
+  ✓ mock desktopMs=0
+  ✓ results.json 同三字段
+
+[2] 失败也记账（a cheap run that fails is not a saving）
+  ✓ 失败事件 driverCost=1.2
+  ✓ 失败事件 wallMs 数值
+  ✓ 失败事件 desktopMs=0
+
+[3] 人工批准不能覆盖机器验收（锁死现状行为）
+  ✓ 不可逆任务先挂起
+  ✓ 账本留有批准记录
+  ✓ 批准后产物缺失仍判不通过（accepted=false）
+  ✓ 验收事件 ok=false 未被批准改写
+
+[4] costFields 纯函数口径
+  ✓ GUI 成员 desktopMs=wallMs
+  ✓ CLI 子进程不占桌面记 0
+  ✓ 无 poll 时 wallMs/desktopMs 为 null
+
+==================================================
+全部通过：14 项
+
+[1] run 子命令派单与验收
+  ✓ exit 0（实际 0）
+  ✓ 打印验收通过
+  ✓ 会话目录与账本落盘
+  ✓ --label 生效
+
+[2] 不可逆任务挂起 → 批准续跑
+  ✓ 有待批准时 exit 1
+  ✓ 打印待批准清单
+  ✓ 批准后 exit 0（实际 0）
+  ✓ 批准后续跑验收通过
+
+[3] 坏输入报错
+  ✓ 空任务数组 exit 1 带说明
+  ✓ 缺参数打印用法
+
+[4] schema 未知键报错带行号（真实 cli 路径）
+  ✓ 未知键配置 exit 非 0
+  ✓ stderr 带行号（file:///C:/Users/Lenovo/.dsh/agent-collab/src/cli.mjs:59
+）
+
+[5] 硬编码路径 env 覆盖（P1-A）
+  ✓ WORKBUDDY_CLI_PATH 覆盖 CLI 默认路径
+  ✓ DSH_DEBATE_PLUGIN 覆盖讨论插件路径
+
+[6] core 缺失时内置 mock 退化（单文件分发前提）
+  ✓ core 缺失 → ok 且标注 builtin-mock
+  ✓ 终稿明确标注退化来源
+  ✓ allowBuiltinMock:false 时如实报失败
+
+==================================================
+全部通过：17 项
+
+[1] dispatch 入参校验：400 定位到字段，且不留空会话
+  ✓ 400 + field=tasks
+  ✓ 400 + field=tasks
+  ✓ 400 + field=objective
+  ✓ 400 + field=title
+  ✓ 400 + field=brief
+  ✓ 400 + field=outputPath
+  ✓ 400 + field=outputPath
+  ✓ 400 + field=outputPath
+  ✓ 400 + field=permissionNeeded
+  ✓ 400 + field=root
+  ✓ 校验失败不建会话目录
+  ✓ 多任务错误带 index
+
+[2] dispatch 同步返回 sessionId，run 在后台跑完
+  ✓ 200 且同步返回（<300ms，run 需 400ms）
+  ✓ 返回 sessionId + taskCount
+  ✓ tasks.json 已落盘
+  ✓ 返回时 results.json 尚未写出（证明没 await run）
+  ✓ 非桌面单不占 GUI 锁
+  ✓ 后台跑完验收通过
+  ✓ 派单默认不派给模拟成员（执行成员是 fake-writer）
+  ✓ 产物可读且为 text/plain
+  ✓ 缺省 outputPath 落在 artifacts/task-1.md
+
+[3] artifact：越界 403 / 二进制 415 / 截断 X-Truncated
+  ✓ png → 415
+  ✓ NUL 字节 → 415
+  ✓ 会话外路径 → 403
+  ✓ 产物不存在 → 404
+  ✓ 任务不存在 → 404
+  ✓ 非法会话 id → 400
+  ✓ 300KB 截断到 256KB
+  ✓ 截断带 X-Truncated: 1
+
+[4] SSE：三类事件 + 心跳 + 断开清理
+  ✓ SSE content-type
+  ✓ 连接已登记
+  ✓ 收到 ledger.append
+  ✓ 收到 job.phase
+  ✓ 收到 session.updated
+  ✓ 15s 口径心跳（测试 250ms）
+  ✓ 断开后订阅清理
+
+[5] 全局 GUI 锁：409 / mock 不受限 / 跑完释放 / 陈旧锁清理
+  ✓ GUI 单 A 接单
+  ✓ 锁busy 且记录占用者
+  ✓ 锁落盘含本进程 pid
+  ✓ 第二单 GUI → 409
+  ✓ 409 带 blockedBy + busySince
+  ✓ GUI 占用期间 mock 单不受限
+  ✓ 显式放开时才派给 mock
+  ✓ GUI 占用期间非桌面单同样不受限
+  ✓ A 跑完锁释放
+  ✓ 释放后 GUI 单可再派
+  ✓ D 跑完
+  ✓ 死进程锁启动即清理
+
+[6] 预览 mock 运行中翻 GUI 且锁被占 → 显式 warning
+  ✓ 广播 gui-lock-conflict warning
+
+==================================================
+全部通过：49 项
+
+── 1. 罚分曲线的边界与形状 ──
+  ✓ load=0 时 availability 恰为 1（不无辜降权）
+  ✓ 任意负载都不低于 1 - 上界
+  ✓ 随负载单调不增
+  ✓ 高负载饱和：1e6 与 1e9 几乎同分（不再无限衰减）
+  ✓ 半衰负载处恰好罚掉上界的一半
+
+── 2. 不变式：公平性不得压过能力差 ──
+  ✓ 罚分上界 < 典型能力差（.95 vs .90）
+
+── 3. 能力优先（S1 误路由反例回归） ──
+  ✓ 第一单归能力更强者
+  ✓ 第二单仍归能力更强者（旧实现此处会跳到 db-like）
+  ✓ 连派十单后仍归能力更强者
+  ✓ 负载极高也不翻转（饱和保护）
+
+── 4. 公平性未被削弱：同分仍摊派 ──
+  ✓ 能力成本全同，第二单给另一个成员
+
+── 5. 脏负载不崩 ──
+  ✓ 负数 / NaN / null / undefined 一律视为 0
+
+── 6. 真实链路：同一 controller 连派两单 ──
+  ✓ #load 真累积后仍不误路由（非纯函数验证）
+
+==================================================
+全部通过：13 项
+
+[1] 团队归一化
+  ✓ 合法团队通过
+  ✓ 空成员被拒
+  ✓ 重复产品被拒
+  ✓ 非法 id 被拒
+  ✓ 缺名称被拒
+
+[2] 铁律校验（本模块存在的理由）
+  ✓ 执行==审查 被拒
+  ✓ 裁决==执行 被拒
+  ✓ 裁决==审查 未开兜底 被拒
+  ✓ 裁决==审查 开兜底后放行
+  ✓ 三位置互不相同 通过
+  ✓ 角色留空不报错（过渡期允许）
+
+[3] 内置方案：只读 + 可复制
+  ✓ 内置方案含三位置
+  ✓ 内置方案含三条就绪门槛
+  ✓ 内置方案含防自指铁律
+  ✓ 内置方案含交接四样
+  ✓ 内置方案含交接三样
+  ✓ 列表含内置方案
+  ✓ 改内置被拒
+  ✓ 删内置被拒
+  ✓ 复制成自定义成功
+  ✓ 副本保留铁律
+  ✓ 副本可改
+
+[4] 落盘与重载
+  ✓ 文件已落盘
+  ✓ 重载后团队还在
+  ✓ 重载后自定义方案还在
+  ✓ 保存留了 .bak
+  ✓ tmp 文件已清理
+  ✓ GUI 成员标注模型不可强制
+  ✓ modelEnforceable 只认 CLI
+
+[5] 引用保护
+  ✓ 被引用的团队不许删
+  ✓ 绑定不存在的团队被拒
+  ✓ 删未被引用的团队可以
+  ✓ 删完确实没了
+  ✓ 被引用的团队仍在
+
+[6] 坏文件不静默
+  ✓ 坏文件不抛崩
+  ✓ 坏文件有显式日志
+  ✓ 坏文件留了原文备份
+
+[7] expandPlan：铁律与交接必须进 brief 和验收
+  ✓ objective 用用户填的
+  ✓ brief 含铁律段
+  ✓ brief 含角色分工段
+  ✓ brief 含交接格式段
+  ✓ brief 保留用户原指令
+  ✓ 模型是纯标注段
+  ✓ 不再注入「去切换模型」指令
+  ✓ 标注里带上了模型名
+  ✓ 验收锚点已注入
+  ✓ 用户原有锚点没被覆盖
+  ✓ 锚点不重复
+  ✓ meta 带方案与角色
+  ✓ minBytes 未被改动
+  ✓ CLI 成员同样只做标注
+  ✓ 无任务模板且用户没填 → 报错不静默
+  ✓ 没填任务时用方案模板
+  ✓ objective 回落到方案
+  ✓ 模板能力被带上
+
+全部通过：55 项通过，0 项失败
+
+[1] 汇总接口
+  ✓ 200
+  ✓ 含内置三位置方案
+  ✓ 产品列表来自真实 drivers
+  ✓ 带角色定义
+  ✓ 初始团队为空
+
+[2] 团队 CRUD 真落盘
+  ✓ 保存 200
+  ✓ 模型标注为不可强制（GUI 无切换接口）
+  ✓ 文件真落盘
+  ✓ 落盘内容含团队
+  ✓ 空团队 400
+  ✓ 400 带 field
+
+[3] 铁律在服务端也拦得住
+  ✓ 执行==审查 被拒 400
+  ✓ 错误文案点明铁律
+  ✓ 没有落盘
+
+[4] 内置只读 + 复制
+  ✓ 改内置 400
+  ✓ 删内置 400
+  ✓ 复制 200
+  ✓ 副本带三条门槛
+
+[5] 方案编辑 + 绑定团队
+  ✓ 更新 200
+  ✓ 角色已写入
+  ✓ 绑定不存在团队 400
+  ✓ 被引用团队不许删 400
+
+[6] 预览不建会话
+  ✓ 预览 200
+  ✓ 预览含铁律
+  ✓ 预览含模型标注
+  ✓ 预览不注入切换指令
+  ✓ 预览没建任何会话目录
+  ✓ 不存在方案 404
+  ✓ 无模板方案预览不报错
+  ✓ 预览显式标注是示例
+  ✓ 示例预览仍展示铁律
+  ✓ 示例预览也没建会话
+
+[7] 带方案派单：真展开、真落 tasks.json
+  ✓ 派单 200
+  ✓ 返回会话 id
+  ✓ tasks.json 已写
+  ✓ 用了方案模板任务
+  ✓ brief 注入铁律
+  ✓ brief 注入角色
+  ✓ brief 保留原指令
+  ✓ meta 带方案 id
+  ✓ meta 带团队 id
+  ✓ 验收锚点已注入
+  ✓ 用户锚点保留
+  ✓ 任务真跑完有结果
+  ✓ 放开模拟成员后任务真的通过验收（不是因无人接单而失败）
+
+[8] 坏 planId / teamId 不静默
+  ✓ 不存在方案 404
+  ✓ field 指向 planId
+  ✓ 不存在团队 404
+  ✓ field 指向 teamId
+  ✓ 内置无任务模板且没填任务 → 400 不静默
+
+[9] 重载后预设还在
+  ✓ 团队重载还在
+  ✓ 自定义方案重载还在
+  ✓ 内置方案仍在且未被污染
+
+全部通过：53 项通过，0 项失败
+
+[1] 批次与校验
+  ✓ 建批次成功
+  ✓ 默认待办
+  ✓ 初始进度 0%
+  ✓ 缺标题被拒
+  ✓ 非法 id 被拒
+  ✓ 未知状态被拒
+  ✓ 缺任务 id 被拒
+  ✓ 批次不存在被拒
+
+[2] 状态迁移与时间戳
+  ✓ 进行中记开始时间
+  ✓ 进行中无结束时间
+  ✓ 完成记结束时间
+  ✓ 耗时为正
+  ✓ 开始时间未被改写
+  ✓ 回退清结束时间
+  ✓ 回退保留开始时间
+  ✓ 直接完成也补开始时间
+
+[3] 合并同步不抹时间戳
+  ✓ subject 保住
+  ✓ startedAt 保住
+  ✓ 顺序不变
+  ✓ 新任务追加到末尾
+
+[4] 进度口径
+  ✓ deleted 不进分母
+  ✓ 两项完成 = 100%
+  ✓ 空批次 0% 而不是 NaN
+  ✓ 全删不算完成
+  ✓ 未开始的任务耗时为 null
+
+[5] 落盘与坏文件
+  ✓ 文件已落盘
+  ✓ 重载后批次还在
+  ✓ 重载后状态还在
+  ✓ 坏文件不崩
+  ✓ 坏文件有显式日志
+
+[6] push 便捷入口
+  ✓ 不存在则新建
+  ✓ 存在则合并
+  ✓ 合并保住原标题
+  ✓ 最新批次排最前
+
+[7] HTTP 接口 + SSE
+  ✓ 初始无批次
+  ✓ POST 200
+  ✓ 返回带进度
+  ✓ SSE 真收到 agentTasks.updated
+  ✓ 状态接口 200
+  ✓ 进度推进到 50%
+  ✓ 按 id 读取
+  ✓ 不存在批次 404
+  ✓ 非法状态 400
+  ✓ 缺标题 400
+
+全部通过：44 项通过，0 项失败
+
+[1] 同步段抛错 → 锁释放 + 记录收尾
+  ✓ dispatch 抛出原错误
+  ✓ 锁已释放
+  ✓ 记录 phase=failed
+  ✓ endedAt 非空
+  ✓ error 记录原 message
+  ✓ taskIndex 已清理
+  ✓ controller.run 从未被调用
+
+[2] jobs.start 内部广播抛错（记录已建立）
+  ✓ 抛出原错误
+  ✓ 锁已释放
+  ✓ 记录仍被收尾
+  ✓ taskIndex 已清理
+
+[3] log 抛错（同步段最后一步）
+  ✓ 抛出原错误
+  ✓ 锁已释放
+  ✓ 记录被收尾
+
+[4] mkdirSync 抛错（start 之前，记录尚未建立）
+  ✓ 抛出文件系统错误
+  ✓ 锁已释放
+  ✓ 无残留任务记录
+
+[5] start 自身抛错且未建记录 → abort 安全返回 null
+  ✓ 抛出原错误
+  ✓ 锁已释放
+  ✓ abort 对不存在记录返回 null 不抛
+
+[6] 回滚自身广播也抛错 → 原错误不被顶替
+  ✓ 抛出的仍是原始错误
+  ✓ 锁已释放
+  ✓ 记录仍被收尾
+
+[7] mock 单走同一路径，不得误放他人锁
+  ✓ 抛出原错误
+  ✓ 他人锁仍在
+  ✓ mock 单记录也被收尾
+
+[8] abort 对不存在记录 / 二次 abort 的真实行为
+  ✓ 不存在记录返回 null
+  ✓ 不存在记录时 0 次广播
+  ✓ 首次 abort 置 failed
+  ✓ 二次 abort 不抛
+  ✓ 二次 abort 改写 error（真实非幂等点）
+  ✓ 二次 abort 后 phase 仍为 failed
+  ✓ taskIndex 已清
+
+[9] abort 后再 finish 会覆盖（已知行为，生产路径不可达）
+  ✓ finish 会覆盖 abort 的 phase（已知）
+  ✓ finish 会清空 error（已知）
+
+[10] release 的 onChange 抛错时 abort 仍须执行（复审 M1 回归守卫）
+  ✓ 抛出的仍是原始错误，未被 onChange 顶替
+  ✓ abort 仍执行，记录已收尾
+  ✓ 无僵尸 running 记录
+  ✓ release 抛错被隔离并记日志
+
+==================================================
+全部通过：39 项
+
+[1] .then 内 finish 广播抛错（run 成功）
+  ✓ dispatch 同步返回 200
+  ✓ 锁已释放
+  ✓ 无未处理拒绝
+  ✓ 记录 phase=done（成功单未被污染）
+  ✓ pendingApprovals 保留真实值
+
+[2] .catch 内 finish 广播抛错（run 失败）
+  ✓ 锁已释放
+  ✓ 无未处理拒绝
+  ✓ phase=failed
+  ✓ error 为 run 原始 message
+
+[3] release 的 onChange 抛错，成功单不得被污染
+  ✓ phase 仍为 done
+  ✓ error 仍为 null
+  ✓ pendingApprovals 未被清零
+  ✓ 无未处理拒绝
+  ✓ 锁已释放
+
+[4] acquire 的 onChange 抛错（在 dispatch 的 try 之外）
+  ✓ dispatch 不抛异常
+  ✓ 锁为合法持有（单在跑）
+  ✓ 任务记录已建立
+  ✓ 跑完锁释放，未被永久 409
+  ✓ 无未处理拒绝
+  ✓ 记了 gui-lock-notify-failed 日志
+
+[5] 异步段 log 抛错
+  ✓ 无未处理拒绝
+  ✓ 锁已释放
+
+[6] mock 单 finish 抛错，不得误放他人锁
+  ✓ 他人锁仍在
+  ✓ 无未处理拒绝
+
+[7] finish 与 release 同时抛错
+  ✓ release 仍被调用（未被 finish 阻断）
+  ✓ 无未处理拒绝
+  ✓ 记了 dispatch-finish-failed
+  ✓ 记了 dispatch-release-failed
+
+[8] 收尾抛错不得触发 onErr（双参 then 回归守卫）
+  ✓ 成功单不出现 dispatch-run-failed 日志
+  ✓ phase 未被改写成 failed
+
+[9] finish 抛错时 taskIndex 必须保留（防丢事件）
+  ✓ sessionOfTask 仍指向本会话
+
+[10] 子进程复验：不装监听器时进程必须存活
+  ✓ 子进程退出码 0（未因未处理拒绝而崩）
+
+==================================================
+全部通过：32 项
+
+[1] Q7-A 异步收尾取值抛错仍须收尾（settleSafe）
+  ✓ resolve null：同步仍 200
+  ✓ resolve null：记录已终结
+  ✓ resolve null：锁已释放
+  ✓ resolve null：留下收尾日志
+  ✓ resolve undefined：同步仍 200
+  ✓ resolve undefined：记录已终结
+  ✓ resolve undefined：锁已释放
+  ✓ resolve undefined：留下收尾日志
+  ✓ reject null：同步仍 200
+  ✓ reject null：记录已终结
+  ✓ reject null：锁已释放
+  ✓ reject null：留下收尾日志
+  ✓ reject 裸字符串：同步仍 200
+  ✓ reject 裸字符串：记录已终结
+  ✓ reject 裸字符串：锁已释放
+  ✓ reject 裸字符串：留下收尾日志
+
+[2] Q7-A 非 Error 拒绝的错误文本不得丢失
+  ✓ error 记为原文而非 undefined
+  ✓ reject null 也有可读 error
+
+[3] Q7-A 正常路径不受影响
+  ✓ 正常单仍 done
+  ✓ pendingApprovals 正确透传
+  ✓ 锁已释放
+  ✓ 正常路径不产生失败日志
+
+[4] Q1 #notify 遇非 Error 抛出不得零日志
+  ✓ throw null：有日志
+  ✓ throw null：error 可读
+  ✓ throw null：带 sessionId
+  ✓ throw null：带 driverId
+  ✓ throw null：锁本身仍生效
+  ✓ throw 字符串：有日志
+  ✓ throw 字符串：error 可读
+  ✓ throw 字符串：带 sessionId
+  ✓ throw 字符串：带 driverId
+  ✓ throw 字符串：锁本身仍生效
+  ✓ throw Error：有日志
+  ✓ throw Error：error 可读
+  ✓ throw Error：带 sessionId
+  ✓ throw Error：带 driverId
+  ✓ throw Error：锁本身仍生效
+
+[5] Q4 同步段二次抛错须留痕且不顶替原错误
+  ✓ 原始错误未被顶替
+  ✓ release 失败已记日志
+  ✓ 记录已收尾
+  ✓ abort 失败不顶替原错误
+  ✓ abort 失败已记日志
+  ✓ abort 失败后仍执行 release
+
+[6] Q7-B 默认 taskId 仅在真撞键时加会话前缀
+  ✓ 两个会话都建起来了
+  ✓ 先一会话仍用 task-1（约定不变）
+  ✓ 后一会话改用带前缀的 id
+  ✓ 两会话事件不再互相错投
+  ✓ 前一会话已结束也仍加前缀（索引未被清）
+  ✓ task-1 仍指向先一会话，迟到事件不错投
+  ✓ 前一会话记录未被改写
+  ✓ 显式重名不改归属但必须留痕
+  ✓ 撞键日志带 from/to
+
+[7] 收敛复审 R1：取值即抛自身的对象也必须收尾
+  ✓ resolve 的 ok getter 抛 nasty：记录已终结
+  ✓ resolve 的 ok getter 抛 nasty：锁已释放
+  ✓ resolve 的 ok getter 抛 nasty：error 是可读字符串
+  ✓ resolve 的 ok getter 抛 nasty：留下收尾日志
+  ✓ reject nasty：记录已终结
+  ✓ reject nasty：锁已释放
+  ✓ reject nasty：error 是可读字符串
+  ✓ reject nasty：留下收尾日志
+
+[8] 收敛复审 R2：release 的失败日志要能定位到是哪一单
+  ✓ release 日志带 sessionId（不是 null）
+  ✓ release 日志带 driverId（不是 null）
+  ✓ 锁确实已释放
+  ✓ releaseProcess 日志带 sessionId
+
+[9] 收敛复审 R4：加前缀后仍能按旧文件名取产物
+  ✓ B 按自己的新 taskId 可取
+  ✓ B 按旧文件名 task-1 也可取（别名匹配）
+  ✓ A 不受影响
+
+[10] 收敛复审 R8-A：生产接线必须把 log 传进 JobRegistry
+  ✓ server.mjs 用 new JobRegistry(hub, { log })
+  ✓ 单文件产物同样传了 log
+  ✓ cli 日志接收端不再只认 entry.error
+  ✓ cli 接收端会输出无 error 的告警
+
+[11] 已知缺陷：run 返回非 Promise / 同步抛错也必须收尾
+  ✓ 返回 undefined：不再把异常抛出 dispatch
+  ✓ 返回 undefined：记录已终结为 failed
+  ✓ 返回 undefined：锁已释放
+  ✓ 返回 undefined：留下 dispatch-settle-prepare-failed
+  ✓ 返回普通对象：不再把异常抛出 dispatch
+  ✓ 返回普通对象：记录已终结为 done
+  ✓ 返回普通对象：锁已释放
+  ✓ 返回普通对象：正常收编不产生失败日志
+  ✓ 同步抛错：不再把异常抛出 dispatch
+  ✓ 同步抛错：记录已终结为 failed
+  ✓ 同步抛错：锁已释放
+  ✓ 同步抛错：留下 dispatch-run-failed
+  ✓ then getter 抛错：不再把异常抛出 dispatch
+  ✓ then getter 抛错：记录已终结为 failed
+  ✓ then getter 抛错：锁已释放
+  ✓ then getter 抛错：留下 dispatch-run-failed
+
+[12] 已知缺陷：task.* 事件自带 sessionId，转发不再靠索引猜
+  ✓ 真的产生了 task.* 事件
+  ✓ 每条 task.* 都带 sessionId
+  ✓ sessionId 与实际会话一致
+  ✓ 优先用事件自带的 sessionId
+  ✓ 没有错投给索引里的 A
+  ✓ 老事件不带 sessionId 时仍回退索引
+
+==================================================
+全部通过：93 项
+
+[1] 模式匹配与冷却解析
+  ✓ 命中：积分不足
+  ✓ 命中：额度已用尽
+  ✓ 命中：Credits exhausted
+  ✓ 命中：INSUFFICIENT balance
+  ✓ 命中：quota exceeded
+  ✓ 不命中：验收不通过：字节数不足
+  ✓ 不命中：网络超时
+  ✓ 不命中：产物缺失
+  ✓ 不命中：(空)
+  ✓ 默认冷却 30 分钟
+  ✓ 显式入参优先
+  ✓ 环境变量可配
+  ✓ 非法值回落默认
+  ✓ 0 回落默认（避免熔断成摆设）
+  ✓ NaN 回落默认
+
+[2] 熔断状态机（用假时钟，不真等 30 分钟）
+  ✓ 初始未熔断
+  ✓ 额度失败触发熔断
+  ✓ isTripped 为真
+  ✓ describe 带 tripped/reason/expiresAt
+  ✓ 未熔断成员 describe 恒有字段
+  ✓ 非额度失败不熔断
+  ✓ 冷却未到仍熔断
+  ✓ 冷却到期自动解除（无需重启）
+  ✓ 到期后 describe 回到 false
+  ✓ list 到期后为空
+  ✓ 重复失败累加 hits
+  ✓ 重复失败刷新到期时间
+  ✓ 成功一次即解除
+  ✓ 手动 reset 生效
+  ✓ 手动熔断立即生效并标记为手动
+  ✓ 手动熔断原因带前缀
+  ✓ 没填原因也有说明
+  ✓ 熔断前就在跑的任务跑成功，不会解除手动熔断
+  ✓ 手动熔断冷却未到仍在
+  ✓ 手动熔断到期自动解除
+  ✓ 手动熔断可以手动解除
+  ✓ 成员 id 为空时不熔断，返回 null
+
+[3] 路由硬约束：熔断期内不得选中
+  ✓ 熔断前选能力更强的 wb
+  ✓ 熔断后改选 db
+  ✓ wb 进 rejected
+  ✓ 淘汰原因写明「已熔断」
+  ✓ 原因带剩余冷却分钟
+  ✓ 熔断者不进 ranked（不参与打分）
+  ✓ 全员熔断时 picked 为 null
+  ✓ 全员熔断时理由都是已熔断
+
+[4] 端到端：真 CollabController 失败后自动换人
+  ✓ 第一次预览仍选 broke-wb（探活看不出额度）
+  ✓ 第一单落到 broke-wb 并失败
+  ✓ 失败后 broke-wb 已熔断
+  ✓ 发出了 driver.circuit-tripped 事件
+  ✓ 熔断后预览不再选 broke-wb
+  ✓ 预览 rejected 写明已熔断
+  ✓ 第二单自动改派 good-mock
+  ✓ 第二单成功
+  ✓ /api/drivers 数据源含 circuit 字段
+  ✓ circuit.tripped 为真
+  ✓ 探活仍报 ok（证明熔断与探活是两回事）
+  ✓ circuit 带到期时间
+  ✓ 正常成员 circuit.tripped 为 false
+  ✓ 解除后预览重新可选 broke-wb
+
+[5] 只改内存：不写 config、不做持久化禁用
+  ✓ 熔断后 config/collab.json 内容未变
+  ✓ 熔断模块不含任何写盘 API
+  ✓ 熔断模块不引用 config 路径
+  ✓ 新实例（等价进程重启）无残留熔断
+  ✓ sessions 目录未被本测试删除
+
+==================================================
+全部通过：64 项
+
+[1] 同能力同成本：已确认可用的排在额度未核之前
+  ✓ 两个都在候选里（未因未核被淘汰）
+  ✓ 未核的 availability 更低
+  ✓ 降权系数是 0.6 而不是 0
+  ✓ 选中了已确认可用的那个
+
+[2] 只有额度未核的成员能接：仍然派得出去
+  ✓ 没被拒绝
+  ✓ availability 仍大于 0
+
+[3] 探活失败仍然硬淘汰（额度降权不能盖过「连不上」）
+  ✓ picked 为空
+  ✓ 拒绝原因写的是探活失败
+
+[4] 未探活（0.75）比额度未核（0.6）更轻：至少没被证明「有钱读不到」
+  ✓ 未探活 0.75 · 未核 0.6
+
+PASS 全部通过：9 项通过，0 项失败
+
+[1] 需求A：brief 下发回报要求
+  ✓ brief 含「## 回报」
+  ✓ brief 含「结论：」
+  ✓ brief 含「遗留：」
+  ✓ brief 含「无」的兜底说法
+  ✓ brief 告知 BLOCKED 出口
+  ✓ 原有产物要求未被挤掉
+  ✓ 回报段在 brief 末尾
+  ✓ 豆包 driver 复用同一份文案
+
+[2] BLOCKED 识别（大小写/行首空白/原因取原文）
+  ✓ 识别「BLOCKED: 缺少输入文件」
+  ✓ 识别「blocked: 小写也认」
+  ✓ 识别「BlOcKeD: 混合大小写」
+  ✓ 识别「   BLOCKED: 前面有空白」
+  ✓ 识别「	BLOCKED:	制表符空白」
+  ✓ 识别「后记」
+  ✓ 冒号后为空时取下一非空行
+  ✓ 完全没原因时给兜底
+  ✓ 不误判「(空)」
+  ✓ 不误判「没有阻塞」
+  ✓ 不误判「BLOCKED 没有冒号」
+  ✓ 不误判「xBLOCKED: 前缀粘连」
+  ✓ 不误判「正文提到 BLOCKED: 但不在行首」
+  ✓ BLOCKED_RE 带 i 与 m 标志
+
+[3] 回报段识别
+  ✓ 认「## 回报」
+  ✓ 认缩进与多级标题
+  ✓ 缺段判为缺失
+  ✓ 正文里提到不算一节
+
+[4] 需求A硬要求：缺回报段不动验收判定
+  ✓ 缺回报段仍然验收通过
+  ✓ 缺回报段被标记 reportMissing
+  ✓ checks 里没有混入回报检查
+  ✓ 带回报段也通过
+  ✓ 带回报段 reportMissing=false
+  ✓ 两者判定项完全一致（判定没被动过）
+  ✓ 该失败的照样失败
+  ✓ 失败时仍标 reportMissing
+
+[5] verifier 层：BLOCKED 不污染 acceptance
+  ✓ blocked=true
+  ✓ blockedReason 取原文
+  ✓ acceptance 本身仍按原判据通过
+  ✓ checks 里没有 BLOCKED 项
+  ✓ 产物不存在时 blocked=false
+  ✓ 产物不存在时字段齐全
+
+[6] 端到端：真 CollabController 判 blocked 且不熔断
+  ✓ status = blocked
+  ✓ accepted = false
+  ✓ reason 取 BLOCKED 原文
+  ✓ TASK_STATUS.BLOCKED 常量存在
+  ✓ **没有触发熔断**
+  ✓ 没有 circuit-tripped 事件
+  ✓ 发出了 task.blocked 事件
+  ✓ task.blocked 事件带 reason
+  ✓ 账本有 task.blocked
+  ✓ 账本 task.blocked 带 reason
+  ✓ 账本有回报缺失 warning
+  ✓ 账本没有 driver.circuit-tripped
+  ✓ results.json 里 status=blocked
+  ✓ results.json 里 reason 可见
+  ✓ serializeResult 保留 blocked
+  ✓ /api/session 数据源 counts.blocked=1
+  ✓ blocked 不混进 failed
+  ✓ blocked 不算 accepted
+  ✓ summary 表格里有 blocked
+  ✓ summary 有阻塞小节
+  ✓ summary 里能看到原因原文
+  ✓ 阻塞后预览仍选中该成员
+
+[7] 既有状态语义不变
+  ✓ done-mock → done
+  ✓ done-mock accepted=true
+  ✓ reject-mock → rejected
+  ✓ reject-mock accepted=false
+  ✓ 额度失败仍然熔断（B 没关掉熔断）
+
+[8] BLOCKED 优先于验收结果，但不改写 acceptance
+  ✓ 验收不达标 + BLOCKED → blocked
+  ✓ reason 仍是 BLOCKED 原文
+  ✓ verification.ok 仍如实为 false
+  ✓ 仍不熔断
+
+==================================================
+全部通过：71 项
+
+[1] GET /api：清单与真实路由一一对应，列出的接口都真实存在
+  ✓ 200 且带 routes 数组
+  ✓ 每条都有 method / path / desc
+  ✓ 清单里列出自己
+  ✓ 代码里有、清单里没有的路由：0 条
+  ✓ 清单里有、代码里没有的路由：0 条
+  ✓ GET /api/workbench-conversations 可达
+  ✓ GET /api/fleet 可达
+  ✓ GET /api/health 可达
+  ✓ GET /api/sessions 可达
+  ✓ GET /api/session 可达
+  ✓ POST /api/session/notes 可达
+  ✓ GET /api/job 可达
+  ✓ GET /api/approvals 可达
+  ✓ GET /api/route 可达
+  ✓ GET /api/drivers 可达
+  ✓ POST /api/drivers/circuit 可达
+  ✓ GET /api/formation/agents 可达
+  ✓ POST /api/formation/agents/test 可达
+  ✓ POST /api/formation/agents/profile 可达
+  ✓ GET /api/formation/roles 可达
+  ✓ POST /api/formation/roles 可达
+  ✓ DELETE /api/formation/roles 可达
+  ✓ GET /api/formation/teams 可达
+  ✓ POST /api/formation/teams 可达
+  ✓ DELETE /api/formation/teams 可达
+  ✓ POST /api/formation/teams/clone 可达
+  ✓ POST /api/formation/teams/captain 可达
+  ✓ POST /api/formation/teams/validate 可达
+  ✓ GET /api/formation/snapshots 可达
+  ✓ POST /api/formation/snapshots 可达
+  ✓ GET /api/formation/engine/roster 可达
+  ✓ POST /api/formation/engine/ask 可达
+  ✓ GET /api/formation/engine/tasks 可达
+  ✓ GET /api/formation/engine/task 可达
+  ✓ GET /api/formation/engine/result 可达
+  ✓ POST /api/formation/engine/cancel 可达
+  ✓ POST /api/formation/engine/retry 可达
+  ✓ GET /api/formation/engine/stats 可达
+  ✓ POST /api/formation/engine/approve 可达
+  ✓ GET /api/formation/workflows 可达
+  ✓ POST /api/formation/workflows 可达
+  ✓ GET /api/formation/workflows/get 可达
+  ✓ POST /api/formation/workflows/confirm 可达
+  ✓ POST /api/formation/workflows/decide 可达
+  ✓ POST /api/formation/machine-check 可达
+  ✓ GET /api/lock 可达
+  ✓ GET /api/stream 可达（事件流）
+  ✓ GET /api/artifact 可达
+  ✓ GET /api/artifacts 可达
+  ✓ GET /api/formation/performance 可达
+  ✓ POST /api/formation/select-members 可达
+  ✓ POST /api/formation/teams/compare 可达
+  ✓ GET /api/formation/acceptance-report 可达
+  ✓ GET /api/formation/dynamic/overview 可达
+  ✓ GET /api/formation/dynamic/settings 可达
+  ✓ POST /api/formation/dynamic/settings 可达
+  ✓ POST /api/formation/dynamic/request-help 可达
+  ✓ POST /api/formation/dynamic/respond-invitation 可达
+  ✓ POST /api/formation/dynamic/dispatch-subtask 可达
+  ✓ POST /api/formation/dynamic/sync-subtask 可达
+  ✓ POST /api/formation/dynamic/verify-subtask 可达
+  ✓ POST /api/formation/dynamic/rework-subtask 可达
+  ✓ POST /api/formation/dynamic/pause 可达
+  ✓ POST /api/formation/dynamic/resume 可达
+  ✓ POST /api/formation/dynamic/complete 可达
+  ✓ POST /api/formation/dynamic/cancel 可达
+  ✓ POST /api/formation/dynamic/fail 可达
+  ✓ GET /api/formation/dynamic/audit 可达
+  ✓ GET /api/rooms 可达
+  ✓ POST /api/rooms 可达
+  ✓ GET /api/room-formats 可达
+  ✓ GET /api/room 可达
+  ✓ GET /api/room/manual 可达
+  ✓ POST /api/room/speak 可达
+  ✓ POST /api/room/chair 可达
+  ✓ POST /api/dispatch 可达
+  ✓ POST /api/decide 可达
+  ✓ GET /api/agent-tasks 可达
+  ✓ POST /api/agent-tasks 可达
+  ✓ POST /api/agent-tasks/status 可达
+  ✓ GET /api/presets 可达
+  ✓ GET /api/teams 可达
+  ✓ POST /api/teams 可达
+  ✓ DELETE /api/teams 可达
+  ✓ GET /api/plans 可达
+  ✓ POST /api/plans 可达
+  ✓ DELETE /api/plans 可达
+  ✓ POST /api/plans/clone 可达
+  ✓ GET /api/plan-preview 可达
+  ✓ GET /api/conversations 可达
+  ✓ GET /api/member-bindings 可达
+  ✓ POST /api/member-bindings 可达
+  ✓ DELETE /api/member-bindings 可达
+  ✓ POST /api/conversations/switch 可达
+  ✓ POST /api/gates/confirm 可达
+  ✓ DELETE /api/gates/confirm 可达
+
+[2] /api/job：运行中 → 结束；重启后按文件推断
+  ✓ 派单后立刻查是 running
+  ✓ 带任务数、桌面占用、开始时间
+  ✓ 不外发服务器目录路径
+  ✓ /api/sessions 的会话摘要带 job 阶段
+  ✓ 跑完后是 done 且有结束时间
+  ✓ 重启后按结果文件推断为 done
+  ✓ 推断结果带说明
+  ✓ 有任务没结果的旧会话判为 interrupted
+  ✓ 非法会话 id → 400
+  ✓ 不存在的会话 → 404
+
+[3] 来源校验：挡跨站写请求，不挡本机脚本和面板自己的页面
+  ✓ text/plain 写请求 → 415
+  ✓ 不带 content-type 的写请求 → 415
+  ✓ 别的网站的 Origin → 403
+  ✓ 读请求带别的网站的 Origin → 403
+  ✓ 浏览器标记为跨站的请求 → 403
+  ✓ Origin 为 null → 403
+  ✓ Host 不是本机地址 → 403
+  ✓ 面板自己页面的写请求照常可用
+  ✓ 不带 Origin 的本机脚本照常可用
+  ✓ 不带正文的 DELETE 不要求 content-type
+  ✓ 同源派的那一单能查到阶段
+
+==================================================
+全部通过：117 项
+
+[0] 同一秒连续派单不会共用会话目录
+  ✓ 第二次派单拿到不同 sessionId
+
+[1] 手动熔断：熔断后不派给它，解除后恢复
+  ✓ 熔断前派给成本更低的 fake-a
+  ✓ trip 返回 200 且状态为手动熔断
+  ✓ 熔断原因带「手动熔断」
+  ✓ 熔断带到期时间
+  ✓ /api/drivers 里能看到熔断状态
+  ✓ 熔断后改派给 fake-b
+  ✓ 被熔断的成员出现在淘汰原因里
+  ✓ reset 返回 200 且不再熔断
+  ✓ 解除后恢复派给 fake-a
+  ✓ 动作写错 → 400，不会默认成熔断
+  ✓ 动作写错后成员没有被熔断
+  ✓ 不存在的成员 → 400
+
+[2] 就绪门槛：探活类看成员，人工确认类看记录，重启后还在
+  ✓ 方案保存成功
+  ✓ 预览返回三条门槛的状态
+  ✓ 探活类：成员可用 → 通过
+  ✓ 人工确认类：没确认 → 未通过
+  ✓ 探活类：成员不存在 → 未通过
+  ✓ 确认返回 200 并记下确认人
+  ✓ 确认后人工确认类通过
+  ✓ /api/presets 带确认记录
+  ✓ 确认不存在的门槛 → 400
+  ✓ 确认不存在的方案 → 400
+  ✓ 确认记录已落盘
+  ✓ 面板重启后确认记录还在
+  ✓ 取消确认返回 200
+  ✓ 取消后门槛回到未通过
+
+[3] 派单自动生成进度批次，状态随任务事件变化
+  ✓ 派单后立刻有批次，id 为 dispatch-<会话号>
+  ✓ 批次标题是派单目标
+  ✓ 一条任务对应一项，派单返回时都还没做完
+  ✓ 任务分派后变成进行中
+  ✓ 整单跑完后进度更新完毕
+  ✓ 通过的任务记为已完成
+  ✓ 无人能接的任务记为受阻并写明原因
+  ✓ 进度条按完成的任务计算
+
+==================================================
+全部通过：35 项
+
+[1] 任务契约：workspace 与 allowedPaths
+  ✓ 不填时 workspace 为 null、allowedPaths 为空数组
+  ✓ 不填时这两个键确实在返回对象里
+  ✓ 改动目录保留为绝对路径
+  ✓ 允许路径去掉结尾斜杠并去重
+  ✓ 相对路径的改动目录被拒绝
+  ✓ 非字符串的改动目录被拒绝
+  ✓ 允许路径不能是绝对路径
+  ✓ 允许路径不能带盘符
+  ✓ 允许路径不能带 ..
+  ✓ 允许路径最多 40 项
+
+[2] git 仓库：改动清单、行数、范围外标记、中文文件名、子目录
+  ✓ git 仓库走 git 方式并记下提交号
+  ✓ 干净的工作目录没有改动
+  ✓ 修改的文件带增删行数
+  ✓ 新文件记为新增并数出行数
+  ✓ 删除的文件记为删除
+  ✓ 范围外的改动单独列出，不混进清单
+  ✓ 提交号没有变：采集不提交、不暂存
+  ✓ 工作目录是仓库子目录时，路径相对工作目录
+  ✓ 改回原样的文件记为已还原
+
+[2b] git 仓库：改名的文件、已暂存的新增、文件名带空格、被忽略的文件、复用仓库位置
+  ✓ 快照里带着仓库位置，下一次可以复用
+  ✓ 改名的文件记在新路径上，文件名里的空格保留，带增删行数
+  ✓ 已暂存的新增记为新增并数出行数
+  ✓ 未暂存的删除记为删除
+  ✓ 被忽略的文件不列入
+  ✓ 复用仓库位置后提交号照常取到，且和改动前一样
+  ✓ 相对改动前：改名只记一条，写明原路径；原路径不再单独列成「已还原」
+  ✓ 改名的说法
+  ✓ 只是执行过暂存的文件不算改动
+  ✓ 范围外新删的文件列在范围外清单里
+
+[3] 不是 git 仓库：走哈希；目录不存在时只记原因
+  ✓ 非 git 目录走哈希并说明原因
+  ✓ 哈希方式：改过的文件算出多了一行
+  ✓ 哈希方式：删掉的文件记为删除
+  ✓ 哈希方式：新文件记为新增
+  ✓ 没有再改动时清单为空
+  ✓ 改动目录不存在：不抛错，写明原因
+
+[4] 结论只取「## 回报」一节的第一行
+  ✓ 取到结论
+  ✓ 加粗写法也能取到
+  ✓ 别的小节里的「结论」不算
+  ✓ 没有回报一节时为空
+  ✓ 超过 200 字会截断
+
+[5] 进度摘要：内容齐全，长度有上限，没有内容时不注入
+  ✓ 有开头标记和会话目标
+  ✓ 写明谁在什么时候做完、验收结果
+  ✓ 带文件清单和行数
+  ✓ 带上一位的结论和报告路径
+  ✓ 标出本次派给谁、还有什么没派、什么已批准
+  ✓ 带人工留言和署名
+  ✓ 没有内容时不注入
+  ✓ 文件太多时折叠成「共 N 个文件」
+  ✓ 摘要不超过长度上限
+  ✓ 留言很长很多时仍然不超过上限，并注明已截断
+  ✓ 填了改动目录时提示允许范围
+
+[6] 控制核心挂钩：没有挂钩时指令不变，挂钩出错不影响派单
+  ✓ 没有挂钩：成员收到的指令和原始任务一致
+  ✓ 没有挂钩：结果里的任务指令也没被改
+  ✓ 有挂钩：摘要放在指令前面，原指令保留在后面
+  ✓ 挂钩只改下发给成员的那份，结果里仍是原指令
+  ✓ 每条任务结束后都会通知挂钩
+  ✓ 接单前挂钩抛错：照原任务派单
+  ✓ 两次挂钩出错都在账本里留痕
+
+[7] 面板：派单自动采集改动，下一位成员的指令里有上一位的结论，留言接口
+  ✓ 派单成功
+  ✓ 会话接口返回动态，开始时还没有改动记录
+  ✓ 任务里带着改动目录和允许路径
+  ✓ 留言成功
+  ✓ 这一单跑完（有一条待批准，所以整体不算成功）
+  ✓ 任务结束后异步补上了改动记录
+  ✓ 改动记录列出文件和增删行数
+  ✓ 范围外的改动被单独记下
+  ✓ 改动记录带成员、结论、报告路径、验收结论
+  ✓ 改动记录带任务前后的提交号，且两次相同
+  ✓ 没有改动文件的任务记为空清单
+  ✓ 待批准的任务没有分派记录
+  ✓ 留言出现在动态里
+  ✓ 第一位成员的指令里有允许范围提示
+  ✓ 第二位成员的指令开头是进度摘要
+  ✓ 第二位成员能看到上一位的结论和文件清单
+  ✓ 第二位成员能看到范围外的改动提醒
+  ✓ 第二位成员能看到人工留言
+  ✓ 第二位成员能看到还剩什么没做
+  ✓ 摘要后面接着原指令
+  ✓ 空留言 → 400，指明字段
+  ✓ 超长留言 → 400
+  ✓ 会话不存在 → 404
+  ✓ 任务不存在 → 404
+  ✓ 不是 JSON 的写请求 → 415
+  ✓ 改动目录写成相对路径 → 400，指明字段
+  ✓ 只记决定、不续跑
+  ✓ 人工决定记进动态
+  ✓ 续跑成功
+  ✓ 续跑把两条已批准的任务都执行了
+  ✓ 续跑的最后一条任务，指令里有之前完成的任务
+  ✓ 同一轮里刚完成的任务也进了「已完成」
+  ✓ 续跑的决定也记进动态
+
+[8] 命令行：查看动态、写留言
+  ✓ show --json 输出的是动态数组
+  ✓ show 输出里有分派和改动
+  ✓ note 成功
+  ✓ 留言能再查到
+
+==================================================
+全部通过：95 项
+
+[1] 任务契约：role（由哪个位置做）
+  ✓ 不填时 role 为 null，且这个键在返回对象里
+  ✓ 合法的位置保留
+  ✓ 大写和空格被拒绝
+  ✓ 带斜杠的路径式写法被拒绝
+  ✓ 超过 20 个字符被拒绝
+  ✓ 非字符串被拒绝
+  ✓ 空白字符串当作没填
+
+[2] 方案展开：任务归到位置上，审查约定按条件带上
+  ✓ 没写位置的任务默认归「执行」
+  ✓ 写了位置的任务保留
+  ✓ 每条任务带着位置对应的成员表
+  ✓ 有审查成员时带上审查约定
+  ✓ 调用方关掉后不带审查约定
+  ✓ 方案没有审查成员时不带
+  ✓ 这一单只有审查类任务时不带（审查不再触发审查）
+  ✓ 位置写错时报错并指明字段
+  ✓ 模板任务的位置带进展开结果
+  ✓ 模板任务位置写错，保存方案时就报错
+
+[3] 自动派审查：什么时候派、什么时候不派、桌面被占用时重试
+  ✓ 执行没有全部通过：不派审查单
+  ✓ 不派的原因写进动态
+  ✓ 这一单没有要求自动审查：不派，也不留记录
+  ✓ 还有待批准的任务：不派
+  ✓ 全部通过：派出一张审查单
+  ✓ 审查单指定审查成员，且不派给模拟成员
+  ✓ 审查任务带着验收必须包含的三节
+  ✓ 审查单自己不再触发自动审查
+  ✓ 派成功后记一条动态
+  ✓ 第一次就派成时没有等待
+  ✓ 这个执行会话已经派过审查单：再次收尾也不派第二张
+  ✓ 桌面被占用时按间隔重试，第三次派成
+  ✓ 一直被占用：试完所有次数后放弃
+  ✓ 审查成员接不了单时不换人派
+  ✓ 不是桌面占用的错误：不重试，直接记下原因
+  ✓ 内部出错不向外抛，只记日志
+
+[4] 审查单的内容：来自机器采集的结果，不替成员补写
+  ✓ 写明只读不改和禁止事项
+  ✓ 写明执行会话、目标和改动目录
+  ✓ 列出每条任务的成员和验收结论
+  ✓ 带上有采集到的结论、改动清单和范围外改动
+  ✓ 没有采集到结论的任务不编造结论，也不把验收原因当成结论
+  ✓ 带上报告路径和提交号
+  ✓ 带上方案里的审查方交接要求
+  ✓ 回复格式里列出三节
+  ✓ 改动目录沿用执行任务的
+  ✓ 审查任务是只读，不交给模拟成员，指定审查成员
+  ✓ 执行时没填改动目录：如实说明以报告为准
+
+[5] 面板：选了方案派单，执行任务到执行成员，执行通过后自动派审查单给审查成员
+  ✓ 方案保存成功
+  ✓ 派单成功
+  ✓ 展开后的任务带位置「执行」
+  ✓ 执行会话记下了审查约定
+  ✓ 执行通过后自动派出审查单
+  ✓ 执行任务派给了执行成员，执行成员只接到这一条
+  ✓ 审查会话跑完
+  ✓ 审查任务派给了审查成员
+  ✓ 审查成员只接到审查这一条
+  ✓ 审查指令里有执行会话号和执行成员的结论
+  ✓ 审查指令里有采集到的改动清单
+  ✓ 审查指令里有方案里的禁止事项
+  ✓ 审查会话自己没有再触发审查
+  ✓ 执行会话的动态里先有改动记录，后有派审查的留言（派审查前先等改动采集完成）
+  ✓ 调用方关掉后不派审查单
+  ✓ 写了位置却没选方案：400，指明字段
+  ✓ 执行任务到执行成员，审查任务到审查成员
+  ✓ 有待批准的任务时不派审查单，原因写进动态
+  ✓ 批准并续跑成功
+  ✓ 续跑后全部通过：自动派出审查单
+
+==================================================
+全部通过：64 项
+
+[1] 协议字段
+  ✓ dependsOn 去重并去掉空白
+  ✓ onUpstreamFail 默认 skip
+  ✓ onUpstreamFail 可设 continue
+  ✓ 非法 onUpstreamFail 报错
+  ✓ 老任务不写依赖是空数组
+
+[2] 坏图拦截
+  ✓ 依赖不存在
+  ✓ 不能依赖自己
+  ✓ 成环报出路径
+  ✓ 编号重复
+  ✓ 合法前向依赖通过
+
+[3] 跳过传播（上游验收不过）
+  ✓ t1 验收不通过
+  ✓ t2 被跳过
+  ✓ t2 原因指向上游
+  ✓ t3 级联跳过
+  ✓ 整体不算成功
+  ✓ sums：跳过单独计数
+
+[4] continue 放行 + 上游待批准
+  ✓ t1 仍不通过
+  ✓ continue 让 t2 照跑并通过
+  ✓ 上游待批准
+  ✓ 下游不跳过，保持等待
+  ✓ 下游原因写明等上游批准
+  ✓ 互不依赖的任务照常跑完
+
+[5] 派单接口：坏图 400 且不留会话目录
+  ✓ 成环派单 400
+  ✓ 错误定位到 dependsOn
+  ✓ 坏图没有建会话目录
+  ✓ 合法依赖派单 200
+  ✓ run 收到的任务带 dependsOn
+  ✓ tasks.json 落盘带依赖字段
+
+==================================================
+全部通过：28 项
+
+[1] 默认与合法形状
+  ✓ 不填 conversationRef 保持旧行为
+  ✓ 空字符串按未填处理
+  ✓ 合法四元组保留（未给 epoch 时为 null）
+  ✓ accountEpoch 保留
+  ✓ title 缺省回落到 conversationId
+  ✓ 只保留白名单字段
+  ✓ 中文标题允许空格
+  ✓ preferredDriverId 保留
+  ✓ preferredDriverId 空值归 null
+
+[2] 坏形状必须拒绝
+  ✓ 数组不是对象
+  ✓ 缺 driverId
+  ✓ 缺 accountKey
+  ✓ 缺 conversationId
+  ✓ driverId 带空白
+  ✓ conversationId 带换行
+  ✓ title 带换行
+  ✓ conversationId 超长
+  ✓ accountEpoch 为 0
+  ✓ accountEpoch 为小数
+  ✓ accountEpoch 为字符串
+  ✓ preferredDriverId 带空白
+  ✓ preferredDriverId 不是字符串
+
+[3] 结果快照
+  ✓ 结果带冻结后的 conversationRef
+  ✓ 没有会话时结果为 null
+
+PASS 全部通过：24 项通过，0 项失败
+
+[1] 初始状态与首次冻结
+  ✓ 未知账号列表：epoch=1、无会话
+  ✓ 没有会话引用时冻结为 null
+  ✓ 首次冻结补齐 accountEpoch=1
+  ✓ 首次冻结自动登记
+  ✓ 登记状态 active
+
+[2] 持久化与重复登记
+  ✓ 新实例能读到账号 epoch
+  ✓ 新实例能读到会话
+  ✓ 重复登记不增加行数
+  ✓ 重复登记更新标题
+  ✓ 重复登记保持 active
+  ✓ driver 不一致时拒绝改绑
+
+[3] 账号切换：epoch+1、旧会话全部墓碑
+  ✓ epoch 从 1 到 2
+  ✓ 失效 1 个会话
+  ✓ 列表仍保留墓碑
+  ✓ 墓碑状态 revoked
+  ✓ 墓碑记录失效 epoch
+  ✓ 旧 epoch 校验 stale
+  ✓ 缺 epoch 的旧引用也 stale
+  ✓ 旧引用不能再冻结
+  ✓ 已失效会话不能重新登记复活
+
+[4] 新 epoch 下的新会话
+  ✓ 新会话按当前 epoch 登记
+  ✓ 新会话可冻结
+  ✓ 新会话带旧 epoch 仍 stale
+  ✓ 同账号列表有两个墓碑/活跃会话
+
+[5] 账号隔离与 driver 校验
+  ✓ 不同账号可以复用同一个 conversationId
+  ✓ 不同账号各自 epoch=1
+  ✓ 账号A 的会话不会被账号B 命中
+  ✓ driver 不一致时校验失败
+
+[6] 回切不复位，epoch 单调
+  ✓ 第二次切换 epoch=3
+  ✓ 新账号 epoch 不受影响
+  ✓ 同一账号切换两次后旧会话仍 revoked
+
+[7] 损坏注册表不静默重置
+  ✓ 坏 JSON 直接报 corrupt
+  ✓ 坏行直接报 corrupt
+
+[8] 控制器集成：冻结进 tasks/results，切换后拒绝旧引用
+  ✓ 首次派单成功
+  ✓ 内存结果带冻结 epoch
+  ✓ tasks.json 带冻结 epoch
+  ✓ results.json 带冻结 epoch
+  ✓ 结果带 conversationRef
+  ✓ 切换后 epoch=2
+  ✓ 旧引用派单被拒绝
+  ✓ 阶段标为 conversation
+  ✓ 错误码为 conversation_stale
+  ✓ 没有执行新任务
+
+PASS 全部通过：43 项通过，0 项失败
+
+[1] 池归属
+  ✓ mock → cli
+  ✓ workbuddy-cli → cli
+  ✓ workbuddy-ui → gui
+  ✓ doubao → gui
+  ✓ 显式 pool 优先
+
+[2] CLI 并行 vs 串行
+  ✓ 两条 CLI 任务真的同时跑
+  ✓ 并行总耗时明显短于两倍
+  ✓ parallel=false 时退化为串行
+  ✓ 串行耗时至少两段
+
+[3] GUI 池上限 1
+  ✓ 三个 GUI 任务任何时刻只跑一个
+  ✓ 全部完成且顺序不变
+
+[4] 同改动目录：写任务串行、读任务可并行
+  ✓ 同目录两个写任务串行
+  ✓ 同目录两个读任务可以并行
+
+[5] 真实控制器：两单并发、无人被「并发已满」误伤
+  ✓ 两条都通过
+  ✓ 两条任务落在不同成员上
+  ✓ 总耗时接近单段而不是两段
+  ✓ 结果顺序与任务顺序一致
+  ✓ 没有「无成员可接单」
+
+==================================================
+全部通过：18 项
+
+[1] git 仓库：相对 HEAD 的统一 diff
+warning: in the working copy of 'app.js', LF will be replaced by CRLF the next time Git touches it
+  ✓ 返回 200
+  ✓ 基线写明 git HEAD
+  ✓ 有一个文件的 diff
+  ✓ 路径正确
+  ✓ 包含新增行
+  ✓ 包含被替换的旧行
+
+[2] 明确降级：非 git / 没改动目录 / 没记录
+  ✓ 非 git 返回 200 + 原因
+  ✓ 没改动目录：no-workspace
+  ✓ 没改动记录：no-changes
+  ✓ 任务不存在：404
+
+[3] 超大 diff 截断
+warning: in the working copy of 'big.txt', LF will be replaced by CRLF the next time Git touches it
+  ✓ 标记截断
+  ✓ 响应体积受控
+
+[4] 页面渲染函数：先转义，禁原始 HTML
+  ✓ 能取到 renderMarkdown
+  ✓ 能取到 renderDiff
+  ✓ 原始 HTML 被转义
+  ✓ 标题渲染
+  ✓ 列表渲染
+  ✓ 代码块内也转义
+  ✓ 链接带 noopener
+  ✓ diff 文件名转义
+  ✓ diff 内容转义
+  ✓ 新增/删除着色类
+  ✓ 无基线时显示原因
+
+==================================================
+全部通过：23 项
+
+[1] 文本产物：raw 也能拿，且带下载头
+  ✓ 200
+  ✓ 字节一致
+  ✓ Content-Length 等于真实字节
+  ✓ md 走附件
+  ✓ nosniff
+
+[2] 图片：内联 + 正确 MIME + 原字节不被截断
+  ✓ 200
+  ✓ image/png
+  ✓ 内联
+  ✓ 字节完全一致
+  ✓ download=1 时改附件
+
+[3] PDF 内联；zip 强制附件；svg 不许内联
+  ✓ pdf 内联
+  ✓ application/pdf
+  ✓ zip 附件
+  ✓ zip 的 MIME 是 octet-stream
+  ✓ svg 不许内联（同源脚本风险）
+
+[4] 路径越界必须 403
+  ✓ 403
+  ✓ code=path-escape
+
+[5] 中文文件名按 RFC5987 编码
+  ✓ 带 filename*
+  ✓ ASCII 兜底里没有裸中文
+  ✓ 能解回原名
+
+[6] 不存在 / 没 taskId 的状态码
+  ✓ 文件不存在 → 404
+  ✓ 空 taskId → 400
+  ✓ 没有这条任务 → 404
+
+[7] 会话产物清单：一单跑完就能看见全部落盘文件
+  ✓ 200
+  ✓ 列出 3 个文件
+  ✓ 含中文名
+  ✓ png 标记为内联可看
+  ✓ md 标记为文本
+  ✓ zip 标记为下载
+  ✓ 关联到任务号
+  ✓ 大小合计正确
+
+[8] 按文件名下载（清单里的链接走这条）
+  ✓ 200
+  ✓ 字节一致
+  ✓ 强制附件
+  ✓ name 越界 → 403
+  ✓ name 不存在 → 404
+
+[9] 未知扩展名必须落附件（白名单之外不许默认内联）
+  ✓ 200
+  ✓ 未知扩展 → attachment
+  ✓ MIME 落 octet-stream
+
+[10] 软链：指到外面要拦住，悬空不能变成 200
+  ✓ 目录软链指到会话外 → 403
+  ✓ 不返回外部内容
+  ✓ 清单不列软链目录内容
+  ✓ 悬空软链 → 404（不是 200）
+
+PASS 全部通过：43 项通过，0 项失败
+
+[1] 事件模型：类型白名单、audience 约束、seq 校验
+  ✓ 未知事件类型被拒
+  ✓ seq 非整数被拒
+  ✓ audience 非法被拒
+  ✓ audience 数组含空串被拒
+  ✓ speech 默认公开
+  ✓ role.assigned 默认只给主持人
+  ✓ EVENT_TYPES 冻结
+  ✓ 15 类事件齐备（含 room.internal）
+
+[2] 回放校验：断号/重复/未知类型必须报错
+  ✓ 连续 seq 通过
+  ✓ 断号报错
+  ✓ 重复 seq 报错
+  ✓ 乱序报错
+  ✓ 未知类型报错
+  ✓ 非数组报错
+
+[3] 可见性：公开视角不得泄露他人 roleId/team/private
+  ✓ 村民视角只含自己的 roleId
+  ✓ 村民视角不含 werewolf 身份
+  ✓ 村民视角不含 seer 身份
+  ✓ 村民视角不含 witch 身份
+  ✓ 村民 teammates 为空
+  ✓ 村民 known 为空
+  ✓ 村民 potions 为 null
+  ✓ participants 只给公开字段
+  ✓ participants 不含 roleId
+  ✓ 村民看不到他人 role.assigned 事件
+  ✓ 村民看不到狼队互认事件
+  ✓ 狼人知道队友
+  ✓ 狼人能看到互认事件
+  ✓ 狼人视角不含预言家身份
+  ✓ 狼人视角不含女巫身份
+  ✓ 预言家 potions 为 null
+  ✓ 女巫有药水
+  ✓ 女巫视角不含狼人身份
+  ✓ 主持人看到全部事件
+
+[4] 非法动作：必须拒绝且状态不变
+  ✓ 非当前行动者被拒
+  ✓ 拒绝留痕 action.rejected
+  ✓ 被拒后状态不变
+  ✓ 动作类型不匹配被拒
+  ✓ 目标不存在被拒
+  ✓ 狼人不能杀队友
+  ✓ 不能选自己
+  ✓ 非狼人不能击杀
+
+[5] 6 人默认局：夜间 → 天亮 → 发言 → 投票 → 出局 → 胜负
+  ✓ 狼人击杀被接受
+  ✓ 进入 night.seer
+  ✓ 预言家验人被接受
+  ✓ 预言家得到验人结果
+  ✓ 验人结果只给预言家
+  ✓ 女巫解药被接受
+  ✓ 解药救下后全员存活
+  ✓ 进入 day.discussion
+  ✓ 发言被接受（p1）
+  ✓ 发言被接受（p2）
+  ✓ 发言被接受（p3）
+  ✓ 发言被接受（p4）
+  ✓ 发言被接受（p5）
+  ✓ 发言被接受（p6）
+  ✓ 发言后进入 day.vote
+  ✓ 投票被接受（p1）
+  ✓ 投票被接受（p2）
+  ✓ 投票被接受（p3）
+  ✓ 投票被接受（p4）
+  ✓ 投票被接受（p5）
+  ✓ 投票被接受（p6）
+  ✓ 投票结算后有出局或进入下一轮
+
+[6] 死亡玩家不能发言、不能投票、不能再获得夜间信息
+  ✓ 被杀的村民已出局
+  ✓ 天亮公告只说谁死了
+  ✓ 死亡者 known 为空
+  ✓ 死亡者发言被拒
+  ✓ 死亡者投票被拒
+
+[7] 平票：默认无人出局
+  ✓ 产生了计票事件
+  ✓ 平票时无人出局
+
+[8] 终局：狼人胜 / 村民胜 / 平局
+  ✓ 村民胜路径可达
+  ✓ 狼人胜路径可达
+  ✓ 平局路径可达（maxRounds 用尽）
+
+[9] 回放：同一事件流两次归约必须完全一致
+  ✓ 两次回放状态深比较一致
+  ✓ 回放与实时状态一致
+  ✓ 公开投影逐字一致
+  ✓ 回放断号报错
+
+[10] roundtable：2 轮讨论 + 1 轮总结（一人收尾）顺序正确
+  ✓ 开局进入 discussion
+  ✓ 第一轮由座位 1 先说
+  ✓ 总轮数为 3
+  ✓ 圆桌发言被接受（p1）
+  ✓ 圆桌发言被接受（p2）
+  ✓ 圆桌发言被接受（p3）
+  ✓ 圆桌发言被接受（p1）
+  ✓ 圆桌发言被接受（p2）
+  ✓ 圆桌发言被接受（p3）
+  ✓ 圆桌发言被接受（p3）
+  ✓ 2 轮讨论 + 1 轮总结共 7 次发言
+  ✓ 第 1 轮讨论
+  ✓ 第 2 轮讨论
+  ✓ 第 3 轮只有总结人一人说话
+  ✓ 圆桌结束
+  ✓ 圆桌 winner 恒为 null
+  ✓ 结束原因 reviewComplete
+  ✓ 圆桌不接受 vote
+  ✓ rt-one 总轮数为 2
+  ✓ rt-one 共 4 次发言（3 讨论 + 1 总结）
+  ✓ rt-one 最后一位是总结人
+  ✓ rt-one 正常结束
+  ✓ rt-designated 总轮数为 2
+  ✓ rt-designated 共 4 次发言（3 讨论 + 1 总结）
+  ✓ rt-designated 最后一位是总结人
+  ✓ rt-designated 正常结束
+
+[11] 持久化：meta + events.jsonl，可回放
+  ✓ meta.json 落盘
+  ✓ events.jsonl 落盘
+  ✓ meta 记录 rulesetId
+  ✓ meta 不含身份
+  ✓ 事件可读回
+  ✓ 落盘回放与内存一致
+  ✓ 重复建房间报错
+
+[12] prompt 构造与动作解析
+  ✓ 含【你是谁】
+  ✓ 含【你的私密信息】
+  ✓ 含【公开规则】
+  ✓ 含【公开历史】
+  ✓ 含【当前任务】
+  ✓ 含【输出格式】
+  ✓ 要求只输出 JSON
+  ✓ 禁止复述提示
+  ✓ 狼人 prompt 含队友
+  ✓ prompt 不泄露他人 roleId
+  ✓ 解析正常 JSON
+  ✓ 解析围栏 JSON
+  ✓ JSON 后带回报段仍可提取
+  ✓ 前言后带动作 JSON 可提取
+  ✓ 字符串里的括号不干扰配平
+  ✓ 空内容报错
+  ✓ 非 JSON 报错
+  ✓ 数组报错
+  ✓ 缺 action 报错
+  ✓ 坏 JSON 不被宽松提取
+
+[13] runner：Agent 适配、非法输出留痕、步数上限
+  ✓ step 后进入 night.seer
+  ✓ ScriptedAgent 记录调用次数
+  ✓ 三步后进入白天
+  ✓ 非法输出不抛错（改为跳过该席，不打死整场会）
+  ✓ 非法输出记了一次失败
+  ✓ 失败记录带得动原因
+  ✓ 非法输出留痕 action.rejected
+  ✓ 留痕的是 rejected 事件
+  ✓ 非法输出后状态未推进
+  ✓ 步数上限生效
+
+[14] 确定性：同一 seed 必须得到同一局
+  ✓ 同 seed 身份表一致
+  ✓ 不同 seed 身份表可能不同
+  ✓ seededRandom 可复现
+  ✓ seededRandom 在 [0,1)
+
+[15] 配置校验：非法配置必须拒绝
+  ✓ 角色数与人数不符被拒
+  ✓ 未知角色被拒
+  ✓ 人数不足被拒
+  ✓ maxRounds 非法被拒
+  ✓ 圆桌 maxRounds 非法被拒
+  ✓ 圆桌讨论轮 0 被拒
+  ✓ 圆桌总结人不在房间里被拒
+  ✓ 圆桌复盘轮少于 1 被拒
+  ✓ 圆桌少于 2 人被拒
+  ✓ 圆桌多于 5 人被拒
+
+[16] 女巫：药水一次、同晚一种、自救限制
+  ✓ 非法 mode 被拒
+  ✓ 第一夜可自救
+  ✓ 解药已用完
+
+[17] 引擎边界：终局后不能再行动、pending 串行
+  ✓ 已终局
+  ✓ 终局后动作被拒
+  ✓ 终局后 pending 为 null
+  ✓ pending 只指向一个 actorId
+  ✓ pending 带 allowedActions
+
+[18] P0-1：公开 room.created 不得携带 internal
+  ✓ 公开视角不含 internal
+  ✓ 公开视角不含 night 字段
+  ✓ 公开视角不含女巫药水数量
+  ✓ 公开视角不含他人验人表
+  ✓ 本人 private.known 为空
+  ✓ 本人 private.potions 为 null
+  ✓ 本人 private.roleId 正确
+  ✓ room.created 只带公开字段
+  ✓ 存在 room.internal 事件
+  ✓ room.internal 只给主持人
+  ✓ room.internal 承载 internal
+  ✓ 主持人视角含 internal
+  ✓ 圆桌公开视角不含 internal 块
+  ✓ 回放后 internal 一致
+
+[19] P0-2：天亮死亡结算后、进 discussion 前必须判胜负
+  ✓ 构造出 parity 局（狼 >= 好人）
+  ✓ 天亮后立即终局
+  ✓ 终局发生在 day.announce
+  ✓ 终局后没有新的 speech
+  ✓ 终局后没有新的 vote.cast
+
+[20] P0-3：预言家/女巫死亡后下一夜不能卡在 pending=null
+  ✓ 预言家死后不卡在 night.seer
+  ✓ 预言家死后能走到天亮
+  ✓ 女巫死后不卡在 night.witch
+  ✓ 女巫死后能走到天亮（已离开夜间阶段）
+  ✓ 双死后能连续跳过两个空位
+
+[21] P1-3 meta.seed / P1-4 默认不揭示身份
+  ✓ meta.seed 等于传入 seed
+  ✓ revealRolesOnEnd 默认 false
+  ✓ 默认终局不带 assignments
+  ✓ 显式 true 才带 assignments
+
+PASS 全部通过：190 项通过，0 项失败
+
+[1] payload 契约：一张 pending 只一张 task，字段正确
+  ✓ 只一张 task
+  ✓ driverId 用成员配置
+  ✓ permissionNeeded=write
+  ✓ acceptance minBytes=20
+  ✓ acceptance mustContain=[action]
+  ✓ autoReview=false
+  ✓ skipDiscussion=true
+  ✓ requiredCapabilities=[file-write]
+  ✓ deadlineMs=600000
+  ✓ excludeMocks 真成员为 true
+  ✓ 不传 planId
+  ✓ 不传 role
+  ✓ 不传 workspace
+  ✓ 不传 allowedPaths
+  ✓ objective 含房间 id 与议题
+  ✓ sessionLabel 含轮次与 actor
+  ✓ brief 含 buildPrompt 内容
+  ✓ brief 含交付契约
+  ✓ brief 禁止围栏与解释
+  ✓ task title 含轮次阶段 actor
+  ✓ 交付契约只给本回合形状
+  ✓ 派单 brief 不再全量复读规则以外的形状
+  ✓ mock 成员 excludeMocks=false
+
+[2] 正常 JSON 回写：产物 → 动作 → 公共 speech
+  ✓ 产生 speech 事件
+  ✓ speech 内容来自产物
+  ✓ speech 是公开事件
+  ✓ 轮次推进到下一个人
+  ✓ dispatch 只调一次
+  ✓ 调用了 job
+  ✓ 调用了 session
+  ✓ 调用了 artifact
+
+[3] 围栏 JSON 也能回写
+  ✓ 围栏被 parseAction 提取
+
+[4] 非法 JSON 重试一次，第二次成功
+  ✓ 第二次成功回写
+  ✓ dispatch 调了两次
+  ✓ 第二次 brief 带上次失败原因
+  ✓ 第二次 brief 强调只输出 JSON
+  ✓ 重试不换人
+  ✓ 重试不推进轮次
+
+[5] 两次非法 → 抛错且 ledger 有记录、状态不前进
+  ✓ 跳过该席，轮次推进到下一个人
+  ✓ 写了一条占位发言
+  ✓ 占位发言标明本席未响应
+  ✓ 记了一次失败
+  ✓ 失败原因是 parse_failed
+  ✓ ledger 记了两条
+  ✓ ledger 记了错误原因
+  ✓ ledger attempt 递增
+
+[6] needs_approval 不重试
+  ✓ 只派一次单，不重试
+  ✓ 跳过该席时写一条占位发言
+  ✓ 占位发言标明本席未响应
+  ✓ 记了一次失败
+  ✓ 失败原因是 needs_approval
+  ✓ ledger 只一条
+  ✓ ledger 记了 needs_approval
+
+[7] 409 GUI busy 等 3 秒重试后成功
+  ✓ 重试后成功
+  ✓ dispatch 调了两次
+  ✓ 等了 3 秒
+  ✓ 没绕过锁
+
+[8] 409 一直占用 → timeout，不无限重试
+  ✓ 超时报错
+  ✓ 重试次数有限
+
+[9] 验收失败：可重试一次，且不写公共历史
+  ✓ 第二次通过验收后回写
+  ✓ 验收失败重试了
+  ✓ 第一次记为未验收
+  ✓ 第一次记了 acceptance_failed
+  ✓ 第一次没产生 speech（验收失败不写公共历史）
+
+[10] 产物 404 / 415 / 空 → artifact_missing
+  ✓ 404 抛 artifact_missing
+  ✓ 404 可重试
+  ✓ 415 抛 artifact_missing
+  ✓ 415 可重试
+  ✓ 空产物抛 artifact_missing
+
+[11] job failed / interrupted / running 超时
+  ✓ job failed 抛 task_failed
+  ✓ job failed 不重试
+  ✓ job interrupted 抛 task_failed
+  ✓ job interrupted 不重试
+  ✓ 一直 running 抛 timeout
+  ✓ timeout 可重试
+
+[12] 公共历史只有 speech，不含角色/私密词
+  ✓ 公开事件不含角色词 werewolf
+  ✓ 公开事件不含角色词 seer
+  ✓ 公开事件不含角色词 witch
+  ✓ 公开事件不含角色词 villager
+  ✓ 公开事件不含 internal
+  ✓ 公开事件不含 potions
+  ✓ 公开事件不含 known 表
+  ✓ prompt 含本人私密信息
+  ✓ prompt 不进公共事件
+
+[13] turns.jsonl 不含 private/role/prompt 原文
+  ✓ turns.jsonl 落盘
+  ✓ turns 不含角色词 werewolf
+  ✓ turns 不含角色词 seer
+  ✓ turns 不含角色词 witch
+  ✓ turns 不含角色词 villager
+  ✓ turns 不含 private
+  ✓ turns 不含 roleId
+  ✓ turns 不含 prompt 原文
+  ✓ turns 不含 teammates
+  ✓ turns 字段齐全
+  ✓ turns 记了 actionType
+  ✓ turns 记了 sessionId
+
+[14] roundtable 2 轮讨论 + 1 轮复盘后 pending 推进与终局正确
+  ✓ 跑完 5 步（2+2 讨论 + 1 人总结）
+  ✓ 复盘结束后终局
+  ✓ 结束原因 reviewComplete
+  ✓ 共 5 条 speech
+  ✓ 发言顺序按座位，总结轮只有 p2
+  ✓ 总结轮是第 3 轮
+  ✓ winner 为 null
+
+[15] 测试全程不打真实网络
+  ✓ 所有请求都走假 fetch
+  ✓ 请求地址是注入的 baseUrl
+  ✓ 默认 baseUrl 是本机面板
+  ✓ 默认 fetch 未被调用过
+
+[16] JsonlTurnLedger 只记元数据
+  ✓ 字段齐全
+  ✓ 不写 private
+  ✓ 不写 roleId
+  ✓ 缺省字段补 null
+  ✓ 追加不覆盖
+
+[17] 派单 400 → dispatch_rejected，不重试
+  ✓ 抛 dispatch_rejected
+  ✓ 不重试
+  ✓ 只调一次
+
+[18] P0-1：先 start 再建 ledger，建房不报「房间已存在」
+  ✓ ledger 先建也不报房间已存在
+  ✓ start 后建 ledger 能追加
+  ✓ events.jsonl 落盘
+  ✓ turns.jsonl 可写
+
+[19] P0-2：默认房间 id 唯一，同参数两次生成不同
+  ✓ 同参数毫秒不同则 id 不同
+  ✓ id 含规则集与 seed
+  ✓ id 以 live- 开头
+  ✓ 同一毫秒可复现
+  ✓ 显式 --room 优先
+  ✓ 显式 id 不加时间戳
+
+[20] P1-7：liveConfig 参数解析与 driverId 透传
+  ✓ 解析三个座位
+  ✓ 第一个座位
+  ✓ 同一驱动可多座
+  ✓ 空串被拒
+  ✓ 缺冒号被拒
+  ✓ 空驱动被拒
+  ✓ 座位重复被拒
+  ✓ 参与者带 driverId
+  ✓ 座位按顺序编号
+  ✓ persona 明确只扮演一个角色
+  ✓ meta 保留 driverId
+  ✓ meta 第二个 driverId
+  ✓ meta 不含 roleId
+  ✓ 公开事件不含 driverId
+  ✓ 公开事件不含驱动名
+  ✓ 公开视角不含 driverId
+  ✓ 公开视角不含驱动名
+  ✓ 公开 participants 字段
+  ✓ 无 driverId 写 null
+  ✓ 默认步数按规则集
+
+[21] P1-5：blocked / pending 不当验收失败
+  ✓ blocked 抛 blocked
+  ✓ blocked 不重试
+  ✓ pending 抛 needs_approval
+  ✓ pending 不重试
+  ✓ 其余 accepted=false 抛 acceptance_failed
+  ✓ acceptance_failed 可重试
+
+[22] P1-6：TaskAgent 校验 allowedActions 与动作形状
+  ✓ 动作不在 allowedActions 被拒
+  ✓ ledger 记 accepted:false
+  ✓ ledger 记 action_not_allowed
+  ✓ 空 content 被拒
+  ✓ ledger 记空 content 原因
+  ✓ 缺 targetId 被拒（记一次失败）
+  ✓ 失败记录带 code
+  ✓ ledger 记 targetId 原因
+  ✓ 非法 witch mode 被拒（记一次失败）
+  ✓ 失败记录带 code
+  ✓ ledger 记 mode 原因
+  ✓ 合法动作一次通过
+
+[23] 默认 sleep 必须是活句柄：等待 job 时进程不能空转退出
+  ✓ 子进程正常退出
+  ✓ 子进程真的轮询了 job
+  ✓ 没有 unsettled top-level await
+  ✓ runTurn 在 2 秒内完成
+
+[24] conversationRef.accountKey 用真实账号 key，不再拿 driverId 顶替
+  ✓ accountKey 用传入的真实账号 key
+  ✓ accountKey 不等于 driverId
+  ✓ conversationId 透传
+  ✓ driverId 仍是成员 driver
+  ✓ 缺省 accountKey 退回 driverId
+  ✓ 未绑定会话不生成 conversationRef
+
+PASS 全部通过：173 项通过，0 项失败
+
+[1] 绑定会话在当前账号里 → 用它 + 当前账号 key
+  ✓ conversationId 用绑定会话
+  ✓ accountKey 取当前账号
+  ✓ source=bound-in-live
+
+[2] 切到别的账号（绑定会话不在）→ 复用当前账号可见会话
+  ✓ conversationId 复用当前账号会话
+  ✓ accountKey 取当前账号（不是绑定的旧账号）
+  ✓ source=live-reuse
+  ✓ accountKey 不等于旧绑定账号
+
+[3] 跳过 revoked，复用第一条未失效会话
+  ✓ 跳过 revoked 用 active
+
+[4] 当前账号没有任何可见会话 → 退回 wanted/fallback，accountKey 仍取当前账号
+  ✓ 无可见会话退回 wanted
+  ✓ accountKey 仍取当前账号
+
+[5] 探活抛错 → 退回绑定值，不抛错
+  ✓ conversationId 退回绑定
+  ✓ accountKey 退回绑定账号
+  ✓ source=binding-fallback
+
+[6] 探活返回 not-ok → 退回绑定值
+  ✓ source=binding-fallback
+  ✓ accountKey 退回绑定
+
+[7] 探活挂起 → 超时兜底退回绑定值（不卡建房）
+  ✓ source=binding-fallback
+  ✓ 在超时附近返回（<1s）
+
+[8] 驱动不支持 listConversations → 退回绑定值
+  ✓ conversationId 用 wanted
+  ✓ accountKey 缺省为 null（派单层退回 driverId）
+  ✓ source=binding-fallback
+
+[9] 无 driver 无 wanted → 用 fallback
+  ✓ conversationId 用 fallback
+  ✓ accountKey null
+
+PASS 全部通过：22 项通过，0 项失败
+
+[1] quick 形式注册与可建房
+  ✓ quick 形式存在
+  ✓ 名称
+  ✓ 可面板建房
+  ✓ 在可建房列表里
+  ✓ ROOM_FORMATS 含 quick
+  ✓ 人数下限
+  ✓ 人数上限
+
+[2] quick 规则集轮转（复用 direct）→ quickComplete
+  ✓ 首个 pending 是 p1
+  ✓ 规则集 id
+  ✓ 状态 ended
+  ✓ 结束原因 quickComplete
+  ✓ room.created rulesetId=quick
+
+[3] quick 精简 prompt：无身份套话/空私密段/整段规则
+  ✓ 含议题
+  ✓ 含身份座位
+  ✓ 含 speak 形状
+  ✓ 不含【你是谁】
+  ✓ 不含【你的私密信息】
+  ✓ 不含【公开规则】
+  ✓ 含快聊规则
+  ✓ prompt 精简（<400字）
+
+[4] lastActionObject 取最后一个动作 JSON（跳过提示词示例）
+  ✓ 命中
+  ✓ 取真实回复而非示例
+  ✓ 只有示例时取示例
+  ✓ 无 JSON 返回 not ok
+  ✓ 非字符串 not ok
+
+[5] QuickAgent 走 inline-capture：不建任务、抓回复落账
+  ✓ 返回 speak
+  ✓ 内容是真实回复
+  ✓ 驱动被调用一次
+  ✓ 透传 conversationRef
+  ✓ QuickAgent 不持有 workbench client
+
+[6] QuickAgent 抓不到回复 → 抛 agent_failed
+  ✓ 失败码 agent_failed
+
+[7] QuickAgent 只回显示例占位 → 抛 parse_failed
+  ✓ 占位守卫 parse_failed
+
+[8] QuickAgent 不支持 inline-capture 的驱动 → 抛 agent_failed
+  ✓ 不支持快通道 agent_failed
+
+[9] 整场 quick 房间（假驱动）跑到 quickComplete，无产物文件
+  ✓ 状态 ended
+  ✓ 原因 quickComplete
+  ✓ 无超时
+  ✓ 无失败
+  ✓ 三条发言
+  ✓ 发言内容落账
+
+[10] quick 无隐藏角色（隔离不受影响）
+  ✓ 角色 participant
+  ✓ 阵营 neutral
+  ✓ 无私密笔记
+
+PASS 全部通过：42 项通过，0 项失败
+
+[1] done 标记 → 抓到新增文本，lastActionObject 取出真实回复
+  ✓ ok
+  ✓ 新增文本含回复
+  ✓ 新增文本不含历史正文前缀
+  ✓ 提取命中
+  ✓ 取真实回复而非示例
+  ✓ elapsedMs 有值
+
+[2] 无 done 标记但 working 消失+文本稳定 → 也判完成
+  ✓ ok（稳定+长度兜底）
+  ✓ 含回复
+
+[3] 写入失败 → ok:false
+  ✓ not ok
+  ✓ 原因含写入失败
+
+[4] 发送未生效（指令仍在输入框、无 working）→ ok:false
+  ✓ not ok
+  ✓ 原因含发送未生效
+
+[5] 一直 working 不回复 → 超时 ok:false
+  ✓ not ok（超时）
+  ✓ 原因含超时
+
+[6] Doubao：导航后输入框延迟 120ms 挂载 → 轮询等到，快聊成功（修复前必失败）
+  ✓ ok（等到输入框）
+  ✓ 含回复
+  ✓ 提取命中
+  ✓ 取真实回复
+
+[7] Doubao：输入框始终不出现 → 等到超时才判失败，原因明确
+  ✓ not ok
+  ✓ 原因含输入框
+
+[8] Doubao：已在绑定对话（already 路径）但输入框还在渲染 → 也等到
+  ✓ ok（already 路径也等）
+  ✓ 含回复
+
+PASS 全部通过：22 项通过，0 项失败
+
+[1] 夜间狼人刀 brief
+  ✓ 标题是中文阶段
+  ✓ 给出可选目标
+  ✓ 排除狼队友 p5
+  ✓ 排除自己 p1
+  ✓ 只给 night_kill 形状
+  ✓ 角色写中文
+  ✓ 规则只讲本阶段一句
+  ✓ 含隐藏身份私密段
+  ✓ 议题在 prompt 里
+  ✓ prompt 不超过 900 字
+
+[2] 女巫 brief
+  ✓ 私密段写明今晚被刀
+  ✓ 规则说明解药只能救被刀者
+  ✓ 给出救人形状
+  ✓ 给出毒人形状与可选目标
+  ✓ 给出不用药形状
+  ✓ 私密段也写今晚被刀
+
+[3] 白天投票 brief
+  ✓ 标题是白天投票
+  ✓ 可选目标不含自己
+  ✓ 投票与弃票两个形状都在
+  ✓ 投票规则只一句
+  ✓ 不再出现整局六条规则
+
+[4] 历史压缩
+  ✓ 提示前略条数
+  ✓ 保留最新一条
+  ✓ 丢掉最早一条
+  ✓ 结构性事件不进历史
+  ✓ 长发言被截断
+
+[5] 直聊与圆桌 privateBrief
+  ✓ 直聊提到遍数
+  ✓ 直聊给 speak 形状
+  ✓ 直聊不假装有隐藏身份
+  ✓ 直聊议题在
+  ✓ 直聊精简：无整段规则与身份套话
+  ✓ 圆桌不给假身份
+  ✓ 圆桌给发言长度约束
+
+[6] 派单标题与交付契约
+  ✓ 标题人话
+  ✓ 契约只列合法动作名
+  ✓ 契约不列夜间动作
+  ✓ brief 不超过 1200 字
+  ✓ 验收仍是机器可判
+
+PASS 全部通过：38 项通过，0 项失败
+
+[1] 建房：pending 落在座位第一位，阶段是 talk
+  ✓ 房间 id
+  ✓ 规则集
+  ✓ 阶段
+  ✓ 第 1 遍
+  ✓ 第一位轮次
+  ✓ 动作类型
+  ✓ 配置回写遍数
+
+[2] 座位号决定发言顺序（乱序入座也按 seat 排）
+  ✓ 首位是 seat=1
+
+[3] 边界：人数 1 人 / 7 人、遍数 0 / 4 都要拒绝
+  ✓ 1 人建不了直聊
+  ✓ 7 人建不了直聊
+  ✓ 遍数 0 被拒
+  ✓ 遍数 4 被拒
+
+[4] 一人一段：说完一位才轮到下一位
+  ✓ p1 发言被接受
+  ✓ 轮到 p2
+  ✓ 同一遍不能重复发言
+  ✓ 被拒也不改 pending
+
+[5] 没有主席：抢话直接拒，且不留任何发言事件
+  ✓ 抢话被拒
+  ✓ 只多一条 action.rejected
+  ✓ pending 没被别人顶掉
+
+[6] 只认 speak：vote / 空内容 / 非对象都拒
+  ✓ vote 被拒
+  ✓ 空 content 被拒
+  ✓ 非对象被拒
+
+[7] 一遍说完就进下一遍；最后一遍说完必须结束
+  ✓ 第 1 遍结束后进入第 2 遍
+  ✓ 第 2 遍阶段
+  ✓ 第 2 遍又从第一位开始
+  ✓ 两遍说完状态是 ended
+  ✓ 结束原因
+  ✓ 结束后没有 pending
+  ✓ 有 game.ended 事件
+
+[8] 公开视角：不带 internal、带 passes、prompt 里有「直聊」
+  ✓ 公开视角不含 internal
+  ✓ 公开 config 带遍数
+  ✓ privateBrief 说明无身份
+  ✓ prompt 提到直聊
+  ✓ prompt 带 speak 形状
+  ✓ prompt 提到第 1/2 遍
+
+[9] 回放一致：同一事件流两次归约结果相同
+  ✓ 回放状态一致
+
+[10] runner 端到端：turn 数 = 人数 × 遍数
+  ✓ 房间跑完
+  ✓ 结束原因
+  ✓ 发言条数 = 3 人 × 2 遍
+  ✓ 没有撞步数上限
+
+PASS 全部通过：40 项通过，0 项失败
+
+[1] ManualAgent：题面落盘 → 等待 → 提交 → 返回 speak
+  ✓ pending.json 已落盘
+  ✓ 题面完整
+  ✓ 带 actorId
+  ✓ 带 actionId
+  ✓ 公开 pending 不含 driverId
+  ✓ 旧 actionId 被忽略，仍在等待
+  ✓ 返回 speak
+  ✓ 内容来自本人
+  ✓ pending 已清理
+  ✓ action 已清理
+  ✓ turns 记了 manual 驱动
+  ✓ turns 没有伪造 sessionId
+  ✓ turns 记了发言类型
+
+[1b] 超时必须清掉题面，不能把私密 prompt 留在盘上
+  ✓ 超时前 pending 已落盘
+  ✓ 超时抛 manual_timeout
+  ✓ 超时后 pending 已清理
+
+[2] 面板读题 / 提交：只接受当前轮，不暴露 driverId
+  ✓ 读到 pending
+  ✓ 题面为原文
+  ✓ 读题不含 driverId
+  ✓ 提交成功
+  ✓ action 带当前轮 id
+  ✓ action 内容正确
+  ✓ 旧轮 actionId 被拒
+  ✓ 空内容被拒
+  ✓ 路径穿越被拒
+
+PASS 25 项通过，0 项失败
+
+[1] 3 人圆桌：2 轮讨论 + 1 轮复盘
+  ✓ 本人席位题面出现
+  ✓ 本人席位题面出现
+  ✓ 2 个讨论轮 + 1 个复盘轮都执行
+  ✓ 2 轮讨论（6 条）+ 1 人总结（1 条）共 7 条
+  ✓ 本人席位提交 2 次（只在讨论轮）
+  ✓ 终局原因为 reviewComplete
+  ✓ 房间状态为 ended
+  ✓ meta 记录讨论/复盘轮配置
+  ✓ turns 账本记录 2 次本人发言
+  ✓ turns 的 driverId 为 manual
+  ✓ turns 不伪造 sessionId/taskId
+  ✓ 终局无残留 pending
+  ✓ 终局无残留 action
+
+PASS 13 项通过，0 项失败
+
+[1] GET /api/rooms：只认合法房间，坏目录跳过，按 createdAt 降序
+  ✓ 不含非法名字目录
+  ✓ 不含缺 meta 的目录
+  ✓ 包含 room-a
+  ✓ 包含 room-b
+  ✓ 坏行房间仍在列表里
+  ✓ room-b 排在 room-a 前（createdAt 更晚）
+  ✓ room-a 事件计数
+  ✓ room-a 参与者数
+  ✓ room-a lastType
+  ✓ room-a rulesetId
+  ✓ 坏行被跳过，计数只算好行
+  ✓ 列表不含 internal
+  ✓ 列表不含 potions
+  ✓ 列表不含 driverId
+  ✓ 空根目录返回空数组
+
+[2] GET /api/room：只返回公开事件，剥掉 internalPatch 与 driverId
+  ✓ 含 room.created
+  ✓ 含 phase.changed
+  ✓ 含 speech
+  ✓ 含 game.ended
+  ✓ 不含 room.internal（moderator）
+  ✓ 不含 role.assigned（private）
+  ✓ 不含 night.action（private）
+  ✓ 公开事件数
+  ✓ 不含 internalPatch
+  ✓ 不含 internal 块
+  ✓ 不含 potions
+  ✓ 不含 known 验人表
+  ✓ 不含驱动名 workbuddy-ui
+  ✓ 不含驱动名 doubao
+  ✓ participants 只给五个字段
+  ✓ participants 职位原样带出
+  ✓ 旧房间没有职位时给空串
+  ✓ participants 不含 driverId
+  ✓ turns 有 1 条
+  ✓ turns driverId 为 null
+  ✓ turns 保留 sessionId
+  ✓ turns 保留 accepted
+  ✓ turns 不含真实驱动名
+  ✓ 狼人房不含 room.internal
+  ✓ 狼人房不含 potions
+  ✓ 狼人房不含 known
+  ✓ 狼人房不含 wolf 身份
+
+[3] 路径穿越必须 400，不存在房间 404
+  ✓ 非法 id 被拒："../"
+  ✓ 非法 id 被拒："..%2f"
+  ✓ 非法 id 被拒："../../etc/passwd"
+  ✓ 非法 id 被拒："/etc/passwd"
+  ✓ 非法 id 被拒：""
+  ✓ 非法 id 被拒："a/b"
+  ✓ 非法 id 被拒：".."
+  ✓ 非法 id 被拒："."
+  ✓ 非法 id 被拒："room-a/../../x"
+  ✓ 非法 id 被拒："room a"
+  ✓ 不存在房间 404
+  ✓ 缺 meta 404
+  ✓ 穿越到根目录外被拒
+  ✓ 穿越到 TMP 被拒
+
+[4] HTTP：临时端口起 panel，验证 200 / 404 / 400 与静态页
+  ✓ 职位超过 40 字返回 400
+  ✓ 职位超长错误码
+  ✓ /api/rooms 返回 200
+  ✓ /api/rooms 有 rooms 数组
+  ✓ /api/rooms 含 room-b
+  ✓ /api/rooms 不含 driverId
+  ✓ /api/rooms 不含 internal
+  ✓ 列表带形式名
+  ✓ /api/room-formats 200
+  ✓ 三种形式都在
+  ✓ 直聊可在面板建房
+  ✓ 狼人杀面板不可建房
+  ✓ 狼人杀带命令行说明
+  ✓ 直聊字段是 passes
+  ✓ 未知形式 400
+  ✓ 未知形式错误码
+  ✓ 狼人杀在面板建房 400
+  ✓ 狼人杀错误码
+  ✓ 直聊 1 人 400
+  ✓ 直聊人数错误码
+  ✓ 直聊遍数 0 → 400
+  ✓ 遍数错误码
+  ✓ 直聊建房 200
+  ✓ 建房返回形式 id
+  ✓ 直聊配置是 passes
+  ✓ 直聊第 1 位拿到题面
+  ✓ 直聊第 1 位提交 200
+  ✓ 直聊第 2 位拿到题面
+  ✓ 直聊第 2 位提交 200
+  ✓ 直聊房间跑到终局
+  ✓ 直聊发言条数
+  ✓ 详情带形式名
+  ✓ /api/room 返回 200
+  ✓ /api/room 不含 internalPatch
+  ✓ /api/room 不含 potions
+  ✓ /api/room 不含驱动名
+  ✓ /api/room turns driverId 为 null
+  ✓ 不存在房间 404
+  ✓ 路径穿越 400
+  ✓ 编码穿越 400
+  ✓ 缺 id 400
+  ✓ /room.html 返回 200
+  ✓ /room.html 是 HTML
+  ✓ /room.html 含「会议厅」
+  ✓ /room.html 只读：无派单按钮
+  ✓ /room.html 无投票按钮
+  ✓ /room.html 含本人席位入口
+  ✓ /room.html 含本人提交按钮
+  ✓ /room.html 标注不接调试口
+  ✓ /api/health 仍 200
+  ✓ /api 接口清单仍 200
+
+PASS 全部通过：107 项通过，0 项失败
+
+========== 接口层 1 · boot 未放行时 F 排队 ==========
+  OK    I1 boot 未放行时 ready() 为 false
+  OK    I2 三个动效全部入队  → 3 个
+  OK    I3 光带未播（DOM 无变化）
+  OK    I4 会话卡未点亮（DOM 无变化）
+  OK    I5 toast 未弹（被遮罩盖住前不抢跑）
+
+========== 接口层 2 · boot 放行后按序补播 ==========
+  OK    I6a 未满 1.6s 时 finish 推迟，ready() 仍为 false
+  OK    I6b 推迟期间队列保持不动  → 3 个
+  OK    I6c 满 1.6s 后自动放行，ready() 为 true
+  OK    I7 队列已冲刷
+  OK    I8 光带补播
+  OK    I9 toast 补播（launch 变体）
+  OK    I10 会话卡补播
+  OK    I11 补播顺序与入队一致  → toast:launch
+  OK    I12 html 拿到 is-booted
+  OK    I13 放行后直接执行，不入队
+
+========== 接口层 3 · 单个动效失败不阻断其它 ==========
+  OK    I14 前一个抛错后，后一个仍然执行
+  OK    I15 队列清空
+
+========== 接口层 4 · 减动效下的分流 ==========
+  OK    I16 读到系统减动效
+  OK    I17 遮罩直接不出现
+  OK    I18 仍加 is-booted，三栏可见
+  OK    I19 装饰动效直接丢弃，不排队
+  OK    I20 装饰动效不播
+  OK    I21 回执 toast 在减动效下仍送达（信息不丢）  → on launch
+  OK    I21b 减动效下 boot 一开始就是已放行，回执不排队
+
+========== 接口层 5 · 硬上限与状态机 ==========
+  OK    I22a step(2) 配速中，尚未点亮
+  OK    I22b 配速到点后 step 可推进
+  OK    I23 硬上限触发前未 finish
+  OK    I24 2.6s 硬上限自动 finish
+  OK    I25 自动 finish 也点亮第三颗点
+  OK    I26 遮罩已退场
+  OK    I27 done 之后 step 是空操作
+  OK    I27b 步骤单调：done 后低步号不会回退
+  OK    I28 重复 finish 幂等
+
+========== 接口层 5b · 最短停留 880ms / step2 600ms（Act1 收完即放行） ==========
+  OK    I30 数据秒回时 finish 不立即放行
+  OK    I31 0.4s 时仍在停留  → 403ms
+  OK    I32 0.6s 时仍在停留  → 604ms
+  OK    I33 0.9s 左右已放行  → 933ms
+  OK    I34 停留落在 880–1480ms  → 934ms
+  OK    I34b rail 第一段写 600ms（= step2 落点）  → 600ms
+  OK    I34c 最短停留写入 880ms  → 880ms
+  OK    I35 放行时点亮第三颗点
+  OK    I36 放行时加 is-booted
+  OK    I37 step(1) 立即生效（配速 0）
+  OK    I38 step(2) 配速中，尚未点亮
+  OK    I39 600ms 后 step(2) 点亮
+  OK    I40 步骤单调：低步号不回退
+
+========== 接口层 6 · 点火登记 ==========
+  OK    I29 arm/disarm 可配对调用（首轮点火登记不泄漏）
+
+========== 汇总：47/47 通过 ==========
+
+[1] 客户端：单次请求卡死 → request_timeout（可重试），不是无限等
+  ✓ 抛出了错误而不是一直挂着
+  ✓ 错误码是 request_timeout
+  ✓ 被标成可重试（才能走下一轮 attempt）
+  ✓ 确实触发了 abort
+  ✓ 在 2s 内返回（远小于轮次超时 5s）
+  ✓ 默认单请求上限是 30s，不是 0/无限
+
+[2] 客户端：requestTimeoutMs=0 时不传 signal（退化成旧行为）
+  ✓ 没有塞 signal
+
+[3] 编排：Act 超时 → 占位发言 + 轮次推进 + 记一笔
+  ✓ run 有返回（没挂死）
+  ✓ 房间到了终局
+  ✓ 在超时上限附近就推进（< 3s）
+  ✓ p2 每次轮到都超时（讨论轮 + 总结轮各一次）
+  ✓ 公开历史里有一条占位发言
+  ✓ 占位发言记在 p2 名下
+  ✓ 占位发言用的是圆括号提示，不是伪造内容
+  ✓ 发了 turn.timeout 心跳（界面能知道）
+
+[4] 编排：没超时就不该有占位、不该记超时
+  ✓ 正常跑完
+  ✓ 没有超时记录
+  ✓ 没有占位发言混进历史
+
+[6] 编排：派单失败（CDP 超时之类）不能让整场会停在 running
+  ✓ run 返回了（没有抛错中断）
+  ✓ 房间到了终局
+  ✓ 记下了失败原因，不再只有一句「无详情」
+  ✓ 失败的那一席留下占位发言，公开历史里看得见
+  ✓ 发了 turn.failed 心跳
+
+[7] 编排：连续失败 3 席才中止（偶发失败不该判死整场）
+  ✓ 连续 3 席失败后抛错中止
+  ✓ 中止时已经推进了 3 手（不是原地卡死）
+  ✓ 请求层没有塞 signal
+  ✓ 不设上限时正常跑完、无超时记录
+
+全部通过：27 通过 / 0 失败
+  ✓ initialize 返回 serverInfo
+  ✓ initialize 返回 protocolVersion
+  ✓ initialize 声明 tools 能力
+  ✓ tools/list 含 hello_workspace（阶段 3 起另有 list_agents/ask_agent/get_result/cancel_task）
+  ✓ hello_workspace 带 inputSchema
+  ✓ tools/call ok=true
+  ✓ 返回 workspace=agent-collab
+  ✓ 返回 time 为 ISO 时间
+  ✓ test_id 存在且 8 位
+  ✓ echo 原样回传
+  ✓ 连续第二次调用 test_id 不同
+  ✓ delay_ms=300 生效（≥300ms）
+  ✓ 未知工具返回 isError=true
+  ✓ 未知方法返回 JSON-RPC 错误 -32601
+
+结果：14 通过 / 0 失败
+
+[1] AgentProfileStore：白名单字段 + 落盘 + 重启可读
+  ✓ displayName 保存
+  ✓ allowedRoles 去重
+  ✓ 非白名单字段（capabilities/status）被忽略
+  ✓ 新实例（重启）仍能读到
+  ✓ 磁盘文件是合法 JSON 且带 version
+  ✓ allowedRoles 非数组 → 报错
+  ✓ 空字符串清除字段
+
+[2] buildAgentRegistry：真实状态与能力，不编造
+  ✓ 成员数与 collab.json drivers 一致（含已禁用）
+  ✓ 在线且在跑 → busy / running
+  ✓ 当前负载取自运行时在跑数
+  ✓ 能力原样来自配置（无虚构分数）
+  ✓ 文字描述来自 profile
+  ✓ 最近连接时间是真实探活时间
+  ✓ 成功记录不编造（null 占位）
+  ✓ 探活失败 → error（不是在线）
+  ✓ 离线/异常成员不给 idle 工作状态
+  ✓ enabled:false → disabled 且不编工作状态
+  ✓ disabled 成员没有探活也会列出
+
+[3] RoleManager：11 个预设 + 自定义职位持久化
+  ✓ 预设职位 11 个
+  ✓ 预设 id 唯一
+  ✓ 初始只含预设
+  ✓ 自定义职位已保存，权限位补齐为布尔
+  ✓ 预设 id 不可覆盖
+  ✓ 缺「负责什么」被拒
+  ✓ 缺「什么时候调用」被拒
+  ✓ 新实例（重启）加载出自定义职位
+  ✓ 预设职位不可删（403）
+  ✓ 自定义职位可删
+
+[4] 面板 HTTP：/api/formation/agents 与 /api/formation/roles
+  ✓ GET agents 200
+  ✓ 列出 3 个真实成员（含禁用）
+  ✓ mock-writer 在线且空闲
+  ✓ offline-driver 显示异常离线
+  ✓ disabled-driver 显示已禁用
+  ✓ 保存 profile 200
+  ✓ 未知成员 → 404
+  ✓ 真实探活 ok=true
+  ✓ 离成员探活 ok=false
+  ✓ 探活未知成员 → 404
+  ✓ GET roles 返回 11 个预设
+  ✓ formation.html 页面可访问且含成员/职位区
+  ✓ POST 新建自定义职位 200
+  ✓ 缺必填字段 → 400
+  ✓ 删除预设 → 403
+  ✓ 重启后成员 profile 仍在
+  ✓ 重启后自定义职位仍在（12 个）
+  ✓ 删除自定义职位 200
+
+[5] 真实 collab.json：成员 ID 与能力不被改写（只读核对）
+  ✓ 成员 ID 与 collab.json 完全一致
+  ✓ 未探活时一律 offline/disabled，不冒充在线
+  ✓ 能力逐字段与配置一致
+
+==================================================
+全部通过：49 项
+
+[1] 校验器：硬约束与软提示
+  ✓ 合法编队 ok 且无错误
+  ✓ 不硬编码人数：加第 4 个槽仍合法
+  ✓ Tester 缺 local-exec → MISSING_CAPABILITY（智谱 P0-3）
+  ✓ 执行者兼审查者 → SELF_REVIEW
+  ✓ 多职位模式放行重复占槽，但仍拦自审
+  ✓ 同一成员占两个槽（未开多职位）→ DUPLICATE_MEMBER
+  ✓ 离线成员 → ok 但 warnings 明确提示 MEMBER_OFFLINE
+  ✓ 空职位槽允许但给 EMPTY_SLOT 提示
+  ✓ 模板模式无队长 → NO_CAPTAIN
+  ✓ 草稿无队长只警告不拦
+  ✓ 两个队长槽 → MULTIPLE_CAPTAIN
+  ✓ 未知职位 → UNKNOWN_ROLE
+  ✓ 未知成员 → UNKNOWN_MEMBER
+  ✓ 成员可担任职位不含该职位 → ROLE_NOT_ALLOWED
+
+[2] TeamManager：草稿/模板、版本历史、复制、删、换队长
+  ✓ 新建草稿 version=1
+  ✓ 再次保存 version=2 且 status=template
+  ✓ history 留档上一版（version 1）
+  ✓ 重启后重新加载
+  ✓ 复制编队：新 id、version=1、草稿、名字带副本
+  ✓ 复制后总数 2
+  ✓ 更换队长：只有指定槽 isCaptain
+  ✓ 更换队长生成新版本 v3 并留档
+  ✓ 删除不存在返回 false
+  ✓ 删除副本
+  ✓ 名称为空 → TeamError
+  ✓ 复制不存在 → 404
+
+[3] 快照：与模板分离、不受模板改动影响、新修订留痕
+  ✓ revision=1，快照带队长/职位/成员固化副本
+  ✓ 快照含权限与协作规则
+  ✓ 模板已改（版本 2）
+  ✓ 修改模板不影响已有快照（字节级一致）
+  ✓ 再次创建 → revision=2，新快照带新成员
+  ✓ formation-history 有旧版留档 + 新创建记录
+  ✓ 按会话列出编队记录
+
+[4] 面板 HTTP：/api/formation/teams* 与 /api/formation/snapshots
+  ✓ 自审编队保存 → 422，错误码含 SELF_REVIEW
+  ✓ 422 后没有落盘
+  ✓ 含离线成员草稿保存成功并带 MEMBER_OFFLINE 提示
+  ✓ 保存模板 200，version=2，无错误
+  ✓ 校验接口 validate 可用
+  ✓ 更换队长 200，version=3
+  ✓ 复制 200 且是草稿 version=1
+  ✓ 创建快照 200 revision=1
+  ✓ 读取快照 GET 200
+  ✓ 列出编队记录含 task-001
+  ✓ 修改模板 200（version+1）
+  ✓ 修改模板后旧快照里的 executor 仍是 mock-b
+  ✓ 再次创建快照 revision=2，历史记录 superseded
+  ✓ 不存在的编队 → 404
+  ✓ 非法 sessionId → 400
+  ✓ 删除副本 200
+  ✓ 重启后模板与历史仍在
+  ✓ 重启后快照仍可读（revision=2）
+
+[5] 页面：编队中心页面可访问
+  ✓ GET /formation-center.html 200 且含五个页面入口
+
+==================================================
+全部通过：52 项
+
+[1] TaskEngine 单元：幂等、队列串行、状态机
+  ✓ ask 入队返回 taskId 与 queued/已开始
+  ✓ 同幂等键重复调用：返回同一任务且 deduplicated=true
+  ✓ 三任务全部 succeeded
+  ✓ 同一成员任务串行（m1 的 A 在 B 之前开始）
+  ✓ 幂等去重后只派发 3 次（A、B、C；重复键没新增一次执行）
+  ✓ 结果含摘要/正文/产物/全文长度
+  ✓ getResult 支持分页 offset/limit 与 nextOffset
+  ✓ 第二页拼接后与第一页首尾相接
+  ✓ 审计日志落盘
+
+[2] TaskEngine：超时、取消、重试、失败、重启恢复
+  ✓ 超过 timeoutMs → status=timeout 且 error.code=TIMEOUT
+  ✓ dispatcher 抛错 → status=failed，保留错误码
+  ✓ 已派发过的失败任务重试未确认副作用 → 409 RETRY_SIDE_EFFECT_RISK
+  ✓ retry 后重新执行 → succeeded，attempts=2
+  ✓ 成功任务不能重试 → 409 NOT_RETRYABLE
+  ✓ 同成员前一个在跑时后一个保持 queued
+  ✓ 取消排队中任务 → cancelled
+  ✓ 取消已终态任务 → 409 ALREADY_TERMINAL
+  ✓ 取消执行中任务 → 最终 cancelled
+  ✓ 重启后 running 任务标 failed 且错误码 ENGINE_RESTARTED
+  ✓ 重启后 queued 任务仍在存储里
+  ✓ 缺 idempotencyKey → 400 EngineError
+
+[3] 面板引擎 API + 真实派发 MockDriver
+  ✓ POST ask（waitMs）→ 200 且成功
+  ✓ 结果正文含成员产出 + 产物路径
+  ✓ 重复幂等键 → deduplicated=true 且同一 taskId
+  ✓ mock-w 的 assign 调用次数仍为 1（没有重复执行）
+  ✓ 成员离线 → 任务 failed，错误码 MEMBER_OFFLINE
+  ✓ 成员被禁用 → failed MEMBER_OFFLINE，错误信息写明已禁用
+  ✓ 不存在的成员 → failed MEMBER_OFFLINE
+  ✓ 缺 idempotencyKey → 400
+  ✓ GET result 分页返回 nextOffset/outputLength
+  ✓ GET tasks 按会话过滤有结果
+  ✓ GET roster 返回真实成员状态（mock-w connected / mock-offline error / mock-disabled disabled）
+
+[4] MCP stdio：list_agents / ask_agent / get_result / cancel_task
+  ✓ initialize 返回 serverInfo 0.2.0
+  ✓ tools/list 含 5 个工具
+  ✓ list_agents 返回真实名册
+  ✓ ask_agent 缺 idempotencyKey → isError
+  ✓ ask_agent（waitMs）→ succeeded
+  ✓ ask_agent 重复幂等键 → deduplicated 且同一 taskId
+  ✓ get_result 返回摘要与分页正文
+  ✓ cancel_task 对已成功任务 → isError（409 终态）
+  ✓ 面板不可达 → PANEL_UNREACHABLE，isError=true
+
+==================================================
+全部通过：41 项
+
+[1] 协作模式注册表（模式 A–D）
+  ✓ 四种协作模式齐全
+  ✓ isValidMode 大小写容错、非法值拒绝
+
+[2] 受限二级求助：层级 / 次数 / 环路 / 父任务状态
+  ✓ 一级求助：helpDepth=1、rootTaskId 指向根、chain=[m1,m2]
+  ✓ 二级求助：helpDepth=2 允许
+  ✓ 三级求助超限 → 409 HELP_DEPTH_EXCEEDED
+  ✓ 向求助链上已有成员再求助 → 409 HELP_CYCLE（阻断循环派活）
+  ✓ 同根任务求助总数达到上限 → 409 HELP_LIMIT_EXCEEDED
+  ✓ 父任务不存在 → 404 PARENT_NOT_FOUND
+  ✓ 父任务未结束 → 409 PARENT_NOT_FINISHED
+
+[3] 人工审批：waiting_approval 批准/拒绝/超时/取消 + 忙闲统计 + 事件回调
+  ✓ requiresApproval → 初始 waiting_approval，不派发
+  ✓ 等待批准期间 dispatcher 没有被调用
+  ✓ 批准后入队执行 → succeeded，approval=approved
+  ✓ 非 waiting_approval 再审批 → 409 NOT_WAITING_APPROVAL
+  ✓ 拒绝 → cancelled，error.code=APPROVAL_REJECTED
+  ✓ 审批超时 → cancelled，error.code=APPROVAL_TIMEOUT
+  ✓ 等待审批时可取消 → cancelled，approval=cancelled
+  ✓ 非法 decision → 400 BAD_DECISION
+  ✓ stats：m1 busy=true、runningTaskId=当前任务、queued=1、waitingApproval=1
+  ✓ stats 带求助上限配置
+
+[4] 面板 API：审批 / 忙闲 / 失败通知广播 + roster 带模式
+  ✓ roster 返回四种协作模式与忙闲统计
+  ✓ 需审批任务返回 waiting_approval
+  ✓ POST approve → 200 approved
+  ✓ 批准后任务执行成功
+  ✓ GET stats 返回 200
+  ✓ 对已结束任务再审批 → 409
+  ✓ 成员执行失败 → failed（用于失败通知路径）
+
+==================================================
+全部通过：26 项
+
+[1] 机器验收执行器（真实跑命令）
+  ✓ 真实执行命令成功 → ok=true 且有 stdout
+  ✓ 命令退出码非 0 → ok=false 并记录 exitCode
+  ✓ 非白名单命令 → 明确拒绝 CHECK_COMMAND_NOT_ALLOWED
+  ✓ cwd 越界 → CHECK_CWD_OUTSIDE_WORKSPACE
+  ✓ 命令超时 → timedOut=true 且 ok=false
+  ✓ npm --version 可运行（或明确给出不支持原因，不静默 ENOENT）
+  ✓ 内联执行参数 -e → 拒绝 CHECK_EVAL_ARG_BLOCKED
+  ✓ 改名伪装 node.exe（非受信目录）→ 拒绝 CHECK_COMMAND_UNTRUSTED_PATH
+
+[2] VERDICT 解析与模式 A/B
+  ✓ parseVerdict 只认最后一个非空行（严格模式）
+  ✓ 模式 A：两步全部成功 → completed
+  ✓ 模式 B：完成后可列出与按会话过滤
+  ✓ 模式 A 缺 steps → 400
+
+[3] 模式 C：先会议再执行 + 人工确认
+  ✓ 会议观点收齐后进入 awaiting_confirm，带每成员摘要
+  ✓ 确认但缺执行步骤 → 400
+  ✓ 人工确认后生成执行节点并 running
+  ✓ 执行完成 → completed
+  ✓ 人工拒绝确认 → stopped，不生成执行任务
+
+[4] 模式 D：独立审查 + 返工 + 机器验收 + 超限暂停
+  ✓ 首审 FAIL → 自动返工 1 次 → 复审 PASS → completed
+  ✓ 机器验收结果落盘且 ok=true
+  ✓ 审查节点保留 verdict
+  ✓ 执行者与审查者同一人 → 拒绝 SAME_REVIEWER
+  ✓ 审查一直 FAIL 且超过 maxReworks → awaiting_user（不无限返工）
+  ✓ 用户决定继续 → 追加一次返工并重新 running
+  ✓ 再次超限 → 再次 awaiting_user
+  ✓ 用户决定停止 → stopped
+  ✓ 机器验收不通过且无返工额度 → awaiting_user（不进入审查）
+
+[5] 面板 HTTP：工作流创建/查询/机器验收接口
+  ✓ POST machine-check → 200 且 ok=true
+  ✓ POST workflows 创建 200
+  ✓ Mock 审查输出无末行 VERDICT → 停在 awaiting_user（VERDICT_MISSING，不放行不猜）
+  ✓ GET workflows 列表包含该工作流
+  ✓ POST workflows/decide stop → stopped
+  ✓ POST workflows 模式 A 200
+  ✓ 非法模式 → 400
+
+[6] WorkBuddy 审查 P0/P1 回归
+  ✓ 审查无末行 VERDICT 标记（如「基本通过」）→ awaiting_user / VERDICT_MISSING，不自动完成
+  ✓ 会议含失败节点仍可进入 awaiting_confirm 并保留失败摘要
+  ✓ confirm 缺 approved → 400 MISSING_APPROVAL_DECISION（不再默认拒绝）
+  ✓ 确认执行含非法步骤 → 400 且工作流仍 awaiting_confirm、不新增节点
+  ✓ 确认后执行节点全成功 → completed（不再被失败的会议节点覆盖为 failed）
+  ✓ decide 缺 action → 400 BAD_ACTION（不再默认停止）
+  ✓ decide 非 awaiting_user 状态仍拒绝
+  ✓ workflows.json 损坏 → 改名为 .corrupt-* 留证，不直接覆盖
+
+==================================================
+全部通过：41 项
+
+[1] 阶段 6 纯函数：结构化会议产出、表现统计、智能选成员、编队对比、验收报告
+  ✓ extractFindings 解析 AGREE/DISAGREE 与中文行
+  ✓ collectReviewFindings 只汇总成功审查节点
+  ✓ computePerformance：成功率/平均耗时正确且不计运行中任务
+  ✓ computePerformance 按成功率降序
+  ✓ 智能选成员：只留在授权候选内，越权职位/离线被排除
+  ✓ 智能选成员：给出打分原因与历史表现
+  ✓ 智能选成员：不传 roleId 时 connected 候选按能力排序，离线仍被排除、无能力命中排最后
+  ✓ compareTeams：任务量/成功率/差值正确
+  ✓ buildAcceptanceReport 含真实统计与明细
+
+[2] 模式 C 增强：独立观点 → 交叉审查 → 收尾结论 → 人工确认 → 自动执行
+  ✓ 会议节点序列：meeting×2 → cross×2 → conclusion×1
+  ✓ 分歧记录落盘（2 条审查各 1 条分歧/同意）
+  ✓ 收尾结论来自收尾人节点
+  ✓ meetingSummary 保留独立观点摘要
+  ✓ 人工确认后按 meeting.executionSteps 自动生成执行任务
+  ✓ 执行完成 → completed
+  ✓ 未开交叉审查/未指定收尾人：保持 awaiting_confirm 并合成结论
+
+[3] 面板 HTTP：阶段 6 新接口
+  ✓ HTTP 模式 C 增强走完 meeting→cross→conclusion 到 awaiting_confirm
+  ✓ GET performance 返回数组且含已跑任务的成员
+  ✓ POST select-members 返回排序候选
+  ✓ POST select-members 传 candidates 限定授权范围
+  ✓ POST teams/compare 返回对比结构
+  ✓ teams/compare 缺参 → 400
+  ✓ GET acceptance-report 返回 Markdown 且落盘
+
+==================================================
+全部通过：23 项
+
+[1] machine-check：realpath 边界 + lockedFiles 哈希锁定
+  ✓ 锁定文件未被改动 → 可执行且通过
+  ✓ 锁定文件被改写 → CHECK_LOCKED_FILE_TAMPERED 且不执行
+  ✓ 锁定文件不存在 → CHECK_LOCKED_FILE_MISSING
+  ✓ 验收执行期间锁定文件被改 → CHECK_LOCKED_FILE_CHANGED
+  ✓ cwd 经联接点逃出工作区 → CHECK_CWD_OUTSIDE_WORKSPACE
+  ✓ 默认 cwd 经联接点逃出工作区 → 整体拒绝
+  ✓ 锁定文件经联接点逃出工作区 → CHECK_LOCKED_FILE_OUTSIDE_WORKSPACE
+
+[2] TaskEngine：版本乐观锁 / 审批绑定 / 自审禁止 / 父取消级联
+  ✓ 新任务初始 version 从 1 起且首条 history.version=1
+  ✓ 状态迁移递增 version 且 history 带 version
+  ✓ approve 过期 expectedVersion → 409 VERSION_CONFLICT
+  ✓ 发起者自审被拒 → SELF_APPROVAL_FORBIDDEN
+  ✓ 正确版本审批通过且写入 bindingDigest
+  ✓ 父任务第一次执行失败
+  ✓ 子任务进入 running
+  ✓ 取消父任务级联返回子任务 ID
+  ✓ 子任务最终 cancelled
+  ✓ 审计 transition 带 version/requesterId/targetMemberId/approvalStatus
+
+[3] WorkflowManager：版本乐观锁 + lockedFiles 透传
+  ✓ 新工作流 version=1
+  ✓ 会议后进入 awaiting_confirm
+  ✓ confirm 过期版本 → 409 VERSION_CONFLICT
+  ✓ 正确版本确认拒绝 → stopped 且 version 递增
+  ✓ config.lockedFiles 透传给 checksRunner
+
+[4] GuiLock：跨进程互斥 / 释放权限 / 释放后可再获取
+  ✓ 进程 A 获取锁成功
+  ✓ 进程 B 读到锁被占用
+  ✓ 进程 B 再获取被拒并指向占用者
+  ✓ 非持有进程/非持有会话不能释放锁
+  ✓ 持有者释放后盘上为 null
+  ✓ 释放后另一进程可重新获取（不会卡在旧快照）
+  ✓ 互斥目录已清理、最终锁释放
+
+==================================================
+通过 29 项，失败 0 项
+
+[1] TaskEngine：权限快照固化与子任务继承
+  ✓ 根任务固化权限快照（白名单字段）
+  ✓ 子任务权限 = 父权限 ∩ 自身职位权限
+  ✓ 子任务快照带继承来源
+  ✓ 子任务无自身快照时沿用父任务权限边界
+  ✓ 父任务 canCallAgents=false 时拒绝子求助 → 409 HELP_PERMISSION_DENIED
+
+[2] TaskEngine：重试副作用保护
+  ✓ 第一次执行失败且 startedAt 已记录
+  ✓ 未确认副作用直接重试被拒 → 409 RETRY_SIDE_EFFECT_RISK
+  ✓ 带 allowSideEffects=true 可重试
+  ✓ 重试后执行成功且 attempts=2
+
+[3] TaskEngine：结果质量六项
+  ✓ 成功结果六项齐全
+  ✓ 有证据的项正确：completed/artifactExists/formatValid/contentMatchesGoal/returnedSuccess=true，reviewTrusted=false
+  ✓ 产物被删后 artifactExists 变 false
+  ✓ 结果正文文件缺失 → returnedSuccess=false
+  ✓ 失败结果：completed/returnedSuccess=false，未测量项为 null
+
+[4] 面板 HTTP 真实路径：ask 快照 / 审批执行 / 质量 / 子任务权限拒绝
+  ✓ HTTP ask 返回固化权限快照
+  ✓ HTTP 审批通过
+  ✓ HTTP 父任务执行成功
+  ✓ HTTP 结果带质量六项且产物存在
+  ✓ HTTP 子任务受父权限边界限制 → 409 HELP_PERMISSION_DENIED
+
+[5] WorkflowManager：节点入队传权限快照 + 求助门禁
+  ✓ 工作流节点任务带权限快照
+  ✓ 工作流节点 canCallAgents=false 时子求助被拒 → 409 HELP_PERMISSION_DENIED
+  ✓ 权限快照解析器异常时节点仍创建（快照为 null）
+
+[6] 质量证据回写：机器验收 → contentMatchesGoal，独立审查 → reviewTrusted
+  ✓ 回写前三项均未评估（null）
+  ✓ 回写后 getResult 质量项生效且只收布尔白名单
+  ✓ 回写带来源证据（quality.evidence.sources）
+  ✓ 无布尔证据项 → 400 NO_QUALITY_EVIDENCE
+  ✓ 未成功任务不可回写 → 409 NO_RESULT_TO_EVIDENCE
+  ✓ 工作流 D 返工闭环完成（4 节点）
+  ✓ 首轮机器验收通过 → contentMatchesGoal=true；审查 FAIL → reviewTrusted=false
+  ✓ 返工轮机器验收通过 + 复审 PASS → contentMatchesGoal/reviewTrusted 均为 true
+  ✓ 无格式检测数据源时 formatValid 保持 null（不冒充通过）
+  ✓ 机器验收不通过 → contentMatchesGoal=false 落盘，未进入审查 reviewTrusted 保持 null
+
+[7] 面板 HTTP：工作流节点固化权限快照 + 子求助门禁
+  ✓ HTTP 创建工作流 200 且生成节点任务
+  ✓ HTTP 工作流节点任务带权限快照且已执行成功
+  ✓ HTTP 工作流节点子求助被父权限门禁拒绝 → 409 HELP_PERMISSION_DENIED
+
+[8] 真实能力口径：预设职位可被真实在线成员满足（同义能力派生，不篡改原始能力表）
+  ✓ 真实在线成员可组成可保存的模板编队（队长/主执行者/需求审查员）
+  ✓ 同义能力不篡改成员原始能力表（doubao 仍只声明 3 项）
+  ✓ 不做牵连的能力仍严格要求：tester 缺 testing → MISSING_CAPABILITY
+  ✓ 队长必需能力改为 analysis，规划师仍要求 analysis+planning
+
+=== v22-next: 39 通过, 0 失败 ===
+
+[1] WP-01 自主求助请求
+  ✓ 创建结构化求助请求（REQUESTED + 字段齐全）
+  ✓ 原因自动分类 NEED_REVIEW? 文本含报告→MISSING_CAPABILITY 或缺省
+  ✓ classifyReason 审查→NEED_REVIEW
+  ✓ classifyReason 缺工具→MISSING_TOOL
+  ✓ 相同父任务/请求者/能力/目标去重返回已有请求
+  ✓ 不同目标允许第 2 次求助（attemptCount=2）
+  ✓ 同一父任务第 3 次求助被拒 → 429 HELP_LIMIT_EXCEEDED
+  ✓ 无预期输出被拒 → MISSING_EXPECTED_OUTPUT
+  ✓ 试图绕过权限的求助被拒 → HELP_BYPASS_REJECTED
+  ✓ requiredTools=* 被拒 → HELP_BYPASS_REJECTED
+  ✓ 非法状态迁移 MATCHING→COMPLETED 被拒 → 409 BAD_TRANSITION
+  ✓ 持久化：新实例可读回请求
+  ✓ 取消请求 → CANCELLED + cancelReason 落盘
+  ✓ 超时扫描 → EXPIRED
+
+[2] WP-02 成员发现与匹配
+  ✓ 硬条件过滤：自身/离线/禁用/黑名单被排除
+  ✓ 合格候选按分数排序（workbuddy-ui / doubao）
+  ✓ 候选理由可解释：analysis 标注同义等价、工具显式声明
+  ✓ 无候选返回 NO_CANDIDATE 且给出未满足条件
+  ✓ 工具权限硬条件过滤：未声明工具被排除 → MISSING_TOOL_PERMISSION
+
+[3] WP-03 邀请与响应管理
+  ✓ 创建邀请事实契约字段完整
+  ✓ 幂等键去重创建
+  ✓ 首期单人优先：同请求第二个 PENDING 邀请被拒 → INVITE_LIMIT
+  ✓ 邀请发送走 transport 并记录投递结果
+  ✓ 接受响应 → ACCEPTED + respondedAt/responseReason
+  ✓ 重复接受幂等（deduplicated=true，不产生新关系）
+  ✓ 已接受后再拒绝 → 409 INVITATION_ALREADY_RESPONDED
+  ✓ 拒绝响应 → REJECTED
+  ✓ 邀请过期 → EXPIRED
+  ✓ 过期后接受被拒 → 409 INVITATION_EXPIRED/NOT_RESPONDED
+  ✓ 邀请取消 → CANCELLED
+  ✓ 发送失败如实记录且不静默吞错 → 502 INVITATION_SEND_FAILED
+  ✓ 风险策略：低风险 autoAccept→auto_accept
+  ✓ 风险策略：中风险 autoAccept 不自动接受→require_approval
+  ✓ 风险策略：高风险禁止→forbid
+  ✓ 风险等级估计：NEED_REVIEW→medium，admin 工具→high
+
+[4] WP-04 动态临时编队与隔离
+  ✓ 未接受邀请不能创建动态编队 → INVITATION_NOT_ACCEPTED
+  ✓ 接受后创建 DYNAMIC 临时编队并关联父任务/成员角色
+  ✓ 临时角色不写永久 RoleRegistry、固定编队/职位文件零改动
+  ✓ 创建时冻结成员/权限/策略快照
+  ✓ 单次求助协作者数量限制（默认 1）→ COLLABORATOR_LIMIT_EXCEEDED
+  ✓ 单任务总协作者/招募次数上限 → COLLABORATOR_TOTAL_LIMIT
+  ✓ 协作深度超限 → COLLAB_DEPTH_EXCEEDED
+  ✓ 资源预算扣减与超限拦截
+  ✓ 暂停/恢复与非法迁移校验
+  ✓ 撤销临时授权并记录结果（权限清空 + revocations）
+  ✓ 撤销失败如实记录高优先级告警，不伪装成功
+
+[5] WP-05 子任务派发与结果回传
+  ✓ 子任务派发复用 TaskEngine 并生成唯一 subtaskId/engineTaskId/幂等键
+  ✓ 最小必要上下文：只传目标/输入引用/预期输出/工具边界，不传父任务完整上下文
+  ✓ 重复派发幂等：不产生第二个子任务/不重复执行
+  ✓ 服务端权限检查：临时角色未授权工具被拒 → 403 SUBTASK_PERMISSION_DENIED
+  ✓ 循环求助拦截：成员在请求链中 → 409 HELP_CYCLE
+  ✓ 结构化结果接收 → RESULT_RECEIVED，携带 summary/artifacts
+  ✓ 执行者不能自审 → 403 SELF_VERIFY_FORBIDDEN
+  ✓ 父任务负责人验证通过 → VERIFIED（不能仅凭 COMPLETED 自动可信）
+  ✓ 终态子任务不能再次验证 → 409 SUBTASK_NOT_VERIFIABLE
+  ✓ 非结构化结果 → NEEDS_ATTENTION（RESULT_NOT_STRUCTURED）
+  ✓ 产物引用不存在 → NEEDS_ATTENTION（RESULT_INCOMPLETE）
+  ✓ 成员返回 FAILED → FAILED 记录错误
+  ✓ 父任务验证不通过 → RETURNED
+  ✓ 退回返工创建新子任务并关联 reworkOf
+  ✓ 返工子任务可再次接收结果
+  ✓ 子任务超时处理 → TIMEOUT（走 tick 期限扫描）
+  ✓ 人工接管 → NEEDS_ATTENTION 并记录 MANUAL_TAKEOVER
+
+[6] WP-06 编排生命周期、审计与重启恢复
+  ✓ 求助→匹配→邀请（PENDING）状态机推进
+  ✓ 重复求助去重（返回已有请求与邀请）
+  ✓ 邀请接受→FORMING→ACTIVE 临时编队创建
+  ✓ 重复响应邀请幂等返回同一编队
+  ✓ 子任务同步为 RESULT_RECEIVED
+  ✓ 存在未验证子任务时不能宣称完成 → 409 SUBTASKS_ACTIVE
+  ✓ 正常结束：请求 COMPLETED、编队 COMPLETED、临时授权撤销、负载释放
+  ✓ 审计历史保留（JSONL 包含关键事件）
+  ✓ 拒绝后切换下一候选人（同请求新邀请）
+  ✓ 所有候选人拒绝 → 请求 FAILED（ALL_CANDIDATES_REJECTED）
+  ✓ 无候选返回 NO_CANDIDATE 且请求 FAILED
+  ✓ 邀请超时 → 自动切下一候选
+  ✓ 策略 autoAccept 低风险自动接受并直接建编队 ACTIVE
+  ✓ 策略禁止高风险 → 403 POLICY_FORBIDDEN
+  ✓ 暂停：请求/编队进入 PAUSED
+  ✓ 暂停中拒绝新派单 → COLLAB_NOT_ACTIVE/PAUSED
+  ✓ 恢复前检查成员连接与权限有效期 → 恢复 ACTIVE
+  ✓ 恢复时成员离线 → 409 MEMBER_UNAVAILABLE
+  ✓ 在途 wait 取消：先标记 pendingCancel，不直接删除运行上下文
+  ✓ 在途任务结束后收尾为 CANCELLED 并撤销授权
+  ✓ 撤销临时授权失败 → 500 REVOCATION_FAILED，不宣称已结束
+  ✓ 异常结束：请求/编队 FAILED，保留审计与撤销记录
+  ✓ 重启恢复：请求/编队/子任务状态持久化读回
+  ✓ 重启后无法确认的在途子任务标 NEEDS_ATTENTION，不假装成功
+  ✓ 重启后 PENDING 邀请保留
+  ✓ 重启后过期邀请可被 tick 处理
+
+=== v23-dynamic: 89 通过, 0 失败 ===
+
+[1] WP-07/09 功能开关默认关闭 + 旧接口与页面入口
+  ✓ 默认关闭：overview 返回 enabled=false 且 snapshot=null（无伪造数据）
+  ✓ 关闭时写接口 403 FEATURE_DISABLED
+  ✓ 关闭开关时旧接口正常（agents/teams 200）
+  ✓ Formation Center 页面含动态协作入口与真实状态渲染函数
+  ✓ 关闭时没有产生任何动态协作持久化文件
+
+[2] WP-09 灰度启用（改配置文件热生效，无需重启）
+  ✓ enabled=true 后同一进程无需重启即生效
+  ✓ 策略设置读取真实配置
+  ✓ 策略设置保存白名单字段且不篡改 enabled
+  ✓ 设置越界/非法风险等级被收敛，不写坏配置
+
+[3] WP-08 真实 HTTP 闭环：求助→匹配→邀请→接受→临时编队→子任务→回传→验收→结束
+  ✓ HTTP 求助：REQUESTED→MATCHING→INVITING，带候选与理由
+  ✓ 邀请只发给非请求者且为在线成员
+  ✓ HTTP 接受邀请：临时编队 type=DYNAMIC 且 ACTIVE
+  ✓ HTTP 子任务权限不足 → 403 SUBTASK_PERMISSION_DENIED
+  ✓ 被拒子任务不消耗预算（used 仍为 0）
+  ✓ HTTP 派发动态子任务成功并复用引擎任务
+  ✓ 重复幂等键不重复执行
+  ✓ HTTP 同步到真实结构化结果 RESULT_RECEIVED
+  ✓ 执行者自审被拒 → 403 SELF_VERIFY_FORBIDDEN
+  ✓ HTTP 验收通过 → VERIFIED
+  ✓ HTTP 受控完成：请求/编队 COMPLETED 且临时授权已撤销
+  ✓ HTTP 审计可读且包含形成/派发/验收/结束事件
+  ✓ 固定编队 basic-default 未被动态编队污染
+
+[4] WP-08 异常矩阵（HTTP）：无候选/权限门禁/策略禁止/撤销失败/取消
+  ✓ 能力不匹配 → NO_CANDIDATE + 请求 FAILED
+  ✓ 父任务 canCallAgents=false → 403 HELP_PERMISSION_DENIED（先确认父快照确实禁止）
+  ✓ 请求者不是父任务执行成员 → 403 REQUESTER_MISMATCH 或 HELP_PERMISSION_DENIED
+  ✓ 策略禁止高风险（无成员具备该工具）→ NO_CANDIDATE 或 POLICY_FORBIDDEN
+  ✓ HTTP 取消邀请中的协作：请求 CANCELLED 且未响应邀请取消
+  ✓ 总览返回与持久化一致的请求/编队/子任务
+
+[5] WP-08 MCP 工具桥接 + 面板断开时如实报错
+  ✓ MCP tools/list 含 V2.3 全部动态协作工具
+  ✓ MCP dynamic_status 透出真实 enabled/requests
+  ✓ MCP request_help 经面板真实创建求助请求
+  ✓ MCP 面板断开时返回可读错误（PANEL_UNREACHABLE），不伪造在线数据
+
+[6] WP-09 回滚验证：关闭开关后旧系统继续运行、动态接口恢复关闭
+  ✓ 关闭开关后 overview 立即恢复 enabled=false
+  ✓ 关闭开关后旧固定编队链路仍正常
+  ✓ 关闭后动态写接口重新拒绝 403 FEATURE_DISABLED
+  ✓ 动态协作数据目录存在且为独立目录（未写 config/teams.json / roles.json / agents.json profiles）
+
+=== v23-panel: 36 通过, 0 失败 ===
+
+[1] 回复解析
+  ok 1. 纯文本 同意
+  ok 2. JSON text 拒绝
+  ok 3. 允许 CLI 发送尾巴
+  ok 4. 多余文字不匹配
+  ok 5. 错误码长度不匹配
+  ok 6. 英文命令不匹配
+
+[2] TaskEngine 确认码与绑定
+  ok 7. waiting_approval 带 6 位确认码
+  ok 8. binding 含 nonce 与 promptSha256
+
+[3] 模拟 lark-cli：发送 + 轮询 + 批准
+  ok 9. 发送成功并记录 messageId/chatId
+  ok 10. 发送文本包含任务号与确认码
+  ok 11. approval.feishu 持久化 sent
+  ok 12. 发送参数为 user 身份且带幂等键
+  ok 13. 忽略请求消息自身
+  ok 14. 忽略非审批人回复
+  ok 15. 忽略错误确认码
+  ok 16. 正确回复后批准并执行成功
+  ok 17. 审批人记为 feishu:<open_id> 且带版本锁绑定摘要
+  ok 18. approval.feishu 记录 confirmed
+  ok 19. 同一消息重复轮询不再重复审批
+
+[4] 拒绝路径
+  ok 20. 拒绝回复 → cancelled / APPROVAL_REJECTED
+
+[5] 重启恢复：已发送任务不重复发消息
+  ok 21. start 不重复发送已投递任务
+  ok 22. 恢复后能通过轮询批准
+
+[6] lark-cli 不可用时的降级与限频
+  ok 23. 空闲轮询不调用 lark-cli
+  ok 24. 凭据缺失时请求明确失败但不崩
+  ok 25. 自查找失败后退避，不重复调用/刷日志
+
+FEISHU_APPROVAL_RESULT pass=25 fail=0

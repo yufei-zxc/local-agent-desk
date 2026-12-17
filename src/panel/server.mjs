@@ -28,6 +28,7 @@ import { createFormationSnapshot, readFormationSnapshot, readFormationHistory, l
 import { TaskEngine, EngineError, ENGINE_STATUS } from '../formation/task-engine.mjs';
 import { listCollabModes } from '../formation/collab-modes.mjs';
 import { WorkflowManager, WorkflowError } from '../formation/workflow-manager.mjs';
+import { DynamicCollaboration, DynamicCollabError } from '../formation/dynamic-collab.mjs';
 import { runMachineChecks } from '../formation/machine-check.mjs';
 import { computePerformance, suggestMembers, compareTeams, buildAcceptanceReport } from '../formation/stage6.mjs';
 import { waitForResult, normalizeStatus as normalizeDriverStatus } from '../drivers/MemberDriver.mjs';
@@ -129,6 +130,21 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/formation/select-members', body: ['capabilities', 'keywords', 'roleId', 'limit', 'candidates'], desc: 'V2 阶段 6：智能选成员——只在授权候选（可用 candidates 限定）内按能力/优势关键词/历史成功率打分排序，离线与越权职位成员列入 excluded' },
   { method: 'POST', path: '/api/formation/teams/compare', body: ['teamA', 'teamB', 'teamAId', 'teamBId'], desc: 'V2 阶段 6：两个编队按真实任务表现对比（成功数/成功率/人均成功率/成员数差值）' },
   { method: 'GET', path: '/api/formation/acceptance-report', desc: 'V2 阶段 6：生成整体验收报告（Markdown，数字来自真实工作流/任务/编队记录），并落盘 sessions/.formation/acceptance-report.md' },
+  { method: 'GET', path: '/api/formation/dynamic/overview', desc: 'V2.3 动态协作总览：功能开关、请求/邀请/临时编队/子任务真实持久化快照（开关默认关闭；关闭时仅返回 enabled=false）' },
+  { method: 'GET', path: '/api/formation/dynamic/settings', desc: 'V2.3 动态协作策略设置读取（自动接受/禁止风险等级、人数/深度/预算/期限等）' },
+  { method: 'POST', path: '/api/formation/dynamic/settings', body: ['invitationPolicy', 'policy', 'invitationTtlMs', 'subtaskTimeoutMs', 'maxAutoRequestsPerTask'], desc: 'V2.3 动态协作策略设置保存（白名单+范围校验；不通过此接口开启功能开关，enabled 由 config/v23.json 控制）' },
+  { method: 'POST', path: '/api/formation/dynamic/request-help', body: ['parentTaskId', 'requesterId', 'reason', 'requiredCapabilities', 'requiredTools', 'taskDescription', 'expectedOutput', 'priority', 'deadline', 'requestedTempRole', 'by'], desc: 'V2.3：发起自主求助 → 服务端权限校验 → 成员匹配 → 邀请/策略自动接受 → 临时编队' },
+  { method: 'POST', path: '/api/formation/dynamic/respond-invitation', body: ['invitationId', 'response', 'by', 'reason'], desc: 'V2.3：受邀成员响应邀请 ACCEPT/REJECT；接受建临时编队，拒绝切下一候选，无候选结束' },
+  { method: 'POST', path: '/api/formation/dynamic/dispatch-subtask', body: ['formationId', 'assigneeId', 'objective', 'inputRefs', 'expectedOutput', 'allowedTools', 'forbiddenActions', 'idempotencyKey', 'timeoutMs', 'budgetUnits'], desc: 'V2.3：动态子任务派发（ACTIVE 编队 + 服务端权限/循环/预算校验 + 复用 TaskEngine 幂等执行）' },
+  { method: 'POST', path: '/api/formation/dynamic/sync-subtask', body: ['subtaskId'], desc: 'V2.3：从 TaskEngine 同步子任务状态与结构化结果' },
+  { method: 'POST', path: '/api/formation/dynamic/verify-subtask', body: ['subtaskId', 'accepted', 'by', 'reason', 'evidence'], desc: 'V2.3：父任务负责人验证子任务结果（禁止执行者自审；不通过 RETURNED 可返工）' },
+  { method: 'POST', path: '/api/formation/dynamic/rework-subtask', body: ['subtaskId', 'by', 'reason', 'objective', 'expectedOutput', 'idempotencyKey'], desc: 'V2.3：退回返工创建新子任务（受 maxReworks 与预算限制）' },
+  { method: 'POST', path: '/api/formation/dynamic/pause', body: ['requestId', 'by', 'note'], desc: 'V2.3：暂停协作请求与临时编队' },
+  { method: 'POST', path: '/api/formation/dynamic/resume', body: ['requestId', 'by'], desc: 'V2.3：恢复协作（检查期限、授权未撤销、成员在线）' },
+  { method: 'POST', path: '/api/formation/dynamic/complete', body: ['requestId', 'by', 'reason'], desc: 'V2.3：受控完成协作（要求无未验证/返工/在途子任务；撤销临时授权并留审计）' },
+  { method: 'POST', path: '/api/formation/dynamic/cancel', body: ['requestId', 'by', 'reason', 'inFlight'], desc: 'V2.3：取消协作（inFlight=cancel 立即终止/ wait 等待在途完成；撤销临时授权失败返回 500 不宣称结束）' },
+  { method: 'POST', path: '/api/formation/dynamic/fail', body: ['requestId', 'by', 'reason'], desc: 'V2.3：异常结束协作并撤销临时授权、保留审计' },
+  { method: 'GET', path: '/api/formation/dynamic/audit', query: ['limit'], desc: 'V2.3：动态协作审计事件（只读真实 audit.jsonl）' },
   { method: 'GET', path: '/api/rooms', desc: '会议厅房间列表（只读）：sessions/rooms 下合法房间，按 createdAt 降序；坏目录跳过。不含 internal / driverId，带成员显示名与形式名（format.name）' },
   { method: 'POST', path: '/api/rooms', body: ['topic', 'format', 'members', 'rounds', 'reviewRounds', 'summarizer', 'passes'], desc: '按会议形式创建一个房间并立即在后台开跑。format 取 /api/room-formats 里的 id，默认 roundtable。圆桌：2–5 人，title 必填，rounds 讨论轮数 1–5，reviewRounds 总结轮数 1–3，summarizer 指定收尾人；直聊（direct）：2–6 人，无主席、无总结轮，passes 每人发言遍数 1–3，title 可留空；狼人杀在面板不可建房（要 6 个独立席位与夜间私密动作）。members 为 [{name, driverId, title?, conversationId?}]，conversationId 填了就整场复用该对话；manual 表示本人席位。会校验成员存在与可用，返回 roomId 与 form' },
   { method: 'GET', path: '/api/room-formats', desc: '会议形式清单：id / 名称 / 一句话定位 / 说明 / 人数区间 / 表单字段 / 是否可在面板建房（狼人杀 false，附命令行启动命令）' },
@@ -775,6 +791,7 @@ export function createPanelServer(opts) {
           if (task) Promise.resolve(feishuApprovals?.request(task)).catch((error) => log({ at: new Date().toISOString(), action: 'feishu-approval-request-failed', taskId: ev.taskId, error: error?.message ?? String(error) }));
         } catch { /* 飞书通知失败不影响审批任务创建 */ }
       }
+      try { dynamicCollab?.tick().catch(() => {}); } catch { /* 动态协作推进失败不影响任务 */ }
       if (ev.type === 'task.transition' && ['failed', 'timeout'].includes(ev.to)) {
         try {
           Promise.resolve(controller.notifier?.send?.({
@@ -1251,6 +1268,97 @@ export function createPanelServer(opts) {
     permissionSnapshotProvider: (memberId, meta = {}) => buildTaskPermissionSnapshotSync(memberId, { targetRoleId: meta.roleId ?? null, sessionId: meta.sessionId ?? null }),
   });
 
+  // ---- V2.3 动态协作：功能开关默认关闭（config/v23.json 的 enabled=false），关闭时旧系统保持原行为
+  const v23ConfigPath = opts.v23ConfigPath ?? (configDir ? join(configDir, 'v23.json') : join(sessionsRoot, '.formation', 'v23.json'));
+  const dynamicDir = opts.dynamicDir ?? join(sessionsRoot, '.formation', 'dynamic');
+  const DEFAULT_V23_CONFIG = {
+    enabled: false,
+    invitationPolicy: { autoAccept: false, autoAcceptRiskLevels: ['low'], forbiddenRiskLevels: [] },
+    policy: { maxCollaboratorsPerRequest: 1, maxCollaboratorsPerParent: 3, maxRecruitmentsPerParent: 3, maxDepth: 2, maxBudgetUnits: 20, defaultTtlMs: 30 * 60 * 1000 },
+    invitationTtlMs: 60000,
+    subtaskTimeoutMs: 300000,
+    maxAutoRequestsPerTask: 2,
+  };
+  const RISK_LEVELS = ['low', 'medium', 'high'];
+  function readV23Raw() {
+    try { if (existsSync(v23ConfigPath)) return JSON.parse(readFileSync(v23ConfigPath, 'utf8')) ?? {}; } catch { /* 配置损坏按默认关闭处理，不抛出 */ }
+    return {};
+  }
+  function readV23Config() {
+    const raw = readV23Raw();
+    return {
+      enabled: typeof opts.v23Enabled === 'boolean' ? opts.v23Enabled : raw.enabled === true,
+      invitationPolicy: { ...DEFAULT_V23_CONFIG.invitationPolicy, ...(raw.invitationPolicy && typeof raw.invitationPolicy === 'object' ? raw.invitationPolicy : {}) },
+      policy: { ...DEFAULT_V23_CONFIG.policy, ...(raw.policy && typeof raw.policy === 'object' ? raw.policy : {}) },
+      invitationTtlMs: Math.max(1000, Number(raw.invitationTtlMs) || DEFAULT_V23_CONFIG.invitationTtlMs),
+      subtaskTimeoutMs: Math.max(1000, Number(raw.subtaskTimeoutMs) || DEFAULT_V23_CONFIG.subtaskTimeoutMs),
+      maxAutoRequestsPerTask: Math.max(1, Math.min(10, Number(raw.maxAutoRequestsPerTask) || DEFAULT_V23_CONFIG.maxAutoRequestsPerTask)),
+      configPath: v23ConfigPath,
+    };
+  }
+  let dynamicCollab = null;
+  function getDynamicCollab() {
+    const cfg = readV23Config();
+    if (!cfg.enabled) {
+      const err = new Error(`V2.3 动态协作功能开关未开启（${v23ConfigPath} 的 enabled 不是 true）`);
+      err.status = 403; err.code = 'FEATURE_DISABLED'; err.field = 'enabled';
+      throw err;
+    }
+    if (!dynamicCollab) {
+      dynamicCollab = new DynamicCollaboration({
+        dir: dynamicDir,
+        engine: taskEngine,
+        workspaceRoot,
+        agentsProvider: async () => (await formationAgentList()).agents,
+        policy: cfg.policy,
+        invitationPolicy: cfg.invitationPolicy,
+        invitationTtlMs: cfg.invitationTtlMs,
+        subtaskTimeoutMs: cfg.subtaskTimeoutMs,
+        maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask,
+        transport: async (inv) => {
+          log({ at: new Date().toISOString(), action: 'v23-invitation-queued', invitationId: inv.invitationId, inviteeId: inv.inviteeId, requestId: inv.requestId });
+          try { hub.broadcast('formation.dynamic', { type: 'invitation', invitationId: inv.invitationId, inviteeId: inv.inviteeId }); } catch { /* ignore */ }
+          return { ok: true, channel: 'panel-invitation-queue', detail: '邀请已写入待响应队列，需受邀成员通过响应接口明确接受或拒绝' };
+        },
+        autoRecover: false,
+      });
+      dynamicCollab.recover();
+    } else {
+      // 配置热更新：只刷新策略，不重建状态、不误伤在途任务
+      dynamicCollab.invitationPolicy = { ...cfg.invitationPolicy };
+      dynamicCollab.invitations.defaultTtlMs = Math.max(1000, cfg.invitationTtlMs);
+      dynamicCollab.formations.policy = { ...dynamicCollab.formations.policy, ...cfg.policy };
+    }
+    return dynamicCollab;
+  }
+  function sanitizeV23Settings(body = {}) {
+    const out = {};
+    const ip = body.invitationPolicy && typeof body.invitationPolicy === 'object' ? body.invitationPolicy : null;
+    if (ip) {
+      const pick = (arr) => (Array.isArray(arr) ? [...new Set(arr.map((x) => String(x).toLowerCase()).filter((x) => RISK_LEVELS.includes(x)))] : []);
+      out.invitationPolicy = {
+        ...(ip.autoAccept !== undefined ? { autoAccept: ip.autoAccept === true } : {}),
+        ...(ip.autoAcceptRiskLevels !== undefined ? { autoAcceptRiskLevels: pick(ip.autoAcceptRiskLevels) } : {}),
+        ...(ip.forbiddenRiskLevels !== undefined ? { forbiddenRiskLevels: pick(ip.forbiddenRiskLevels) } : {}),
+      };
+    }
+    const p = body.policy && typeof body.policy === 'object' ? body.policy : null;
+    if (p) {
+      const clampInt = (v, min, max) => Math.max(min, Math.min(max, Math.floor(Number(v) || min)));
+      out.policy = {};
+      if (p.maxCollaboratorsPerRequest !== undefined) out.policy.maxCollaboratorsPerRequest = clampInt(p.maxCollaboratorsPerRequest, 1, 5);
+      if (p.maxCollaboratorsPerParent !== undefined) out.policy.maxCollaboratorsPerParent = clampInt(p.maxCollaboratorsPerParent, 1, 10);
+      if (p.maxRecruitmentsPerParent !== undefined) out.policy.maxRecruitmentsPerParent = clampInt(p.maxRecruitmentsPerParent, 1, 10);
+      if (p.maxDepth !== undefined) out.policy.maxDepth = clampInt(p.maxDepth, 1, 3);
+      if (p.maxBudgetUnits !== undefined) out.policy.maxBudgetUnits = clampInt(p.maxBudgetUnits, 1, 100);
+      if (p.defaultTtlMs !== undefined) out.policy.defaultTtlMs = clampInt(p.defaultTtlMs, 1000, 24 * 3600 * 1000);
+    }
+    if (body.invitationTtlMs !== undefined) out.invitationTtlMs = Math.max(1000, Math.min(3600000, Math.floor(Number(body.invitationTtlMs) || 1000)));
+    if (body.subtaskTimeoutMs !== undefined) out.subtaskTimeoutMs = Math.max(1000, Math.min(3600000, Math.floor(Number(body.subtaskTimeoutMs) || 1000)));
+    if (body.maxAutoRequestsPerTask !== undefined) out.maxAutoRequestsPerTask = Math.max(1, Math.min(10, Math.floor(Number(body.maxAutoRequestsPerTask) || 1)));
+    return out;
+  }
+
   async function handleApi(req, res, url) {
     const { pathname } = url;
     const q = url.searchParams;
@@ -1690,6 +1798,128 @@ export function createPanelServer(opts) {
       const reportPath = join(sessionsRoot, '.formation', 'acceptance-report.md');
       try { const { mkdirSync: _mk, writeFileSync: _wf } = await import('node:fs'); _mk(join(sessionsRoot, '.formation'), { recursive: true }); _wf(reportPath, report, 'utf8'); } catch { /* 落盘失败仍返回内容 */ }
       return sendJson(res, 200, { ok: true, report, reportPath });
+    }
+
+    // ---- V2.3 动态协作（Agent 自主求助与动态编队）功能开关默认关闭，关闭时只返回真实关闭状态、不写任何动态数据 ----
+    if (req.method === 'GET' && pathname === '/api/formation/dynamic/overview') {
+      const cfg = readV23Config();
+      if (!cfg.enabled) {
+        return sendJson(res, 200, { ok: true, enabled: false, configPath: v23ConfigPath, reason: 'V2.3 动态协作功能开关未开启（config/v23.json enabled=false）', snapshot: null });
+      }
+      const col = getDynamicCollab();
+      await col.tick().catch(() => {});
+      return sendJson(res, 200, { ok: true, enabled: true, configPath: v23ConfigPath, ...col.snapshot({ limit: Math.max(1, Math.min(200, Number(q.get('limit')) || 50)) }) });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/dynamic/settings') {
+      const cfg = readV23Config();
+      return sendJson(res, 200, { ok: true, enabled: cfg.enabled, configPath: cfg.configPath, invitationPolicy: cfg.invitationPolicy, policy: cfg.policy, invitationTtlMs: cfg.invitationTtlMs, subtaskTimeoutMs: cfg.subtaskTimeoutMs, maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/settings') {
+      const body = await readBody(req);
+      const raw = readV23Raw();
+      const patch = sanitizeV23Settings(body);
+      const next = {
+        ...raw,
+        enabled: raw.enabled === true, // 开关只由配置文件控制，不在设置接口里被顺手打开
+        invitationPolicy: { ...(raw.invitationPolicy ?? {}), ...(patch.invitationPolicy ?? {}) },
+        policy: { ...(raw.policy ?? {}), ...(patch.policy ?? {}) },
+        ...(patch.invitationTtlMs !== undefined ? { invitationTtlMs: patch.invitationTtlMs } : {}),
+        ...(patch.subtaskTimeoutMs !== undefined ? { subtaskTimeoutMs: patch.subtaskTimeoutMs } : {}),
+        ...(patch.maxAutoRequestsPerTask !== undefined ? { maxAutoRequestsPerTask: patch.maxAutoRequestsPerTask } : {}),
+      };
+      try {
+        mkdirSync(dirname(v23ConfigPath), { recursive: true });
+        writeFileSync(v23ConfigPath, JSON.stringify(next, null, 2), 'utf8');
+      } catch (e) {
+        const err = new Error(`保存 V2.3 设置失败：${e?.message ?? e}`);
+        err.status = 500; err.code = 'SETTINGS_WRITE_FAILED';
+        throw err;
+      }
+      log({ at: new Date().toISOString(), action: 'v23-settings-saved', configPath: v23ConfigPath });
+      const cfg = readV23Config();
+      return sendJson(res, 200, { ok: true, enabled: cfg.enabled, configPath: cfg.configPath, invitationPolicy: cfg.invitationPolicy, policy: cfg.policy, invitationTtlMs: cfg.invitationTtlMs, subtaskTimeoutMs: cfg.subtaskTimeoutMs, maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/request-help') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      const result = await col.requestHelp(body, { by: body.by ?? body.requesterId });
+      try { hub.broadcast('formation.dynamic', { type: 'request', requestId: result?.request?.requestId ?? null }); } catch { /* ignore */ }
+      return sendJson(res, 200, result);
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/respond-invitation') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      const invitationId = String(body.invitationId ?? '').trim();
+      if (!invitationId) return sendJson(res, 400, { ok: false, error: 'invitationId 必填', code: 'MISSING_INVITATION_ID' });
+      const result = await col.respondInvitation(invitationId, body.response, { by: body.by, reason: body.reason, now: body.now });
+      try { hub.broadcast('formation.dynamic', { type: 'invitation-responded', invitationId }); } catch { /* ignore */ }
+      return sendJson(res, 200, result);
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/dispatch-subtask') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      const result = col.dispatchSubtask(body);
+      try { hub.broadcast('formation.dynamic', { type: 'subtask', subtaskId: result?.subtask?.subtaskId ?? null }); } catch { /* ignore */ }
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/sync-subtask') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: 'subtaskId 必填', code: 'MISSING_SUBTASK_ID' });
+      return sendJson(res, 200, { ok: true, subtask: col.syncSubtask(String(body.subtaskId)) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/verify-subtask') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: 'subtaskId 必填', code: 'MISSING_SUBTASK_ID' });
+      const result = col.verifySubtask(String(body.subtaskId), { accepted: body.accepted === true, by: body.by ? String(body.by) : 'local-operator', reason: body.reason ?? null, evidence: body.evidence ?? null });
+      return sendJson(res, 200, { ok: true, subtask: result });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/rework-subtask') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: 'subtaskId 必填', code: 'MISSING_SUBTASK_ID' });
+      const result = col.reworkSubtask(String(body.subtaskId), { by: body.by ? String(body.by) : 'local-operator', reason: body.reason ?? null, objective: body.objective ?? null, expectedOutput: body.expectedOutput ?? null, idempotencyKey: body.idempotencyKey ?? null });
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/pause') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: 'requestId 必填', code: 'MISSING_REQUEST_ID' });
+      return sendJson(res, 200, { ok: true, ...col.pause(String(body.requestId), { by: body.by ? String(body.by) : 'local-operator', note: body.note ?? null }) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/resume') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: 'requestId 必填', code: 'MISSING_REQUEST_ID' });
+      return sendJson(res, 200, { ok: true, ...(await col.resume(String(body.requestId), { by: body.by ? String(body.by) : 'local-operator' })) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/complete') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: 'requestId 必填', code: 'MISSING_REQUEST_ID' });
+      return sendJson(res, 200, { ok: true, ...(await col.complete(String(body.requestId), { by: body.by ? String(body.by) : 'local-operator', reason: body.reason ?? null })) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/cancel') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: 'requestId 必填', code: 'MISSING_REQUEST_ID' });
+      return sendJson(res, 200, { ok: true, ...(await col.cancel(String(body.requestId), { by: body.by ? String(body.by) : 'local-operator', reason: body.reason ?? null, inFlight: body.inFlight === 'wait' ? 'wait' : 'cancel' })) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/dynamic/fail') {
+      const body = await readBody(req);
+      const col = getDynamicCollab();
+      if (!body.requestId) return sendJson(res, 400, { ok: false, error: 'requestId 必填', code: 'MISSING_REQUEST_ID' });
+      return sendJson(res, 200, { ok: true, ...(await col.fail(String(body.requestId), { by: body.by ? String(body.by) : 'local-operator', reason: body.reason ?? null })) });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/dynamic/audit') {
+      getDynamicCollab(); // 关闭时返回 403 FEATURE_DISABLED
+      const auditFile = join(dynamicDir, 'audit.jsonl');
+      const limit = Math.max(1, Math.min(300, Number(q.get('limit')) || 100));
+      const lines = existsSync(auditFile) ? readFileSync(auditFile, 'utf8').split('\n').filter(Boolean).slice(-limit) : [];
+      const events = [];
+      for (const line of lines) { try { events.push(JSON.parse(line)); } catch { /* 跳过损坏行 */ } }
+      return sendJson(res, 200, { ok: true, auditPath: auditFile, events });
     }
 
     // ---- 方案 / 团队预设 -------------------------------------------------

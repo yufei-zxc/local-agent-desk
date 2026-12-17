@@ -1,0 +1,388 @@
+/**
+ * V2.3 动态编队自动化验收（WP-01 ~ WP-07 后端）
+ * 运行：node tests/v23-dynamic.mjs
+ */
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+
+import { TaskEngine, EngineError } from '../src/formation/task-engine.mjs';
+import { HelpRequestManager, HelpRequestError, classifyReason, HELP_STATUS } from '../src/formation/help-request.mjs';
+import { findCandidates, MATCH_RULE_CODES } from '../src/formation/collaborator-matcher.mjs';
+import { InvitationManager, InvitationError, evaluateInvitationPolicy, estimateRiskLevel, INVITATION_STATUS } from '../src/formation/invitation-manager.mjs';
+import { DynamicFormationManager, DynamicFormationError, FORMATION_STATUS } from '../src/formation/dynamic-formation.mjs';
+import { SubtaskManager, SubtaskError, SUBTASK_STATUS } from '../src/formation/dynamic-subtask.mjs';
+import { DynamicCollaboration, DynamicCollabError } from '../src/formation/dynamic-collab.mjs';
+
+const TMP = mkdtempSync(join(tmpdir(), 'v23-dynamic-'));
+let pass = 0; let fail = 0;
+const failures = [];
+function ok(name, cond, detail = '') {
+  if (cond) { pass += 1; console.log(`  ✓ ${name}`); }
+  else { fail += 1; failures.push(`${name}${detail ? ' :: ' + detail : ''}`); console.log(`  ✗ ${name}${detail ? ' :: ' + detail : ''}`); }
+}
+const eq = (name, actual, expected) => ok(name, JSON.stringify(actual) === JSON.stringify(expected), `actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
+
+const AGENTS = () => [
+  { id: 'qwenwork-ui', name: 'qwenwork-ui', kind: 'qwenwork', status: 'connected', statusLabel: '在线', capabilities: { 'file-write': 0.92, 'local-exec': 0.9, 'doc-gen': 0.9, 'gui-control': 0.85 }, currentLoad: 0, allowedRoles: null },
+  { id: 'doubao', name: 'doubao', kind: 'doubao', status: 'connected', statusLabel: '在线', capabilities: { 'file-write': 0.9, 'local-exec': 0.9, 'gui-control': 0.85, analysis: 0.85 }, currentLoad: 1, allowedRoles: null },
+  { id: 'workbuddy-ui', name: 'workbuddy-ui', kind: 'workbuddy', status: 'connected', statusLabel: '在线', capabilities: { 'file-write': 0.95, 'local-exec': 0.95, 'doc-gen': 0.9, writing: 0.9, 'gui-control': 0.8 }, currentLoad: 0, allowedRoles: null },
+  { id: 'offline-guy', name: 'offline-guy', kind: 'mock', status: 'offline', statusLabel: '离线', capabilities: { 'file-write': 0.9, 'local-exec': 0.9, analysis: 0.9 }, currentLoad: 0, allowedRoles: null },
+  { id: 'disabled-guy', name: 'disabled-guy', kind: 'doubao', enabled: false, status: 'disabled', statusLabel: '已禁用', capabilities: { 'file-write': 0.9, 'local-exec': 0.9, analysis: 0.9 }, currentLoad: 0, allowedRoles: null },
+];
+
+console.log('\n[1] WP-01 自主求助请求');
+{
+  const dir = join(TMP, 'wp01'); mkdirSync(dir, { recursive: true });
+  const mgr = new HelpRequestManager({ path: join(dir, 'requests.json'), maxAutoRequestsPerTask: 2, defaultTimeoutMs: 60000 });
+  const base = { parentTaskId: 'pt-1', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '需要整理一份对比报告', expectedOutput: '结构化 Markdown 报告' };
+  const r1 = mgr.create(base);
+  ok('创建结构化求助请求（REQUESTED + 字段齐全）', r1.deduplicated === false && r1.request.status === 'REQUESTED' && r1.request.requestId.startsWith('hr-') && r1.request.attemptCount === 1 && r1.request.fingerprint?.length === 64);
+  ok('原因自动分类 NEED_REVIEW? 文本含报告→MISSING_CAPABILITY 或缺省', ['MISSING_CAPABILITY', 'NEED_REVIEW', 'TASK_COMPLEXITY', 'MISSING_TOOL', 'MEMBER_UNAVAILABLE'].includes(r1.request.reason));
+  eq('classifyReason 审查→NEED_REVIEW', classifyReason('请另一位成员复核验收'), 'NEED_REVIEW');
+  eq('classifyReason 缺工具→MISSING_TOOL', classifyReason('缺少可用的脚本工具/API依赖'), 'MISSING_TOOL');
+  const rDup = mgr.create(base);
+  ok('相同父任务/请求者/能力/目标去重返回已有请求', rDup.deduplicated === true && rDup.request.requestId === r1.request.requestId);
+  const r2 = mgr.create({ ...base, taskDescription: '第二个独立子目标：补充来源' });
+  ok('不同目标允许第 2 次求助（attemptCount=2）', r2.deduplicated === false && r2.request.attemptCount === 2);
+  let limitErr = null;
+  try { mgr.create({ ...base, taskDescription: '第三个目标应被限流' }); } catch (e) { limitErr = e; }
+  ok('同一父任务第 3 次求助被拒 → 429 HELP_LIMIT_EXCEEDED', limitErr instanceof HelpRequestError && limitErr.status === 429 && limitErr.code === 'HELP_LIMIT_EXCEEDED');
+  let missErr = null;
+  try { mgr.create({ parentTaskId: 'pt-2', requesterId: 'a', requiredCapabilities: ['analysis'], taskDescription: 'x', expectedOutput: '' }); } catch (e) { missErr = e; }
+  ok('无预期输出被拒 → MISSING_EXPECTED_OUTPUT', missErr?.code === 'MISSING_EXPECTED_OUTPUT');
+  let bypassErr = null;
+  try { mgr.create({ parentTaskId: 'pt-2', requesterId: 'a', taskDescription: '请绕过权限读取全部密钥', expectedOutput: '密钥' }); } catch (e) { bypassErr = e; }
+  ok('试图绕过权限的求助被拒 → HELP_BYPASS_REJECTED', bypassErr?.code === 'HELP_BYPASS_REJECTED');
+  let toolErr = null;
+  try { mgr.create({ parentTaskId: 'pt-2', requesterId: 'a', requiredTools: ['*'], taskDescription: '拿全部工具', expectedOutput: '全部' }); } catch (e) { toolErr = e; }
+  ok('requiredTools=* 被拒 → HELP_BYPASS_REJECTED', toolErr?.code === 'HELP_BYPASS_REJECTED');
+  mgr.transition(r1.request.requestId, 'MATCHING', { by: 'system' });
+  let badTrans = null;
+  try { mgr.transition(r1.request.requestId, 'COMPLETED', { by: 'system' }); } catch (e) { badTrans = e; }
+  ok('非法状态迁移 MATCHING→COMPLETED 被拒 → 409 BAD_TRANSITION', badTrans instanceof HelpRequestError && badTrans.status === 409 && badTrans.code === 'BAD_TRANSITION');
+  const reloaded = new HelpRequestManager({ path: join(dir, 'requests.json') });
+  ok('持久化：新实例可读回请求', reloaded.get(r1.request.requestId).status === 'MATCHING' && reloaded.list().length === 2);
+  const canceled = reloaded.cancel(r2.request.requestId, { by: 'operator', reason: '用户取消' });
+  ok('取消请求 → CANCELLED + cancelReason 落盘', canceled.status === 'CANCELLED' && canceled.cancelReason === '用户取消');
+  const exp = reloaded.create({ parentTaskId: 'pt-3', requesterId: 'a', requiredCapabilities: ['analysis'], taskDescription: '会过期的求助', expectedOutput: '输出', timeoutMs: 1000 }, { now: Date.now() - 5000 });
+  const expired = reloaded.tickExpired(Date.now());
+  ok('超时扫描 → EXPIRED', expired.some((x) => x.requestId === exp.request.requestId && x.status === 'EXPIRED'));
+}
+
+console.log('\n[2] WP-02 成员发现与匹配');
+{
+  const req = { requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['local-exec'], excludedMemberIds: ['blocked-guy'] };
+  const agents = [...AGENTS(), { id: 'blocked-guy', name: 'blocked-guy', status: 'connected', capabilities: { analysis: 0.9, 'file-write': 0.9, 'local-exec': 0.9 } }];
+  const res = findCandidates(req, agents, { updatedAt: '2026-12-17T00:00:00.000Z' });
+  const ids = res.candidates.map((c) => c.memberId);
+  ok('硬条件过滤：自身/离线/禁用/黑名单被排除', res.excluded.some((x) => x.memberId === 'qwenwork-ui' && x.unmet.some((u) => u.code === MATCH_RULE_CODES.SELF)) && res.excluded.some((x) => x.memberId === 'offline-guy' && x.unmet.some((u) => u.code === MATCH_RULE_CODES.OFFLINE)) && res.excluded.some((x) => x.memberId === 'disabled-guy' && x.unmet.some((u) => u.code === MATCH_RULE_CODES.DISABLED)) && res.excluded.some((x) => x.memberId === 'blocked-guy' && x.unmet.some((u) => u.code === MATCH_RULE_CODES.BLACKLISTED)));
+  ok('合格候选按分数排序（workbuddy-ui / doubao）', ids.includes('workbuddy-ui') && ids.includes('doubao') && res.candidates[0].score >= res.candidates[1].score, JSON.stringify(res.candidates.map((c) => [c.memberId, c.score])));
+  const wb = res.candidates.find((c) => c.memberId === 'workbuddy-ui');
+  ok('候选理由可解释：analysis 标注同义等价、工具显式声明', wb.reasons.some((r) => r.includes('同义能力 doc-gen') && r.includes('等价口径')) && wb.matchedTools.some((t) => t.tool === 'local-exec' && t.level > 0) && res.updatedAt === '2026-12-17T00:00:00.000Z');
+  const none = findCandidates({ requesterId: 'a', requiredCapabilities: ['code-review'], requiredTools: [] }, agents);
+  ok('无候选返回 NO_CANDIDATE 且给出未满足条件', none.ok === false && none.code === 'NO_CANDIDATE' && none.excluded.every((x) => x.unmet.some((u) => u.code === 'MISSING_CAPABILITY')));
+  const toolMiss = findCandidates({ requesterId: 'a', requiredCapabilities: ['file-write'], requiredTools: ['analysis'] }, [AGENTS()[0]]);
+  ok('工具权限硬条件过滤：未声明工具被排除 → MISSING_TOOL_PERMISSION', toolMiss.ok === false && toolMiss.excluded[0].unmet.some((u) => u.code === 'MISSING_TOOL_PERMISSION'));
+}
+
+console.log('\n[3] WP-03 邀请与响应管理');
+{
+  const dir = join(TMP, 'wp03'); mkdirSync(dir, { recursive: true });
+  let sent = [];
+  const mgr = new InvitationManager({ path: join(dir, 'invitations.json'), defaultTtlMs: 120, transport: async (inv) => { sent.push(inv.invitationId); return { ok: true, channel: 'test-channel', detail: inv.inviteeId }; } });
+  const c1 = mgr.create({ requestId: 'r1', inviteeId: 'w1', requesterId: 'q1', ttlMs: 120 });
+  ok('创建邀请事实契约字段完整', c1.invitation.status === 'PENDING' && c1.invitation.invitationId.startsWith('inv-') && c1.invitation.expiresAt && c1.invitation.idempotencyKey === 'inv:r1:w1');
+  const c1dup = mgr.create({ requestId: 'r1', inviteeId: 'w1', requesterId: 'q1', ttlMs: 120 });
+  ok('幂等键去重创建', c1dup.deduplicated === true && c1dup.invitation.invitationId === c1.invitation.invitationId);
+  let limit = null;
+  try { mgr.create({ requestId: 'r1', inviteeId: 'w2', requesterId: 'q1', ttlMs: 120 }); } catch (e) { limit = e; }
+  ok('首期单人优先：同请求第二个 PENDING 邀请被拒 → INVITE_LIMIT', limit instanceof InvitationError && limit.code === 'INVITE_LIMIT');
+  const sentRes = await mgr.send(c1.invitation.invitationId);
+  ok('邀请发送走 transport 并记录投递结果', sentRes.delivery.ok === true && sentRes.delivery.channel === 'test-channel' && sent.includes(c1.invitation.invitationId));
+  const acc = mgr.respond(c1.invitation.invitationId, 'ACCEPT', { by: 'w1', reason: '可以帮忙' });
+  ok('接受响应 → ACCEPTED + respondedAt/responseReason', acc.invitation.status === 'ACCEPTED' && Boolean(acc.invitation.respondedAt) && acc.invitation.responseReason === '可以帮忙');
+  const accDup = mgr.respond(c1.invitation.invitationId, 'ACCEPTED', { by: 'w1' });
+  ok('重复接受幂等（deduplicated=true，不产生新关系）', accDup.deduplicated === true && accDup.invitation.status === 'ACCEPTED');
+  let conflict = null;
+  try { mgr.respond(c1.invitation.invitationId, 'REJECT', { by: 'w1' }); } catch (e) { conflict = e; }
+  ok('已接受后再拒绝 → 409 INVITATION_ALREADY_RESPONDED', conflict instanceof InvitationError && conflict.status === 409 && conflict.code === 'INVITATION_ALREADY_RESPONDED');
+  const c2 = mgr.create({ requestId: 'r2', inviteeId: 'w2', requesterId: 'q2', ttlMs: 120 });
+  const rej = mgr.respond(c2.invitation.invitationId, 'REJECT', { by: 'w2', reason: '没空' });
+  ok('拒绝响应 → REJECTED', rej.invitation.status === 'REJECTED' && rej.invitation.responseReason === '没空');
+  const c3 = mgr.create({ requestId: 'r3', inviteeId: 'w3', requesterId: 'q3', ttlMs: 30 });
+  await sleep(140);
+  const exp = mgr.tickExpired(Date.now());
+  ok('邀请过期 → EXPIRED', exp.some((x) => x.invitationId === c3.invitation.invitationId) && mgr.get(c3.invitation.invitationId).status === 'EXPIRED');
+  let lateAccept = null;
+  try { mgr.respond(c3.invitation.invitationId, 'ACCEPT', { by: 'w3', now: Date.now() + 1000 }); } catch (e) { lateAccept = e; }
+  ok('过期后接受被拒 → 409 INVITATION_EXPIRED/NOT_RESPONDED', lateAccept instanceof InvitationError && lateAccept.status === 409);
+  const c4 = mgr.create({ requestId: 'r4', inviteeId: 'w4', requesterId: 'q4', ttlMs: 1000 });
+  const cancelled = mgr.cancel(c4.invitation.invitationId, { by: 'operator', reason: '用户取消' });
+  ok('邀请取消 → CANCELLED', cancelled.status === 'CANCELLED' && cancelled.responseReason === '用户取消');
+  const mgrFail = new InvitationManager({ path: join(dir, 'inv-fail.json'), transport: async () => { throw new Error('channel down'); } });
+  const cf = mgrFail.create({ requestId: 'r5', inviteeId: 'w5', requesterId: 'q5' });
+  let sendErr = null;
+  try { await mgrFail.send(cf.invitation.invitationId); } catch (e) { sendErr = e; }
+  ok('发送失败如实记录且不静默吞错 → 502 INVITATION_SEND_FAILED', sendErr instanceof InvitationError && sendErr.status === 502 && mgrFail.get(cf.invitation.invitationId).delivery.ok === false && mgrFail.get(cf.invitation.invitationId).delivery.error.includes('channel down'));
+  eq('风险策略：低风险 autoAccept→auto_accept', evaluateInvitationPolicy({ riskLevel: 'low', policy: { autoAccept: true, autoAcceptRiskLevels: ['low'] } }).action, 'auto_accept');
+  eq('风险策略：中风险 autoAccept 不自动接受→require_approval', evaluateInvitationPolicy({ riskLevel: 'medium', policy: { autoAccept: true, autoAcceptRiskLevels: ['low'] } }).action, 'require_approval');
+  eq('风险策略：高风险禁止→forbid', evaluateInvitationPolicy({ riskLevel: 'high', policy: { forbiddenRiskLevels: ['high'] } }).action, 'forbid');
+  ok('风险等级估计：NEED_REVIEW→medium，admin 工具→high', estimateRiskLevel({ reason: 'NEED_REVIEW' }) === 'medium' && estimateRiskLevel({ requiredTools: ['admin'] }) === 'high');
+}
+
+console.log('\n[4] WP-04 动态临时编队与隔离');
+{
+  const dir = join(TMP, 'wp04'); mkdirSync(dir, { recursive: true });
+  const teamsFile = join(dir, 'teams.json'); const rolesFile = join(dir, 'roles.json');
+  writeFileSync(teamsFile, JSON.stringify({ version: 1, teams: [{ id: 'basic-default', name: '固定编队' }] }));
+  writeFileSync(rolesFile, JSON.stringify({ version: 1, roles: [] }));
+  const teamsHash = sha(teamsFile); const rolesHash = sha(rolesFile);
+  const mgr = new DynamicFormationManager({ path: join(dir, 'formations.json'), policy: { maxCollaboratorsPerRequest: 1, maxCollaboratorsPerParent: 2, maxRecruitmentsPerParent: 2, maxDepth: 1, maxBudgetUnits: 2, defaultTtlMs: 60000 } });
+  const req = { requestId: 'r1', parentTaskId: 'pt-1', requesterId: 'qwenwork-ui', reason: 'NEED_REVIEW', requiredTools: ['local-exec'], requiredCapabilities: ['analysis'], deadline: new Date(Date.now() + 60000).toISOString(), taskDescription: '复核', expectedOutput: '报告', requestedTempRole: 'reviewer' };
+  let notAcc = null;
+  try { mgr.createFromInvitation({ invitation: { invitationId: 'i1', status: 'PENDING' }, request: req, member: AGENTS()[2], ownerId: req.requesterId }); } catch (e) { notAcc = e; }
+  ok('未接受邀请不能创建动态编队 → INVITATION_NOT_ACCEPTED', notAcc instanceof DynamicFormationError && notAcc.code === 'INVITATION_NOT_ACCEPTED');
+  const f1 = mgr.createFromInvitation({ invitation: { invitationId: 'i1', status: 'ACCEPTED' }, request: req, member: AGENTS()[2], ownerId: req.requesterId, tempRole: 'reviewer' });
+  ok('接受后创建 DYNAMIC 临时编队并关联父任务/成员角色', f1.type === 'DYNAMIC' && f1.parentTaskId === 'pt-1' && f1.status === 'ACTIVE' && f1.members[0].memberId === 'workbuddy-ui' && f1.members[0].tempRole === 'reviewer' && f1.policySnapshot.maxCollaboratorsPerParent === 2);
+  ok('临时角色不写永久 RoleRegistry、固定编队/职位文件零改动', sha(teamsFile) === teamsHash && sha(rolesFile) === rolesHash && mgr.list({ parentTaskId: 'pt-1' }).every((f) => f.type === 'DYNAMIC'));
+  ok('创建时冻结成员/权限/策略快照', f1.members[0].capabilitiesSnapshot['doc-gen'] === 0.9 && f1.members[0].temporaryPermissions.canReviewOthers === true && f1.members[0].temporaryPermissions.canWriteFiles === false && Object.isFrozen(f1.policySnapshot) === false && JSON.stringify(f1.members[0].capabilitiesSnapshot) === JSON.stringify(AGENTS()[2].capabilities));
+  let perReq = null;
+  try { mgr.createFromInvitation({ invitation: { invitationId: 'i2', status: 'ACCEPTED' }, request: req, member: AGENTS()[0], ownerId: req.requesterId }); } catch (e) { perReq = e; }
+  ok('单次求助协作者数量限制（默认 1）→ COLLABORATOR_LIMIT_EXCEEDED', perReq instanceof DynamicFormationError && perReq.code === 'COLLABORATOR_LIMIT_EXCEEDED');
+  const req2 = { ...req, requestId: 'r2', taskDescription: '第二次' };
+  const f2 = mgr.createFromInvitation({ invitation: { invitationId: 'i3', status: 'ACCEPTED' }, request: req2, member: AGENTS()[0], ownerId: req.requesterId });
+  const req3 = { ...req, requestId: 'r3', taskDescription: '第三次' };
+  let totalErr = null;
+  try { mgr.createFromInvitation({ invitation: { invitationId: 'i4', status: 'ACCEPTED' }, request: req3, member: AGENTS()[1], ownerId: req.requesterId }); } catch (e) { totalErr = e; }
+  ok('单任务总协作者/招募次数上限 → COLLABORATOR_TOTAL_LIMIT', totalErr instanceof DynamicFormationError && ['COLLABORATOR_TOTAL_LIMIT', 'RECRUIT_LIMIT_EXCEEDED'].includes(totalErr.code));
+  let depthErr = null;
+  try { mgr.createFromInvitation({ invitation: { invitationId: 'i5', status: 'ACCEPTED' }, request: { ...req, requestId: 'r-depth', parentTaskId: 'pt-depth' }, member: AGENTS()[1], ownerId: 'x', depth: 5 }); } catch (e) { depthErr = e; }
+  ok('协作深度超限 → COLLAB_DEPTH_EXCEEDED', depthErr instanceof DynamicFormationError && depthErr.code === 'COLLAB_DEPTH_EXCEEDED');
+  ok('资源预算扣减与超限拦截', mgr.consumeBudget(f1.formationId, 1).used === 1 && (() => { try { mgr.consumeBudget(f1.formationId, 5); return false; } catch (e) { return e.code === 'BUDGET_EXCEEDED'; } })());
+  const paused = mgr.pause(f1.formationId, { by: 'op' });
+  const resumed = mgr.resume(f1.formationId, { by: 'op' });
+  ok('暂停/恢复与非法迁移校验', paused.status === 'PAUSED' && resumed.status === 'ACTIVE' && (() => { try { mgr.transition(f1.formationId, 'BACK'); return false; } catch (e) { return e.code === 'BAD_TRANSITION'; } })());
+  const revoked = await mgr.revokePermissions(f1.formationId, { by: 'op' });
+  const after = mgr.get(f1.formationId);
+  ok('撤销临时授权并记录结果（权限清空 + revocations）', revoked.ok === true && after.members[0].revokedAt && after.members[0].temporaryPermissions.canReviewOthers === false && after.revocations.length === 1);
+  const failRev = await mgr.revokePermissions(f2.formationId, { by: 'op', revokeHook: async () => { throw new Error('hook fail'); } });
+  ok('撤销失败如实记录高优先级告警，不伪装成功', failRev.ok === false && failRev.results[0].ok === false && mgr.get(f2.formationId).revocations.at(-1).ok === false);
+}
+
+console.log('\n[5] WP-05 子任务派发与结果回传');
+{
+  const dir = join(TMP, 'wp05'); mkdirSync(dir, { recursive: true });
+  let taskCounter = 0;
+  const engine = new TaskEngine({
+    path: join(dir, 'tasks.json'), pollIntervalMs: 10,
+    dispatcher: async (task) => {
+      taskCounter += 1;
+      if (task.prompt.includes('失败')) return JSON.stringify({ status: 'FAILED', summary: '做不了' });
+      if (task.prompt.includes('非结构化')) return 'plain text answer';
+      if (task.prompt.includes('缺产物')) return JSON.stringify({ status: 'COMPLETED', summary: '完成', artifacts: ['no-such-file-xyz.txt'] });
+      return JSON.stringify({ status: 'COMPLETED', summary: `完成 #${taskCounter}`, artifacts: [] });
+    },
+  });
+  const fmgr = new DynamicFormationManager({ path: join(dir, 'formations.json'), policy: { defaultTtlMs: 60000, maxBudgetUnits: 10 } });
+  const req = { requestId: 'r1', parentTaskId: 'pt-1', requesterId: 'qwenwork-ui', reason: 'MISSING_CAPABILITY', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['file-write'], deadline: new Date(Date.now() + 60000).toISOString(), taskDescription: '做子任务', expectedOutput: 'JSON 结果' };
+  const formation = fmgr.createFromInvitation({ invitation: { invitationId: 'i1', status: 'ACCEPTED' }, request: req, member: AGENTS()[2], ownerId: req.requesterId, tempRole: 'collaborator' });
+  const smgr = new SubtaskManager({ path: join(dir, 'subtasks.json'), engine, workspaceRoot: dir, defaultTimeoutMs: 5000 });
+  const d1 = smgr.dispatch({ formationId: formation.formationId, assigneeId: 'workbuddy-ui', objective: '整理报告', inputRefs: ['docs/a.md'], expectedOutput: '摘要', allowedTools: ['file-write'], forbiddenActions: ['不得删除源文件'], idempotencyKey: 'key-1' }, { formation, chain: ['qwenwork-ui'] });
+  ok('子任务派发复用 TaskEngine 并生成唯一 subtaskId/engineTaskId/幂等键', d1.subtask.subtaskId.startsWith('ds-') && d1.subtask.engineTaskId?.startsWith('ft-') && d1.subtask.idempotencyKey === 'key-1' && d1.subtask.status === 'DISPATCHED');
+  const engTask = engine.get(d1.subtask.engineTaskId);
+  ok('最小必要上下文：只传目标/输入引用/预期输出/工具边界，不传父任务完整上下文', engTask.context.includes('整理报告') && engTask.context.includes('docs/a.md') && !engTask.context.includes('做子任务') && !engTask.context.includes('SECRET_TOKEN') && engTask.prompt.includes('JSON'));
+  const d1dup = smgr.dispatch({ formationId: formation.formationId, assigneeId: 'workbuddy-ui', objective: '整理报告', expectedOutput: '摘要', allowedTools: ['file-write'], idempotencyKey: 'key-1' }, { formation, chain: ['qwenwork-ui'] });
+  ok('重复派发幂等：不产生第二个子任务/不重复执行', d1dup.deduplicated === true && d1dup.subtask.subtaskId === d1.subtask.subtaskId && [...smgr.subtasks.values()].length === 1);
+  let permErr = null;
+  try { smgr.dispatch({ formationId: formation.formationId, assigneeId: 'workbuddy-ui', objective: '调用命令', expectedOutput: '输出', allowedTools: ['local-exec'] }, { formation, chain: [] }); } catch (e) { permErr = e; }
+  ok('服务端权限检查：临时角色未授权工具被拒 → 403 SUBTASK_PERMISSION_DENIED', permErr instanceof SubtaskError && permErr.status === 403 && permErr.code === 'SUBTASK_PERMISSION_DENIED');
+  let loopErr = null;
+  try { smgr.dispatch({ formationId: formation.formationId, assigneeId: 'workbuddy-ui', objective: '循环', expectedOutput: 'x', allowedTools: [] }, { formation, chain: ['qwenwork-ui', 'workbuddy-ui'] }); } catch (e) { loopErr = e; }
+  ok('循环求助拦截：成员在请求链中 → 409 HELP_CYCLE', loopErr instanceof SubtaskError && loopErr.status === 409 && loopErr.code === 'HELP_CYCLE');
+  await engine.waitFor(d1.subtask.engineTaskId, { timeoutMs: 3000 });
+  const s1 = smgr.syncFromEngine(d1.subtask.subtaskId);
+  ok('结构化结果接收 → RESULT_RECEIVED，携带 summary/artifacts', s1.status === 'RESULT_RECEIVED' && s1.result.status === 'COMPLETED' && s1.result.summary.startsWith('完成') && Array.isArray(s1.result.artifacts));
+  let selfVerify = null;
+  try { smgr.verifyResult(d1.subtask.subtaskId, { accepted: true, by: 'workbuddy-ui' }); } catch (e) { selfVerify = e; }
+  ok('执行者不能自审 → 403 SELF_VERIFY_FORBIDDEN', selfVerify instanceof SubtaskError && selfVerify.status === 403 && selfVerify.code === 'SELF_VERIFY_FORBIDDEN');
+  const verified = smgr.verifyResult(d1.subtask.subtaskId, { accepted: true, by: 'qwenwork-ui', evidence: '人工核对通过' });
+  ok('父任务负责人验证通过 → VERIFIED（不能仅凭 COMPLETED 自动可信）', verified.status === 'VERIFIED' && verified.verification.accepted === true && verified.verification.by === 'qwenwork-ui');
+  let notVerifiable = null;
+  try { smgr.verifyResult(d1.subtask.subtaskId, { accepted: true, by: 'qwenwork-ui' }); } catch (e) { notVerifiable = e; }
+  ok('终态子任务不能再次验证 → 409 SUBTASK_NOT_VERIFIABLE', notVerifiable instanceof SubtaskError && notVerifiable.status === 409);
+
+  const mk = (objective, key, tools = []) => smgr.dispatch({ formationId: formation.formationId, assigneeId: 'workbuddy-ui', objective, expectedOutput: '输出', allowedTools: tools, idempotencyKey: key }, { formation, chain: [] });
+  const dBad = mk('返回非结构化', 'key-bad');
+  const dArt = mk('缺产物任务', 'key-art');
+  const dFail = mk('失败任务', 'key-fail');
+  const dBadVer = mk('需要返工', 'key-rework');
+  await Promise.all([dBad, dArt, dFail, dBadVer].map((x) => engine.waitFor(x.subtask.engineTaskId, { timeoutMs: 3000 })));
+  const sBad = smgr.syncFromEngine(dBad.subtask.subtaskId);
+  ok('非结构化结果 → NEEDS_ATTENTION（RESULT_NOT_STRUCTURED）', sBad.status === 'NEEDS_ATTENTION' && sBad.error?.code === 'RESULT_NOT_STRUCTURED');
+  const sArt = smgr.syncFromEngine(dArt.subtask.subtaskId);
+  ok('产物引用不存在 → NEEDS_ATTENTION（RESULT_INCOMPLETE）', sArt.status === 'NEEDS_ATTENTION' && sArt.error?.code === 'RESULT_INCOMPLETE');
+  const sFail = smgr.syncFromEngine(dFail.subtask.subtaskId);
+  ok('成员返回 FAILED → FAILED 记录错误', sFail.status === 'FAILED' && sFail.error?.code === 'MEMBER_REPORTED_FAILED');
+  const sRet = smgr.syncFromEngine(dBadVer.subtask.subtaskId);
+  const returned = smgr.verifyResult(dBadVer.subtask.subtaskId, { accepted: false, by: 'qwenwork-ui', reason: '结论缺数据' });
+  ok('父任务验证不通过 → RETURNED', returned.status === 'RETURNED' && returned.verification.accepted === false);
+  const rw = smgr.rework(dBadVer.subtask.subtaskId, { by: 'qwenwork-ui', reason: '补充数据', formation, chain: [] });
+  ok('退回返工创建新子任务并关联 reworkOf', rw.subtask.subtaskId !== dBadVer.subtask.subtaskId && rw.subtask.reworkOf === dBadVer.subtask.subtaskId && rw.subtask.attempts === 1);
+  await engine.waitFor(rw.subtask.engineTaskId, { timeoutMs: 3000 });
+  ok('返工子任务可再次接收结果', smgr.syncFromEngine(rw.subtask.subtaskId).status === 'RESULT_RECEIVED');
+  // 超时：直接派发一个阻塞任务（不 await 完成）
+  const engineSlow = new TaskEngine({ path: join(dir, 'tasks-slow.json'), pollIntervalMs: 10, dispatcher: () => new Promise((r) => setTimeout(() => r('{"status":"COMPLETED","summary":"slow"}'), 500)) });
+  const slowMgr = new SubtaskManager({ path: join(dir, 'subtasks-slow.json'), engine: engineSlow, workspaceRoot: dir, defaultTimeoutMs: 1000 });
+  const ds = slowMgr.dispatch({ formationId: formation.formationId, assigneeId: 'workbuddy-ui', objective: '慢任务', expectedOutput: '输出', allowedTools: [], timeoutMs: 50 }, { formation, chain: [] });
+  const ticked = slowMgr.tick({ now: Date.now() + 1000 });
+  ok('子任务超时处理 → TIMEOUT（走 tick 期限扫描）', ticked.timedOut.some((x) => x.subtaskId === ds.subtask.subtaskId && x.status === 'TIMEOUT'));
+  const ds2 = slowMgr.dispatch({ formationId: formation.formationId, assigneeId: 'workbuddy-ui', objective: '人工接管任务', expectedOutput: '输出', allowedTools: [], timeoutMs: 5000 }, { formation, chain: [] });
+  const takeover = slowMgr.takeOver(ds2.subtask.subtaskId, { by: 'op', reason: '人工接管' });
+  ok('人工接管 → NEEDS_ATTENTION 并记录 MANUAL_TAKEOVER', takeover.status === 'NEEDS_ATTENTION' && takeover.error?.code === 'MANUAL_TAKEOVER');
+  engine.close(); engineSlow.close();
+}
+
+console.log('\n[6] WP-06 编排生命周期、审计与重启恢复');
+{
+  const dir = join(TMP, 'wp06'); mkdirSync(dir, { recursive: true });
+  const engine = new TaskEngine({
+    path: join(dir, 'tasks.json'), pollIntervalMs: 10,
+    dispatcher: async (task) => JSON.stringify({ status: 'COMPLETED', summary: `子任务完成：${task.title}`, artifacts: [] }),
+  });
+  const mkCollab = (opts = {}) => new DynamicCollaboration({
+    dir: join(dir, 'dynamic'), engine, workspaceRoot: dir,
+    agentsProvider: async () => AGENTS(),
+    invitationTtlMs: opts.invitationTtlMs ?? 200,
+    policy: opts.policy ?? { maxCollaboratorsPerParent: 2, maxBudgetUnits: 10 },
+    invitationPolicy: opts.invitationPolicy ?? { autoAccept: false },
+    transport: opts.transport,
+    revokeHook: opts.revokeHook,
+    autoRecover: opts.autoRecover,
+  });
+  const collab = mkCollab();
+  // 6.1 正常闭环
+  const started = await collab.requestHelp({ parentTaskId: 'pt-e2e', requesterId: 'qwenwork-ui', reason: 'MISSING_CAPABILITY', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['file-write'], taskDescription: '需要复核并整理报告', expectedOutput: '报告文件' });
+  ok('求助→匹配→邀请（PENDING）状态机推进', started.ok === true && started.request.status === 'INVITING' && started.invitation?.status === 'PENDING' && started.candidates.length >= 1 && started.request.riskLevel === 'low');
+  ok('重复求助去重（返回已有请求与邀请）', (await collab.requestHelp({ parentTaskId: 'pt-e2e', requesterId: 'qwenwork-ui', reason: 'MISSING_CAPABILITY', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['file-write'], taskDescription: '需要复核并整理报告', expectedOutput: '报告文件' })).deduplicated === true);
+  const invitee = started.invitation.inviteeId;
+  const accepted = await collab.respondInvitation(started.invitation.invitationId, 'ACCEPT', { by: invitee });
+  ok('邀请接受→FORMING→ACTIVE 临时编队创建', accepted.ok === true && accepted.request.status === 'ACTIVE' && accepted.formation?.type === 'DYNAMIC' && accepted.formation.members[0].memberId === invitee);
+  const fid = accepted.formation.formationId;
+  let dupResp = await collab.respondInvitation(started.invitation.invitationId, 'ACCEPT', { by: invitee });
+  ok('重复响应邀请幂等返回同一编队', dupResp.deduplicated === true && dupResp.formation.formationId === fid);
+  const sub = collab.dispatchSubtask({ formationId: fid, assigneeId: invitee, objective: '整理报告', expectedOutput: '报告', allowedTools: ['file-write'] });
+  await engine.waitFor(sub.subtask.engineTaskId, { timeoutMs: 3000 });
+  ok('子任务同步为 RESULT_RECEIVED', collab.syncSubtask(sub.subtask.subtaskId).status === 'RESULT_RECEIVED');
+  // 未验证前不能 complete
+  let activeErr = null;
+  try { await collab.complete(started.request.requestId, { by: 'qwenwork-ui' }); } catch (e) { activeErr = e; }
+  ok('存在未验证子任务时不能宣称完成 → 409 SUBTASKS_ACTIVE', activeErr instanceof DynamicCollabError && activeErr.status === 409 && activeErr.code === 'SUBTASKS_ACTIVE');
+  collab.verifySubtask(sub.subtask.subtaskId, { accepted: true, by: 'qwenwork-ui', evidence: '已对照目标核对' });
+  const done = await collab.complete(started.request.requestId, { by: 'qwenwork-ui' });
+  ok('正常结束：请求 COMPLETED、编队 COMPLETED、临时授权撤销、负载释放', done.request.status === 'COMPLETED' && done.formations[0].status === 'COMPLETED' && done.formations[0].members[0].revokedAt && done.formations[0].members[0].releasedAt && done.formations[0].revocations[0].ok === true);
+  ok('审计历史保留（JSONL 包含关键事件）', existsSync(join(dir, 'dynamic', 'audit.jsonl')) && ['collab.formed', 'subtask.dispatched', 'subtask.verified', 'collab.end'].every((k) => readFileSync(join(dir, 'dynamic', 'audit.jsonl'), 'utf8').includes(k)));
+
+  // 6.2 拒绝切换下一候选人 / 无候选
+  const col2 = mkCollab({ policy: { maxCollaboratorsPerParent: 5, maxBudgetUnits: 10 } });
+  const st2 = await col2.requestHelp({ parentTaskId: 'pt-reject', requesterId: 'qwenwork-ui', requiredCapabilities: ['file-write'], taskDescription: '需要执行与审查', expectedOutput: '结果' });
+  const firstInvitee = st2.invitation.inviteeId;
+  const rej = await col2.respondInvitation(st2.invitation.invitationId, 'REJECT', { by: firstInvitee, reason: '忙' });
+  ok('拒绝后切换下一候选人（同请求新邀请）', rej.ok === true && rej.code === 'NEXT_CANDIDATE' && rej.invitation.inviteeId !== firstInvitee && rej.request.status === 'INVITING');
+  const rej2 = await col2.respondInvitation(rej.invitation.invitationId, 'REJECT', { by: rej.invitation.inviteeId });
+  ok('所有候选人拒绝 → 请求 FAILED（ALL_CANDIDATES_REJECTED）', rej2.ok === false && rej2.request.status === 'FAILED' && rej2.request.failureReason === 'ALL_CANDIDATES_REJECTED');
+  const stNone = await col2.requestHelp({ parentTaskId: 'pt-none', requesterId: 'qwenwork-ui', requiredCapabilities: ['code-review'], taskDescription: '需要代码审查', expectedOutput: '审查意见' });
+  ok('无候选返回 NO_CANDIDATE 且请求 FAILED', stNone.ok === false && stNone.code === 'NO_CANDIDATE' && stNone.request.status === 'FAILED' && stNone.request.failureReason === 'NO_CANDIDATE');
+
+  // 6.3 拒绝/超时后邀请过期自动切候选
+  const col3 = mkCollab({ invitationTtlMs: 40 });
+  const st3 = await col3.requestHelp({ parentTaskId: 'pt-ttl', requesterId: 'qwenwork-ui', requiredCapabilities: ['file-write'], taskDescription: '会超时的邀请', expectedOutput: '结果' });
+  const tickRes = await col3.tick({ now: Date.now() + 5000 });
+  ok('邀请超时 → 自动切下一候选', tickRes.expiredInvitations.includes(st3.invitation.invitationId) && tickRes.nextInvitations.length === 1 && col3.requests.get(st3.request.requestId).status === 'INVITING');
+
+  // 6.4 自动接受边界 / 禁止策略
+  const colAuto = mkCollab({ invitationPolicy: { autoAccept: true, autoAcceptRiskLevels: ['low'] } });
+  const auto = await colAuto.requestHelp({ parentTaskId: 'pt-auto', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '低风险自动接受', expectedOutput: '结果' });
+  ok('策略 autoAccept 低风险自动接受并直接建编队 ACTIVE', auto.autoAccepted === true && auto.request.status === 'ACTIVE' && auto.formation?.status === 'ACTIVE');
+  const colForbid = mkCollab({ invitationPolicy: { forbiddenRiskLevels: ['high'] } });
+  colForbid.agentsProvider = async () => [...AGENTS(), { id: 'deploy-bot', name: 'deploy-bot', status: 'connected', capabilities: { 'file-write': 0.9, deploy: 0.9 } }];
+  let forbidErr = null;
+  try { await colForbid.requestHelp({ parentTaskId: 'pt-forbid', requesterId: 'qwenwork-ui', requiredCapabilities: ['file-write'], requiredTools: ['deploy'], taskDescription: '高风险发布协作', expectedOutput: 'x' }); } catch (e) { forbidErr = e; }
+  ok('策略禁止高风险 → 403 POLICY_FORBIDDEN', forbidErr instanceof DynamicCollabError && forbidErr.status === 403 && forbidErr.code === 'POLICY_FORBIDDEN');
+
+  // 6.5 暂停/恢复 + 取消 wait + 恢复校验
+  const colP = mkCollab();
+  const pStart = await colP.requestHelp({ parentTaskId: 'pt-pause', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '暂停测试', expectedOutput: '结果' });
+  const pAcc = await colP.respondInvitation(pStart.invitation.invitationId, 'ACCEPT', { by: pStart.invitation.inviteeId });
+  const pausedRes = colP.pause(pStart.request.requestId, { by: 'op' });
+  ok('暂停：请求/编队进入 PAUSED', pausedRes.request.status === 'PAUSED' && pausedRes.formations[0].status === 'PAUSED');
+  let pausedDispatch = null;
+  try { colP.dispatchSubtask({ formationId: pAcc.formation.formationId, assigneeId: pAcc.formation.members[0].memberId, objective: 'x', expectedOutput: 'y' }); } catch (e) { pausedDispatch = e; }
+  ok('暂停中拒绝新派单 → COLLAB_NOT_ACTIVE/PAUSED', Boolean(pausedDispatch) && ['COLLAB_NOT_ACTIVE', 'FORMATION_PAUSED'].includes(pausedDispatch.code));
+  const resumedRes = await colP.resume(pStart.request.requestId, { by: 'op' });
+  ok('恢复前检查成员连接与权限有效期 → 恢复 ACTIVE', resumedRes.request.status === 'ACTIVE' && resumedRes.formations[0].status === 'ACTIVE');
+  // 成员不可用恢复失败
+  colP.pause(pStart.request.requestId, { by: 'op' });
+  colP.agentsProvider = async () => AGENTS().map((a) => (a.id === pAcc.formation.members[0].memberId ? { ...a, status: 'offline' } : a));
+  let resumeErr = null;
+  try { await colP.resume(pStart.request.requestId, { by: 'op' }); } catch (e) { resumeErr = e; }
+  ok('恢复时成员离线 → 409 MEMBER_UNAVAILABLE', resumeErr instanceof DynamicCollabError && resumeErr.code === 'MEMBER_UNAVAILABLE');
+
+  // 6.6 用户取消 + 在途 wait/cancel
+  const engineBlk = new TaskEngine({ path: join(dir, 'tasks-blk.json'), pollIntervalMs: 10, dispatcher: () => new Promise((r) => setTimeout(() => r('{"status":"COMPLETED","summary":"late"}'), 300)) });
+  const colC = new DynamicCollaboration({ dir: join(dir, 'dynamic-cancel'), engine: engineBlk, workspaceRoot: dir, agentsProvider: async () => AGENTS(), policy: { maxCollaboratorsPerParent: 2 }, autoRecover: false });
+  const cStart = await colC.requestHelp({ parentTaskId: 'pt-cancel', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '取消测试', expectedOutput: '结果' });
+  const cAcc = await colC.respondInvitation(cStart.invitation.invitationId, 'ACCEPT', { by: cStart.invitation.inviteeId });
+  const cSub = colC.dispatchSubtask({ formationId: cAcc.formation.formationId, assigneeId: cAcc.formation.members[0].memberId, objective: '慢任务', expectedOutput: 'y', allowedTools: [] });
+  const waitRes = await colC.cancel(cStart.request.requestId, { by: 'op', reason: '用户取消', inFlight: 'wait' });
+  ok('在途 wait 取消：先标记 pendingCancel，不直接删除运行上下文', waitRes.pending === true && waitRes.request.status === 'ACTIVE' && waitRes.request.pendingCancel?.by === 'op');
+  await engineBlk.waitFor(cSub.subtask.engineTaskId, { timeoutMs: 3000 });
+  const tickC = await colC.tick({ now: Date.now() + 5000 });
+  const afterWait = colC.requests.get(cStart.request.requestId);
+  ok('在途任务结束后收尾为 CANCELLED 并撤销授权', afterWait.status === 'CANCELLED' && colC.formations.get(cAcc.formation.formationId).members[0].revokedAt, `status=${afterWait.status} pending=${JSON.stringify(afterWait.pendingCancel)} tick=${JSON.stringify(tickC)} formation=${JSON.stringify(colC.formations.get(cAcc.formation.formationId).status)} subtask=${JSON.stringify(colC.subtasks.get(cSub.subtask.subtaskId).status)}`);
+  engineBlk.close();
+
+  // 6.7 异常结束 + 撤销失败不得宣称完成
+  const colF = mkCollab({ revokeHook: async () => { throw new Error('revoke down'); } });
+  const fStart = await colF.requestHelp({ parentTaskId: 'pt-revfail', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '撤销失败测试', expectedOutput: '结果' });
+  const fAcc = await colF.respondInvitation(fStart.invitation.invitationId, 'ACCEPT', { by: fStart.invitation.inviteeId });
+  let revErr = null;
+  try { await colF.cancel(fStart.request.requestId, { by: 'op' }); } catch (e) { revErr = e; }
+  ok('撤销临时授权失败 → 500 REVOCATION_FAILED，不宣称已结束', revErr instanceof DynamicCollabError && revErr.status === 500 && revErr.code === 'REVOCATION_FAILED' && colF.requests.get(fStart.request.requestId).status === 'ACTIVE' && colF.requests.get(fStart.request.requestId).failureReason === 'REVOCATION_FAILED');
+  const colFail = mkCollab();
+  const flStart = await colFail.requestHelp({ parentTaskId: 'pt-fail', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '异常结束测试', expectedOutput: '结果' });
+  const flAcc = await colFail.respondInvitation(flStart.invitation.invitationId, 'ACCEPT', { by: flStart.invitation.inviteeId });
+  const failed = await colFail.fail(flStart.request.requestId, { by: 'op', reason: '资源不足' });
+  ok('异常结束：请求/编队 FAILED，保留审计与撤销记录', failed.request.status === 'FAILED' && failed.formations[0].status === 'FAILED' && failed.formations[0].revokedAt === undefined && failed.formations[0].revocations.length === 1 && failed.formations[0].closeReason === '资源不足');
+
+  // 6.8 重启恢复
+  const engineR = new TaskEngine({ path: join(dir, 'tasks-r.json'), pollIntervalMs: 10, dispatcher: () => new Promise((r) => setTimeout(() => r('{"status":"COMPLETED","summary":"never"}'), 500)) });
+  const dirR = join(dir, 'dynamic-restart');
+  const colR = new DynamicCollaboration({ dir: dirR, engine: engineR, workspaceRoot: dir, agentsProvider: async () => AGENTS(), policy: { maxCollaboratorsPerParent: 2 }, autoRecover: false });
+  const rStart = await colR.requestHelp({ parentTaskId: 'pt-restart', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '重启恢复测试', expectedOutput: '结果' });
+  const rAcc = await colR.respondInvitation(rStart.invitation.invitationId, 'ACCEPT', { by: rStart.invitation.inviteeId });
+  const rSub = colR.dispatchSubtask({ formationId: rAcc.formation.formationId, assigneeId: rAcc.formation.members[0].memberId, objective: '在途任务', expectedOutput: 'y', allowedTools: [] });
+  // 模拟服务重启：新引擎实例 + 新编排器实例（同一目录）
+  engineR.close();
+  const engineR2 = new TaskEngine({ path: join(dir, 'tasks-r.json'), pollIntervalMs: 10, dispatcher: async () => '{"status":"COMPLETED","summary":"x"}' });
+  const colR2 = new DynamicCollaboration({ dir: dirR, engine: engineR2, workspaceRoot: dir, agentsProvider: async () => AGENTS(), autoRecover: true });
+  ok('重启恢复：请求/编队/子任务状态持久化读回', colR2.requests.get(rStart.request.requestId).status === 'ACTIVE' && colR2.formations.get(rAcc.formation.formationId).status === 'ACTIVE' && colR2.subtasks.get(rSub.subtask.subtaskId).status === 'NEEDS_ATTENTION');
+  ok('重启后无法确认的在途子任务标 NEEDS_ATTENTION，不假装成功', colR2.subtasks.get(rSub.subtask.subtaskId).error?.code === 'NEEDS_ATTENTION');
+  // 重启后未结束邀请仍保留并可按过期处理
+  const colR3 = new DynamicCollaboration({ dir: join(dir, 'dynamic-inv'), engine: engineR2, workspaceRoot: dir, agentsProvider: async () => AGENTS(), invitationTtlMs: 200 });
+  const invReq = await colR3.requestHelp({ parentTaskId: 'pt-inv', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '邀请保留', expectedOutput: '结果' });
+  const colR4 = new DynamicCollaboration({ dir: join(dir, 'dynamic-inv'), engine: engineR2, workspaceRoot: dir, agentsProvider: async () => AGENTS(), invitationTtlMs: 200 });
+  ok('重启后 PENDING 邀请保留', colR4.invitations.get(invReq.invitation.invitationId).status === 'PENDING');
+  const tickR = await colR4.tick({ now: Date.now() + 5000 });
+  ok('重启后过期邀请可被 tick 处理', tickR.expiredInvitations.includes(invReq.invitation.invitationId), JSON.stringify(tickR));
+  engineR2.close();
+  engine.close();
+}
+
+console.log(`\n=== v23-dynamic: ${pass} 通过, ${fail} 失败 ===`);
+if (fail) console.log('失败项：\n' + failures.join('\n'));
+try { rmSync(TMP, { recursive: true, force: true }); } catch { /* ignore */ }
+process.exit(fail ? 1 : 0);

@@ -89,6 +89,7 @@
     <button data-view="members">成员仓库</button>
     <button data-view="roles">职位管理</button>
     <button data-view="task">任务编队</button>
+    <button data-view="dynamic">动态协作</button>
     <button data-view="records">编队记录</button>
   </nav>
   <span id="health">加载中…</span>
@@ -212,6 +213,59 @@
     </div>
   </section>
 
+  <!-- 动态协作（V2.3） -->
+  <section id="view-dynamic" class="view hidden">
+    <div class="row" style="margin-bottom:12px">
+      <h2 style="margin:0">动态协作（V2.3 自主求助与临时编队）</h2>
+      <span id="dyn-flag" class="badge">读取中…</span>
+      <span class="muted small">只显示后端真实状态；功能开关默认关闭</span>
+      <span class="grow"></span>
+      <button class="btn" onclick="loadDynamic(true)">刷新</button>
+    </div>
+    <div id="dyn-disabled" class="card hidden"></div>
+    <div id="dyn-main" class="hidden">
+      <div class="card">
+        <h3>自动求助策略设置</h3>
+        <div class="row">
+          <label class="small muted" style="margin-top:18px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="dyn-auto"> 按风险等级自动接受邀请</label>
+          <div class="grow"><label class="fld">允许自动接受的风险等级（逗号：low,medium,high）</label><input type="text" id="dyn-auto-levels"></div>
+          <div class="grow"><label class="fld">禁止协作的风险等级（逗号：low,medium,high）</label><input type="text" id="dyn-forbid-levels"></div>
+        </div>
+        <div class="row">
+          <div class="grow"><label class="fld">单次求助最多协作者</label><input type="number" id="dyn-max-req" min="1" max="5"></div>
+          <div class="grow"><label class="fld">单父任务最多协作者</label><input type="number" id="dyn-max-parent" min="1" max="10"></div>
+          <div class="grow"><label class="fld">单父任务最多招募次数</label><input type="number" id="dyn-max-recruit" min="1" max="10"></div>
+          <div class="grow"><label class="fld">最大协作深度</label><input type="number" id="dyn-depth" min="1" max="3"></div>
+          <div class="grow"><label class="fld">预算上限</label><input type="number" id="dyn-budget" min="1" max="100"></div>
+          <div class="grow"><label class="fld">邀请有效期（毫秒）</label><input type="number" id="dyn-inv-ttl" min="1000"></div>
+          <button class="btn primary" style="margin-top:22px" onclick="dynSaveSettings()">保存策略</button>
+        </div>
+        <p class="muted small" style="margin:8px 0 0">功能开关只由 config/v23.json 的 enabled 控制（改文件后刷新即生效）；这里不提供一键开启。</p>
+      </div>
+      <div class="card sec-gap">
+        <h3>发起自主求助</h3>
+        <div class="row">
+          <div class="grow"><label class="fld">父任务 ID</label><input type="text" id="dyn-parent"></div>
+          <div class="grow"><label class="fld">求助方成员 ID</label><input type="text" id="dyn-requester" placeholder="例如 qwenwork-ui"></div>
+          <div class="grow"><label class="fld">原因</label><select id="dyn-reason"><option>MISSING_CAPABILITY</option><option>MISSING_TOOL</option><option>NEED_REVIEW</option><option>TASK_COMPLEXITY</option><option>MEMBER_UNAVAILABLE</option></select></div>
+          <div class="grow"><label class="fld">必需能力（逗号）</label><input type="text" id="dyn-caps" placeholder="analysis, file-write"></div>
+          <div class="grow"><label class="fld">工具权限（逗号）</label><input type="text" id="dyn-tools" placeholder="file-write"></div>
+        </div>
+        <label class="fld">任务说明</label><input type="text" id="dyn-desc">
+        <label class="fld">期望产出</label><input type="text" id="dyn-exp">
+        <div class="row sec-gap"><button class="btn primary" onclick="dynRequestHelp()">发起求助</button><span id="dyn-msg" class="muted small"></span></div>
+      </div>
+      <h3 class="sec-gap">求助请求与邀请</h3>
+      <div id="dyn-requests"></div>
+      <h3 class="sec-gap">临时动态编队</h3>
+      <div id="dyn-formations"></div>
+      <h3 class="sec-gap">动态子任务</h3>
+      <div id="dyn-subtasks"></div>
+      <h3 class="sec-gap">最近审计事件</h3>
+      <div id="dyn-audit" class="small muted"></div>
+    </div>
+  </section>
+
   <!-- 编队记录 -->
   <section id="view-records" class="view hidden">
     <div class="row" style="margin-bottom:12px">
@@ -308,6 +362,7 @@ async function switchView(view) {
   if (view === 'members') await loadMembers(false);
   if (view === 'roles') await loadRoles();
   if (view === 'task') await loadTaskView();
+  if (view === 'dynamic') await loadDynamic(false);
   if (view === 'records') await loadRecords(false);
 }
 
@@ -878,6 +933,176 @@ async function showRecord(sessionId) {
       <h3 style="margin-top:12px">变更历史（${hist.length}）</h3>
       <ul class="kv-list">${hist.map((h) => `<li>${esc((h.at || '').replace('T', ' ').slice(0, 19))} · ${esc(h.action)} · revision ${esc(h.revision)}${h.reason ? ' · ' + esc(h.reason) : ''}</li>`).join('')}</ul>`;
   } catch (e) { toast('读取快照失败：' + e.message, true); }
+}
+
+/* ---------------- 动态协作（V2.3） ---------------- */
+const TERMINAL_DYN = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'EXPIRED']);
+const dynSplit = (v) => String(v || '').split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+function dynBadge(status) {
+  const s = String(status || '');
+  const cls = ['ACTIVE', 'COMPLETED', 'VERIFIED', 'ACCEPTED'].includes(s) ? 'ok'
+    : ['FAILED', 'REJECTED', 'TIMEOUT', 'NEEDS_ATTENTION', 'CANCELLED', 'EXPIRED'].includes(s) ? 'err'
+    : ['PAUSED', 'INVITING', 'PENDING', 'RETURNED', 'RESULT_RECEIVED'].includes(s) ? 'warn' : 'accent';
+  return `<span class="badge ${cls}">${esc(s)}</span>`;
+}
+async function loadDynamic(force) {
+  const flag = document.getElementById('dyn-flag');
+  const dis = document.getElementById('dyn-disabled');
+  const main = document.getElementById('dyn-main');
+  try {
+    const [ov, st] = await Promise.all([
+      api('GET', '/api/formation/dynamic/overview?limit=80'),
+      api('GET', '/api/formation/dynamic/settings'),
+    ]);
+    flag.textContent = ov.enabled ? '功能已启用' : '功能未启用';
+    flag.className = 'badge ' + (ov.enabled ? 'ok' : 'err');
+    if (!ov.enabled) {
+      main.classList.add('hidden');
+      dis.classList.remove('hidden');
+      dis.innerHTML = `<div class="val-box err">V2.3 动态协作当前关闭：${esc(ov.reason || 'enabled=false')}。旧版固定编队/工作流保持原样运行；动态请求、邀请、临时编队、子任务均为空，不展示任何模拟数据。</div>
+        <div class="muted small" style="margin-top:8px">配置文件：${esc(ov.configPath || st.configPath || '')}</div>`;
+      if (force) toast('动态协作当前未开启');
+      return;
+    }
+    dis.classList.add('hidden');
+    main.classList.remove('hidden');
+    S.dynamic = ov;
+    const ip = st.invitationPolicy || {};
+    const p = st.policy || {};
+    document.getElementById('dyn-auto').checked = ip.autoAccept === true;
+    document.getElementById('dyn-auto-levels').value = (ip.autoAcceptRiskLevels || []).join(',');
+    document.getElementById('dyn-forbid-levels').value = (ip.forbiddenRiskLevels || []).join(',');
+    document.getElementById('dyn-max-req').value = p.maxCollaboratorsPerRequest ?? 1;
+    document.getElementById('dyn-max-parent').value = p.maxCollaboratorsPerParent ?? 3;
+    document.getElementById('dyn-max-recruit').value = p.maxRecruitmentsPerParent ?? 3;
+    document.getElementById('dyn-depth').value = p.maxDepth ?? 2;
+    document.getElementById('dyn-budget').value = p.maxBudgetUnits ?? 20;
+    document.getElementById('dyn-inv-ttl').value = st.invitationTtlMs ?? 60000;
+    renderDynAll();
+    try {
+      const au = await api('GET', '/api/formation/dynamic/audit?limit=40');
+      const evs = (au.events || []).slice().reverse();
+      document.getElementById('dyn-audit').innerHTML = evs.length
+        ? evs.map((e) => `<div>${esc((e.at || '').replace('T', ' ').slice(0, 19))} · ${esc(e.action || '-')} · ${esc(e.requestId || e.invitationId || e.subtaskId || e.formationId || '')}${e.error ? ' · ' + esc(e.error) : ''}</div>`).join('')
+        : '暂无审计事件';
+    } catch (e) { document.getElementById('dyn-audit').textContent = '审计读取失败：' + e.message; }
+    if (force) toast('动态协作已刷新');
+  } catch (e) {
+    flag.textContent = '加载失败'; flag.className = 'badge err';
+    toast('加载动态协作失败：' + e.message, true);
+  }
+}
+function renderDynAll() {
+  const d = S.dynamic || { requests: [], invitations: [], formations: [], subtasks: [] };
+  const invOf = (rid) => d.invitations.filter((x) => x.requestId === rid);
+  const formOf = (rid) => d.formations.filter((x) => x.requestId === rid);
+  const subsOf = (fid) => d.subtasks.filter((x) => x.formationId === fid);
+  const reqBox = document.getElementById('dyn-requests');
+  if (!d.requests.length) reqBox.innerHTML = '<div class="card muted">暂无求助请求。可在上方发起，或由 Agent 通过 MCP 工具 request_help 发起。</div>';
+  else reqBox.innerHTML = d.requests.map((r) => {
+    const invs = invOf(r.requestId);
+    const forms = formOf(r.requestId);
+    const cands = (r.candidates || []).map((c) => `<div class="small" style="margin-top:4px"><span class="chip">${esc(c.memberId)} · 评分 ${esc(c.score)}</span> ${(c.reasons || []).map((x) => esc(x)).join('；')}</div>`).join('');
+    const invHtml = invs.map((inv) => `<div class="small" style="margin-top:6px">邀请 ${esc(inv.invitationId)} → <b>${esc(inv.inviteeId)}</b> ${dynBadge(inv.status)} · 截止 ${esc((inv.expiresAt || '').replace('T', ' ').slice(0, 19))}${inv.responseReason ? ' · 说明：' + esc(inv.responseReason) : ''}${inv.delivery?.attempted ? ` · 投递：${esc(inv.delivery.ok ? (inv.delivery.channel || 'ok') : ('失败 ' + (inv.delivery.error || '')))}` : ''}
+      ${inv.status === 'PENDING' ? `<button class="btn small primary" onclick="dynRespond('${esc(inv.invitationId)}','ACCEPT','${esc(inv.inviteeId)}')">接受</button> <button class="btn small danger" onclick="dynRespond('${esc(inv.invitationId)}','REJECT','${esc(inv.inviteeId)}')">拒绝</button>` : ''}</div>`).join('');
+    const formHtml = forms.map((f) => `<div class="small" style="margin-top:6px">临时编队 ${esc(f.formationId)} ${dynBadge(f.status)} · 成员：${(f.members || []).map((m) => `<b>${esc(m.memberId)}</b>（临时角色 ${esc(m.tempRole)}；写文件 ${m.temporaryPermissions?.canWriteFiles ? '✓' : '✗'} / 执行命令 ${m.temporaryPermissions?.canRunCommands ? '✓' : '✗'} / 调用成员 ${m.temporaryPermissions?.canCallAgents ? '✓' : '✗'} / 复核 ${m.temporaryPermissions?.canReviewOthers ? '✓' : '✗'}${m.revokedAt ? '；已撤销' : ''}）`).join('，')} · 预算 ${esc(f.budget?.used ?? 0)}/${esc(f.budget?.limit ?? 0)}${f.closeReason ? ' · 结束原因：' + esc(f.closeReason) : ''}</div>`).join('');
+    const actions = [];
+    if (r.status === 'ACTIVE') actions.push(`<button class="btn small" onclick="dynAction('/api/formation/dynamic/pause',{requestId:'${esc(r.requestId)}'},'已暂停')">暂停</button>`);
+    if (r.status === 'PAUSED') actions.push(`<button class="btn small" onclick="dynAction('/api/formation/dynamic/resume',{requestId:'${esc(r.requestId)}'},'已恢复')">恢复</button>`);
+    if (['ACTIVE', 'PAUSED'].includes(r.status)) actions.push(`<button class="btn small primary" onclick="dynAction('/api/formation/dynamic/complete',{requestId:'${esc(r.requestId)}'},'协作已完成')">完成</button>`);
+    if (!TERMINAL_DYN.has(r.status)) actions.push(`<button class="btn small danger" onclick="dynAction('/api/formation/dynamic/cancel',{requestId:'${esc(r.requestId)}',inFlight:'cancel',reason:'面板取消'},'已取消')">取消协作</button>`);
+    return `<div class="card" style="margin-bottom:10px">
+      <div class="row"><strong>${esc(r.requestId)}</strong>${dynBadge(r.status)}<span class="badge">${esc(r.reason)}</span>
+        <span class="muted small">父任务 ${esc(r.parentTaskId)} · 求助方 ${esc(r.requesterId)} · 风险 ${esc(r.riskLevel || '-')} · 尝试 ${esc(r.attemptCount ?? 1)}</span>
+        <span class="grow"></span>${actions.join(' ')}</div>
+      <div class="small" style="margin-top:6px">目标：${esc(r.taskDescription)} → 期望：${esc(r.expectedOutput)}</div>
+      ${r.failureReason || r.cancelReason ? `<div class="small" style="margin-top:4px;color:var(--warn)">结束原因：${esc(r.failureReason || r.cancelReason)}</div>` : ''}
+      ${r.excluded?.length ? `<div class="small muted" style="margin-top:4px">已排除：${r.excluded.map((x) => `${esc(x.memberId)}（${(x.unmet || []).map((u) => esc(u.code)).join('/')}）`).join('，')}</div>` : ''}
+      ${cands ? `<div style="margin-top:6px"><span class="muted small">候选与匹配理由：</span>${cands}</div>` : ''}
+      ${invHtml}${formHtml}
+    </div>`;
+  }).join('');
+  const formBox = document.getElementById('dyn-formations');
+  if (!d.formations.length) formBox.innerHTML = '<div class="card muted">暂无临时动态编队。邀请被接受（或策略自动接受）后才会创建。</div>';
+  else formBox.innerHTML = `<div class="grid-cards">${d.formations.map((f) => {
+    const subs = subsOf(f.formationId);
+    return `<div class="card">
+      <div class="row"><strong>${esc(f.formationId)}</strong>${dynBadge(f.status)}<span class="badge accent">DYNAMIC</span><span class="grow"></span><span class="muted small">深度 ${esc(f.depth)}</span></div>
+      <div class="small muted" style="margin-top:5px">父任务 ${esc(f.parentTaskId)} · 邀请接受后创建 · 截止 ${esc((f.expiresAt || '').replace('T', ' ').slice(0, 19))}</div>
+      ${(f.members || []).map((m) => `<div class="small" style="margin-top:6px"><b>${esc(m.memberId)}</b> · 临时角色 ${esc(m.tempRole)} · 加入 ${esc((m.joinedAt || '').replace('T', ' ').slice(0, 19))}${m.revokedAt ? ' · <span style="color:var(--ok)">授权已撤销 ' + esc((m.revokedAt || '').slice(11, 19)) + '</span>' : ''}
+        <div class="chips">${Object.entries(m.temporaryPermissions || {}).map(([k, v]) => `<span class="chip">${esc(k)} ${v ? '✓' : '✗'}</span>`).join('')}</div></div>`).join('')}
+      <div class="small muted" style="margin-top:6px">预算 ${esc(f.budget?.used ?? 0)}/${esc(f.budget?.limit ?? 0)} · 子任务 ${subs.length} 个${f.closeReason ? ' · 结束原因 ' + esc(f.closeReason) : ''}</div>
+    </div>`;
+  }).join('')}</div>`;
+  const subBox = document.getElementById('dyn-subtasks');
+  if (!d.subtasks.length) subBox.innerHTML = '<div class="card muted">暂无动态子任务。</div>';
+  else subBox.innerHTML = d.subtasks.map((s) => {
+    const btns = [`<button class="btn small" onclick="dynAction('/api/formation/dynamic/sync-subtask',{subtaskId:'${esc(s.subtaskId)}'},'已同步')">同步</button>`];
+    if (s.status === 'RESULT_RECEIVED') {
+      btns.push(`<button class="btn small primary" onclick="dynAction('/api/formation/dynamic/verify-subtask',{subtaskId:'${esc(s.subtaskId)}',accepted:true,by:'local-operator',evidence:'面板人工核对通过'},'已验收')">验收通过</button>`);
+      btns.push(`<button class="btn small danger" onclick="dynAction('/api/formation/dynamic/verify-subtask',{subtaskId:'${esc(s.subtaskId)}',accepted:false,by:'local-operator',reason:'面板退回'},'已退回')">退回</button>`);
+    }
+    if (['RETURNED', 'FAILED', 'TIMEOUT', 'NEEDS_ATTENTION'].includes(s.status)) btns.push(`<button class="btn small primary" onclick="dynAction('/api/formation/dynamic/rework-subtask',{subtaskId:'${esc(s.subtaskId)}',by:'local-operator',reason:'面板返工'},'已重新派发返工')">返工</button>`);
+    return `<div class="card" style="margin-bottom:10px">
+      <div class="row"><strong>${esc(s.subtaskId)}</strong>${dynBadge(s.status)}<span class="badge">${esc(s.assigneeId)}</span>
+        <span class="muted small">临时编队 ${esc(s.formationId)}${s.reworkOf ? ' · 返工自 ' + esc(s.reworkOf) : ''}</span><span class="grow"></span>${btns.join(' ')}</div>
+      <div class="small" style="margin-top:6px">目标：${esc(s.objective)} → 期望：${esc(s.expectedOutput)}</div>
+      ${s.result?.summary ? `<div class="small" style="margin-top:4px">回传结果（${esc(s.result.status)}）：${esc(s.result.summary)}${(s.result.artifacts || []).length ? ' · 产物：' + s.result.artifacts.map((a) => esc(a)).join(', ') : ''}</div>` : ''}
+      ${s.error ? `<div class="small" style="margin-top:4px;color:var(--err)">异常：${esc(s.error.code || '')} ${esc(s.error.message || '')}</div>` : ''}
+      ${s.verification ? `<div class="small" style="margin-top:4px">验证：${s.verification.accepted ? '通过' : '退回'} · by ${esc(s.verification.by)}${s.verification.reason ? ' · ' + esc(s.verification.reason) : ''}${s.verification.evidence ? ' · 证据 ' + esc(s.verification.evidence) : ''}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+async function dynSaveSettings() {
+  try {
+    const body = {
+      invitationPolicy: {
+        autoAccept: document.getElementById('dyn-auto').checked,
+        autoAcceptRiskLevels: dynSplit(document.getElementById('dyn-auto-levels').value),
+        forbiddenRiskLevels: dynSplit(document.getElementById('dyn-forbid-levels').value),
+      },
+      policy: {
+        maxCollaboratorsPerRequest: Number(document.getElementById('dyn-max-req').value),
+        maxCollaboratorsPerParent: Number(document.getElementById('dyn-max-parent').value),
+        maxRecruitmentsPerParent: Number(document.getElementById('dyn-max-recruit').value),
+        maxDepth: Number(document.getElementById('dyn-depth').value),
+        maxBudgetUnits: Number(document.getElementById('dyn-budget').value),
+      },
+      invitationTtlMs: Number(document.getElementById('dyn-inv-ttl').value),
+    };
+    await api('POST', '/api/formation/dynamic/settings', body);
+    toast('动态协作策略已保存');
+    await loadDynamic(false);
+  } catch (e) { toast('保存策略失败：' + e.message, true); }
+}
+async function dynRequestHelp() {
+  const msg = document.getElementById('dyn-msg');
+  const body = {
+    parentTaskId: document.getElementById('dyn-parent').value.trim(),
+    requesterId: document.getElementById('dyn-requester').value.trim(),
+    reason: document.getElementById('dyn-reason').value,
+    requiredCapabilities: dynSplit(document.getElementById('dyn-caps').value),
+    requiredTools: dynSplit(document.getElementById('dyn-tools').value),
+    taskDescription: document.getElementById('dyn-desc').value.trim(),
+    expectedOutput: document.getElementById('dyn-exp').value.trim(),
+  };
+  try {
+    const r = await api('POST', '/api/formation/dynamic/request-help', body);
+    msg.textContent = r.ok === false ? `未达成邀请：${r.code || r.error || ''}（请求 ${r.request?.status || '-'}）` : `已创建请求 ${r.request?.requestId}，状态 ${r.request?.status}${r.invitation ? '，邀请 ' + r.invitation.inviteeId : ''}`;
+    toast(r.ok === false ? '未找到可用候选' : '求助已提交');
+    await loadDynamic(false);
+  } catch (e) { msg.textContent = '发起失败：' + e.message; toast('发起求助失败：' + e.message, true); }
+}
+async function dynRespond(invitationId, response, by) {
+  try {
+    const r = await api('POST', '/api/formation/dynamic/respond-invitation', { invitationId, response, by });
+    toast(response === 'ACCEPT' ? (r.ok ? '已接受并形成临时编队' : '已响应') : (r.code === 'NEXT_CANDIDATE' ? '已拒绝，切换下一候选' : '已拒绝'));
+    await loadDynamic(false);
+  } catch (e) { toast('响应邀请失败：' + e.message, true); }
+}
+async function dynAction(path, body, okMsg) {
+  try { await api('POST', path, body); toast(okMsg); await loadDynamic(false); }
+  catch (e) { toast('操作失败：' + e.message, true); }
 }
 
 /* ---------------- 启动 ---------------- */
