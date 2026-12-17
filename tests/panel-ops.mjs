@@ -231,7 +231,12 @@ console.log('\n[3] 派单自动生成进度批次，状态随任务事件变化'
   await panel.close();
 }
 
-rmSync(TMP, { recursive: true, force: true });
+try {
+  rmSync(TMP, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+} catch (error) {
+  // Windows 上临时目录可能被刚关闭的面板进程短暂占用；清理失败不影响测试结论
+  console.log(`  ! 临时目录清理失败（不影响结论）：${error.code ?? error.message}`);
+}
 console.log('\n' + '='.repeat(50));
 if (fail) {
   console.log(`失败 ${fail} 项：\n  - ${failures.join('\n  - ')}`);

@@ -21,6 +21,8 @@
     "afterInsertMs": 400,
     "afterSendMs": 2000,
     "pollIntervalMs": 3000,
-    "hardTimeoutMs": 600000
+    "hardTimeoutMs": 600000,
+    "inputWaitMs": 10000,
+    "inputPollMs": 500
   }
 }

@@ -1,4 +1,4 @@
-# agent-collab 工作台启动器
+﻿# agent-collab 工作台启动器
 # 双击后：面板没跑就起来，已经在跑就不动它，然后打开浏览器。
 #
 # 两条硬约束（都是实测踩出来的）：
@@ -16,7 +16,7 @@
 #    只是被再调用一次」也会多开一个网页。自动化里反复重启就会攒出一堆标签页。
 #    现在加 -NoBrowser：脚本化调用一律带上，双击（不带参数）行为不变，照常开页。
 
-param([switch]$NoBrowser)
+param([switch]$NoBrowser, [switch]$WriteUrl)
 
 $ErrorActionPreference = 'Continue'
 $root     = 'C:\Users\Lenovo\.dsh\agent-collab'
@@ -28,6 +28,32 @@ function Write-Log($msg) {
   Add-Content -LiteralPath $log -Value $line -Encoding UTF8
 }
 
+# ---- 2026-12-08 修复「双击后看不到窗口」（第二版）----
+# 第一版是在本脚本里用 ShellExecuteW 开页 + 按标题枚举隐藏窗口再拉出来。WorkBuddy 审查
+# （sessions\20261208093629565-代码审查-1740\artifacts\task-1.md）指出它有四个高危：
+#   · reveal 只等 1.8 秒，而实测窗口 9 秒才出现 —— 匹配不到就静默 exit 0；
+#   · 按子串 agent-collab 匹配会误伤资源管理器/编辑器窗口，命中「可见」窗口时还会让修复直接 return；
+#   · $opened = ShellOpen -gt 32 判据在本机已实证误判（opened=False 与 reveal 成功同秒并存）；
+#   · 判失败时补开第二个窗口，而 Start-Process 正是继承隐藏标记的那条老路。
+#
+# 根治思路：把「隐藏启动」和「开页」彻底解耦。本脚本不再开页，只把 URL 写出来；
+# 由 启动工作台.vbs 负责开页 —— wscript 是 GUI 宿主，不受 SW_HIDE 继承链影响。
+# 代理实测（20:20）：wscript 以最小化样式启动（复刻 .lnk 的 WindowStyle=7）后
+# sh.Run "charmap.exe", 1, False，冷启动的子窗口 IsWindowVisible=True —— 继承链确实在 .vbs 这层断掉。
+$script:UrlFile = Join-Path $root 'workbench-url.txt'
+
+function Write-UrlFile([string]$Url) {
+  try {
+    # 不带 BOM：.vbs 用 OpenTextFile 按 ANSI 读，带 BOM 会把 URL 前面粘上三个怪字符。
+    [System.IO.File]::WriteAllText($script:UrlFile, $Url, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Log "url written $Url"
+    return $true
+  } catch {
+    Write-Log "url write failed: $($_.Exception.Message)"
+    return $false
+  }
+}
+
 # 扫 base..base+9，认「有 lock 字段」这个面板指纹，避免把别的服务当成面板。
 # -Confirm：判定「已在跑」时用。taskkill 是异步的，进程正在终止时端口仍可能应答一次。
 #   复审 Q6 实测：固定睡 1.5 秒既消不掉竞态，还会把「只是探测偶发超时的健康面板」
@@ -35,6 +61,18 @@ function Write-Log($msg) {
 #   改为「PID 存活校验 + 同端口重试」：
 #     · PID 已消失 → 端口是将死进程占的，换下一个端口；
 #     · PID 还在但探测失败 → 重试同一端口；只要进程活着就认它，绝不另起实例。
+# 先看端口通不通（200ms 内定生死），再发 HTTP。
+# 不加这一步时，扫空端口每个要等满 IWR 的 2 秒超时，冷启动光扫端口就要 20 秒。
+function Test-PortOpen([int]$Port) {
+  $c = New-Object System.Net.Sockets.TcpClient
+  try {
+    $iar = $c.BeginConnect('127.0.0.1', $Port, $null, $null)
+    if (-not $iar.AsyncWaitHandle.WaitOne(200)) { return $false }
+    $c.EndConnect($iar)
+    return $true
+  } catch { return $false } finally { $c.Close() }
+}
+
 function Get-PanelHealth([int]$Port) {
   try {
     $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
@@ -57,6 +95,7 @@ $script:PanelSuspect = $null
 function Find-PanelPort {
   param([switch]$Confirm, [switch]$Alive, [int]$ExpectedPid = 0)
   for ($p = $basePort; $p -lt ($basePort + 10); $p++) {
+    if (-not (Test-PortOpen $p)) { continue }
     $h = Get-PanelHealth $p
     if (-not $h) { continue }
     # -Alive：启动轮询用。不加等待，但要求应答进程确实还活着，
@@ -71,7 +110,7 @@ function Find-PanelPort {
     if (-not $Confirm) { return $p }
     $alive = $false
     $healthy = $false
-    foreach ($wait in @(1500, 1000, 2000)) {
+    foreach ($wait in @(600, 400, 600)) {
       Start-Sleep -Milliseconds $wait
       if (-not (Test-PanelAlive $h)) { $alive = $false; break }
       $alive = $true
@@ -99,6 +138,13 @@ function Resolve-Node {
   return $null
 }
 
+# ⚠️ 2026-12-08 修：这行原来裸调 Clear-Host。在没有控制台句柄的环境里（WMI 起的隐藏进程、
+#    看护器用 -File 调用、任何无窗口宿主）它会抛
+#      Exception setting "CursorPosition": "句柄无效。"
+#    并且是**语句终止级**错误：脚本当场中断，后面的扫端口、起面板、写日志一条都不执行 ——
+#    表现就是「看护器明明在跑，面板却永远拉不起来」，日志里也没有任何记录。
+#    清屏纯粹是给人看的，失败就跳过，绝不能让它挡住拉起。
+try { Clear-Host } catch { }
 Write-Host ''
 Write-Host '  ==========================================' -ForegroundColor DarkGray
 Write-Host '   agent-collab 工作台' -ForegroundColor Cyan
@@ -113,6 +159,7 @@ if (-not (Test-Path -LiteralPath $root)) {
 }
 
 $port = Find-PanelPort -Confirm
+Write-Host ''
 
 if ($port) {
   Write-Host "  [就绪] 面板已在运行（端口 $port），不动它。" -ForegroundColor Green
@@ -128,24 +175,29 @@ if ($port) {
   Write-Host "  正在启动面板（首选端口 $basePort）..." -ForegroundColor Gray
   Write-Host "  node: $node" -ForegroundColor DarkGray
 
-  # 脱离本脚本进程树：父进程变成 WmiPrvSE，脚本退出后 node 继续跑
-  $cmdline = '"{0}" "{1}\src\cli.mjs" panel --port {2}' -f $node, $root, $basePort
+  # 无窗口 + 脱离进程树：交给 sessions/spawn-panel.mjs 用 node 的 spawn(windowsHide) 起。
+  # 为什么不继续用 WMI Win32_Process.Create（2026-12-08 17:00 取证）：
+  #   WMI 创建的控制台进程会分配一个新控制台，这台机器默认终端是 Windows Terminal，
+  #   于是每次启动都在桌面上弹一个 WT 窗口。实测带窗口的探针 10 分钟内随
+  #   WindowsTerminal 进程一起消失，同一时段 windowsHide 的探针原地存活 —— 那个窗口
+  #   一关，面板就被连带终止，不留崩溃记录、不留事件日志。这正是「工作台自己没了」的成因。
+  $spawner  = Join-Path $root 'sessions\spawn-panel.mjs'
+  $panelLog = Join-Path $root 'sessions\panel.log'
+  $launchedPid = 0
   try {
-    $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-      CommandLine      = $cmdline
-      CurrentDirectory = $root
-    }
-    if ($res.ReturnValue -ne 0) {
-      Write-Host "  [错误] 启动失败，WMI 返回码 $($res.ReturnValue)" -ForegroundColor Red
-      Write-Log "wmi create failed rc=$($res.ReturnValue)"
+    $out = (& $node $spawner $node (Join-Path $root 'src\cli.mjs') $root $basePort $panelLog 2>&1) | Out-String
+    $code = $LASTEXITCODE
+    [void][int]::TryParse($out.Trim(), [ref]$launchedPid)
+    if ($code -ne 0 -or $launchedPid -le 0) {
+      Write-Host "  [错误] 启动失败（退出码 $code）：$($out.Trim())" -ForegroundColor Red
+      Write-Log "spawn failed exit=$code out=$($out.Trim())"
       Start-Sleep -Seconds 25
       exit 1
     }
-    $launchedPid = [int]$res.ProcessId
-    Write-Log "launch (detached) pid=$($res.ProcessId) node=$node"
+    Write-Log "launch (no-window) pid=$launchedPid node=$node"
   } catch {
     Write-Host "  [错误] 无法启动：$($_.Exception.Message)" -ForegroundColor Red
-    Write-Log "wmi create threw: $($_.Exception.Message)"
+    Write-Log "spawn threw: $($_.Exception.Message)"
     Start-Sleep -Seconds 25
     exit 1
   }
@@ -170,11 +222,35 @@ if ($port) {
 
 $url = "http://127.0.0.1:$port"
 
-# GUI 成员状态：只读探活，不改任何东西
+# 2026-12-08 20:00 修「一直看不到启动动效」：
+# 原来打开的是固定地址 http://127.0.0.1:7788，而浏览器里早开着这个页 ——
+# ShellExecute 只是把已有标签页拉到前面，页面根本不重载，动效只在加载时播一次，所以永远看不到。
+# 改成带一次性查询参数：URL 变了，浏览器必须导航，页面重载，动效才会播。
+# 面板是静态页，多余的 ?boot= 参数不参与任何逻辑，不影响功能。
+$openUrl = "$url/?boot=$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
+
+# 先把地址给出来、该开的页开掉：探活慢不该拖住「能不能用」这件事
 Write-Host ''
-Write-Host '  桌面成员状态：' -ForegroundColor Gray
+if ($WriteUrl) {
+  # 由 .vbs 开页（推荐路径）。本脚本被 SW_HIDE 拉起，自己开页会继承隐藏标记，
+  # 所以只把地址落盘，交给 GUI 宿主的 wscript 去开。
+  Write-Host "  面板地址 $openUrl（交给 .vbs 开页）" -ForegroundColor Cyan
+  [void](Write-UrlFile $openUrl)
+} elseif ($NoBrowser) {
+  Write-Host "  面板地址 $url（本次按 -NoBrowser 跳过开页）" -ForegroundColor Cyan
+  Write-Log "browser skipped (-NoBrowser) $url"
+} else {
+  # 直接跑本脚本 / 启动工作台.cmd 时走这里：此时控制台是可见的，不会继承隐藏标记。
+  Write-Host "  正在打开 $openUrl" -ForegroundColor Cyan
+  Start-Process $openUrl
+  Write-Log "browser opened $openUrl (direct)"
+}
+
+# GUI 成员状态：只读探活，不改任何东西；最多等 3 秒，超时就跳过
+Write-Host ''
+Write-Host '  桌面成员状态（只读探活，最多 3 秒）：' -ForegroundColor Gray
 try {
-  $drivers = (Invoke-WebRequest -UseBasicParsing -Uri "$url/api/drivers" -TimeoutSec 25).Content | ConvertFrom-Json
+  $drivers = (Invoke-WebRequest -UseBasicParsing -Uri "$url/api/drivers" -TimeoutSec 3).Content | ConvertFrom-Json
   foreach ($d in $drivers.drivers) {
     if ($d.kind -eq 'mock') { continue }
     if ($d.ok) { Write-Host ("    {0,-14} 可用"   -f $d.id) -ForegroundColor Green }
@@ -187,18 +263,10 @@ try {
     Write-Host '        先双击桌面的「启动 WorkBuddy」。' -ForegroundColor Yellow
   }
 } catch {
-  Write-Host '    （探活超时，不影响打开页面）' -ForegroundColor DarkGray
+  Write-Host '    （探活超时，不影响使用；面板页里有同样的成员状态）' -ForegroundColor DarkGray
 }
 
 Write-Host ''
-if ($NoBrowser) {
-  Write-Host "  面板地址 $url（本次按 -NoBrowser 跳过开页）" -ForegroundColor Cyan
-  Write-Log "browser skipped (-NoBrowser) $url"
-} else {
-  Write-Host "  正在打开 $url" -ForegroundColor Cyan
-  Start-Process $url
-  Write-Log "browser opened $url"
-}
-Write-Host '  那个 node 黑窗口就是面板本体，关掉它面板就停了。' -ForegroundColor DarkGray
-Start-Sleep -Seconds 6
+Write-Host '  面板在后台无窗口运行：没有黑窗口可误关，关浏览器不影响它。' -ForegroundColor DarkGray
+Start-Sleep -Seconds 1
 exit 0

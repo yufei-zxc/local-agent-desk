@@ -71,7 +71,7 @@
       "kind": "workbuddy",
       "enabled": true,
       "cost": 3,
-      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "gui-control": 0.8 },
+      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "writing": 0.9, "gui-control": 0.8 },
       "$comment": "已接通（2026-12-04 14:36 真机验证通过）。前置：WorkBuddy 以 --remote-debugging-port=9223 启动（双击 wb-restart-with-cdp.cmd，每次重启应用后都要重跑），选择器已 calibrated。硬约束：应用只有 1 个 renderer 页面，driver 与用户共享同一视图——派单期间不得切换会话，否则 readResult 会读到别的会话。改版后重跑 scripts/probe-ui.mjs 重新校准。"
     },
     {
@@ -80,9 +80,8 @@
       "enabled": true,
       "cost": 3,
       "endpoint": "http://127.0.0.1:9225",
-      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/qwenwork-selectors.json",
       "capabilities": { "file-write": 0.92, "local-exec": 0.9, "doc-gen": 0.9, "gui-control": 0.85 },
-      "$comment": "千问办公（QwenWork 2.4.4）。前置：QwenWorkCN.exe --remote-debugging-port=9225（Launcher.exe 不转发调试参数）；选择器已 calibrated，会话锁用 URL 的 chat id。"
+      "$comment": "千问办公（QwenWork 2.5.0，2026-12-10 校准）。前置：QwenWorkCN.exe --remote-debugging-port=9225（Launcher.exe 不转发调试参数，用 qw-restart-with-cdp.cmd 它会自动挑最新版本目录）；选择器已 calibrated，会话锁用 URL 的 chat id。selectorsPath 不写，按 kind 自动取 drivers/qwenwork-selectors.json。"
     },
     {
       "id": "dsh",
@@ -90,9 +89,8 @@
       "enabled": false,
       "cost": 2,
       "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },
-      "selectorsPath": "C:/Users/Lenovo/.dsh/agent-collab/src/drivers/dsh-selectors.json",
       "endpoint": "http://127.0.0.1:9224",
-      "$comment": "审查/方案成员。WorkBuddy 积分耗尽后由 DSH 接手设计与代码审查。doc-gen 0.95 高于 workbuddy-ui 的 0.9，方案类任务优先路由到它。复用 WorkBuddyDriver（DSH 也是 Electron，且无 CLI）。前置：DSH 以 --remote-debugging-port=9224 启动（桌面「启动DSH（协作）」），且 dsh-selectors.json 必须 calibrated——未校准时 health 返回 false、路由自动跳过，不会误派。"
+      "$comment": "审查/方案成员。WorkBuddy 积分耗尽后由 DSH 接手设计与代码审查。doc-gen 0.95 高于 workbuddy-ui 的 0.9，方案类任务优先路由到它。复用 WorkBuddyDriver（DSH 也是 Electron，且无 CLI）。前置：DSH 以 --remote-debugging-port=9224 启动（桌面「启动DSH（协作）」），且 dsh-selectors.json 必须 calibrated——未校准时 health 返回 false、路由自动跳过，不会误派。selectorsPath 不写，按 kind 自动取 drivers/dsh-selectors.json。"
     }
   ]
 }

@@ -18,6 +18,10 @@ export const DEFAULT_WEIGHTS = { fit: 0.6, availability: 0.25, cost: 0.15 };
 
 /** 未探活的成员可用但降权：既不至于因「没探活」而无人接单，也不该和有把握的成员同分。 */
 const UNPROBED_FACTOR = 0.75;
+/** 连得上但额度无法核实（creditProbe=ui-menu-only）的降权系数。
+ *  比未探活更重：未探活至少是「不知道能不能连」，这里是「明知有钱没钱看不见」。
+ *  取 0.6 而不是 0：降权是让它排到后面，不是禁用；真正耗尽由 CircuitBreaker 硬淘汰。 */
+const CREDIT_UNVERIFIED_FACTOR = 0.6;
 
 /**
  * 公平性罚分的上界与半衰负载。
@@ -188,7 +192,14 @@ export function rankCandidates(opts) {
       ? requirements.reduce((s, r) => s + r.weight * (caps.get(r.id) ?? 0), 0) / totalWeight
       : 1;
 
-    const healthFactor = health?.ok === true ? 1 : UNPROBED_FACTOR;
+    // 硬约束 3.5：额度不可核实（creditProbe=ui-menu-only）不是「失败」，但绝不能和「已证实有钱」同分。
+    // 用户的原话是「积分空了照样亮绿灯」——绿灯骗的不是眼睛，是路由：它按满分把这个成员塞进派单。
+    // 这里只降权、不禁选：真正耗尽时 CircuitBreaker 仍会硬淘汰，这里负责「别把未知当已知」。
+    const creditUnknown = health?.ok === true && health.creditProbe === 'ui-menu-only';
+
+    const healthFactor = health?.ok === true
+      ? (creditUnknown ? CREDIT_UNVERIFIED_FACTOR : 1)
+      : UNPROBED_FACTOR;
     const headroom = maxConcurrent > 0 ? Math.max(0, 1 - inFlight / maxConcurrent) : 1;
     const load = Math.max(0, Number(loadOf(driver.id)) || 0);
     // 有界衰减：同分时摊派，但绝不压过能力差（详见 FAIRNESS_MAX_PENALTY 注释）

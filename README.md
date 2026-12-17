@@ -1,9 +1,10 @@
 # agent-collab
 
-把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI + 千问办公 UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证**。5 个成员可用；核心命题按「链路 + 配置择优」口径已验证（2/5 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。
-
-> **接手开发请先读 [`HANDOVER-TO-DOUBAO.md`](./HANDOVER-TO-DOUBAO.md)**：当前真实状态、60 秒上手命令、待办优先级与验收标准、禁区清单、已踩过的坑。
+> **第一次用请读 [`USER-GUIDE.md`](./USER-GUIDE.md)**：这是什么、两条上手路线、三个成员怎么启动、界面怎么用、常见问题、分享给别人要改哪几处路径。不需要懂代码。
+> **接手开发请读 [`HANDOVER-TO-DOUBAO.md`](./HANDOVER-TO-DOUBAO.md)**：当前真实状态、60 秒上手命令、待办优先级与验收标准、禁区清单、已踩过的坑。
 > 需要历史背景与完整风险清单再读 [`HANDOVER.md`](./HANDOVER.md)。
+
+把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI + 千问办公 UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证**。5 个成员可用；核心命题按「链路 + 配置择优」口径已验证（2/5 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。
 
 ## 边界
 

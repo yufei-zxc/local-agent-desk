@@ -14,7 +14,7 @@
  * 运行中途 GUI 成员探活翻绿导致真派给 GUI 的极端情况，由 ledger 钩子记
  * gui-lock-conflict 告警（不静默），见 docs/S1-REPORT.md 的已知限制。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -44,9 +44,17 @@ function readJsonSafe(path, fallback = null) {
   }
 }
 
+/**
+ * 路径包含判断。先 realpath 再比前缀：字符串比较能被符号链接绕过
+ * （会话目录里放一个指向 C:\Windows 的 link，前缀一样落在 sessions\<id> 下）。
+ * realpath 失败（路径还不存在）时退回字面解析——调用方随后还有 existsSync 兜底。
+ */
 function inside(child, root) {
-  const c = resolve(child);
-  const r = resolve(root);
+  const norm = (p) => {
+    try { return realpathSync(p); } catch { return resolve(p); }
+  };
+  const c = norm(child);
+  const r = norm(root);
   return c === r || c.startsWith(r + sep);
 }
 
@@ -416,8 +424,10 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
   // 任务可以单独写「由哪个位置做」（role）。位置对应的成员表在 meta.roles 里，选了方案时由方案展开带入。
   // 任务写了位置却没有成员表（没选方案）时直接拒绝：不能悄悄改成随便派。
   let anyRole = false;
+  let anyPreference = false;
   for (let i = 0; i < tasks.length; i++) {
     const task = tasks[i];
+    if (task.preferredDriverId) anyPreference = true;
     if (!task.role) continue;
     if (!task.meta?.roles || typeof task.meta.roles !== 'object') {
       return {
@@ -430,10 +440,13 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
     }
     anyRole = true;
   }
+  anyPreference = anyPreference || anyRole;
   /**
-   * 某条任务优先派给谁：写了位置就查位置对应的成员，查不到再用整张单指定的成员，都没有就按路由打分。
+   * 某条任务优先派给谁：显式指定成员 > 位置对应成员 > 整张单指定成员；都没有就按路由打分。
    */
-  const preferOf = (task) => (task.role ? (task.meta.roles[task.role] ?? preferDriverId) : preferDriverId) || null;
+  const preferOf = (task) => task.preferredDriverId
+    || (task.role ? (task.meta.roles[task.role] ?? preferDriverId) : preferDriverId)
+    || null;
 
   // 路由预览判定是否涉及 GUI 成员：涉及才拿锁，mock 单不受限。
   // 预览无赢家（并发满/探活挂等瞬态硬约束淘汰）时不能判「不涉及 GUI」：
@@ -567,8 +580,8 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
       skipDiscussion: body.skipDiscussion ?? true,
       approveIrreversible: false,
       excludeKinds,
-      // 有任务写了位置时按任务分别指定成员，否则沿用整张单指定一个成员的做法
-      driverId: anyRole ? preferOf : preferDriverId,
+      // 有任务写了位置或显式指定成员时按任务分别指定成员，否则沿用整张单指定一个成员的做法
+      driverId: anyPreference ? preferOf : preferDriverId,
       ...(runHooks ? { hooks: runHooks } : {}),
     }));
   } catch (error) {
@@ -596,6 +609,7 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
  * 位置对应的成员表是派单时写进 tasks.json 的 meta.roles，续跑不重新查方案，避免方案改了之后换人。
  */
 export function rolePreferenceOfTask(task) {
+  if (task?.preferredDriverId) return task.preferredDriverId;
   if (!task?.role) return null;
   return task.meta?.roles?.[task.role] ?? null;
 }
@@ -641,6 +655,10 @@ export function forwardEvent(evt, { controller, jobs, hub, lock, log }) {
 /**
  * 读会话内任务产物文本。越界 403、二进制 415、超 256KB 截断并带 X-Truncated: 1。
  * 返回 {status, headers?, body?, payload?}：200 走 headers+body，其余走 payload JSON。
+ *
+ * ⚠️ 这条路和 readArtifactRaw 是**两条独立的通道**，不得合并：
+ *    这里 256KB 截断 + UTF-8 解码 + 二进制 415；raw 是原始字节 + 32MB 上限 + MIME 白名单。
+ *    合并的代价是「图片又变回 415」或者「下载的文件被截掉尾巴」，两边都会退化成 v9 的毛病。
  */
 export function readArtifactFile(sessionDir, taskId) {
   if (typeof taskId !== 'string' || !taskId) {
@@ -677,6 +695,138 @@ export function readArtifactFile(sessionDir, taskId) {
       ...(truncated ? { 'x-truncated': '1' } : {}),
     },
     body: buf.subarray(0, ARTIFACT_LIMIT).toString('utf8'),
+  };
+}
+
+// 原始字节流：给「看得见、拿得走」用。与 readArtifactFile 的分工是明确的——
+// 前者只服务文本预览（截断 256KB、二进制一律 415），后者服务下载与内联展示（不解码、不截断）。
+const RAW_MIME = new Map([
+  ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'], ['.webp', 'image/webp'],
+  ['.pdf', 'application/pdf'],
+  ['.txt', 'text/plain; charset=utf-8'], ['.md', 'text/plain; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'], ['.csv', 'text/csv; charset=utf-8'],
+]);
+// 只允许这几种在浏览器里内联渲染；svg 与 html 一律走附件，避免同源脚本执行。
+const RAW_INLINE_SAFE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf']);
+const RAW_LIMIT = 32 * 1024 * 1024;
+
+/** 定位任务产物文件：与 readArtifactFile 同一套校验（越界 403 / 不存在 404）。 */
+function locateArtifactFile(sessionDir, taskId) {
+  if (typeof taskId !== 'string' || !taskId) {
+    return { status: 400, payload: { error: '需要 taskId 参数', field: 'taskId' } };
+  }
+  const tasks = readJsonSafe(join(sessionDir, 'tasks.json')) ?? [];
+  const raw = tasks.find((t) => t.taskId === taskId)
+    ?? tasks.find((t) => typeof t.outputPath === 'string'
+      && basename(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
+  if (!raw) return { status: 404, payload: { error: `会话里没有任务 ${taskId}` } };
+  const file = resolve(String(raw.outputPath ?? ''));
+  if (!inside(file, sessionDir)) {
+    return { status: 403, payload: { error: `产物路径越界：${raw.outputPath}`, code: 'path-escape' } };
+  }
+  if (!existsSync(file) || !statSync(file).isFile()) {
+    return { status: 404, payload: { error: `产物不存在：${raw.outputPath}` } };
+  }
+  return { file, outputPath: String(raw.outputPath ?? '') };
+}
+
+/** 去掉 Windows 文件名里不能进 Header 的字符，再给一个 ASCII 兜底名。 */
+function headerSafeName(name) {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return { ascii, utf8: encodeURIComponent(name) };
+}
+
+/**
+ * 读产物原始字节。download=true 时强制附件；默认图片/PDF 内联、其余附件。
+ * 越界 403、不存在 404、超 32MB 413。返回同 readArtifactFile 的两种形状。
+ */
+export function readArtifactRaw(sessionDir, taskId, opts = {}) {
+  // 按文件名取（会话产物清单用）：只认 artifacts 目录下的直接子文件，basename 后仍要 inside 校验。
+  let loc;
+  if (opts.name) {
+    const raw = String(opts.name);
+    // 清单里给的是纯文件名。带路径成分的一律拒绝，不做静默压平——压平会把攻击变成 404，看起来像「碰巧没有」。
+    if (/[\\/]/.test(raw) || raw === '..' || raw === '.' || raw.includes('\0')) {
+      return { status: 403, payload: { error: `产物名不合法：${raw}`, code: 'path-escape' } };
+    }
+    const file = join(sessionDir, 'artifacts', raw);
+    if (!inside(file, sessionDir)) {
+      return { status: 403, payload: { error: `产物路径越界：${opts.name}`, code: 'path-escape' } };
+    }
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      return { status: 404, payload: { error: `产物不存在：${opts.name}` } };
+    }
+    loc = { file, outputPath: file };
+  } else {
+    loc = locateArtifactFile(sessionDir, taskId);
+  }
+  if (!loc.file) return loc;
+  const { file } = loc;
+  const ext = extname(file).toLowerCase();
+  const size = statSync(file).size;
+  if (size > RAW_LIMIT) {
+    return {
+      status: 413,
+      payload: { error: `产物 ${(size / 1048576).toFixed(1)}MB，超过在线读取上限 32MB`, code: 'too-large' },
+    };
+  }
+  const mime = RAW_MIME.get(ext) ?? 'application/octet-stream';
+  const inline = opts.download !== true && RAW_INLINE_SAFE.has(ext);
+  const name = headerSafeName(basename(file));
+  return {
+    status: 200,
+    headers: {
+      'content-type': mime,
+      'content-length': String(size),
+      'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name.ascii}"; filename*=UTF-8''${name.utf8}`,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    },
+    body: readFileSync(file),
+  };
+}
+
+/**
+ * 列出会话 artifacts 目录里的全部产物。
+ * 用户的原话是「产物还得我自己去 sessions 目录里翻」——修法不是给单条任务加下载，
+ * 而是让他一眼看见「这一单到底产出了什么」。只读，不跟随目录外软链接。
+ */
+export function listArtifacts(sessionDir) {
+  const dir = join(sessionDir, 'artifacts');
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    return { status: 200, payload: { files: [], dir: relative(sessionDir, dir) || 'artifacts' } };
+  }
+  const tasks = readJsonSafe(join(sessionDir, 'tasks.json')) ?? [];
+  // 产物名 → 任务号：同一份 tasks.json 派生，前端不用再猜
+  const byFile = new Map();
+  for (const t of tasks) {
+    if (typeof t.outputPath !== 'string' || !t.outputPath) continue;
+    byFile.set(basename(t.outputPath).toLowerCase(), t.taskId ?? null);
+  }
+  const files = [];
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    if (!ent.isFile()) continue;
+    const full = join(dir, ent.name);
+    if (!inside(full, sessionDir)) continue;   // 软链接指到外面就跳过
+    let st;
+    try { st = statSync(full); } catch { continue; }
+    const ext = extname(ent.name).toLowerCase();
+    files.push({
+      name: ent.name,
+      size: st.size,
+      mtime: st.mtimeMs,
+      ext,
+      taskId: byFile.get(ent.name.toLowerCase()) ?? null,
+      preview: RAW_MIME.get(ext) ? (RAW_INLINE_SAFE.has(ext) ? 'inline' : 'text') : 'download',
+    });
+  }
+  files.sort((a, b) => b.mtime - a.mtime);
+  return {
+    status: 200,
+    // at：这份清单是什么时候拍的。卡片角标是更早渲染的，任务正在写产物时两边可能差一个 ——
+    // 把时刻写出来，用户看到「角标 3 / 清单 2」时能明白这是快照差，不是两个数据源打架。
+    payload: { files, total: files.length, bytes: files.reduce((s, f) => s + f.size, 0), at: Date.now() },
   };
 }
 

@@ -199,7 +199,7 @@ console.log('\n[9] 重载后预设还在');
   const r = await req(B2, 'GET', '/api/presets');
   ok('团队重载还在', r.data.teams.some((t) => t.id === 'team-main'));
   ok('自定义方案重载还在', r.data.plans.some((p) => p.id === 'plan-mine'));
-  ok('内置方案仍在且未被污染', r.data.plans.find((p) => p.id === 'builtin-three-roles').name.includes('三位置分工'));
+  ok('内置方案仍在且未被污染', r.data.plans.find((p) => p.id === 'builtin-three-roles').name === '批·做·查');
   await p2.close();
 }
 

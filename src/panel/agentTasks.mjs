@@ -110,7 +110,9 @@ export class AgentTaskStore {
   /** 新建批次（同 id 视为重置该批次的任务清单）。 */
   startRun({ id, title, note = '', tasks = [] }) {
     const rid = str(id, 80);
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(rid)) throw new AgentTaskError(`批次 id 非法：${rid}`, 'id');
+    // 批次 id 是 `dispatch-<sessionId>`，sessionId 带中文时这里必须放行，否则派单直接 400。
+    // 首字符仍要求字母数字（避免以 - 或 _ 开头被当成命令行参数）；路径穿越不依赖这条正则。
+    if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]{0,79}$/u.test(rid)) throw new AgentTaskError(`批次 id 非法：${rid}`, 'id');
     const t = str(title, 200);
     if (!t) throw new AgentTaskError('批次缺少标题', 'title');
     const run = { id: rid, title: t, note: str(note, 1000), createdAt: now(), updatedAt: now(), tasks: [] };

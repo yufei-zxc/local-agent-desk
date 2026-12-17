@@ -39,6 +39,10 @@ const assets = {
   'workbuddy-selectors.json': readFileSync(join(ROOT, 'src', 'drivers', 'workbuddy-selectors.json'), 'utf8'),
   'qwenwork-selectors.json': readFileSync(join(ROOT, 'src', 'drivers', 'qwenwork-selectors.json'), 'utf8'),
   'panel/index.html': readFileSync(join(ROOT, 'src', 'panel', 'index.html'), 'utf8'),
+  'panel/room.html': readFileSync(join(ROOT, 'src', 'panel', 'room.html'), 'utf8'),
+  'panel/formation.html': readFileSync(join(ROOT, 'src', 'panel', 'formation.html'), 'utf8'),
+  'panel/formation-center.html': readFileSync(join(ROOT, 'src', 'panel', 'formation-center.html'), 'utf8'),
+  'panel/workflow.html': readFileSync(join(ROOT, 'src', 'panel', 'workflow.html'), 'utf8'),
 };
 
 const outfile = join(ROOT, 'agent-collab.single.mjs');

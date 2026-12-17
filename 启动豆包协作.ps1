@@ -44,6 +44,8 @@ function Resolve-DoubaoExe {
   return $null
 }
 
+# 每次先清屏：窗口被复用时不至于把上次的旧文字和新文字叠在一起
+Clear-Host
 Write-Host ''
 Write-Host '  ==========================================' -ForegroundColor DarkGray
 Write-Host '   豆包 - 协作模式（开调试端口 9222）' -ForegroundColor Cyan
@@ -64,9 +66,9 @@ Write-Host ''
 # 1) 端口已经通了 —— 什么都不用做
 if (Test-Port) {
   Write-Host "  [就绪] 端口 $port 已在监听，豆包已可被工作台派单。" -ForegroundColor Green
-  Write-Host '         无需重启，本窗口 8 秒后关闭。' -ForegroundColor Gray
+  Write-Host '         无需重启，本窗口 3 秒后关闭。' -ForegroundColor Gray
   Write-Log 'already live'
-  Start-Sleep -Seconds 8
+  Start-Sleep -Seconds 3
   exit 0
 }
 
@@ -111,7 +113,7 @@ if ($ok) {
   Write-Host '  结论：豆包认这个参数。工作台成员 doubao 现在可用。' -ForegroundColor Cyan
   Write-Host '  下一步：双击桌面「启动工作台」即可派单。' -ForegroundColor Gray
   Write-Log "port live after ~$($i * 2)s"
-  Start-Sleep -Seconds 12
+  Start-Sleep -Seconds 5
   exit 0
 }
 

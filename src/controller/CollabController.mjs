@@ -32,6 +32,7 @@ import { rankCandidates } from './router.mjs';
 import { CircuitBreaker } from './circuitBreaker.mjs';
 import { ApprovalStore, ApprovalError, APPROVAL_STATUS } from './approvals.mjs';
 import { TaskScheduler, poolOfDriver, isFailedStatus } from './Scheduler.mjs';
+import { ConversationRegistry, ConversationError } from './conversations.mjs';
 
 export class CollabController {
   /**
@@ -54,6 +55,8 @@ export class CollabController {
     this.sessionsRoot = opts.sessionsRoot;
     this.notifier = opts.notifier ?? new Notifier({ channels: [{ type: 'console' }] });
     this.onEvent = opts.onEvent ?? (() => {});
+    // 会话注册表：账号 epoch 与会话墓碑。落在会话根下，不进 config。
+    this.conversations = opts.conversations ?? ConversationRegistry.under(this.sessionsRoot);
     // maxConcurrent 默认 1：同一成员同时只接一单。顺序执行时不会卡住（执行完即释放），
     // 但为将来的并行执行预留了硬上限。
     this.routePolicy = { maxConcurrent: 1, ...(opts.routePolicy ?? {}) };
@@ -69,6 +72,23 @@ export class CollabController {
       cooldownMs: this.routePolicy.circuitCooldownMs ?? opts.circuitCooldownMs,
     });
     mkdirSync(this.sessionsRoot, { recursive: true });
+  }
+
+  // ---------------------------------------------------------------- 会话注册表
+
+  /** 列出账号下的会话；revoked 的以墓碑形式保留，不从列表消失。 */
+  listConversations(accountKey) {
+    return this.conversations.listConversations(accountKey);
+  }
+
+  /** 显式登记一个已选中的会话。真正打开它的动作由 driver 负责（M3）。 */
+  registerConversation(input) {
+    return this.conversations.registerConversation(input);
+  }
+
+  /** 显式账号切换：epoch + 1，旧会话全部标 revoked；不自动回切、不复位 epoch。 */
+  switchAccount(accountKey, reason = 'manual-switch') {
+    return this.conversations.switchAccount(accountKey, { reason });
   }
 
   // ---------------------------------------------------------------- 讨论
@@ -178,14 +198,30 @@ export class CollabController {
       return { ok: true, stage: 'no-tasks', session, discussion, tasks: [] };
     }
 
-    const tasks = rawTasks.map((t, i) => {
-      // 先定 taskId 再拼产物路径，否则账本记的 id 与文件名对不上
-      const taskId = t.taskId ?? `task-${i + 1}`;
-      const withPath = t.outputPath
-        ? { ...t, taskId }
-        : { ...t, taskId, outputPath: join(session.dir, 'artifacts', `${taskId}.md`) };
-      return normalizeTask(withPath, { workspaceRoot: session.dir, strictAbsolute: true });
-    });
+    let tasks;
+    try {
+      tasks = rawTasks.map((t, i) => {
+        // 先定 taskId 再拼产物路径，否则账本记的 id 与文件名对不上
+        const taskId = t.taskId ?? `task-${i + 1}`;
+        const withPath = t.outputPath
+          ? { ...t, taskId }
+          : { ...t, taskId, outputPath: join(session.dir, 'artifacts', `${taskId}.md`) };
+        return this.#freezeTaskConversation(normalizeTask(withPath, { workspaceRoot: session.dir, strictAbsolute: true }));
+      });
+    } catch (error) {
+      if (error instanceof ConversationError || error?.code?.startsWith?.('conversation_')) {
+        ledger({ step: 'conversation.stale', code: error.code, error: error.message });
+        this.onEvent({ type: 'conversation.stale', sessionId: session.id, code: error.code, error: error.message });
+        return {
+          ok: false,
+          stage: 'conversation',
+          error: error.message,
+          errorCode: error.code ?? 'conversation_stale',
+          session,
+        };
+      }
+      throw error;
+    }
     // 坏图（编号重复/依赖不存在/自依赖/成环）在落盘前就挡住，不留半截会话
     validateTaskGraph(tasks);
     writeFileSync(join(session.dir, 'tasks.json'), JSON.stringify(tasks, null, 2), 'utf8');
@@ -445,7 +481,33 @@ export class CollabController {
 
   // ---------------------------------------------------------------- 单个任务
 
+  /**
+   * 任务启动时冻结会话：校验 accountKey + epoch，未登记的会话按当前 epoch 登记。
+   * 运行期不再读“当前会话指针”，也不按标题自动换会话。
+   */
+  #freezeTaskConversation(task) {
+    if (!task.conversationRef) return task;
+    return { ...task, conversationRef: this.conversations.freezeRef(task.conversationRef) };
+  }
+
   async #executeOne(task, session, ledger, input = {}) {
+    // 账号在讨论/排队期间被切换：任务已冻结的 epoch 失效，直接失败，不自动换新会话。
+    if (task.conversationRef) {
+      const check = this.conversations.validateRef(task.conversationRef);
+      if (!check.ok) {
+        ledger({ step: 'conversation.stale', taskId: task.taskId, code: check.code, reason: check.reason });
+        this.onEvent({ type: 'conversation.stale', taskId: task.taskId, sessionId: session.id, code: check.code, reason: check.reason });
+        return {
+          task,
+          status: TASK_STATUS.FAILED,
+          accepted: false,
+          reason: `会话已失效：${check.reason}`,
+          errorCode: check.code,
+          driverId: null,
+        };
+      }
+    }
+
     // 权限闸门：不可逆动作必须人工批准
     const preApproved = input.approveIrreversible === true
       || (input.approvedTaskIds instanceof Set && input.approvedTaskIds.has(task.taskId));
@@ -664,7 +726,7 @@ export class CollabController {
     const decision = rankCandidates({
       task,
       drivers: this.drivers,
-      healthOf: (id) => this.#healthCache.get(id) ?? null,
+      healthOf: (id) => this.#healthFor(id),
       loadOf: (id) => this.#load.get(id) ?? 0,
       inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
       policy: this.routePolicy,
@@ -684,7 +746,7 @@ export class CollabController {
     return rankCandidates({
       task,
       drivers: this.drivers,
-      healthOf: (id) => this.#healthCache.get(id) ?? null,
+      healthOf: (id) => this.#healthFor(id),
       loadOf: (id) => this.#load.get(id) ?? 0,
       inFlightOf: (id) => this.#inFlight.get(id) ?? 0,
       policy: this.routePolicy,
@@ -693,6 +755,17 @@ export class CollabController {
       preferDriverId,
       circuitOf: (id) => this.circuit.stateOf(id),
     });
+  }
+
+  /**
+   * 运行时负载快照（V2 阶段 1 成员仓库只读用）：累计派单数 load 与当前在跑数 inFlight。
+   * 不改路由逻辑，只把本来只在内部用的两张表暴露成副本。
+   */
+  runtimeStats() {
+    return {
+      load: Object.fromEntries(this.#load),
+      inFlight: Object.fromEntries(this.#inFlight),
+    };
   }
 
   /** 探活所有 driver，供调用方提前判断可用性。 */
@@ -704,11 +777,14 @@ export class CollabController {
       try {
         const h = await driver.health();
         this.#healthCache.set(driver.id, h);
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h, circuit });
+        // creditProbe 是「额度能不能只读探到」的能力声明，不是探活结果：
+        //   none          → 不看额度（模拟成员 / 本地进程）
+        //   ui-menu-only  → 只有打开头像菜单才看得到，只读探测拿不到 → 面板必须显示「额度未核」
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', ...h, circuit });
       } catch (error) {
         const h = { ok: false, detail: error.message };
         this.#healthCache.set(driver.id, h);
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, ...h, circuit });
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', ...h, circuit });
       }
     }
     return out;
@@ -743,6 +819,18 @@ export class CollabController {
   }
 
   #healthCache = new Map();
+
+  /**
+   * 给路由看的探活：在 driver.health() 的结果上补一条能力声明。
+   * 为什么不在 driver.health() 里返回：那是「探活结果」，creditProbe 是「这个成员能不能被探出额度」的
+   * 静态事实，混在一起会让缓存里存进与时间无关的东西，也会让 health() 的返回形状随实现漂移。
+   */
+  #healthFor(id) {
+    const h = this.#healthCache.get(id);
+    if (!h) return null;
+    const d = this.drivers.find((x) => x.id === id);
+    return { ...h, creditProbe: d?.creditProbe ?? 'none' };
+  }
   /** 累计派单数，用于公平性（避免全压在同一个成员身上）。 */
   #load = new Map();
   /** 当前在执行数，用于并发上限。 */
@@ -808,9 +896,12 @@ export function serializeResult(r) {
     status: r.status,
     accepted: Boolean(r.accepted),
     reason: r.reason ?? null,
+    errorCode: r.errorCode ?? null,
     skippedReason: typeof r.skippedReason === 'string' && r.skippedReason ? r.skippedReason : null,
     reply: typeof r.reply === 'string' && r.reply ? r.reply : null,
     driverId: r.driverId ?? r.handle?.driverId ?? null,
+    // 会话绑定随任务冻结；运行期不重新解析“当前会话指针”。
+    conversationRef: r.task?.conversationRef ?? r.conversationRef ?? null,
     approvalId: r.approvalId ?? null,
     routing: r.routing ? {
       driverId: r.routing.driverId,

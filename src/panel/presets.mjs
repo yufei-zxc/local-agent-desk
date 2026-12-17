@@ -40,7 +40,7 @@ export class PresetError extends Error {
 export function builtinThreeRoles() {
   return {
     id: 'builtin-three-roles',
-    name: '三位置分工（一个批、一个做、一个查）',
+    name: '批·做·查',
     builtin: true,
     note: '来自 docs/新方案-角色分工-20261206.md。人退到最后一环只看结论；三个位置不兼任。',
     objective: '',

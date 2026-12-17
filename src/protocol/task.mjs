@@ -91,6 +91,10 @@ export function normalizeTask(input, opts = {}) {
     allowedPaths: normalizeAllowedPaths(input.allowedPaths),
     // 由哪个位置做（例如 execute / review）：可选。有哪些位置、每个位置是哪个成员，由方案决定。
     role: normalizeRole(input.role),
+    // 指定成员：可选。只影响路由排序，不绕能力/探活/并发硬约束；绑定会话时由前端自动带上。
+    preferredDriverId: normalizePreferredDriverId(input.preferredDriverId),
+    // 会话绑定：可选。null 表示新建会话；填了必须在派单时冻结，运行期不再读“当前会话指针”。
+    conversationRef: normalizeConversationRef(input.conversationRef),
     // 依赖：同批次内先做哪几条。不写就是独立任务，行为与以前完全一致。
     dependsOn: normalizeDependsOn(input.dependsOn),
     // 上游没通过时怎么办：skip（默认，直接跳过）或 continue（照跑，适合收尾/汇总类）
@@ -143,6 +147,18 @@ function normalizeRole(raw) {
   return value;
 }
 
+/** 指定成员：可选；只做形状校验，成员是否存在由路由负责。 */
+function normalizePreferredDriverId(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw new TaskProtocolError('preferredDriverId 必须是字符串', 'preferredDriverId');
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.length > 80 || value.includes('\0') || /\s/.test(value)) {
+    throw new TaskProtocolError(`preferredDriverId 不合法（最长 80，不能含空白）：${value}`, 'preferredDriverId');
+  }
+  return value;
+}
+
 /** 改动目录：可选；填了必须是绝对路径。返回 null 表示没填。 */
 function normalizeWorkspace(raw) {
   if (raw === undefined || raw === null || raw === '') return null;
@@ -153,6 +169,51 @@ function normalizeWorkspace(raw) {
     throw new TaskProtocolError(`workspace 必须是绝对路径：${value}`, 'workspace');
   }
   return normalizePath(value);
+}
+
+/**
+ * 会话绑定：可选。
+ *
+ * 只做形状校验，不在这里判断会话是否真实存在——那是派单时 driver 的职责。
+ * 任务一旦带 conversationRef，就必须冻结成快照；title 只用于展示，绝不能拿它当 ID。
+ * 不带这个字段时保持旧行为：新建会话。
+ */
+function normalizeConversationRef(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TaskProtocolError('conversationRef 必须是对象', 'conversationRef');
+  }
+  const driverId = normalizeRefString(raw.driverId, 'conversationRef.driverId', 80);
+  const accountKey = normalizeRefString(raw.accountKey, 'conversationRef.accountKey', 160);
+  const conversationId = normalizeRefString(raw.conversationId, 'conversationRef.conversationId', 200);
+  const accountEpoch = normalizeAccountEpoch(raw.accountEpoch);
+  const title = raw.title === undefined || raw.title === null || raw.title === ''
+    ? conversationId
+    : normalizeRefString(raw.title, 'conversationRef.title', 200, { allowWhitespace: true });
+  return { driverId, accountKey, conversationId, accountEpoch, title };
+}
+
+function normalizeAccountEpoch(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw new TaskProtocolError('conversationRef.accountEpoch 必须是大于 0 的整数', 'conversationRef');
+  }
+  return raw;
+}
+
+function normalizeRefString(raw, field, maxLength, { allowWhitespace = false } = {}) {
+  if (typeof raw !== 'string') {
+    throw new TaskProtocolError(`${field} 必须是字符串`, 'conversationRef');
+  }
+  const value = raw.trim();
+  if (!value) throw new TaskProtocolError(`${field} 不能为空`, 'conversationRef');
+  if (value.length > maxLength) {
+    throw new TaskProtocolError(`${field} 最长 ${maxLength} 个字符`, 'conversationRef');
+  }
+  if (value.includes('\0') || /[\r\n]/.test(value) || (!allowWhitespace && /\s/.test(value))) {
+    throw new TaskProtocolError(`${field} 不能包含空白的控制字符`, 'conversationRef');
+  }
+  return value;
 }
 
 /**

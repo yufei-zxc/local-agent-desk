@@ -16,3 +16,18 @@ probe-now.png
 .driver-shots/
 *.log
 node_modules/
+
+# V2.2：运行产物与一次性探针
+logs/
+boot-shots/
+probe-*.mjs
+probe-*.json
+probe-*.png
+npm-test-*.txt
+single-smoke-*.txt
+update-state.json
+workbench-url.txt
+ops/sentinel/state/
+ops/sentinel/outbox/
+ops/sentinel/channel.json
+scripts/_stage*.mjs

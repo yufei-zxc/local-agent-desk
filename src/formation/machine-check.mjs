@@ -1,0 +1,193 @@
+/**
+ * V2 阶段 5：机器验收执行器 —— 真正运行预定义测试命令，不信任「已完成」自述。
+ *
+ * 安全边界：
+ *  - 不经过 shell（spawn shell:false），命令与参数分开传，避免命令注入拼接；
+ *  - 只允许白名单命令（node/npm/pnpm/npx/git/python/eslint/tsc 等）；
+ *  - cwd 必须落在 workspaceRoot 目录之内；
+ *  - 每条命令有超时，超时强制结束；输出只保留尾部片段。
+ */
+import { spawn } from 'node:child_process';
+import { resolve, sep, basename, dirname, join, isAbsolute } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+
+const IS_WIN = process.platform === 'win32';
+const norm = (p) => (IS_WIN ? p.toLowerCase() : p);
+const under = (child, parent) => { const c = norm(child); const p = norm(parent); return c === p || c.startsWith(p.endsWith(sep) ? p : p + sep); };
+
+/** 受信任的可执行文件根目录：node 自身目录 + 系统标准目录（WorkBuddy P0-5：防止把任意 exe 改名成 node.exe 绕过白名单） */
+function trustedRoots() {
+  const roots = [dirname(process.execPath)];
+  if (IS_WIN) {
+    if (process.env.ProgramFiles) roots.push(process.env.ProgramFiles);
+    if (process.env['ProgramFiles(x86)']) roots.push(process.env['ProgramFiles(x86)']);
+    if (process.env.SystemRoot) roots.push(join(process.env.SystemRoot, 'System32'));
+    if (process.env.LOCALAPPDATA) roots.push(join(process.env.LOCALAPPDATA, 'Programs'));
+  } else {
+    roots.push('/usr/bin', '/usr/local/bin', '/bin', '/opt/homebrew/bin', '/opt/local/bin');
+  }
+  return roots.map((r) => { try { return realpathSync(r); } catch { return resolve(r); } });
+}
+
+const EVAL_ARGS = {
+  node: /^(-e|--eval|-p|--print)(=|$)/i,
+  nodejs: /^(-e|--eval|-p|--print)(=|$)/i,
+  python: /^(-c|-)(=|$)/,
+  python3: /^(-c|-)(=|$)/,
+  eslint: /^--eval$/i,
+};
+function hasEvalArgs(cmdBase, args) {
+  const re = EVAL_ARGS[cmdBase];
+  return re ? args.some((a) => re.test(String(a))) : false;
+}
+
+/** 把白名单命令解析成真实可执行文件绝对路径；解析不到返回 null */
+function resolveCommandPath(command) {
+  const hasSep = /[\\/]/.test(command) || isAbsolute(command);
+  const exts = IS_WIN ? ['.exe', '.cmd', '.bat', ''] : [''];
+  if (hasSep) {
+    for (const ext of exts) { const p = resolve(command + ext); if (existsSync(p)) return p; }
+    return null;
+  }
+  const dirs = [dirname(process.execPath), ...String(process.env.PATH ?? '').split(IS_WIN ? ';' : ':').filter(Boolean)];
+  for (const d of dirs) for (const ext of exts) { const p = join(d, command + ext); if (existsSync(p)) return p; }
+  return null;
+}
+
+export const DEFAULT_ALLOWED_COMMANDS = ['node', 'npm', 'pnpm', 'npx', 'yarn', 'git', 'python', 'python3', 'eslint', 'tsc', 'vitest', 'jest'];
+
+const MAX_OUTPUT_BYTES = 64 * 1024;
+const tail = (s) => (s.length > 4000 ? s.slice(-4000) : s);
+
+export function normalizeCheck(check) {
+  if (typeof check === 'string') {
+    // 字符串形式按空白切分（不支持引号/管道，只用于简单命令；复杂参数请用 { command, args }）
+    const parts = check.trim().split(/\s+/).filter(Boolean);
+    return { name: check, command: parts[0] ?? '', args: parts.slice(1), cwd: null, timeoutMs: null };
+  }
+  if (check && typeof check === 'object') {
+    return {
+      name: String(check.name ?? check.command ?? 'check').slice(0, 120),
+      command: String(check.command ?? check.cmd ?? '').trim(),
+      args: Array.isArray(check.args) ? check.args.map(String) : [],
+      cwd: check.cwd ? String(check.cwd) : null,
+      timeoutMs: Number(check.timeoutMs) > 0 ? Number(check.timeoutMs) : null,
+    };
+  }
+  return { name: 'invalid', command: '', args: [], cwd: null, timeoutMs: null };
+}
+
+function runOne(check, { defaultCwd, timeoutMs, allowed }) {
+  const started = Date.now();
+  return new Promise((resolveP) => {
+    const cmdBase = basename(check.command).replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
+    if (!check.command) {
+      resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: '命令为空', blocked: true, reason: 'CHECK_EMPTY_COMMAND' });
+      return;
+    }
+    if (!allowed.includes(cmdBase)) {
+      resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: `命令 ${cmdBase} 不在白名单内`, blocked: true, reason: 'CHECK_COMMAND_NOT_ALLOWED' });
+      return;
+    }
+    if (hasEvalArgs(cmdBase, check.args)) {
+      resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: `${cmdBase} 的内联执行参数（-e/-c/--eval）不在机器验收允许范围内`, blocked: true, reason: 'CHECK_EVAL_ARG_BLOCKED' });
+      return;
+    }
+    const exePath = resolveCommandPath(check.command);
+    if (!exePath) {
+      resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: `找不到可执行文件：${check.command}`, blocked: true, reason: 'CHECK_COMMAND_NOT_FOUND' });
+      return;
+    }
+    let realExe = exePath;
+    try { realExe = realpathSync(exePath); } catch { /* 用原路径 */ }
+    let spawnCmd = realExe;
+    let spawnArgs = check.args;
+    if (IS_WIN && /\.(cmd|bat)$/i.test(realExe)) {
+      // P1-4：Windows 的 npm/npx 是 .cmd 包装脚本，无 shell 不能直接 spawn。
+      // 改为定位其旁边的 node CLI 入口，用 node 直接跑（仍不走 shell）。
+      const dir = dirname(realExe);
+      const entryMap = {
+        npm: [join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')],
+        npx: [join(dir, 'node_modules', 'npm', 'bin', 'npx-cli.js')],
+        pnpm: [join(dir, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')],
+        yarn: [join(dir, 'node_modules', 'yarn', 'bin', 'yarn.js'), join(dir, 'node_modules', 'yarn', 'bin', 'yarn.cjs')],
+      };
+      const entry = (entryMap[cmdBase] ?? []).find((p) => existsSync(p));
+      if (!entry) {
+        resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: `${cmdBase} 是 .cmd 包装脚本且找不到对应 node CLI 入口；请改用 node 直接跑测试入口`, blocked: true, reason: 'CHECK_SCRIPT_UNSUPPORTED' });
+        return;
+      }
+      spawnCmd = process.execPath;
+      spawnArgs = [entry, ...check.args];
+    }
+    const roots = trustedRoots();
+    if (!roots.some((r) => under(realExe, r))) {
+      resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: `可执行文件不在受信任目录：${realExe}`, blocked: true, reason: 'CHECK_COMMAND_UNTRUSTED_PATH' });
+      return;
+    }
+    let child;
+    try {
+      child = spawn(spawnCmd, spawnArgs, { cwd: check.cwd ?? defaultCwd, shell: false, windowsHide: true });
+    } catch (e) {
+      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: Date.now() - started, stdoutTail: '', stderrTail: `启动失败：${e.message}`, blocked: true, reason: 'CHECK_SPAWN_FAILED' });
+      return;
+    }
+    let out = ''; let err = '';
+    const clip = (s) => (Buffer.byteLength(s) > MAX_OUTPUT_BYTES ? s.slice(-MAX_OUTPUT_BYTES) : s);
+    child.stdout?.on('data', (d) => { out = clip(out + d.toString('utf8')); });
+    child.stderr?.on('data', (d) => { err = clip(err + d.toString('utf8')); });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        // P1-8：超时杀进程树（Windows 用 taskkill /T，其它平台杀子进程）
+        if (IS_WIN && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+        else child.kill('SIGKILL');
+      } catch { /* ignore */ }
+    }, Math.min(check.timeoutMs ?? timeoutMs, 600000));
+    timer.unref?.();
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut, durationMs: Date.now() - started, stdoutTail: tail(out), stderrTail: tail(err || e.message), blocked: true, reason: 'CHECK_SPAWN_FAILED' });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolveP({ name: check.name, command: [check.command, ...check.args].join(' '), cwd: check.cwd ?? defaultCwd, ok: !timedOut && code === 0, exitCode: code, timedOut, durationMs: Date.now() - started, stdoutTail: tail(out), stderrTail: tail(err), ...(timedOut ? { reason: 'CHECK_TIMEOUT' } : {}) });
+    });
+  });
+}
+
+/**
+ * @param {Array<string|object>} checks
+ * @param {{cwd?: string, workspaceRoot?: string, timeoutMs?: number, allowed?: string[], stopOnFirstFailure?: boolean}} opts
+ */
+export async function runMachineChecks(checks = [], opts = {}) {
+  const workspaceRoot = resolve(opts.workspaceRoot ?? process.cwd());
+  const defaultCwd = resolve(opts.cwd ?? workspaceRoot);
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 60000;
+  const allowed = (opts.allowed ?? DEFAULT_ALLOWED_COMMANDS).map((c) => String(c).toLowerCase());
+  if (defaultCwd !== workspaceRoot && !defaultCwd.startsWith(workspaceRoot + sep)) {
+    return { ok: false, error: { code: 'CHECK_CWD_OUTSIDE_WORKSPACE', message: `cwd 不在允许范围内：${defaultCwd}` }, results: [], ranAt: new Date().toISOString() };
+  }
+  const results = [];
+  if (Array.isArray(checks) && checks.length > 50) {
+    return { ok: false, error: { code: 'CHECK_TOO_MANY', message: '一次最多 50 条验收命令' }, results: [], ranAt: new Date().toISOString() };
+  }
+  for (const raw of checks ?? []) {
+    const check = normalizeCheck(raw);
+    if (check.cwd) {
+      const c = resolve(defaultCwd, check.cwd);
+      if (c !== workspaceRoot && !c.startsWith(workspaceRoot + sep)) {
+        results.push({ name: check.name, command: check.command, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: 'cwd 越界', blocked: true, reason: 'CHECK_CWD_OUTSIDE_WORKSPACE' });
+        if (opts.stopOnFirstFailure) break;
+        continue;
+      }
+      check.cwd = c;
+    } else check.cwd = defaultCwd;
+    const r = await runOne(check, { defaultCwd, timeoutMs, allowed });
+    results.push(r);
+    if (!r.ok && opts.stopOnFirstFailure) break;
+  }
+  const ok = results.length > 0 && results.every((r) => r.ok);
+  return { ok, results, ranAt: new Date().toISOString(), summary: `${results.filter((r) => r.ok).length}/${results.length} 项通过` };
+}

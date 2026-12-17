@@ -219,7 +219,13 @@ console.log('\n[3] 来源校验：挡跨站写请求，不挡本机脚本和面�
   await panel.close();
 }
 
-rmSync(TMP, { recursive: true, force: true });
+// Windows 上刚关掉的面板可能还留着目录句柄，多给几次机会；清不掉也只告警，不影响结论。
+for (let i = 0; i < 20; i += 1) {
+  try { rmSync(TMP, { recursive: true, force: true }); break; } catch (e) {
+    if (i === 19) console.warn('临时目录清理失败（不影响测试结论）：' + e.message);
+    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+  }
+}
 console.log('\n' + '='.repeat(50));
 if (fail) {
   console.log(`失败 ${fail} 项：\n  - ${failures.join('\n   - ')}`);

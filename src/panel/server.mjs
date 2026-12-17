@@ -16,22 +16,60 @@
  *  - 同一会话串行：resume 会真派单，双击按钮不能跑两遍，用一个 Promise 锁挡住；
  *  - 前端是同目录 index.html，同源 fetch，不需要 CORS。
  */
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, join, resolve, sep } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AgentProfileStore, buildAgentRegistry, RegistryError } from '../formation/agent-registry.mjs';
+import { RoleManager, RoleError } from '../formation/role-manager.mjs';
+import { TeamManager, TeamError, normalizeTeam } from '../formation/team-manager.mjs';
+import { validateTeam } from '../formation/formation-validator.mjs';
+import { createFormationSnapshot, readFormationSnapshot, readFormationHistory, listFormationSnapshots, SnapshotError } from '../formation/formation-snapshot.mjs';
+import { TaskEngine, EngineError, ENGINE_STATUS } from '../formation/task-engine.mjs';
+import { listCollabModes } from '../formation/collab-modes.mjs';
+import { WorkflowManager, WorkflowError } from '../formation/workflow-manager.mjs';
+import { runMachineChecks } from '../formation/machine-check.mjs';
+import { computePerformance, suggestMembers, compareTeams, buildAcceptanceReport } from '../formation/stage6.mjs';
+import { waitForResult, normalizeStatus as normalizeDriverStatus } from '../drivers/MemberDriver.mjs';
 import { TASK_STATUS } from '../protocol/task.mjs';
 import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
-import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, readArtifactFile, readTaskDiff, rolePreferenceOfTask } from './workbench.mjs';
+import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, listArtifacts, readArtifactFile, readArtifactRaw, readTaskDiff, rolePreferenceOfTask } from './workbench.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
+import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
 import { AutoReviewer } from './autoReview.mjs';
+import {
+  RoomStore,
+  RoomRunner,
+  roundtable,
+  direct,
+  quick,
+  seededRandom,
+  makeRoomId,
+  DEFAULT_MAX_STEPS,
+  MANUAL_FORMAT_IDS,
+  ROOM_FORMATS,
+  getRoomFormat,
+  submitAction,
+  WorkbenchHttpClient,
+  WorkbenchTaskAgent,
+  QuickAgent,
+  JsonlTurnLedger,
+  ManualAgent,
+  isManualDriver,
+  resolveRoomConversation,
+} from '../room/index.mjs';
+import { readFleet } from './fleet.mjs';
+import { readConversationUsage } from './conversations-usage.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
+// 会话 id 允许中文：自动生成的 label 会进目录名（如「启动动效v12」「代码审查-1740」）。
+// 只用 ASCII 白名单会让这些会话在列表、待审批队列里整条消失（实测 179 个目录只列出 176 个）。
+// 路径穿越不靠这条正则兜底：读文件前还有 resolve + startsWith(root + sep) 的第二道校验。
+const ID_PATTERN = /^[\p{L}\p{N}_-]{1,80}$/u;
 const MAX_BODY = 1024 * 1024;
 
 // ------------------------------------------------------------------ 接口清单与来源校验
@@ -42,6 +80,8 @@ const MAX_BODY = 1024 * 1024;
  */
 const API_ROUTES = [
   { method: 'GET', path: '/api', desc: '接口清单（就是本响应）。query、body 列出该接口用到的参数名' },
+  { method: 'GET', path: '/api/workbench-conversations', query: ['limit'], desc: '工作台专用对话用量（只读）：按 conversationId 聚合最近若干会话的 results.json，给出单数、累计产物字节与 first/last 时点，level 为 ok/warm/full（到线建议换新对话）' },
+  { method: 'GET', path: '/api/fleet', query: ['limit'], desc: '编队视图数据（只读）：读最近若干会话的 ledger.jsonl，按成员归成泳道，给出每单的开始/结束/状态/耗时。不读 results.json。limit 默认 80，上限 300' },
   { method: 'GET', path: '/api/health', desc: '存活探测：进程号、会话根目录、桌面锁快照' },
   { method: 'GET', path: '/api/sessions', desc: '会话摘要列表。每条带 job：本面板进程登记过的执行阶段，没有则为 null' },
   { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿、动态 activity（谁分派、谁改了哪些文件、受阻或失败、留言、人工决定）、autoReview（执行通过后自动派审查单的状态，没有要求自动审查时为 null）' },
@@ -51,9 +91,50 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/route', query: ['id', 'taskId'], desc: '路由预览：这张任务会派给谁，其他成员为什么被淘汰' },
   { method: 'GET', path: '/api/drivers', desc: '成员列表与探活结果，每项带 circuit（是否熔断、何时恢复、是不是手动熔断）' },
   { method: 'POST', path: '/api/drivers/circuit', body: ['driverId', 'action', 'reason', 'cooldownMs'], desc: '手动熔断或解除某个成员。action 取 trip（熔断）或 reset（解除）' },
+  { method: 'GET', path: '/api/formation/agents', desc: 'V2 成员仓库（只读）：collab.json 真实 drivers + 现探活 + config/agents.json profile，给出真实在线/忙闲状态、结构化能力、擅长/不擅长描述、可担任职位、当前负载' },
+  { method: 'POST', path: '/api/formation/agents/test', body: ['id'], desc: '对指定成员做真实探活（调用驱动 health() 检查连通性），返回 status/detail；不发送测试消息、不改配置' },
+  { method: 'POST', path: '/api/formation/agents/profile', body: ['id', 'displayName', 'strengths', 'weaknesses', 'allowedRoles', 'interfaceNote'], desc: '保存成员的文字描述与可担任职位到 config/agents.json（只收白名单字段，不写回 collab.json，不改能力与状态）' },
+  { method: 'GET', path: '/api/formation/roles', desc: 'V2 职位列表：11 个系统预设职位 + config/roles.json 里的自定义职位（含职责、调用时机、权限位）' },
+  { method: 'POST', path: '/api/formation/roles', body: ['id', 'name', 'description', 'responsibilities', 'whenToUse', 'whenNotToUse', 'requiredCapabilities', 'forbiddenActions', 'permissions'], desc: '新建或更新自定义职位并落盘 config/roles.json；系统预设职位 id 不可覆盖' },
+  { method: 'DELETE', path: '/api/formation/roles', query: ['id'], desc: '删除自定义职位；系统预设职位返回 403' },
+  { method: 'GET', path: '/api/formation/teams', desc: 'V2 编队列表（长期模板/草稿，config/teams.json）：slots 职位槽（roleId/memberId/isCaptain/roleOverrides）、rules、version、history 历史版本' },
+  { method: 'POST', path: '/api/formation/teams', body: ['id', 'name', 'description', 'status', 'slots', 'rules', 'strict'], desc: '新建或更新编队。先校验（职位存在、成员满足必需能力、可担任职位、不重复占槽、不自审、队长唯一），不通过 422 不落盘；通过后 version+1 并留档上一版。status=template 为长期模板，draft 为草稿' },
+  { method: 'DELETE', path: '/api/formation/teams', query: ['id'], desc: '删除编队模板/草稿' },
+  { method: 'POST', path: '/api/formation/teams/clone', body: ['srcId', 'name'], desc: '复制编队为新 id 的草稿副本（version=1）' },
+  { method: 'POST', path: '/api/formation/teams/captain', body: ['teamId', 'slotId'], desc: '更换队长：只保留指定职位槽 isCaptain=true，并生成新版本' },
+  { method: 'POST', path: '/api/formation/teams/validate', body: ['team', 'teamId', 'mode'], desc: '校验编队/草稿：返回 ok、errors（拦截级）、warnings（离线成员、空槽等提示），不落盘' },
+  { method: 'GET', path: '/api/formation/snapshots', query: ['sessionId', 'limit'], desc: '单次任务编队快照：带 sessionId 返回该会话 formation.json 与变更历史；不带则列出所有会话的编队记录' },
+  { method: 'POST', path: '/api/formation/snapshots', body: ['sessionId', 'teamId', 'team', 'label', 'reason'], desc: '从模板或给定编队创建单次任务快照（严格校验，失败 422），固化到 sessions/{sessionId}/formation.json；再次创建生成新 revision 并留痕 history' },
+  { method: 'GET', path: '/api/formation/engine/roster', query: ['sessionId'], desc: 'V2 任务引擎名册（list_agents 数据源）：成员真实状态/能力/可担任职位 + 职位 + 该会话编队快照（若已生成）' },
+  { method: 'POST', path: '/api/formation/engine/ask', body: ['idempotencyKey', 'targetMemberId', 'prompt', 'title', 'context', 'requesterId', 'sessionId', 'timeoutMs', 'maxAttempts', 'parentTaskId', 'requiresApproval', 'waitMs'], desc: 'V2 任务引擎：入队并调度一位成员执行（幂等键去重；成员离线/禁用明确报错；受限二级求助：parentTaskId 计算层级/次数/环路；requiresApproval 进入 waiting_approval；可按 waitMs 同步等待并附结果）' },
+  { method: 'GET', path: '/api/formation/engine/tasks', query: ['status', 'sessionId', 'memberId', 'limit'], desc: 'V2 任务引擎：任务列表（持久化在 sessions/.formation/tasks.json）' },
+  { method: 'GET', path: '/api/formation/engine/task', query: ['id'], desc: 'V2 任务引擎：单个任务详情（状态、尝试次数、错误、历史）' },
+  { method: 'GET', path: '/api/formation/engine/result', query: ['id', 'offset', 'limit'], desc: 'V2 任务引擎：取结果（摘要 + 分页正文 + 全文路径，防止大结果撑爆上下文）' },
+  { method: 'POST', path: '/api/formation/engine/cancel', body: ['id', 'by'], desc: 'V2 任务引擎：取消排队中/执行中的任务（终态返回 409）' },
+  { method: 'POST', path: '/api/formation/engine/retry', body: ['id', 'by'], desc: 'V2 任务引擎：重试失败/超时任务（不超过 maxAttempts）' },
+  { method: 'GET', path: '/api/formation/engine/stats', desc: 'V2 任务引擎：成员忙闲与队列长度（每成员 busy/runningTaskId/queued/waitingApproval）、求助上限配置' },
+  { method: 'POST', path: '/api/formation/engine/approve', body: ['id', 'decision', 'by', 'note'], desc: 'V2 阶段 4：人工审批等待中的任务（approve 入队执行 / reject 取消）；超时自动取消（APPROVAL_TIMEOUT），非 waiting_approval 返回 409' },
+  { method: 'GET', path: '/api/formation/workflows', query: ['sessionId', 'status', 'mode', 'limit'], desc: 'V2 阶段 4b/5：协作工作流列表（模式 A 中途求助 / B 聊天后派活 / C 先会议再执行 / D 开发-审查-返工），读取前先推进状态' },
+  { method: 'POST', path: '/api/formation/workflows', body: ['mode', 'sessionId', 'objective', 'config', 'requesterId'], desc: '创建并启动协作工作流：A/B 用 config.steps[]；C 用 config.meeting.members[]+question 后等待人工确认；D 用 config.executor/reviewer/maxReworks/prompt/checks（执行者≠审查者）' },
+  { method: 'GET', path: '/api/formation/workflows/get', query: ['id'], desc: '获取单个工作流详情（节点、返工次数、机器验收结果、等待/失败原因）并推进状态' },
+  { method: 'POST', path: '/api/formation/workflows/confirm', body: ['id', 'approved', 'by', 'note', 'executionSteps'], desc: '模式 C 会议观点汇总后人工确认：approved=true 按 executionSteps 生成执行任务，false 停止工作流' },
+  { method: 'POST', path: '/api/formation/workflows/decide', body: ['id', 'action', 'by'], desc: '工作流等待用户决定时（如超过最大返工次数 MAX_REWORKS_REACHED）：action=continue 允许再返工一次，stop 停止' },
+  { method: 'POST', path: '/api/formation/machine-check', body: ['checks', 'cwd', 'timeoutMs'], desc: 'V2 阶段 5 机器验收：真正执行预定义测试命令（白名单命令、无 shell、cwd 限工作区、逐条超时），返回每项 exitCode/输出尾部/耗时与整体 ok' },
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
   { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
-  { method: 'GET', path: '/api/artifact', query: ['id', 'taskId', 'mode'], desc: '读取任务产物的文本（256KB 截断）；mode=diff 时返回该任务改动相对 git HEAD 的统一 diff（非 git 目录明确返回无基线）' },
+  { method: 'GET', path: '/api/artifact', query: ['id', 'taskId', 'mode', 'raw', 'download'], desc: '读取任务产物：默认文本（256KB 截断）；raw=1 返回原始字节（图片/PDF 内联，其余附件），download=1 强制附件；mode=diff 时返回该任务改动相对 git HEAD 的统一 diff（非 git 目录明确返回无基线）' },
+  { method: 'GET', path: '/api/artifacts', query: ['id'], desc: '本次会话 artifacts 目录的全部产物清单（文件名/大小/修改时间/关联任务号），按时间倒序；用于「一单跑完到底产出了什么」，不用再去 sessions 目录里翻' },
+  { method: 'GET', path: '/api/formation/performance', desc: 'V2 阶段 6：按成员统计历史任务表现（总任务数/成功/失败/成功率/平均耗时），只统计终态任务' },
+  { method: 'POST', path: '/api/formation/select-members', body: ['capabilities', 'keywords', 'roleId', 'limit', 'candidates'], desc: 'V2 阶段 6：智能选成员——只在授权候选（可用 candidates 限定）内按能力/优势关键词/历史成功率打分排序，离线与越权职位成员列入 excluded' },
+  { method: 'POST', path: '/api/formation/teams/compare', body: ['teamA', 'teamB', 'teamAId', 'teamBId'], desc: 'V2 阶段 6：两个编队按真实任务表现对比（成功数/成功率/人均成功率/成员数差值）' },
+  { method: 'GET', path: '/api/formation/acceptance-report', desc: 'V2 阶段 6：生成整体验收报告（Markdown，数字来自真实工作流/任务/编队记录），并落盘 sessions/.formation/acceptance-report.md' },
+  { method: 'GET', path: '/api/rooms', desc: '会议厅房间列表（只读）：sessions/rooms 下合法房间，按 createdAt 降序；坏目录跳过。不含 internal / driverId，带成员显示名与形式名（format.name）' },
+  { method: 'POST', path: '/api/rooms', body: ['topic', 'format', 'members', 'rounds', 'reviewRounds', 'summarizer', 'passes'], desc: '按会议形式创建一个房间并立即在后台开跑。format 取 /api/room-formats 里的 id，默认 roundtable。圆桌：2–5 人，title 必填，rounds 讨论轮数 1–5，reviewRounds 总结轮数 1–3，summarizer 指定收尾人；直聊（direct）：2–6 人，无主席、无总结轮，passes 每人发言遍数 1–3，title 可留空；狼人杀在面板不可建房（要 6 个独立席位与夜间私密动作）。members 为 [{name, driverId, title?, conversationId?}]，conversationId 填了就整场复用该对话；manual 表示本人席位。会校验成员存在与可用，返回 roomId 与 form' },
+  { method: 'GET', path: '/api/room-formats', desc: '会议形式清单：id / 名称 / 一句话定位 / 说明 / 人数区间 / 表单字段 / 是否可在面板建房（狼人杀 false，附命令行启动命令）' },
+  { method: 'GET', path: '/api/room', query: ['id'], desc: '会议厅房间详情（只读）：只返回 audience=all 的事件，剥掉 internalPatch；participants 不含 driverId；turns 的 driverId 恒为 null。id 非法或越界返回 400，不存在返回 404' },
+  { method: 'GET', path: '/api/room/manual', query: ['id'], desc: '无调试口席位当前待发言题面：返回 pending（actorId/actionId/round/phase/prompt）或 null。只读，不暴露 driverId' },
+  { method: 'POST', path: '/api/room/speak', body: ['roomId', 'actorId', 'actionId', 'content'], desc: '本人席位提交一条发言。必须与当前 pending 的 actionId/actorId 匹配；不接 CDP、不派 workbench 单，直接写房间 manual/action.json' },
+  { method: 'POST', path: '/api/room/chair', body: ['roomId', 'content'], desc: '主席（#0）越序插一句话：不排队、不占讨论轮、只认 p0；房间已结束或无主席位时 409' },
   { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion', 'workspace', 'allowedPaths', 'autoReview'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false。workspace 是要改的项目目录（绝对路径），allowedPaths 是允许改动的相对路径，两者都可写在单条任务里；任务结束后会记录改了哪些文件。单条任务可以写 role（由哪个位置做：decide、execute、review），位置对应的成员取自所选方案。选了方案且方案有审查成员时，执行全部通过后自动另发一张审查单；传 autoReview:false 关闭' },
   { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回；同一会话已有续跑在执行时返回 409，code 为 resume-in-progress' },
   { method: 'GET', path: '/api/agent-tasks', query: ['id'], desc: '助手自己的任务拆解与进度' },
@@ -68,6 +149,11 @@ const API_ROUTES = [
   { method: 'DELETE', path: '/api/plans', query: ['id'], desc: '删除方案' },
   { method: 'POST', path: '/api/plans/clone', body: ['srcId', 'id', 'name'], desc: '复制方案' },
   { method: 'GET', path: '/api/plan-preview', query: ['id'], desc: '方案展开预览：会下发成哪些任务，不建会话。gates 给出每条就绪门槛是否通过' },
+  { method: 'GET', path: '/api/conversations', query: ['driver'], desc: '读取指定成员当前账号的可见会话，并合并本地会话注册表的 epoch/状态。只读：不新建、不点击、不切账号。driver 必填，例如 workbuddy-ui' },
+  { method: 'GET', path: '/api/member-bindings', desc: '成员 ↔ 对话绑定（服务端持久化，浏览器 localStorage 只当缓存）。返回 bindings 数组，每项 { driverId, conversationId, title, accountKey, updatedAt }' },
+  { method: 'POST', path: '/api/member-bindings', body: ['driverId', 'conversationId', 'title', 'accountKey'], desc: '绑定或改绑一个成员的对话。单条写，不做整表覆盖（两个标签页各绑一个成员不会互相抹掉）' },
+  { method: 'DELETE', path: '/api/member-bindings', query: ['driver'], desc: '取消一个成员的绑定' },
+  { method: 'POST', path: '/api/conversations/switch', body: ['accountKey', 'reason'], desc: '显式标记一个账号已切走：epoch+1，该账号下的旧会话全部标记失效（保留墓碑）。accountKey 是被切走的旧账号，不是新账号' },
   { method: 'POST', path: '/api/gates/confirm', body: ['planId', 'gateId', 'by'], desc: '确认方案的一条就绪门槛已满足（用于系统查不出来的项目，例如积分余额）' },
   { method: 'DELETE', path: '/api/gates/confirm', query: ['planId', 'gateId'], desc: '取消一条门槛确认' },
 ];
@@ -280,6 +366,267 @@ export function listPendingApprovals(sessionsRoot) {
 
 // ------------------------------------------------------------------ HTTP 工具
 
+/**
+ * 会议厅只读 API。
+ *
+ * 公开面绝不能带 internal / private / driverId：
+ * 房间事件里有女巫药水、验人表、狼队互认，meta 里有「哪个座位由哪个成员扮演」，
+ * 这些一旦进公开 API，隐藏身份就形同虚设。所以过滤写在这里而不是靠页面自觉。
+ */
+
+/** 房间 id 白名单：与 sessionId 同口径，解析后还要再校验落在 roomsRoot 内。 */
+const ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{1,120}$/;
+
+/** 解析房间目录并防穿越。越界一律 400，不透露「文件存不存在」。 */
+function resolveRoomDir(sessionsRoot, id) {
+  if (typeof id !== 'string' || !ROOM_ID_PATTERN.test(id)) {
+    const err = new Error(`非法房间 id：${id}`);
+    err.status = 400;
+    err.code = 'bad-room-id';
+    throw err;
+  }
+  const root = resolve(join(sessionsRoot, 'rooms'));
+  const dir = resolve(root, id);
+  if (dir !== root && !dir.startsWith(root + sep)) {
+    const err = new Error(`房间目录越界：${id}`);
+    err.status = 400;
+    err.code = 'path-escape';
+    throw err;
+  }
+  return dir;
+}
+
+/** 读 jsonl：损坏行跳过，不能让整个列表或时间线挂掉。 */
+function readJsonlSafe(file) {
+  if (!existsSync(file)) return [];
+  let raw = '';
+  try { raw = readFileSync(file, 'utf8'); } catch { return []; }
+  const out = [];
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    try { out.push(JSON.parse(t)); } catch { /* 坏行跳过：一行坏掉不该让整页白屏 */ }
+  }
+  return out;
+}
+
+function roomJsonSafe(file) {
+  if (!existsSync(file)) return null;
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+/** 无调试口席位：读当前题面。pending 只含本人该看的题面，不含 driverId。 */
+export function readManualPending(sessionsRoot, id) {
+  const dir = resolveRoomDir(sessionsRoot, id);
+  const meta = roomJsonSafe(join(dir, 'meta.json'));
+  if (!meta) {
+    const err = new Error(`房间不存在或缺少 meta.json：${id}`);
+    err.status = 404;
+    err.code = 'room-not-found';
+    throw err;
+  }
+  // 本人席位只给「说话就够」的形式：圆桌与直聊。
+  // 狼人杀题面含夜间私密身份与指认目标，不能经公开面板带出。
+  if (!MANUAL_FORMAT_IDS.includes(meta.rulesetId)) return { pending: null };
+  const p = roomJsonSafe(join(dir, 'manual', 'pending.json'));
+  if (!p) return { pending: null };
+  return {
+    pending: {
+      actionId: p.actionId ?? null,
+      actorId: p.actorId ?? null,
+      round: p.round ?? null,
+      phase: p.phase ?? null,
+      prompt: typeof p.prompt === 'string' ? p.prompt : '',
+      createdAt: p.createdAt ?? null,
+    },
+  };
+}
+
+/** 本人席位提交：只接受当前 pending 的 actionId/actorId，防止旧页面覆盖新一轮。 */
+export function submitManualSpeak(sessionsRoot, input = {}) {
+  const roomId = input.roomId;
+  const actorId = input.actorId;
+  const actionId = input.actionId;
+  const content = String(input.content ?? '').trim();
+  if (!roomId || !actorId || !actionId) {
+    const err = new Error('roomId、actorId、actionId 都必填');
+    err.status = 400; err.code = 'bad-manual-action'; err.field = 'roomId';
+    throw err;
+  }
+  if (!content) {
+    const err = new Error('发言内容不能为空');
+    err.status = 400; err.code = 'empty-speech'; err.field = 'content';
+    throw err;
+  }
+  if (content.length > 8000) {
+    const err = new Error('发言内容超过 8000 字');
+    err.status = 400; err.code = 'speech-too-long'; err.field = 'content';
+    throw err;
+  }
+  const dir = resolveRoomDir(sessionsRoot, roomId);
+  const meta = roomJsonSafe(join(dir, 'meta.json'));
+  if (!meta) {
+    const err = new Error(`房间不存在或缺少 meta.json：${roomId}`);
+    err.status = 404; err.code = 'room-not-found';
+    throw err;
+  }
+  if (!MANUAL_FORMAT_IDS.includes(meta.rulesetId)) {
+    const err = new Error('本人席位只支持圆桌与直聊');
+    err.status = 400; err.code = 'manual-not-supported';
+    throw err;
+  }
+  const pending = roomJsonSafe(join(dir, 'manual', 'pending.json'));
+  if (!pending) {
+    const err = new Error('当前没有轮到本人席位，或 pending 已被处理');
+    err.status = 409; err.code = 'no-manual-pending';
+    throw err;
+  }
+  if (pending.actionId !== actionId || pending.actorId !== actorId) {
+    const err = new Error('这不是当前这一轮的题面，请刷新后再提交');
+    err.status = 409; err.code = 'stale-manual-turn';
+    throw err;
+  }
+  const manualDir = join(dir, 'manual');
+  mkdirSync(manualDir, { recursive: true });
+  // wx：两个标签页同时提交时只有一个能创建 action，另一个收到 409，不互相覆盖。
+  try {
+    writeFileSync(join(manualDir, 'action.json'), `${JSON.stringify({
+      actionId,
+      actorId,
+      content,
+      submittedAt: new Date().toISOString(),
+    }, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if (error?.code === 'EEXIST') {
+      const err = new Error('这一轮已经有人提交过，请刷新等待房间推进');
+      err.status = 409; err.code = 'manual-already-submitted';
+      throw err;
+    }
+    throw error;
+  }
+  return { ok: true, actionId, actorId };
+}
+
+/** 公开事件投影：只保留 audience==='all'，且剥掉 internalPatch。 */
+function publicEvent(e) {
+  if (!e || typeof e !== 'object') return null;
+  if (e.audience !== 'all') return null;
+  const payload = { ...(e.payload ?? {}) };
+  delete payload.internalPatch;
+  return {
+    seq: e.seq ?? null,
+    at: e.at ?? null,
+    type: e.type ?? null,
+    actorId: e.actorId ?? null,
+    round: e.round ?? null,
+    phase: e.phase ?? null,
+    payload,
+  };
+}
+
+/** 列表：只认目录名合法、有 meta.json 的房间；坏目录跳过，不 500。 */
+export function listRooms(sessionsRoot) {
+  const root = join(sessionsRoot, 'rooms');
+  if (!existsSync(root)) return [];
+  let entries = [];
+  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
+  const rooms = [];
+  for (const ent of entries) {
+    if (!ent.isDirectory()) continue;
+    if (!ROOM_ID_PATTERN.test(ent.name)) continue;
+    const meta = roomJsonSafe(join(root, ent.name, 'meta.json'));
+    if (!meta) continue;
+    const events = readJsonlSafe(join(root, ent.name, 'events.jsonl'));
+    const last = events.length ? events[events.length - 1] : null;
+    const formMeta = getRoomFormat(meta.rulesetId);
+    rooms.push({
+      id: ent.name,
+      topic: meta.topic ?? null,
+      rulesetId: meta.rulesetId ?? null,
+      // 形式名：列表要能一眼看出这是圆桌还是直聊，不用点进详情；旧房间查不到时退回 id
+      format: formMeta
+        ? { id: formMeta.id, name: formMeta.name, tagline: formMeta.tagline }
+        : { id: meta.rulesetId ?? null, name: meta.rulesetId ?? null, tagline: null },
+      createdAt: meta.createdAt ?? null,
+      participants: Array.isArray(meta.participants) ? meta.participants.length : 0,
+      // 只暴露座位显示名，不暴露 driverId
+      participantNames: Array.isArray(meta.participants)
+        ? meta.participants.map((p) => p?.name ?? p?.id ?? null).filter(Boolean)
+        : [],
+      events: events.length,
+      lastType: last?.type ?? null,
+      lastAt: last?.at ?? null,
+    });
+  }
+  rooms.sort((a, b) => {
+    const ta = a.createdAt ?? 0;
+    const tb = b.createdAt ?? 0;
+    if (tb !== ta) return tb - ta;
+    return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0);
+  });
+  return rooms;
+}
+
+/** 详情：公开事件 + 脱敏 meta + turns 元数据。 */
+export function readRoom(sessionsRoot, id) {
+  const dir = resolveRoomDir(sessionsRoot, id);
+  const meta = roomJsonSafe(join(dir, 'meta.json'));
+  if (!meta) {
+    const err = new Error(`房间不存在或缺少 meta.json：${id}`);
+    err.status = 404;
+    err.code = 'room-not-found';
+    throw err;
+  }
+  const eventsPath = join(dir, 'events.jsonl');
+  if (!existsSync(eventsPath)) {
+    const err = new Error(`房间缺少 events.jsonl：${id}`);
+    err.status = 404;
+    err.code = 'room-events-missing';
+    throw err;
+  }
+  const events = readJsonlSafe(eventsPath).map(publicEvent).filter(Boolean);
+  const turns = readJsonlSafe(join(dir, 'turns.jsonl')).map((t) => ({
+    at: t.at ?? null,
+    round: t.round ?? null,
+    phase: t.phase ?? null,
+    actorId: t.actorId ?? null,
+    // 驱动映射属于主持人信息：公开 API 一律 null，避免把「谁扮演谁」公开
+    driverId: null,
+    sessionId: t.sessionId ?? null,
+    taskId: t.taskId ?? null,
+    accepted: t.accepted ?? false,
+    actionType: t.actionType ?? null,
+    attempt: t.attempt ?? null,
+    error: t.error ?? null,
+  }));
+  const formMeta = getRoomFormat(meta.rulesetId);
+  return {
+    room: {
+      id,
+      topic: meta.topic ?? null,
+      rulesetId: meta.rulesetId ?? null,
+      // 形式名给页头用：标题旁边写清「这是直聊还是圆桌」
+      format: formMeta
+        ? { id: formMeta.id, name: formMeta.name, tagline: formMeta.tagline }
+        : { id: meta.rulesetId ?? null, name: meta.rulesetId ?? null, tagline: null },
+      createdAt: meta.createdAt ?? null,
+      // 轮次配置：房间页显示「讨论 N 轮 + 复盘 M 轮」；旧房间没有就返回空对象
+      config: meta.config && typeof meta.config === 'object' ? meta.config : {},
+      // driverId 不返回：它是主持人信息
+      participants: (Array.isArray(meta.participants) ? meta.participants : []).map((p) => ({
+        id: p.id ?? null,
+        name: p.name ?? null,
+        seat: p.seat ?? null,
+        persona: p.persona ?? null,
+        // 职位是展示信息；旧房间没有这个字段就给空串，页面自己决定怎么显示
+        title: p.title ?? '',
+      })),
+    },
+    events,
+    turns,
+  };
+}
+
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -327,10 +674,98 @@ export function createPanelServer(opts) {
   const locks = new Map();
   /** 正在续跑的会话目录。与 locks 的区别：locks 让后来的排队，这里让后来的直接 409。 */
   const resuming = new Set();
+  /** 面板里创建并正在后台跑的房间；已结束的会从这里移除，历史仍在磁盘上。 */
+  const roomRuns = new Map();
+
+  /**
+   * 单轮硬上限（毫秒）。默认 12 分钟：小于「10 分钟 × 2 次重试」的最坏情况，
+   * 又大于一次正常生成。可用环境变量压短，联调现场卡住时用来快速验证跳过路径。
+   */
+  const readStepTimeoutMs = () => {
+    const raw = Number(process.env.AGENT_COLLAB_STEP_TIMEOUT_MS);
+    if (Number.isFinite(raw) && raw >= 1_000) return Math.min(raw, 60 * 60_000);
+    return 12 * 60_000;
+  };
 
   // ---- 方案 / 团队预设。落盘位置默认跟会话根走，CLI 会显式指到 config/presets.json。
   const driverKindOf = (id) => controller.drivers.find((d) => d.id === id)?.kind ?? null;
   const presets = new PresetStore(opts.presetsPath ?? join(sessionsRoot, '.presets.json'), { log, driverKindOf });
+
+  // ---- V2 阶段 1：成员仓库（config/agents.json）与职位系统（config/roles.json）
+  const configDir = opts.configDir ?? (opts.presetsPath ? dirname(opts.presetsPath) : null);
+  const profileStore = new AgentProfileStore(opts.agentsPath ?? (configDir ? join(configDir, 'agents.json') : join(sessionsRoot, '.agents.json')));
+  const roleManager = new RoleManager(opts.rolesPath ?? (configDir ? join(configDir, 'roles.json') : join(sessionsRoot, '.roles.json')));
+  const teamManager = new TeamManager(opts.teamsPath ?? (configDir ? join(configDir, 'teams.json') : join(sessionsRoot, '.teams.json')));
+
+  /**
+   * V2 阶段 3a：真实驱动 dispatcher —— 把引擎任务交给指定成员的 driver.assign/waitForResult。
+   * 成员不在 controller.drivers（被禁用/未接入）或 health 不通时，明确报 MEMBER_OFFLINE，不假装排队。
+   */
+  async function dispatchEngineTask(task, { signal } = {}) {
+    const driver = (controller.drivers ?? []).find((d) => d.id === task.targetMemberId);
+    const spec = (driverSpecs ?? []).find((d) => d.id === task.targetMemberId);
+    if (!driver) {
+      const why = spec?.enabled === false ? '配置中已禁用' : '未创建对应驱动器（客户端未接入或 kind 不受支持）';
+      throw new EngineError(`成员 ${task.targetMemberId} 当前不可用：${why}`, { status: 503, code: 'MEMBER_OFFLINE' });
+    }
+    let h = null;
+    try { h = await driver.health(); } catch (e) { h = { ok: false, detail: e.message }; }
+    if (!h || h.ok !== true) {
+      throw new EngineError(`成员 ${task.targetMemberId} 离线：${h?.detail ?? '探活失败'}`, { status: 503, code: 'MEMBER_OFFLINE' });
+    }
+    const sid = task.sessionId && /^[\p{L}\p{N}_-]{1,80}$/u.test(task.sessionId) ? task.sessionId : '_formation_engine';
+    const outputPath = join(sessionsRoot, sid, 'artifacts', `${task.taskId}.md`);
+    mkdirSync(dirname(outputPath), { recursive: true });
+    const brief = task.context ? `${task.prompt}\n\n【任务背景与约束】\n${task.context}` : task.prompt;
+    const driverTask = {
+      taskId: task.taskId, title: task.title, brief, outputPath,
+      acceptance: { minBytes: 1 }, deadlineMs: task.timeoutMs, requiredCapabilities: [],
+    };
+    const handle = await driver.assign(driverTask);
+    if (signal?.aborted) { try { await driver.abort(handle); } catch { /* ignore */ } }
+    const poll = await waitForResult(driver, handle, {
+      timeoutMs: task.timeoutMs, intervalMs: 200,
+      onTick: () => { if (signal?.aborted) { try { driver.abort(handle); } catch { /* ignore */ } } },
+    });
+    if (normalizeDriverStatus(poll?.status) !== 'done') {
+      throw new EngineError(poll?.message ?? '成员执行失败', { status: 502, code: 'MEMBER_FAILED' });
+    }
+    let artifactText = '';
+    const artifactPath = poll?.artifactPath ?? outputPath;
+    try { artifactText = readFileSync(artifactPath, 'utf8'); } catch { /* 无产物也可以返回聊天文本 */ }
+    const text = String(poll?.text ?? poll?.message ?? '').trim();
+    const output = [text, artifactText].filter(Boolean).join('\n\n---\n\n') || '（成员未返回内容）';
+    return { output, artifacts: [artifactPath], meta: { driverId: driver.id, elapsedMs: poll?.elapsedMs ?? null } };
+  }
+
+  const taskEngine = new TaskEngine({
+    path: opts.enginePath ?? join(sessionsRoot, '.formation', 'tasks.json'),
+    dispatcher: dispatchEngineTask,
+    defaultTimeoutMs: opts.engineTimeoutMs ?? 300000,
+    maxHelpDepth: opts.maxHelpDepth,
+    maxHelpCount: opts.maxHelpCount,
+    approvalTimeoutMs: opts.approvalTimeoutMs,
+    onEvent: (ev) => {
+      try { hub.broadcast('formation.task', ev); } catch { /* SSE 失败不影响任务 */ }
+      try { workflowManager?.tick().catch(() => {}); } catch { /* 工作流推进失败不影响任务 */ }
+      if (ev.type === 'task.transition' && ['failed', 'timeout'].includes(ev.to)) {
+        try {
+          Promise.resolve(controller.notifier?.send?.({
+            kind: 'failed', title: `求助任务失败：${ev.title || ev.taskId}`,
+            text: `成员 ${ev.targetMemberId} 执行未成功（${ev.error || ev.to}）`,
+            meta: { taskId: ev.taskId, sessionId: ev.sessionId },
+          })).catch(() => {});
+        } catch { /* 通知失败不影响任务 */ }
+      }
+    },
+  });
+  // 成员清单以 collab.json 原始 drivers 为准（含 enabled:false 的成员，面板要能看到「已禁用/离线」）。
+  // 测试里没传 driverSpecs 时退回 controller.drivers 反推，不新造 ID。
+  const driverSpecs = Array.isArray(opts.driverSpecs)
+    ? opts.driverSpecs
+    : controller.drivers.map((d) => ({ id: d.id, kind: d.kind, cost: d.cost, capabilities: d.capabilities ?? {}, enabled: true }));
+  /** 本进程内真实探活成功过的最近时间（ISO），只增不编。 */
+  const lastConnectedAt = new Map();
 
   // ---- S1 工作台：GUI 派单锁 / SSE bus / 后台任务登记（编排核心零改动）
   const hub = new SseHub({ pingMs: opts.ssePingMs ?? 15000, log });
@@ -346,6 +781,8 @@ export function createPanelServer(opts) {
     log,
     onChange: (run) => hub.broadcast('agentTasks.updated', { runId: run.id, progress: run.progress }),
   });
+  // 成员 ↔ 对话绑定：落服务端，浏览器 localStorage 只当缓存（端口顺延/换浏览器都不该掉）
+  const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join(sessionsRoot, '.member-bindings.json'), { log });
   // 包一层 onEvent：原有回调（CLI 打印等）照常先跑，工作台只追加转发，不改核心。
   const prevEvent = controller.onEvent;
   controller.onEvent = (evt) => {
@@ -411,12 +848,401 @@ export function createPanelServer(opts) {
     log,
   });
 
+  /**
+   * 面板建房：按会议形式创建（圆桌 / 直聊），建房后立即在后台跑。
+   * 驱动映射只留在 meta 与内部事件里；返回给页面的 participants 不带 driverId。
+   */
+  async function startRoomFromPanel(input, req) {
+    const fail = (message, code = 'bad-room-request', field = null) => {
+      const err = new Error(message);
+      err.status = 400;
+      err.code = code;
+      if (field) err.field = field;
+      return err;
+    };
+    const topic = String(input?.topic ?? '').trim();
+    if (!topic) throw fail('议题不能为空', 'empty-topic', 'topic');
+    if (topic.length > 2000) throw fail('议题超过 2000 字', 'topic-too-long', 'topic');
+
+    // 形式先定下来：人数上下限、必填字段、有没有主席和收尾，全部跟着形式走。
+    // 不写死圆桌，是因为直聊（direct）就是「去掉主席、去掉总结轮」的那一版。
+    const rawFormat = String(input?.format ?? input?.rulesetId ?? 'roundtable').trim() || 'roundtable';
+    const form = getRoomFormat(rawFormat);
+    if (!form) throw fail(`不认识的会议形式：${rawFormat}`, 'unknown-format', 'format');
+    if (!form.panelCreate) {
+      throw fail(`${form.name}不能在面板建房${form.cliNote ? `：${form.cliNote}` : ''}`, 'format-not-creatable', 'format');
+    }
+    const ruleset = form.id === 'direct' ? direct : form.id === 'quick' ? quick : roundtable;
+
+    const rawMembers = input?.members;
+    if (!Array.isArray(rawMembers)) throw fail('members 必须是数组', 'bad-members', 'members');
+    if (rawMembers.length < form.minPlayers || rawMembers.length > form.maxPlayers) {
+      throw fail(
+        `${form.name}人数必须是 ${form.minPlayers}–${form.maxPlayers} 人：现在 ${rawMembers.length} 人`,
+        'bad-member-count',
+        'members',
+      );
+    }
+    const names = new Set();
+    const members = rawMembers.map((m, i) => {
+      const name = String(m?.name ?? '').trim();
+      const driverId = String(m?.driverId ?? '').trim();
+      const title = String(m?.title ?? '').trim();
+      if (!name) throw fail(`第 ${i + 1} 位成员缺名字`, 'empty-member-name', `members[${i}].name`);
+      if (name.length > 40) throw fail(`第 ${i + 1} 位成员名字超过 40 字`, 'member-name-too-long', `members[${i}].name`);
+      if (names.has(name)) throw fail(`成员名字重复：${name}`, 'duplicate-member-name', `members[${i}].name`);
+      names.add(name);
+      if (!driverId) throw fail(`第 ${i + 1} 位成员没有选执行者`, 'empty-driver', `members[${i}].driverId`);
+      if (driverId.length > 80) throw fail(`第 ${i + 1} 位成员的执行者 id 过长`, 'driver-too-long', `members[${i}].driverId`);
+      // 职位：圆桌必填（席位卡上得能看出这个人在这张桌前负责什么）；
+      // 直聊没有主席、也不排收尾，职位只是可填可不填的说明，不强求。
+      // 双职位用「·」隔开写在同一格（例如「审查·出方案」），不拆成两个座位。
+      if (form.requiresTitle && !title) {
+        throw fail(`第 ${i + 1} 位成员缺职位（例如：主席、审查、出方案）`, 'empty-title', `members[${i}].title`);
+      }
+      if (title.length > 40) throw fail(`第 ${i + 1} 位成员职位超过 40 字`, 'member-title-too-long', `members[${i}].title`);
+      // 绑定对话：填了就一直用这个对话，不再每轮新开一个。
+      // 只做形状校验；能不能真打开由 driver 在派单时判，开着会不改结论。
+      const conversationId = String(m?.conversationId ?? '').trim();
+      if (conversationId.length > 200) {
+        throw fail(`第 ${i + 1} 位成员的对话 id 过长`, 'conversation-too-long', `members[${i}].conversationId`);
+      }
+      if (conversationId && /[\s\0]/.test(conversationId)) {
+        throw fail(`第 ${i + 1} 位成员的对话 id 不能含空白`, 'bad-conversation-id', `members[${i}].conversationId`);
+      }
+      return { name, driverId, title, conversationId };
+    });
+
+    // 主席位只在有主席的形式里存在，最多一位，且只能坐本人席位。
+    // 主席可选：讨论本身不需要主席也能开（2026-12-07 21:10 定）。
+    let chairIndex = -1;
+    if (form.chair) {
+      const chairIndexes = members.map((m, i) => (m.title === '主席' ? i : -1)).filter((i) => i >= 0);
+      if (chairIndexes.length > 1) {
+        throw fail('主席只能有一位', 'double-chair', 'members');
+      }
+      chairIndex = chairIndexes.length ? chairIndexes[0] : -1;
+      if (chairIndex >= 0 && !isManualDriver(members[chairIndex].driverId)) {
+        throw fail('主席只由本人席位坐（driverId 用 manual），不能挂在其他成员身上', 'chair-not-manual', 'members');
+      }
+    }
+
+    // 字段按形式取：圆桌读 rounds/reviewRounds，直聊只读 passes。
+    let rounds = 2;
+    let reviewRounds = 1;
+    let passes = 1;
+    if (form.id === 'roundtable') {
+      rounds = Number(input?.rounds ?? 2);
+      if (!Number.isInteger(rounds) || rounds < 1 || rounds > 5) {
+        throw fail('讨论轮数必须是 1–5 的整数', 'bad-rounds', 'rounds');
+      }
+      reviewRounds = Number(input?.reviewRounds ?? 1);
+      if (!Number.isInteger(reviewRounds) || reviewRounds < 1 || reviewRounds > 3) {
+        throw fail('总结轮数必须是 1–3 的整数', 'bad-review-rounds', 'reviewRounds');
+      }
+    } else if (form.id === 'direct') {
+      passes = Number(input?.passes ?? 1);
+      if (!Number.isInteger(passes) || passes < 1 || passes > 3) {
+        throw fail('每人发言遍数必须是 1–3 的整数', 'bad-passes', 'passes');
+      }
+    }
+
+
+    // 先探活：建房后第一个成员就不可用会让整局卡死在第一步，不如在入口拒绝。
+    const probes = await controller.probeDrivers();
+    const probeById = new Map(probes.map((p) => [p.id, p]));
+    const known = new Set(controller.drivers.map((d) => d.id));
+    for (const m of members) {
+      if (isManualDriver(m.driverId)) continue;
+      if (!known.has(m.driverId)) {
+        throw fail(`执行者不存在或未启用：${m.driverId}`, 'unknown-driver', 'members');
+      }
+      const p = probeById.get(m.driverId);
+      if (p && p.ok === false) {
+        throw fail(`成员「${m.name}」的执行者当前不可用：${m.driverId}（${String(p.detail ?? '').slice(0, 160)}）`, 'member-unavailable', 'members');
+      }
+    }
+
+    const seed = Number.isInteger(input?.seed) ? (input.seed >>> 0) : (Date.now() % 1000000007);
+    const roomId = makeRoomId({ ruleset: form.id, seed, now: Date.now() });
+    const store = new RoomStore(join(sessionsRoot, 'rooms'));
+    let tick = Date.now();
+    const clock = () => { tick += 1000; return tick; };
+    // 座位编号：主席固定 p0，不占别人的 1..N；其余成员按顺序 p1..pN。
+    // 这样主席不是「第一个座位」，而是桌外的一个位置——他不排进任何一轮讨论，却能随时插话。
+    // 直聊没有主席，所有人就是 1..N。
+    let nextSeat = 1;
+    const participants = members.map((m, i) => {
+      const isChair = i === chairIndex;
+      const seatNo = isChair ? 0 : nextSeat;
+      if (!isChair) nextSeat += 1;
+      return {
+        id: isChair ? 'p0' : `p${seatNo}`,
+        name: m.name,
+        seat: seatNo,
+        persona: `你是 ${m.name}。你只扮演这一个角色，不要替其他成员发言。`,
+        title: m.title,
+        driverId: m.driverId,
+      };
+    });
+    // 圆桌才有总结人：默认主席收尾（p0）；没主席就最后入座的那位。也可显式指定（名字或座位号）。
+    let summarizer = null;
+    if (form.id === 'roundtable') {
+      summarizer = chairIndex >= 0 ? 'p0' : `p${nextSeat - 1}`;
+      const rawSummarizer = input?.summarizer;
+      if (rawSummarizer !== undefined && rawSummarizer !== null && String(rawSummarizer).trim() !== '') {
+        const wanted = String(rawSummarizer).trim();
+        const byName = participants.find((x) => x.name === wanted);
+        if (byName) {
+          summarizer = byName.id;
+        } else {
+          const asSeat = Number(wanted);
+          const bySeat = Number.isInteger(asSeat) ? participants.find((x) => x.seat === asSeat) : null;
+          if (!bySeat) throw fail(`总结人不是本房间成员：${wanted}`, 'bad-summarizer', 'summarizer');
+          summarizer = bySeat.id;
+        }
+      }
+    }
+    // 配置也按形式写：直聊只认 passes（多发一遍就是补缺口），圆桌才写轮次与收尾人。
+    const roomConfig = form.id === 'roundtable'
+      ? { seed, discussionRounds: rounds, reviewRounds, ...(summarizer ? { summarizer } : {}) }
+      : { seed, passes };
+    const runner = new RoomRunner({
+      store,
+      ruleset,
+      agents: new Map(),
+      clock,
+      random: seededRandom(seed),
+      roomId,
+      // 单轮墙钟上限：请求层已经各自带 abort，这里是最后一道「房间必须往下走」的保险
+      stepTimeoutMs: readStepTimeoutMs(),
+      onHeartbeat: (beat) => {
+        const rec = roomRuns.get(roomId);
+        if (!rec) return;
+        rec.lastBeatAt = Date.now();
+        rec.actorId = beat?.actorId ?? rec.actorId;
+        rec.beatKind = beat?.kind ?? null;
+        if (beat?.kind === 'turn.timeout') {
+          rec.timeouts.push({ actorId: beat.actorId ?? null, at: beat.at ?? null, round: beat.round ?? null, phase: beat.phase ?? null });
+        }
+        log({ at: new Date().toISOString(), action: 'room-beat', roomId, ...beat });
+      },
+    });
+    try {
+      runner.start({
+        topic,
+        participants,
+        config: roomConfig,
+      });
+    } catch (error) {
+      if (error?.name === 'RoomEngineError') throw fail(error.message, 'room-create-invalid');
+      throw error;
+    }
+
+    // 房间跑在面板进程里；每个座位一张 workbench 单，manual 座位等本人提交。
+    const roomDir = store.dirOf(roomId);
+    const ledger = new JsonlTurnLedger(roomDir);
+    const host = String(req.headers.host ?? '').trim();
+    const baseUrl = /^[A-Za-z0-9.\-:\[\]]{1,80}$/.test(host) ? `http://${host}` : 'http://127.0.0.1:7788';
+    const client = new WorkbenchHttpClient({ baseUrl });
+    // 没显式指定对话时，按 driver 复用一条已登记的老对话。
+    // 不这么做的话，每轮派单都会在成员的 UI 里新开一个对话：三人三轮的会能开出 9 个
+    // （2026-12-08 那场会就是这样，虞溯看到「千问多开了一堆对话」）。
+    const autoConversation = (driverId) => {
+      try {
+        const list = controller.conversations?.listConversations?.(driverId)?.conversations ?? [];
+        const row = list.find((c) => c.status !== 'revoked');
+        return row?.conversationId ?? null;
+      } catch {
+        return null;
+      }
+    };
+    // 多账号：WorkBuddy 这类成员本机登录多个账号，「当前账号」由 GUI 决定、随时切走。
+    // 建房时探活每个真成员的当前登录账号 + 可见会话，按当前账号解析归属（用户选定 A）：
+    // 绑定会话还在当前账号就用它，不在就复用当前账号一条可见会话；探活失败退回绑定值。
+    // 并行探活，单驱动 8 秒上限，避免建房被某个 GUI 卡住。
+    const resolved = await Promise.all(participants.map(async (p) => {
+      if (isManualDriver(p.driverId)) return { p, conversationId: null, accountKey: null };
+      const member = members[Number(String(p.id).slice(1)) - 1] ?? null;
+      const binding = memberBindings.list().find((b) => b.driverId === p.driverId) ?? null;
+      const driver = controller.drivers.find((d) => d.id === p.driverId) ?? null;
+      const r = await resolveRoomConversation({
+        driver,
+        wantedConversationId: member?.conversationId || binding?.conversationId || null,
+        bindingAccountKey: binding?.accountKey ?? null,
+        fallbackConversationId: autoConversation(p.driverId),
+        probeTimeoutMs: 8000,
+      });
+      return { p, conversationId: r.conversationId, accountKey: r.accountKey, driver };
+    }));
+    const isQuick = form.id === 'quick';
+    for (const { p, conversationId, accountKey, driver } of resolved) {
+      let agent;
+      if (isManualDriver(p.driverId)) {
+        agent = new ManualAgent({ id: p.id, roomDir, ledger, now: clock });
+      } else if (isQuick) {
+        // 快聊：发言走 inline-capture 快通道，不建 workbench 任务、无产物文件、无机器验收。
+        const conversationRef = conversationId
+          ? { driverId: p.driverId, accountKey: accountKey || p.driverId, conversationId }
+          : null;
+        agent = new QuickAgent({
+          id: p.id,
+          driverId: p.driverId,
+          driver,
+          ruleset,
+          ledger,
+          now: clock,
+          conversationRef,
+          captureTimeoutMs: 90_000,
+        });
+      } else {
+        agent = new WorkbenchTaskAgent({
+          id: p.id,
+          driverId: p.driverId,
+          client,
+          ruleset,
+          ledger,
+          now: clock,
+          conversationId,
+          accountKey,
+        });
+      }
+      runner.agents.set(p.id, agent);
+    }
+    const job = runner.run({ maxSteps: DEFAULT_MAX_STEPS[form.id] ?? DEFAULT_MAX_STEPS.roundtable })
+      .then((result) => {
+        log({ at: new Date().toISOString(), action: 'room-finished', roomId, ...result });
+        return result;
+      })
+      .catch((error) => {
+        log({ at: new Date().toISOString(), action: 'room-run-failed', roomId, error: error?.message ?? String(error), code: error?.code ?? null });
+      })
+      .finally(() => { roomRuns.delete(roomId); });
+    roomRuns.set(roomId, {
+      runner,
+      job,
+      startedAt: Date.now(),
+      lastBeatAt: Date.now(),
+      actorId: null,
+      beatKind: null,
+      timeouts: [],
+    });
+
+    return {
+      ok: true,
+      roomId,
+      topic,
+      rulesetId: form.id,
+      // 形式元数据随建房结果回一次：页面不用再单独拉一遍才知道自己刚建的是哪种会
+      format: { id: form.id, name: form.name, tagline: form.tagline },
+      config: roomConfig,
+      participants: participants.map((p) => ({ id: p.id, name: p.name, seat: p.seat, persona: p.persona, title: p.title, bound: Boolean(members[p.seat - 1]?.conversationId) })),
+    };
+  }
+
+  /**
+   * V2 阶段 1：成员仓库实时视图 = collab.json 原始 drivers + 真实探活 + 可选 profile + 控制器运行时负载。
+   * 每次读取都现探活（与 /api/drivers 同源），不用缓存冒充在线。
+   */
+  async function formationAgentList() {
+    const probes = await controller.probeDrivers();
+    const now = new Date().toISOString();
+    for (const p of probes) if (p.ok) lastConnectedAt.set(p.id, now);
+    const stats = typeof controller.runtimeStats === 'function' ? controller.runtimeStats() : null;
+    const runtime = stats
+      ? { loadOf: (id) => stats.load[id] ?? 0, inFlightOf: (id) => stats.inFlight[id] ?? 0 }
+      : null;
+    const agents = buildAgentRegistry({ driverSpecs, probes, profileStore, runtime, lastConnectedAt });
+    return { agents, probedAt: now, profilesPath: profileStore.path };
+  }
+
+  /** 阶段 2 校验/快照共用上下文：当前职位表 + 现探活的成员表（校验时离线成员会出现在 warnings） */
+  async function formationContext() {
+    const { agents } = await formationAgentList();
+    return { roles: roleManager.list(), agents };
+  }
+
+  const workspaceRoot = opts.workspaceRoot ?? resolve(HERE, '..', '..');
+  const workflowManager = new WorkflowManager({
+    path: opts.workflowsPath ?? join(sessionsRoot, '.formation', 'workflows.json'),
+    engine: taskEngine,
+    workspaceRoot,
+  });
+
   async function handleApi(req, res, url) {
     const { pathname } = url;
     const q = url.searchParams;
 
-    if (req.method === 'GET' && pathname === '/api/health') {
-      // pid 供启动器做存活校验：只认端口指纹会在进程将死时误判（复审 Q6）。
+    // ---- 会议厅：建房写接口 + 只读公开面（不带 internal / private / driverId）
+    if (req.method === 'POST' && pathname === '/api/rooms') {
+      const body = await readBody(req);
+      return sendJson(res, 200, await startRoomFromPanel(body, req));
+    }
+    if (req.method === 'GET' && pathname === '/api/rooms') {
+      return sendJson(res, 200, { rooms: listRooms(sessionsRoot) });
+    }
+    if (req.method === 'GET' && pathname === '/api/room-formats') {
+      // 形式清单给页面渲染建房表单：字段范围、人数上下限都在这里，页面不写死
+      return sendJson(res, 200, { formats: ROOM_FORMATS });
+    }
+    if (req.method === 'GET' && pathname === '/api/room') {
+      const roomId = String(q.get('id') ?? '');
+      const detail = readRoom(sessionsRoot, roomId);
+      // 进程内运行态：页面靠它区分「真在生成」和「早就挂了只是文件还停在 running」
+      const live = roomRuns.get(roomId);
+      detail.run = live
+        ? {
+          live: true,
+          startedAt: live.startedAt,
+          ms: Date.now() - live.startedAt,
+          lastBeatAt: live.lastBeatAt ?? null,
+          idleMs: live.lastBeatAt ? Date.now() - live.lastBeatAt : null,
+          actorId: live.actorId ?? null,
+          beatKind: live.beatKind ?? null,
+          timeouts: Array.isArray(live.timeouts) ? live.timeouts.slice() : [],
+        }
+        : { live: false };
+      return sendJson(res, 200, detail);
+    }
+    if (req.method === 'GET' && pathname === '/api/room/manual') {
+      return sendJson(res, 200, readManualPending(sessionsRoot, q.get('id')));
+    }
+    if (req.method === 'POST' && pathname === '/api/room/chair') {
+      // 主席插话：不排队、不占轮次，随时能说一句。只认 p0，别人走这个口一律拒。
+      const body = await readBody(req);
+      const roomId = String(body?.roomId ?? '').trim();
+      const content = String(body?.content ?? '').trim();
+      if (!roomId) return sendJson(res, 400, { error: 'roomId 必填', code: 'bad-room', field: 'roomId' });
+      if (!content) return sendJson(res, 400, { error: '插话内容不能为空', code: 'empty-content', field: 'content' });
+      if (content.length > 4000) return sendJson(res, 400, { error: '插话超过 4000 字', code: 'content-too-long', field: 'content' });
+      const rec = roomRuns.get(roomId);
+      if (!rec) return sendJson(res, 409, { error: '这个房间没在跑（可能已经结束）', code: 'room-not-running' });
+      const chair = rec.runner.state?.internal?.chair ?? null;
+      if (!chair) return sendJson(res, 409, { error: '这个房间没有主席位', code: 'no-chair' });
+      // 用房间自己的规则集提交：圆桌认「主席插话」，直聊没有主席（这里本来也进不来）
+      const ruleset = rec.runner?.ruleset ?? roundtable;
+      const result = submitAction(rec.runner.state, ruleset, chair, { action: 'speak', content }, { now: Date.now(), seq: rec.runner.seq });
+      if (!result.ok) return sendJson(res, 400, { error: result.error ?? '插话被拒', code: result.code ?? 'chair-speak-rejected' });
+      rec.runner.state = result.state;
+      rec.runner.seq = result.nextSeq;
+      if (rec.runner.store) rec.runner.store.append(roomId, result.events);
+      for (const e of result.events) rec.runner.onEvent(e);
+      return sendJson(res, 200, { ok: true, roomId, chair, seq: rec.runner.seq });
+    }
+    if (req.method === 'POST' && pathname === '/api/room/speak') {
+      const body = await readBody(req);
+      return sendJson(res, 200, submitManualSpeak(sessionsRoot, body));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/workbench-conversations') {
+      const limit = Number(q.get('limit') ?? 300);
+      return sendJson(res, 200, readConversationUsage(sessionsRoot, { limit }));
+    }
+    if (req.method === 'GET' && pathname === '/api/fleet') {
+      const limit = Number(q.get('limit') ?? 80);
+      return sendJson(res, 200, readFleet(sessionsRoot, { limit }));
+    }
+    if (req.method === 'GET' && pathname === '/api/health') {      // pid 供启动器做存活校验：只认端口指纹会在进程将死时误判（复审 Q6）。
       return sendJson(res, 200, { ok: true, pid: process.pid, sessionsRoot, at: new Date().toISOString(), lock: lock.snapshot() });
     }
 
@@ -433,8 +1259,24 @@ export function createPanelServer(opts) {
       return;
     }
 
+    // ---- 本次会话的全部产物（v10：不用再去 sessions 目录里翻） ----------------
+    if (req.method === 'GET' && pathname === '/api/artifacts') {
+      const dir = resolveSessionDir(sessionsRoot, q.get('id'));
+      const r = listArtifacts(dir);
+      return sendJson(res, r.status, r.payload);
+    }
+
     if (req.method === 'GET' && pathname === '/api/artifact') {
       const dir = resolveSessionDir(sessionsRoot, q.get('id'));
+      // raw/download 走字节流：图片/PDF 内联，其余附件。文本预览仍走 readArtifactFile。
+      if (q.get('raw') === '1' || q.get('download') === '1') {
+        const rr = readArtifactRaw(dir, q.get('taskId'), { download: q.get('download') === '1', name: q.get('name') });
+        if (rr.headers) {
+          res.writeHead(rr.status, rr.headers);
+          return res.end(rr.body);
+        }
+        return sendJson(res, rr.status, rr.payload);
+      }
       if (q.get('mode') === 'diff') {
         const r = await readTaskDiff(dir, q.get('taskId'));
         return sendJson(res, r.status, r.payload);
@@ -467,6 +1309,296 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       const run = agentTasks.setStatus(String(body.runId ?? ''), String(body.taskId ?? ''), body.status, body.detail);
       return sendJson(res, 200, { ok: true, run });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/member-bindings') {
+      return sendJson(res, 200, { bindings: memberBindings.list(), path: memberBindings.path });
+    }
+    if (req.method === 'POST' && pathname === '/api/member-bindings') {
+      const body = await readBody(req);
+      const row = memberBindings.set(body);
+      log({ at: new Date().toISOString(), action: 'member-binding-saved', driverId: row.driverId, conversationId: row.conversationId });
+      try { hub.broadcast('memberBindings.changed', { driverId: row.driverId }); } catch { /* 通知失败不影响结果 */ }
+      return sendJson(res, 200, { ok: true, binding: row });
+    }
+    if (req.method === 'DELETE' && pathname === '/api/member-bindings') {
+      const driverId = q.get('driver') ?? '';
+      const gone = memberBindings.clear(driverId);
+      log({ at: new Date().toISOString(), action: 'member-binding-cleared', driverId, existed: gone });
+      try { hub.broadcast('memberBindings.changed', { driverId }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true, existed: gone });
+    }
+
+    // ---- V2 阶段 1：成员仓库 / 职位系统 ---------------------------------------
+    if (req.method === 'GET' && pathname === '/api/formation/agents') {
+      const view = await formationAgentList();
+      return sendJson(res, 200, { ok: true, ...view });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/agents/test') {
+      const body = await readBody(req);
+      const id = String(body.id ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '成员 id 必填', field: 'id' });
+      if (!driverSpecs.some((d) => d.id === id)) return sendJson(res, 404, { error: `没有这个成员：${id}`, field: 'id' });
+      const view = await formationAgentList();
+      const agent = view.agents.find((a) => a.id === id);
+      const reachable = Boolean(agent && (agent.status === 'connected' || agent.status === 'busy'));
+      log({ at: new Date().toISOString(), action: 'formation-agent-test', driverId: id, reachable, status: agent?.status ?? null });
+      return sendJson(res, 200, {
+        ok: reachable, id, status: agent?.status ?? 'unknown', detail: agent?.healthDetail ?? null, probedAt: view.probedAt,
+        note: '探活=真实调用成员驱动的 health() 检查连通性，不等于发送测试消息；不修改成员配置',
+      });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/agents/profile') {
+      const body = await readBody(req);
+      const id = String(body.id ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '成员 id 必填', field: 'id' });
+      if (!driverSpecs.some((d) => d.id === id)) return sendJson(res, 404, { error: `没有这个成员：${id}`, field: 'id' });
+      const profile = profileStore.set(id, body);
+      log({ at: new Date().toISOString(), action: 'formation-agent-profile-saved', driverId: id });
+      try { hub.broadcast('formation.changed', { kind: 'agent', id }); } catch { /* 通知失败不影响保存 */ }
+      return sendJson(res, 200, { ok: true, id, profile });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/roles') {
+      return sendJson(res, 200, { ok: true, roles: roleManager.list(), rolesPath: roleManager.path });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/roles') {
+      const body = await readBody(req);
+      const role = roleManager.upsert(body);
+      log({ at: new Date().toISOString(), action: 'formation-role-saved', roleId: role.id });
+      try { hub.broadcast('formation.changed', { kind: 'role', id: role.id }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true, role });
+    }
+    if (req.method === 'DELETE' && pathname === '/api/formation/roles') {
+      const id = String(q.get('id') ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '职位 id 必填', field: 'id' });
+      const gone = roleManager.remove(id);
+      if (!gone) return sendJson(res, 404, { error: `职位不存在：${id}`, field: 'id' });
+      log({ at: new Date().toISOString(), action: 'formation-role-deleted', roleId: id });
+      try { hub.broadcast('formation.changed', { kind: 'role', id }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true, id });
+    }
+
+    // ---- V2 阶段 2：编队模板/草稿、合法性校验、单次任务快照 -----------------------
+    if (req.method === 'GET' && pathname === '/api/formation/teams') {
+      return sendJson(res, 200, { ok: true, teams: teamManager.list(), teamsPath: teamManager.path });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/teams') {
+      const body = await readBody(req);
+      const prev = body.id ? teamManager.get(String(body.id).toLowerCase()) : null;
+      const candidate = normalizeTeam(body, prev);
+      const strict = body.status === 'template' || body.strict === true;
+      const ctx = await formationContext();
+      const validation = validateTeam(candidate, { ...ctx, mode: strict ? 'template' : 'draft' });
+      if (!validation.ok) {
+        return sendJson(res, 422, { ok: false, error: `编队校验未通过：${validation.errors.map((e) => e.message).join('；')}`, code: 'formation-invalid', validation });
+      }
+      const team = teamManager.upsert(body);
+      log({ at: new Date().toISOString(), action: 'formation-team-saved', teamId: team.id, version: team.version, status: team.status });
+      try { hub.broadcast('formation.changed', { kind: 'team', id: team.id }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true, team, validation });
+    }
+    if (req.method === 'DELETE' && pathname === '/api/formation/teams') {
+      const id = String(q.get('id') ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '编队 id 必填', field: 'id' });
+      const gone = teamManager.remove(id);
+      if (!gone) return sendJson(res, 404, { error: `编队不存在：${id}`, field: 'id' });
+      log({ at: new Date().toISOString(), action: 'formation-team-deleted', teamId: id });
+      try { hub.broadcast('formation.changed', { kind: 'team', id }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true, id });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/teams/clone') {
+      const body = await readBody(req);
+      const copy = teamManager.cloneTeam(String(body.srcId ?? '').trim(), { name: body.name });
+      log({ at: new Date().toISOString(), action: 'formation-team-cloned', srcId: String(body.srcId ?? ''), teamId: copy.id });
+      try { hub.broadcast('formation.changed', { kind: 'team', id: copy.id }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true, team: copy });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/teams/captain') {
+      const body = await readBody(req);
+      const team = teamManager.setCaptain(String(body.teamId ?? body.id ?? '').trim(), String(body.slotId ?? '').trim());
+      log({ at: new Date().toISOString(), action: 'formation-team-captain', teamId: team.id, slotId: String(body.slotId ?? '') });
+      try { hub.broadcast('formation.changed', { kind: 'team', id: team.id }); } catch { /* 同上 */ }
+      return sendJson(res, 200, { ok: true, team });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/teams/validate') {
+      const body = await readBody(req);
+      const prev = body.team?.id || body.teamId ? teamManager.get(String(body.team?.id ?? body.teamId).toLowerCase()) : null;
+      const target = body.team ? normalizeTeam(body.team, prev) : prev ?? teamManager.get(String(body.teamId ?? '').toLowerCase());
+      if (!target) return sendJson(res, 404, { error: `编队不存在：${body.teamId ?? body.team?.id ?? '(空)'}`, field: 'teamId' });
+      const ctx = await formationContext();
+      const mode = body.mode === 'snapshot' || body.mode === 'template' ? 'snapshot' : target.status === 'template' ? 'template' : 'draft';
+      const validation = validateTeam(target, { ...ctx, mode });
+      return sendJson(res, 200, { ok: validation.ok, validation, mode });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/snapshots') {
+      const sessionId = String(q.get('sessionId') ?? '').trim();
+      if (sessionId) {
+        const snapshot = readFormationSnapshot(sessionsRoot, sessionId);
+        if (!snapshot) return sendJson(res, 404, { error: `该会话没有编队快照：${sessionId}`, field: 'sessionId' });
+        return sendJson(res, 200, { ok: true, snapshot, history: readFormationHistory(sessionsRoot, sessionId) });
+      }
+      return sendJson(res, 200, { ok: true, snapshots: listFormationSnapshots(sessionsRoot, Number(q.get('limit') ?? 60)) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/snapshots') {
+      const body = await readBody(req);
+      const sessionId = String(body.sessionId ?? '').trim();
+      if (!sessionId) return sendJson(res, 400, { error: 'sessionId 必填', field: 'sessionId' });
+      let team = null;
+      if (body.team && typeof body.team === 'object') {
+        team = normalizeTeam(body.team, body.team.id ? teamManager.get(String(body.team.id).toLowerCase()) : null);
+      } else if (body.teamId) {
+        team = teamManager.get(String(body.teamId).trim());
+        if (!team) return sendJson(res, 404, { error: `编队不存在：${body.teamId}`, field: 'teamId' });
+      } else {
+        return sendJson(res, 400, { error: 'teamId 或 team 必填', field: 'teamId' });
+      }
+      const ctx = await formationContext();
+      const validation = validateTeam(team, { ...ctx, mode: 'snapshot' });
+      if (!validation.ok) {
+        return sendJson(res, 422, { ok: false, error: `任务编队校验未通过：${validation.errors.map((e) => e.message).join('；')}`, code: 'formation-invalid', validation });
+      }
+      const created = createFormationSnapshot({ sessionsRoot, sessionId, team, roles: ctx.roles, agents: ctx.agents, label: body.label, reason: body.reason ?? 'panel' });
+      log({ at: new Date().toISOString(), action: 'formation-snapshot-created', sessionId, teamId: team.id, revision: created.revision });
+      return sendJson(res, 200, { ok: true, ...created, validation });
+    }
+
+    // ---- V2 阶段 3a：任务引擎（MCP 求助闭环后端）---------------------------------
+    if (req.method === 'GET' && pathname === '/api/formation/engine/roster') {
+      const sessionId = String(q.get('sessionId') ?? '').trim();
+      const view = await formationAgentList();
+      let snapshot = null;
+      if (sessionId) { try { snapshot = readFormationSnapshot(sessionsRoot, sessionId); } catch { snapshot = null; } }
+      return sendJson(res, 200, {
+        ok: true,
+        snapshot: snapshot ? { revision: snapshot.revision, captainSlotId: snapshot.captainSlotId, formationName: snapshot.formationName, slots: snapshot.slots.map((s) => ({ slotId: s.slotId, roleId: s.roleId, roleName: s.roleName, memberId: s.memberId, memberName: s.member?.name ?? null, isCaptain: Boolean(s.isCaptain) })) } : null,
+        agents: view.agents.map((a) => ({ id: a.id, name: a.name, kind: a.kind, status: a.status, statusLabel: a.statusLabel, capabilities: a.capabilities, allowedRoles: a.allowedRoles, healthDetail: a.healthDetail })),
+        roles: roleManager.list().map((r) => ({ id: r.id, name: r.name, preset: Boolean(r.preset), requiredCapabilities: r.requiredCapabilities })),
+        modes: listCollabModes(),
+        stats: taskEngine.stats(),
+      });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/engine/stats') {
+      return sendJson(res, 200, { ok: true, ...taskEngine.stats() });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/engine/approve') {
+      const body = await readBody(req);
+      const id = String(body.id ?? body.taskId ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
+      const r = taskEngine.approve(id, { decision: body.decision, by: body.by || 'user', note: body.note ?? null });
+      log({ at: new Date().toISOString(), action: 'engine-approve', taskId: id, approved: r.approved, by: body.by || 'user' });
+      return sendJson(res, 200, { ok: true, ...r });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/engine/ask') {
+      const body = await readBody(req);
+      const r = taskEngine.ask({
+        idempotencyKey: body.idempotencyKey, requesterId: body.requesterId, sessionId: body.sessionId,
+        targetMemberId: body.targetMemberId, targetRoleId: body.targetRoleId,
+        title: body.title, prompt: body.prompt, context: body.context,
+        timeoutMs: body.timeoutMs, maxAttempts: body.maxAttempts,
+        parentTaskId: body.parentTaskId, requiresApproval: body.requiresApproval, approvalTimeoutMs: body.approvalTimeoutMs,
+      });
+      log({ at: new Date().toISOString(), action: 'engine-ask', taskId: r.task.taskId, deduplicated: r.deduplicated, target: r.task.targetMemberId });
+      if (body.waitMs !== undefined) {
+        const waitMs = Math.max(0, Math.min(Number(body.waitMs) || 0, 600000));
+        await taskEngine.waitFor(r.task.taskId, { timeoutMs: waitMs });
+        return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: taskEngine.get(r.task.taskId), result: taskEngine.getResult(r.task.taskId, { limit: body.limit ?? 4000 }) });
+      }
+      return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: r.task });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/engine/tasks') {
+      return sendJson(res, 200, { ok: true, tasks: taskEngine.list({ status: q.get('status') || undefined, sessionId: q.get('sessionId') || undefined, memberId: q.get('memberId') || undefined, limit: q.get('limit') || undefined }) });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/engine/task') {
+      const id = String(q.get('id') ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
+      const task = taskEngine.get(id);
+      if (!task) return sendJson(res, 404, { error: `任务不存在：${id}`, field: 'id' });
+      return sendJson(res, 200, { ok: true, task });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/engine/result') {
+      const id = String(q.get('id') ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
+      return sendJson(res, 200, { ok: true, ...taskEngine.getResult(id, { offset: q.get('offset') ?? 0, limit: q.get('limit') ?? 4000 }) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/engine/cancel') {
+      const body = await readBody(req);
+      const id = String(body.id ?? body.taskId ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
+      const r = taskEngine.cancel(id, { by: body.by || 'panel' });
+      return sendJson(res, 200, { ok: true, ...r });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/engine/retry') {
+      const body = await readBody(req);
+      const id = String(body.id ?? body.taskId ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
+      const r = taskEngine.retry(id, { by: body.by || 'panel' });
+      return sendJson(res, 200, { ok: true, ...r });
+    }
+
+    // ---- V2 阶段 4b/5：协作工作流（模式 A–D）+ 独立审查/返工 + 机器验收 ---------------
+    if (req.method === 'GET' && pathname === '/api/formation/workflows') {
+      await workflowManager.tick().catch(() => {});
+      return sendJson(res, 200, { ok: true, workflows: workflowManager.list({ sessionId: q.get('sessionId') || undefined, status: q.get('status') || undefined, mode: q.get('mode') || undefined, limit: q.get('limit') || undefined }) });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/workflows') {
+      const body = await readBody(req);
+      const wf = workflowManager.create({ mode: body.mode, sessionId: body.sessionId, objective: body.objective, config: body.config, requesterId: body.requesterId });
+      log({ at: new Date().toISOString(), action: 'workflow-created', workflowId: wf.workflowId, mode: wf.mode });
+      return sendJson(res, 200, { ok: true, workflow: wf });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/workflows/get') {
+      const id = String(q.get('id') ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '工作流 id 必填', field: 'id' });
+      await workflowManager.tick(id).catch(() => {});
+      const wf = workflowManager.get(id);
+      if (!wf) return sendJson(res, 404, { error: `工作流不存在：${id}`, field: 'id' });
+      return sendJson(res, 200, { ok: true, workflow: wf });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/workflows/confirm') {
+      const body = await readBody(req);
+      const wf = workflowManager.confirm(String(body.id ?? body.workflowId ?? '').trim(), { approved: typeof body.approved === 'boolean' ? body.approved : undefined, by: body.by || 'user', note: body.note ?? null, executionSteps: body.executionSteps });
+      log({ at: new Date().toISOString(), action: 'workflow-confirmed', workflowId: wf.workflowId, approved: Boolean(body.approved) });
+      return sendJson(res, 200, { ok: true, workflow: wf });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/workflows/decide') {
+      const body = await readBody(req);
+      const r = workflowManager.decide(String(body.id ?? body.workflowId ?? '').trim(), { action: body.action, by: body.by || 'user' });
+      log({ at: new Date().toISOString(), action: 'workflow-decided', workflowId: r.workflow.workflowId, decision: body.action });
+      return sendJson(res, 200, { ok: true, ...r });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/machine-check') {
+      const body = await readBody(req);
+      const checkRes = await runMachineChecks(body.checks ?? [], { cwd: body.cwd || workspaceRoot, workspaceRoot, timeoutMs: body.timeoutMs });
+      log({ at: new Date().toISOString(), action: 'machine-check', count: Array.isArray(body.checks) ? body.checks.length : 0, ok: checkRes.ok, commands: (body.checks ?? []).map((c) => (typeof c === 'string' ? c : c?.command)).slice(0, 10) });
+      return sendJson(res, 200, { ok: true, check: checkRes });
+    }
+    // ---- V2 阶段 6：表现统计 / 智能选成员 / 编队对比 / 整体验收报告 --------------
+    if (req.method === 'GET' && pathname === '/api/formation/performance') {
+      const perf = computePerformance(taskEngine.list({ limit: 200 }));
+      return sendJson(res, 200, { ok: true, performance: perf });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/select-members') {
+      const body = await readBody(req);
+      const allowed = Array.isArray(body.candidates) ? body.candidates.map(String) : null;
+      const { agents: allAgents } = await formationAgentList();
+      const candidates = (allAgents ?? []).filter((a) => (allowed ? allowed.includes(a.memberId ?? a.id) : true));
+      const pickRes = suggestMembers({ capabilities: body.capabilities, keywords: body.keywords, roleId: body.roleId, limit: body.limit }, candidates, computePerformance(taskEngine.list({ limit: 200 })));
+      return sendJson(res, 200, { ok: true, ...pickRes });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/teams/compare') {
+      const body = await readBody(req);
+      const a = body.teamA ?? (body.teamAId ? teamManager.get(String(body.teamAId).toLowerCase()) : null);
+      const b = body.teamB ?? (body.teamBId ? teamManager.get(String(body.teamBId).toLowerCase()) : null);
+      if (!a || !b) return sendJson(res, 400, { ok: false, error: '需要 teamA/teamB 或 teamAId/teamBId', code: 'BAD_COMPARE_INPUT' });
+      const result = compareTeams(a, b, computePerformance(taskEngine.list({ limit: 200 })));
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/acceptance-report') {
+      await workflowManager.tick().catch(() => {});
+      const report = buildAcceptanceReport({ workflows: workflowManager.list({ limit: 200 }), tasks: taskEngine.list({ limit: 200 }), teams: teamManager.list() });
+      const reportPath = join(sessionsRoot, '.formation', 'acceptance-report.md');
+      try { const { mkdirSync: _mk, writeFileSync: _wf } = await import('node:fs'); _mk(join(sessionsRoot, '.formation'), { recursive: true }); _wf(reportPath, report, 'utf8'); } catch { /* 落盘失败仍返回内容 */ }
+      return sendJson(res, 200, { ok: true, report, reportPath });
     }
 
     // ---- 方案 / 团队预设 -------------------------------------------------
@@ -548,6 +1680,57 @@ export function createPanelServer(opts) {
       const probes = Object.fromEntries((await controller.probeDrivers()).map((p) => [p.id, p]));
       const gates = evaluateGates(plan, { health: probes, confirms: presets.gateConfirms() });
       return sendJson(res, 200, { planId: plan.id, teamId: team?.id ?? null, sample, gates, ...out });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/conversations') {
+      const driverId = String(q.get('driver') ?? '').trim();
+      if (!driverId) return sendJson(res, 400, { error: 'driver 必填（例如 workbuddy-ui）', field: 'driver' });
+      const driver = controller.drivers.find((d) => d.id === driverId);
+      if (!driver) return sendJson(res, 404, { error: `没有这个成员：${driverId}`, field: 'driver' });
+      if (typeof driver.listConversations !== 'function') {
+        return sendJson(res, 400, { error: `${driverId} 不支持读取会话列表`, field: 'driver' });
+      }
+      try {
+        const live = await driver.listConversations();
+        if (!live?.ok) return sendJson(res, 200, { ok: false, error: live?.error ?? '读取会话列表失败' });
+        const snapshot = controller.listConversations(live.accountKey);
+        const registered = new Map(snapshot.conversations.map((c) => [c.conversationId, c]));
+        const conversations = (live.conversations ?? []).map((c) => {
+          const row = registered.get(c.conversationId);
+          return {
+            ...c,
+            accountKey: live.accountKey,
+            accountEpoch: snapshot.epoch,
+            status: row?.status ?? 'active',
+            registered: Boolean(row),
+          };
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          driverId,
+          accountKey: live.accountKey,
+          accountName: live.accountName ?? null,
+          epoch: snapshot.epoch,
+          // 驱动可以说明「为什么只列出这几条」（例如千问只能读当前对话）
+          ...(live.note ? { note: live.note } : {}),
+          conversations,
+        });
+      } catch (error) {
+        return sendJson(res, 502, { ok: false, error: error?.message ?? String(error) });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/conversations/switch') {
+      const body = await readBody(req);
+      const accountKey = String(body.accountKey ?? '').trim();
+      if (!accountKey) return sendJson(res, 400, { error: 'accountKey 必填', field: 'accountKey' });
+      try {
+        const result = controller.switchAccount(accountKey, body.reason);
+        try { hub.broadcast('conversations.changed', { accountKey: result.accountKey, epoch: result.epoch }); } catch { /* 通知失败不影响切号 */ }
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (error) {
+        return sendJson(res, 400, { error: error?.message ?? String(error), field: error?.field ?? 'accountKey' });
+      }
     }
 
     if (req.method === 'POST' && pathname === '/api/dispatch') {
@@ -744,9 +1927,9 @@ export function createPanelServer(opts) {
       try {
         // 续跑也登记为一次执行，/api/job 才看得到「批准之后又在跑」
         jobs.start({ sessionId: resumeSessionId, dir, taskCount: taskIds.length, taskIds, gui: null, driverId: null });
-        // 任务写了「由哪个位置做」时，续跑沿用派单时的位置对应关系，批准后重跑不换人
+        // 任务写了「由哪个位置做」或显式指定成员时，续跑沿用派单时的对应关系，批准后重跑不换人
         const sessionTasks = readJsonSafe(join(dir, 'tasks.json')) ?? [];
-        const hasRole = sessionTasks.some((t) => t?.role);
+        const hasPreference = sessionTasks.some((t) => t?.role || t?.preferredDriverId);
         const resumeHooks = activityHooks();
         const result = await withLock(dir, () => controller.resume({
           sessionDir: dir,
@@ -757,7 +1940,7 @@ export function createPanelServer(opts) {
             note: body.note ?? null,
           })),
           hooks: resumeHooks,
-          ...(hasRole ? { driverId: rolePreferenceOfTask } : {}),
+          ...(hasPreference ? { driverId: rolePreferenceOfTask } : {}),
         }));
         // 决定落定之后再记：续跑抛错时有没有生效说不清，不能先记成「已批准」
         for (const taskId of taskIds) {

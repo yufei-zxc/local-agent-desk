@@ -27,7 +27,9 @@
     "sendButton": { "ariaLabel": "发送" },
     "newTaskButton": { "text": "新建任务" },
     "stopButton": { "ariaLabel": "停止" },
-    "alwaysNewTask": false
+    "conversationCard": ".cb-agent-card[data-conversation-id]",
+    "conversationSelectedClass": "_selected_",
+    "alwaysNewTask": true
   },
   "markers": {
     "working": ["正在执行命令", "思考中", "正在执行", "正在生成"],

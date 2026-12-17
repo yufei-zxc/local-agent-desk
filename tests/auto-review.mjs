@@ -377,7 +377,28 @@ function gitInit(dir) {
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'init');
 }
 
-rmSync(TMP, { recursive: true, force: true });
+/**
+ * 清临时目录。Windows 上收尾偶发 EBUSY：审查链路的服务端刚写完 artifacts，
+ * 文件句柄还没放掉，rmdir 就撞上了。断言此时已经全部跑完，清理失败不该判测试失败——
+ * 重试几次，仍失败就告警并把路径打出来（留着不影响下一次运行，临时目录会自己攒）。
+ */
+function cleanupTemp(dir, attempts = 6) {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 120 });
+      return true;
+    } catch (e) {
+      if (i === attempts - 1) {
+        console.warn(`警告：临时目录清理失败（${e.code ?? e.message}）：${dir}`);
+        return false;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+    }
+  }
+  return false;
+}
+
+cleanupTemp(TMP);
 console.log('\n' + '='.repeat(50));
 if (fail) {
   console.log(`失败 ${fail} 项：\n  - ${failures.join('\n - ')}`);

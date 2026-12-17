@@ -42,6 +42,14 @@ export class MemberBase {
   async readResult(handle) { throw new Error(`${this.id}.readResult() 未实现`); }
   // eslint-disable-next-line no-unused-vars
   async abort(handle) { throw new Error(`${this.id}.abort() 未实现`); }
+
+  /**
+   * 快聊快通道：发一段精简 prompt 进绑定会话，读聊天回复文本（不等产物文件）。
+   * 返回 { ok, text, elapsedMs, reason? }；text 是发送后新增的页面文本（含提示词回显+回复）。
+   * 默认不支持——QuickAgent 会据此把该席跳过，不影响走任务通道的形式。
+   */
+  // eslint-disable-next-line no-unused-vars
+  async inlineCapture(opts) { return { ok: false, reason: `${this.id} 不支持 inline-capture` }; }
 }
 
 const REQUIRED = ['health', 'assign', 'readResult', 'abort'];

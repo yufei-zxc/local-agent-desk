@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockDriver } from '../src/drivers/MockDriver.mjs';
-import { WorkBuddyDriver, sessionLockVerdict } from '../src/drivers/WorkBuddyDriver.mjs';
+import { WorkBuddyDriver, sessionLockVerdict, accountFromUrl } from '../src/drivers/WorkBuddyDriver.mjs';
 import { pickTarget } from '../src/drivers/cdp.mjs';
 import { createDrivers } from '../src/drivers/factory.mjs';
 import { assertDriver } from '../src/drivers/MemberDriver.mjs';
@@ -215,32 +215,130 @@ console.log('\n[7] P0-A 会话锁定（假 CDP 打真实 handler）');
   eq('本会话仍在 → running', r1.status, 'running');
 
   const taskBody = state.body;
+  const job = d._jobs.get(handle.handleId);
   state.body = '这是用户自己的另一个会话，没有跟踪码';
   const r2 = await d.readResult(handle);
-  eq('切走会话 → 一次轮询内 failed', r2.status, 'failed');
-  eq('失败带 sessionSwitched 标记', r2.sessionSwitched, true);
-  ok('失败原因明说会话被切换', /会话已被切换/.test(r2.message), r2.message);
+  eq('切走会话但无产物 → 宽限期内先 running', r2.status, 'running');
+  eq('切走标记仍带 sessionSwitched', r2.sessionSwitched, true);
+  ok('宽限期提示说明在等产物', /继续等待.*产物/.test(r2.message), r2.message);
 
+  // B-001 回归：跟踪码消失后十几秒产物才落盘，不能提前判失败。
   writeFileSync(TASK.outputPath, '说明'.repeat(30), 'utf8');
-  const r3 = await d.readResult(handle);
-  eq('即使新产物已落盘，切走仍判 failed（不静默读错）', r3.status, 'failed');
+  const r3a = await d.readResult(handle);
+  eq('切走后产物首次出现 → 先 running（要求 mtime 稳定）', r3a.status, 'running');
+  const r3b = await d.readResult(handle);
+  eq('切走后产物 mtime 稳定 → done（不静默错过产物）', r3b.status, 'done');
+  eq('done 标记为按产物重绑', r3b.sessionRebound, true);
 
   state.body = taskBody;
   const r4 = await d.readResult(handle);
   eq('切回本会话且产物新鲜 → done', r4.status, 'done');
 
-  const job = d._jobs.get(handle.handleId);
+  // 真正切走且一直没产物：宽限期归零后必须失败，不能无限等。
+  rmSync(TASK.outputPath, { force: true });
+  d.sel.timing.sessionSwitchGraceMs = 0;
+  job.lastMtime = null;
+  job.stableCount = 0;
+  job.sessionSwitchedAt = Date.now() - 1;
+  state.body = '这是用户自己的另一个会话，没有跟踪码';
+  const r5 = await d.readResult(handle);
+  eq('切走后无产物、超过宽限 → failed', r5.status, 'failed');
+  eq('失败仍带 sessionSwitched', r5.sessionSwitched, true);
+  ok('失败原因说明宽限期内没有产物', /宽限期.*产物/.test(r5.message), r5.message);
+
+  d.sel.timing.sessionSwitchGraceMs = 120000;
   job.sessionLock.confirmed = false;
   rmSync(TASK.outputPath, { force: true });
   state.body = '渲染还没出来';
-  const r5 = await d.readResult(handle);
-  eq('锁未确认过 → 不误判切换', r5.status, 'running');
+  const r6 = await d.readResult(handle);
+  eq('锁未确认过 → 不误判切换', r6.status, 'running');
 
   job.sessionLock.confirmed = true;
   const clicksBefore = state.clicks.length;
   const ab = await d.abort(handle);
   eq('切走后 abort 不点停止（避免停掉别人的任务）', state.clicks.length, clicksBefore);
   ok('abort 如实说明未点停止', /会话已被切换/.test(ab.detail), ab.detail);
+}
+
+console.log('\n[8] 会话枚举与绑定');
+{
+  const snapshot = JSON.stringify({ uid: 'uid-test', nickname: '测试账号' });
+  const WS_URL = `file:///fake/renderer/index.html?accountSnapshot=${encodeURIComponent(snapshot)}`;
+  eq('账号快照解析成 accountKey', accountFromUrl(WS_URL)?.accountKey, 'workbuddy:uid-test');
+  eq('账号昵称保留', accountFromUrl(WS_URL)?.name, '测试账号');
+  eq('没有快照时明确返回 null', accountFromUrl('file:///fake/renderer/index.html'), null);
+  eq('坏 JSON 返回 null', accountFromUrl('file:///fake/renderer/index.html?accountSnapshot=%7Bbad'), null);
+
+  const SEL8 = join(TMP, 'conversation.json');
+  writeFileSync(SEL8, JSON.stringify({
+    _status: 'calibrated',
+    endpoint: 'http://127.0.0.1:59223',
+    target: { type: 'page', urlIncludes: [] },
+    ui: {
+      composer: '#composer', sendKey: 'Enter', sendButton: { ariaLabel: '发送' },
+      newTaskButton: { text: '新建任务' }, conversationCard: '.cb-agent-card[data-conversation-id]',
+      conversationSelectedClass: '_selected_', alwaysNewTask: true,
+    },
+    markers: { working: ['正在生成'], done: ['已完成'] },
+    timing: { afterClickMs: 10, afterInsertMs: 10, afterSendMs: 10, hardTimeoutMs: 60000 },
+  }, null, 2), 'utf8');
+
+  const state = { composer: '', body: '', clicks: [], mouse: [] };
+  const fakeSession = {
+    evaluate: async (expr) => {
+      if (expr.includes('scrollIntoView') || expr.includes('getBoundingClientRect()')) {
+        return { x: 10, y: 20, w: 100, h: 30 };
+      }
+      if (expr.includes('selected: Boolean')) return { selected: true, composer: true, url: WS_URL };
+      if (expr.includes('const cards =')) {
+        return {
+          url: WS_URL,
+          cards: [
+            { conversationId: 'c-1', text: '会话一\n5分钟前' },
+            { conversationId: 'c-1', text: '重复的卡片' },
+            { conversationId: 'c-2', text: '会话二' },
+          ],
+        };
+      }
+      if (expr.includes('Boolean(')) return true;
+      if (expr.includes('location.href')) return { url: WS_URL, inputText: state.composer, tail: state.body };
+      if (expr.includes('innerText')) return state.composer;
+      return null;
+    },
+    insertTextInto: async (_sel, text) => { state.composer = text; },
+    pressKey: async () => { state.body = state.composer; state.composer = ''; },
+    clickByLabel: async (label) => { state.clicks.push(label); return { ok: true }; },
+    bodyText: async () => state.body,
+    url: async () => WS_URL,
+    send: async (method, params) => { state.mouse.push({ method, params }); return {}; },
+    close: () => {},
+  };
+  const d = new WorkBuddyDriver({
+    selectorsPath: SEL8,
+    connect: async (sel) => ({ session: fakeSession, sel, target: {} }),
+  });
+
+  const live = await d.listConversations();
+  eq('会话枚举 ok', live.ok, true);
+  eq('当前账号', live.accountKey, 'workbuddy:uid-test');
+  eq('同一 conversationId 去重', live.conversations.map((c) => c.conversationId), ['c-1', 'c-2']);
+  eq('标题取卡片第一行', live.conversations[0].title, '会话一');
+
+  const opened = await d.openConversation({ conversationId: 'c-1', accountKey: 'workbuddy:uid-test' });
+  eq('打开指定会话成功', opened.ok, true);
+  eq('点击用三次真实鼠标事件', state.mouse.map((x) => x.params.type), ['mouseMoved', 'mousePressed', 'mouseReleased']);
+
+  const bound = await d.assign({
+    ...TASK,
+    outputPath: join(TMP, 'bound.md'),
+    conversationRef: {
+      driverId: 'workbuddy', accountKey: 'workbuddy:uid-test',
+      conversationId: 'c-1', accountEpoch: 1, title: '会话一',
+    },
+  });
+  eq('绑定会话任务不点新建任务', state.clicks.length, 0);
+  ok('绑定任务生成会话锁', Boolean(bound.sessionLock?.trackId));
+  ok('绑定任务走了 open-conversation 步骤', bound.steps.some((s) => s.step === 'open-conversation' && s.ok));
 }
 
 rmSync(TMP, { recursive: true, force: true });

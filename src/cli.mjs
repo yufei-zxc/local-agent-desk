@@ -13,6 +13,7 @@
  *   node src/cli.mjs approve <会话目录> <taskId...> [--by 名字] [--note 备注]
  *   node src/cli.mjs reject  <会话目录> <taskId...> [--by 名字] [--note 备注]
  *   node src/cli.mjs resume  <会话目录>            只执行「已批准但尚未执行」的任务
+ *   node src/cli.mjs conversations list/switch/register  账号 epoch 与会话墓碑（switch 指被切走的旧账号）
  *   node src/cli.mjs panel  [--port 7788]         启动协作面板（待审批/路由预览/一键批准续跑）
  *   node src/cli.mjs demo   [--port 7788]         跑一次完整链路并打开面板
  */
@@ -22,6 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDrivers } from './drivers/factory.mjs';
 import { CollabController } from './controller/CollabController.mjs';
+import { ConversationRegistry } from './controller/conversations.mjs';
 import { ApprovalStore } from './controller/approvals.mjs';
 import { normalizeRequirements } from './controller/router.mjs';
 import { Notifier } from './notify/channels.mjs';
@@ -390,6 +392,59 @@ async function cmdDecide(dir, ids, decision, flags) {
   }
 }
 
+// ------------------------------------------------------------------ 会话注册表
+
+function printConversations(accountKey, snapshot) {
+  console.log(`账号：${accountKey}`);
+  console.log(`epoch：${snapshot.epoch}${snapshot.exists ? '' : '（未登记，首次派单会建立）'}`);
+  console.log(`会话：${snapshot.conversations.length} 个`);
+  for (const row of snapshot.conversations) {
+    const mark = row.status === 'revoked' ? '失效' : '可用';
+    console.log(`  - [${mark}] ${row.title}（${row.conversationId}）driver=${row.driverId} epoch=${row.epoch}`);
+  }
+}
+
+function cmdConversations(action, flags) {
+  const config = loadConfig();
+  const registry = ConversationRegistry.under(config.sessionsRoot);
+  const accountKey = typeof flags.account === 'string' ? flags.account.trim() : '';
+  if (!accountKey) {
+    console.error('用法：node src/cli.mjs conversations <list|switch|register> --account <账号标识>');    process.exitCode = 1;
+    return;
+  }
+
+  if (action === 'list' || action === undefined) {
+    printConversations(accountKey, registry.listConversations(accountKey));
+    return;
+  }
+  if (action === 'switch') {
+    const reason = typeof flags.reason === 'string' ? flags.reason : 'manual-switch';
+    const result = registry.switchAccount(accountKey, { reason });
+    console.log(`已标记账号 ${result.accountKey} 切走：epoch ${result.epoch}，失效会话 ${result.revoked} 个`);
+    console.log('（accountKey 指被切走的旧账号；新账号首次用 conversations register 建立新绑定）');
+    return;
+  }
+  if (action === 'register') {
+    const driverId = typeof flags.driver === 'string' ? flags.driver : '';
+    const conversationId = typeof flags.id === 'string' ? flags.id : '';
+    if (!driverId || !conversationId) {
+      console.error('用法：node src/cli.mjs conversations register --account <账号> --driver <driverId> --id <conversationId> [--title 标题]');
+      process.exitCode = 1;
+      return;
+    }
+    const row = registry.registerConversation({
+      accountKey,
+      driverId,
+      conversationId,
+      title: typeof flags.title === 'string' ? flags.title : undefined,
+    });
+    console.log(`已登记：${row.title}（${row.conversationId}）epoch=${row.epoch}`);
+    return;
+  }
+  console.error(`未知动作：${action}；只支持 list / switch / register`);
+  process.exitCode = 1;
+}
+
 // ------------------------------------------------------------------ 面板
 
 /** 探测端口是否可绑（关掉连接即释放，供随后的 listen 使用）。 */
@@ -425,6 +480,9 @@ async function startPanel(config, port) {
     controller,
     sessionsRoot: config.sessionsRoot,
     presetsPath: join(config.configDir ?? join(ROOT, 'config'), 'presets.json'),
+    // V2 阶段 1：成员仓库 / 职位系统落盘到 config 同目录，成员清单取 collab.json 原始 drivers（含已禁用）
+    configDir: config.configDir ?? join(ROOT, 'config'),
+    driverSpecs: config.drivers,
     log: (entry) => {
       // 只打 entry.error 会把「没有 error 字段的告警」整条丢掉，
       // 例如 job-taskid-collision —— 传了 log 也等于没传（收敛复审 R8-A 的实质）。
@@ -544,6 +602,9 @@ switch (cmd) {
   case 'reject':
     await cmdDecide(positional[0], positional.slice(1), 'reject', flags);
     break;
+  case 'conversations':
+    cmdConversations(positional[0], flags);
+    break;
   case 'panel':
     await cmdPanel(flags);
     break;
@@ -564,6 +625,9 @@ switch (cmd) {
   node src/cli.mjs approve <会话目录> <taskId...>    批准并续跑
   node src/cli.mjs reject  <会话目录> <taskId...>    拒绝并记入结果
   node src/cli.mjs resume  <会话目录>                只执行已批准的任务
+  node src/cli.mjs conversations list --account <账号>      列出账号下的会话与 tombstone
+  node src/cli.mjs conversations switch --account <旧账号>    标记旧账号已切走：epoch+1，旧会话失效
+  node src/cli.mjs conversations register --account <账号> --driver <driverId> --id <conversationId> [--title 标题]
   node src/cli.mjs panel  [--port 7788]             启动协作面板
   node src/cli.mjs demo   [--port 7788]             完整演示（跑链路 + 开面板）`);
     break;

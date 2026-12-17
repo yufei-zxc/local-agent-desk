@@ -240,6 +240,28 @@ export class CdpSession {
     return this.evaluate(`document.body.innerText || ''`);
   }
 
+  /**
+   * 导航到指定 URL 并等页面加载完。
+   *
+   * 绑定会话要用它：Electron 里的对话切换是前端路由（URL 不变）还是真导航，
+   * 各家不同；豆包是按 URL 分的（chrome://doubao-chat/chat/<id>），所以只能导航。
+   * 返回最终 URL，调用方自己比对是不是真到了。
+   */
+  async navigate(url, { timeoutMs = 20000 } = {}) {
+    await this.send('Page.navigate', { url }, timeoutMs);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const state = await this.evaluate('document.readyState');
+        if (state === 'complete') break;
+      } catch {
+        // 导航中执行上下文会短暂失效，等下一轮
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return this.url();
+  }
+
   async url() {
     return this.evaluate(`location.href`);
   }
