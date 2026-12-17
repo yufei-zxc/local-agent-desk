@@ -59,7 +59,7 @@ MCP（`src/mcp/mcp-server.mjs`）：
 ## 四、未完成 / 阻塞项（2026-12-18 00:35 更新）
 
 1. **真实三 Agent 桌面闭环：已完成**（WP-08 01~08）：qwenwork-ui 父任务 → 求助 → 候选匹配 → 邀请（doubao 接受）→ 临时 DYNAMIC 编队 → 子任务派发 → 真实豆包回传结构化 JSON → 退回返工 → 验收 → 完成并撤销授权；workbuddy-ui 独立复核（NEED_REVIEW）同样完成。证据 `docs/V2.3/real-loop-evidence-20261217-03.json`。
-2. **生产灰度启用：已完成**（WP-09-08）：`config/v23.json` `enabled=true`；面板 7788 当前 PID 22980（2026-12-18 00:14:32 由 watchdog 自愈拉起，已验证掉线 35s 内自动恢复），已加载 P1-2/P1-3/P1-9；`basic-default` 不变。豆包工作连接器「agent-collab 测试2」READY（11 工具，PID 20592）；旧连接器「agent-collab 测试」START_FAILED 待用户在客户端删除/修正。
+2. **生产灰度启用：已完成**（WP-09-08）：`config/v23.json` `enabled=true`；面板 7788 当前 PID 31628（2026-12-18 00:22:59 由 watchdog 自愈拉起；此前 00:14:32 拉起 PID 22980、00:21:28 手动重启 PID 21268，自愈实测 3s–35s 内恢复），已加载 P1-1/P1-2/P1-3/P1-5/P1-9；`basic-default` 不变。豆包工作连接器「agent-collab 测试2」READY（11 工具，PID 20592）；旧连接器「agent-collab 测试」START_FAILED 待用户在客户端删除/修正。
 3. **WP-03-02 真实邀请发送：已接入、真机待凭据（P1-1）**：面板队列 + SSE 之外，已接入飞书消息通道推送（`FeishuApprovalBridge.sendText` + 邀请 transport，成功记 `panel-invitation-queue+feishu`，失败回退队列不阻塞）；单元/集成测试通过。当前桌面环境 lark-cli 返回 `not_configured`，真实飞书投递未真机验证。
 4. **WP-05-11 真实消息往返：已完成**：真实豆包两轮均返回可解析 JSON（`status=COMPLETED`、80-120 字 summary、evidence.wordCount），修复了子任务提示词与客户端产物协议冲突及结果提取（`extractJsonObject`），并新增 `RESULT_BLOCKED` 识别。
 5. **WP-08-14 成员中途离线：已完成（P1-2）**：`dynamic-collab.tick()` 新增第 4.5 步健康轮询（ACTIVE 编队存在 DISPATCHED/RUNNING 子任务时探测成员，离线自动暂停请求/编队并写审计 `collab.member_offline_paused`/`MEMBER_OFFLINE`，不自动恢复）；`server.mjs` 新增 15s 周期 tick；`v23-dynamic` 105+ 项、`v23-panel` [7] 1s 定时器独立用例通过；真实桌面掉线场景未真机验证。
@@ -71,7 +71,7 @@ MCP（`src/mcp/mcp-server.mjs`）：
 
 ## 五、风险与生效边界（2026-12-18 00:35 更新）
 
-- 生产 7788 当前 PID 22980（00:14:32 由 watchdog 拉起），已加载 P1-2/P1-3/P1-9；`config/v23.json` `enabled=true` 已生效，关回 `false` 可立即关闭动态接口（无需重启）。
+- 生产 7788 当前 PID 31628（00:22:59 由 watchdog 拉起；00:21:28 手动重启 PID 21268 后于 00:22:56 掉线并被 3s 内拉起），已加载 P1-1/P1-2/P1-3/P1-5/P1-9；`config/v23.json` `enabled=true` 已生效，关回 `false` 可立即关闭动态接口（无需重启）。
 - P1-1（飞书邀请推送）、P1-5（envFile 凭据支持）与看护脚本管道阻塞修复已写入源码但**需下次重启面板/看护器后生效**；当前看护器 PID 25424 仍运行旧脚本（自愈功能已实测可用，仅日志延迟）。
 - 豆包工作连接器「agent-collab 测试2」READY（11 工具，PID 20592）；旧连接器「agent-collab 测试」START_FAILED 需用户在客户端删除/修正；普通豆包 PID 8824 为旧进程（工作模式不调用）。
 - 本轮修复的真实缺陷：子任务提示词/JSON 提取、返工时限继承过期、GuiLock 释放泄漏（safe-delete 钩子下改 rename 清理）、返工后 REWORKED 死锁、watchdog 管道阻塞（待生效）；改动文件：`dynamic-subtask.mjs`、`dynamic-collab.mjs`、`formation-center.html`、`workbench.mjs`、`server.mjs`、`stage6.mjs`、`workflow-manager.mjs`、`machine-check.mjs`、`workflow.html`、`feishu-approval.mjs`、`看护工作台.ps1`、`config/v23.json`、`agent-collab.single.mjs`、`docs/V2.3/release-sha256.txt`；均未 Git 提交。
