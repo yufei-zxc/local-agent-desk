@@ -27,7 +27,7 @@ const SCHEMA = {
   panel: { _keys: ['$comment', 'port', 'host', 'enabled'] },
   notify: {
     _keys: ['$comment', 'channels'],
-    channels: { _arr: { _keys: ['$comment', 'type', 'enabled', 'path', 'mentionOnApproval', 'timeoutMs', 'cliPath', 'chatId', 'userId', 'approverOpenIds', 'pollIntervalMs'] } },
+    channels: { _arr: { _keys: ['$comment', 'type', 'enabled', 'path', 'mentionOnApproval', 'timeoutMs', 'cliPath', 'chatId', 'userId', 'approverOpenIds', 'pollIntervalMs', 'configDir'] } },
   },
   drivers: {
     _arr: {

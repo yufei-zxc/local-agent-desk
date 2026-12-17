@@ -1334,17 +1334,45 @@ export function createPanelServer(opts) {
                 `说明：${String(inv.note ?? inv.taskDescription ?? '请在面板「动态协作」页或通过 respond_invitation 接受/拒绝').slice(0, 300)}`,
               ].join('\n');
               const res = await feishuApprovals.sendText(text, { idempotencyKey: `invite-${inv.invitationId}` });
-              push = res;
+              push = { ...res, channel: res?.ok ? 'feishu' : null };
               log({ at: new Date().toISOString(), action: 'v23-invitation-pushed', invitationId: inv.invitationId, inviteeId: inv.inviteeId, ok: Boolean(res?.ok), channel: res?.ok ? 'feishu' : null, error: res?.error ?? null });
             }
           } catch (e) {
             push = { ok: false, error: e?.message ?? String(e) };
             log({ at: new Date().toISOString(), action: 'v23-invitation-push-failed', invitationId: inv.invitationId, error: push.error });
           }
+          // P1-1：飞书不可用/失败时，尝试通过 Notifier 配置的真实消息通道（企业微信机器人等）推送邀请
+          if (!push?.ok) {
+            try {
+              const notifyRes = await controller.notifier?.send?.({
+                kind: 'invitation',
+                title: 'Agent 工作台协作邀请',
+                text: [
+                  `邀请：${inv.invitationId}`,
+                  `受邀成员：${inv.inviteeId}`,
+                  `发起成员：${inv.requesterId ?? '-'}`,
+                  `请求：${inv.requestId ?? '-'}`,
+                  `说明：${String(inv.note ?? inv.taskDescription ?? '请在面板「动态协作」页或通过 respond_invitation 接受/拒绝').slice(0, 300)}`,
+                ].join('\n'),
+                meta: { invitationId: inv.invitationId, requestId: inv.requestId, inviteeId: inv.inviteeId },
+              });
+              const ext = (notifyRes?.results ?? []).filter((r) => r.ok && ['wecom-cli', 'wecom'].includes(r.channel));
+              if (ext.length) {
+                push = { ok: true, channel: ext.map((r) => r.channel).join('+') };
+                log({ at: new Date().toISOString(), action: 'v23-invitation-pushed', invitationId: inv.invitationId, inviteeId: inv.inviteeId, ok: true, channel: push.channel });
+              } else {
+                const failed = (notifyRes?.results ?? []).filter((r) => !r.ok && !r.skipped);
+                if (failed.length) log({ at: new Date().toISOString(), action: 'v23-invitation-push-failed', invitationId: inv.invitationId, error: failed.map((r) => `${r.channel}:${r.error}`).join('; ').slice(0, 300) });
+              }
+            } catch (e) {
+              log({ at: new Date().toISOString(), action: 'v23-invitation-push-failed', invitationId: inv.invitationId, error: e?.message ?? String(e) });
+            }
+          }
+          const pushChannel = push?.ok ? push.channel : null;
           return {
             ok: true,
-            channel: push?.ok ? 'panel-invitation-queue+feishu' : 'panel-invitation-queue',
-            detail: push?.ok ? '邀请已写入待响应队列并通过飞书消息推送' : '邀请已写入待响应队列，需受邀成员通过响应接口明确接受或拒绝',
+            channel: pushChannel ? `panel-invitation-queue+${pushChannel}` : 'panel-invitation-queue',
+            detail: pushChannel ? `邀请已写入待响应队列并通过 ${pushChannel} 推送` : '邀请已写入待响应队列，需受邀成员通过响应接口明确接受或拒绝',
           };
         },
         autoRecover: false,

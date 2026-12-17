@@ -264,6 +264,14 @@ console.log('\n[4] 通知通道');
   const skipped = await noHook.send({ kind: 'done', title: 't', text: 'x' });
   eq('无 webhook 时跳过而非抛错', [skipped.results[0].ok, skipped.results[0].skipped], [false, true]);
 
+  // P1-1 wecom-cli 通道：缺配置跳过、调用失败如实报错
+  const noCli = new Notifier({ channels: [{ type: 'wecom-cli' }] });
+  const skippedCli = await noCli.send({ kind: 'invitation', title: 't', text: 'x' });
+  eq('wecom-cli 未配置 cliPath/chatId 时跳过而非抛错', [skippedCli.results[0].ok, skippedCli.results[0].skipped], [false, true]);
+  const badCli = new Notifier({ channels: [{ type: 'wecom-cli', cliPath: join(TMP, 'no-such-wecom-cli.exe'), chatId: 'u1' }] });
+  const badCliRes = await badCli.send({ kind: 'invitation', title: 't', text: 'x' });
+  ok('wecom-cli 调用失败如实返回 ok=false 与错误', badCliRes.results[0].ok === false && /wecom-cli 调用失败/.test(badCliRes.results[0].error || ''), JSON.stringify(badCliRes.results[0]));
+
   // 成功：@ 人 + 面板深链
   const outbox = join(TMP, 'outbox-wecom.jsonl');
   const notifier = new Notifier({

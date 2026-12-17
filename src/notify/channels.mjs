@@ -10,6 +10,7 @@
  *  3. 失败不能静默：webhook 超时/限频时落回 outbox，并让调用方拿到 error，
  *     否则「通知发了」是一句谎话（微信群机器人限频 20 条/分钟，真会撞上）。
  */
+import { execFile } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -95,9 +96,62 @@ export class Notifier {
       case 'wecom':
         return this.#sendWecom(channel, envelope);
 
+      case 'wecom-cli':
+        return this.#sendWecomCli(channel, envelope);
+
       default:
         return { channel: channel.type, ok: false, error: `未知通道 ${channel.type}` };
     }
+  }
+
+  /** 企业微信智能机器人通道：调用本机 wecom-cli 的 message aibot send 发 markdown（P1-1/P1-5 替代飞书）。 */
+  #sendWecomCli(channel, envelope) {
+    const cliPath = channel.cliPath || process.env.WECOM_CLI_EXE || '';
+    const chatId = channel.chatId || process.env.WECOM_CHAT_ID || '';
+    if (!cliPath || !chatId) {
+      return Promise.resolve({ channel: 'wecom-cli', ok: false, skipped: true, error: '未配置 wecom-cli 的 cliPath/chatId' });
+    }
+    const link = this.#linkFor(envelope.meta);
+    const lines = [`**${envelope.title}**`, envelope.text];
+    if (envelope.kind === 'approval') lines.push('', '> 不可逆动作已挂起，需人工批准后才执行');
+    if (link) lines.push('', `[打开协作面板](${link})`);
+    const content = truncateBytes(lines.join('\n'), 18000);
+    const payload = JSON.stringify({ chat_id: chatId, msg_type: 'markdown', markdown: { content } });
+    const configDir = channel.configDir || process.env.WECOM_CLI_CONFIG_DIR || '';
+    const timeoutMs = Math.max(1000, Number(channel.timeoutMs) || DEFAULT_TIMEOUT_MS);
+    // 只传最小必要环境变量给 wecom-cli；PATH 用干净的系统路径（宿主注入的 PATH 可能被沙箱 shim 改写导致 CLI 退出码 5）
+    const winRoot = process.env.SYSTEMROOT || process.env.SystemRoot || 'C:\\Windows';
+    const childEnv = {
+      PATH: [join(winRoot, 'System32'), winRoot, join(winRoot, 'System32', 'Wbem')].join(';'),
+      SYSTEMROOT: winRoot,
+      USERPROFILE: process.env.USERPROFILE || 'C:\\Users\\Lenovo',
+      TEMP: process.env.TEMP || process.env.TMP || 'C:\\Windows\\Temp',
+      TMP: process.env.TMP || process.env.TEMP || 'C:\\Windows\\Temp',
+    };
+    if (configDir) childEnv.WECOM_CLI_CONFIG_DIR = configDir;
+    return new Promise((resolve) => {
+      execFile(cliPath, ['message', 'aibot', 'send', '--json', payload], {
+        timeout: timeoutMs,
+        windowsHide: true,
+        maxBuffer: 2 * 1024 * 1024,
+        encoding: 'utf8',
+        env: childEnv,
+      }, (error, stdout, stderr) => {
+        if (error) {
+          const detail = String(stderr || '').trim() || String(stdout || '').trim() || String(error.message || '');
+          resolve({ channel: 'wecom-cli', ok: false, error: `wecom-cli 调用失败(${error.code ?? 'exit'},cwd=${process.cwd()},len=${payload.length}): ${detail.slice(0, 260)}`, code: error.code ?? null });
+          return;
+        }
+        const text = String(stdout ?? '').trim();
+        try {
+          const j = JSON.parse(text);
+          if (j?.success === true) { resolve({ channel: 'wecom-cli', ok: true }); return; }
+          resolve({ channel: 'wecom-cli', ok: false, error: j?.errmsg || j?.error || 'wecom-cli 返回 success!=true', errcode: j?.errcode });
+        } catch {
+          resolve({ channel: 'wecom-cli', ok: false, error: `wecom-cli 输出不是 JSON：${text.slice(0, 200)}` });
+        }
+      });
+    });
   }
 
   async #sendWecom(channel, envelope) {

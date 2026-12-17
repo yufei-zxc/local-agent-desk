@@ -4,7 +4,11 @@
   "sessionsRoot": "../sessions",
   "routePolicy": {
     "maxConcurrent": 1,
-    "weights": { "fit": 0.6, "availability": 0.25, "cost": 0.15 }
+    "weights": {
+      "fit": 0.6,
+      "availability": 0.25,
+      "cost": 0.15
+    }
   },
   "scheduler": {
     "parallel": false,
@@ -19,8 +23,12 @@
   },
   "notify": {
     "channels": [
-      { "type": "json" },
-      { "type": "console" },
+      {
+        "type": "json"
+      },
+      {
+        "type": "console"
+      },
       {
         "type": "wecom",
         "enabled": false,
@@ -30,11 +38,20 @@
       },
       {
         "type": "feishu",
-        "enabled": true,
+        "enabled": false,
         "$comment": "V2.2 审批身份 B 方案：任务待批准时用飞书消息发确认码，轮询回复「同意/拒绝 + 确认码」。不填 userId/chatId 时用 lark-cli 当前用户给自己发；不填 approverOpenIds 时只认当前用户自己的 open_id。cliPath 为本机路径，换机器按实际改。",
-        "cliPath": "C:\\Users\\Lenovo\\AppData\\Local\\Doubao\\User Data\\Profile 3\\sandbox_envs_dir\\envs\\da251367-9cc5-4471-9ece-d7695f2f37f2\\override_dlcs\\lark-cli.exe",
+        "cliPath": "C:\\Users\\Lenovo\\.dsh\\tools\\lark-cli\\lark-cli.exe",
         "pollIntervalMs": 3000,
         "timeoutMs": 15000
+      },
+      {
+        "type": "wecom-cli",
+        "enabled": true,
+        "cliPath": "C:/Users/Lenovo/.workbuddy/binaries/node/cli-connector-packages/node_modules/@wecom/cli/node_modules/@wecom/cli-win32-x64/bin/wecom-cli.exe",
+        "configDir": "C:/Users/Lenovo/.workbuddy/connectors/a0e5555f-7ee8-43e3-b909-df43e8c75180/wecom-cli/personal",
+        "chatId": "wonmzJTQAAuuZlOEEkN75FC92DmM3Uig",
+        "timeoutMs": 10000,
+        "$comment": "企业微信智能机器人通道（P1-1/P1-5 替代飞书）：调用本机 wecom-cli message aibot send；configDir 为已授权连接器目录，chatId 为企业微信 userid/会话 ID"
       }
     ]
   },
@@ -45,7 +62,11 @@
       "latencyMs": 200,
       "persona": "规划型成员",
       "cost": 1,
-      "capabilities": { "text": 0.9, "file-write": 0.8, "planning": 0.95 }
+      "capabilities": {
+        "text": 0.9,
+        "file-write": 0.8,
+        "planning": 0.95
+      }
     },
     {
       "id": "mock-writer",
@@ -53,7 +74,11 @@
       "latencyMs": 400,
       "persona": "写作型成员",
       "cost": 1.2,
-      "capabilities": { "text": 0.95, "file-write": 0.95, "writing": 0.95 }
+      "capabilities": {
+        "text": 0.95,
+        "file-write": 0.95,
+        "writing": 0.95
+      }
     },
     {
       "id": "doubao",
@@ -61,7 +86,11 @@
       "enabled": true,
       "cost": 3,
       "autoGrantPermission": true,
-      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "gui-control": 0.85 },
+      "capabilities": {
+        "file-write": 0.9,
+        "local-exec": 0.9,
+        "gui-control": 0.85
+      },
       "$comment": "真跑前把 enabled 改为 true；需豆包以 --remote-debugging-port=9222 启动且处于工作模式。cost 高是因为它占用真人桌面。"
     },
     {
@@ -71,7 +100,12 @@
       "cost": 2,
       "permissionMode": "acceptEdits",
       "timeoutMs": 1200000,
-      "capabilities": { "file-write": 0.95, "local-exec": 0.9, "doc-gen": 0.92, "analysis": 0.9 },
+      "capabilities": {
+        "file-write": 0.95,
+        "local-exec": 0.9,
+        "doc-gen": 0.92,
+        "analysis": 0.9
+      },
       "$comment": "非交互路线：内置 codebuddy CLI（-p + JSON 输出 + --add-dir 限定可写目录）。该安装包只有 lite 构建、没有交互界面，因此凭据必须外部提供：npm run wb:set-token 写入 .credentials/codebuddy-token（需同时带 CODEBUDDY_INTERNET_ENVIRONMENT=internal，否则中国版会认证失败）。未配凭据时静态判失败、不启子进程、路由自动跳过。诊断：npm run wb:diagnose。"
     },
     {
@@ -79,7 +113,13 @@
       "kind": "workbuddy",
       "enabled": true,
       "cost": 3,
-      "capabilities": { "file-write": 0.95, "local-exec": 0.95, "doc-gen": 0.9, "writing": 0.9, "gui-control": 0.8 },
+      "capabilities": {
+        "file-write": 0.95,
+        "local-exec": 0.95,
+        "doc-gen": 0.9,
+        "writing": 0.9,
+        "gui-control": 0.8
+      },
       "$comment": "已接通（2026-12-04 14:36 真机验证通过）。前置：WorkBuddy 以 --remote-debugging-port=9223 启动（双击 wb-restart-with-cdp.cmd，每次重启应用后都要重跑），选择器已 calibrated。硬约束：应用只有 1 个 renderer 页面，driver 与用户共享同一视图——派单期间不得切换会话，否则 readResult 会读到别的会话。改版后重跑 scripts/probe-ui.mjs 重新校准。"
     },
     {
@@ -88,7 +128,12 @@
       "enabled": true,
       "cost": 3,
       "endpoint": "http://127.0.0.1:9225",
-      "capabilities": { "file-write": 0.92, "local-exec": 0.9, "doc-gen": 0.9, "gui-control": 0.85 },
+      "capabilities": {
+        "file-write": 0.92,
+        "local-exec": 0.9,
+        "doc-gen": 0.9,
+        "gui-control": 0.85
+      },
       "$comment": "千问办公（QwenWork 2.5.0，2026-12-10 校准）。前置：QwenWorkCN.exe --remote-debugging-port=9225（Launcher.exe 不转发调试参数，用 qw-restart-with-cdp.cmd 它会自动挑最新版本目录）；选择器已 calibrated，会话锁用 URL 的 chat id。selectorsPath 不写，按 kind 自动取 drivers/qwenwork-selectors.json。"
     },
     {
@@ -96,7 +141,12 @@
       "kind": "dsh",
       "enabled": false,
       "cost": 2,
-      "capabilities": { "file-write": 0.9, "local-exec": 0.9, "doc-gen": 0.95, "gui-control": 0.8 },
+      "capabilities": {
+        "file-write": 0.9,
+        "local-exec": 0.9,
+        "doc-gen": 0.95,
+        "gui-control": 0.8
+      },
       "endpoint": "http://127.0.0.1:9224",
       "$comment": "审查/方案成员。WorkBuddy 积分耗尽后由 DSH 接手设计与代码审查。doc-gen 0.95 高于 workbuddy-ui 的 0.9，方案类任务优先路由到它。复用 WorkBuddyDriver（DSH 也是 Electron，且无 CLI）。前置：DSH 以 --remote-debugging-port=9224 启动（桌面「启动DSH（协作）」），且 dsh-selectors.json 必须 calibrated——未校准时 health 返回 false、路由自动跳过，不会误派。selectorsPath 不写，按 kind 自动取 drivers/dsh-selectors.json。"
     }

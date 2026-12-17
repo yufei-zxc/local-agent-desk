@@ -31,3 +31,6 @@ ops/sentinel/state/
 ops/sentinel/outbox/
 ops/sentinel/channel.json
 scripts/_stage*.mjs
+
+# 本地基线/联调备份（不入库）
+backups/

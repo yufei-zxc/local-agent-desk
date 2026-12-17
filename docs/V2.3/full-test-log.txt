@@ -42,7 +42,7 @@
 
 ==================================================
 全部通过：21 项
-临时目录：C:\Users\Lenovo\AppData\Local\Temp\agent-collab-e2e-52GO3u
+临时目录：C:\Users\Lenovo\AppData\Local\Temp\agent-collab-e2e-F26wJC
 
 ── 1. 能力归一化（兼容老写法） ──
   ✓ 字符串数组 → 全部 1.0
@@ -141,6 +141,8 @@
   ✓ 中文截断不留半个字
   ✓ 截断有提示
   ✓ 无 webhook 时跳过而非抛错
+  ✓ wecom-cli 未配置 cliPath/chatId 时跳过而非抛错
+  ✓ wecom-cli 调用失败如实返回 ok=false 与错误
   ✓ webhook 发送成功
   ✓ @ 只 @ 一次（去重）
   ✓ 消息带面板深链
@@ -154,7 +156,7 @@
   ✓ 超时在 2s 内返回
 
 ==================================================
-全部通过：55 项
+全部通过：57 项
 
 [1] 契约与工厂
   ✓ 满足 MemberDriver 四方法契约
@@ -455,7 +457,7 @@
 
 [1] 成功任务记成本三字段（mock 不占桌面）
   ✓ ledger driverCost=1
-  ✓ ledger wallMs 数值（502）
+  ✓ ledger wallMs 数值（505）
   ✓ mock desktopMs=0
   ✓ results.json 同三字段
 
@@ -2816,8 +2818,8 @@ PASS 全部通过：107 项通过，0 项失败
 
 ========== 接口层 5b · 最短停留 880ms / step2 600ms（Act1 收完即放行） ==========
   OK    I30 数据秒回时 finish 不立即放行
-  OK    I31 0.4s 时仍在停留  → 404ms
-  OK    I32 0.6s 时仍在停留  → 608ms
+  OK    I31 0.4s 时仍在停留  → 409ms
+  OK    I32 0.6s 时仍在停留  → 612ms
   OK    I33 0.9s 左右已放行  → 938ms
   OK    I34 停留落在 880–1480ms  → 939ms
   OK    I34b rail 第一段写 600ms（= step2 落点）  → 600ms
