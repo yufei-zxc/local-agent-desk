@@ -30,6 +30,7 @@ import { listCollabModes } from '../formation/collab-modes.mjs';
 import { WorkflowManager, WorkflowError } from '../formation/workflow-manager.mjs';
 import { DynamicCollaboration, DynamicCollabError } from '../formation/dynamic-collab.mjs';
 import { runMachineChecks } from '../formation/machine-check.mjs';
+import { createAcceptanceSnapshot } from '../formation/acceptance-sandbox.mjs';
 import { computePerformance, suggestMembers, compareTeams, buildAcceptanceReport } from '../formation/stage6.mjs';
 import { waitForResult, normalizeStatus as normalizeDriverStatus } from '../drivers/MemberDriver.mjs';
 import { TASK_STATUS } from '../protocol/task.mjs';
@@ -122,7 +123,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/formation/workflows/get', query: ['id'], desc: '获取单个工作流详情（节点、返工次数、机器验收结果、等待/失败原因）并推进状态' },
   { method: 'POST', path: '/api/formation/workflows/confirm', body: ['id', 'approved', 'note', 'executionSteps', 'expectedVersion'], desc: '模式 C 会议观点汇总后人工确认：approved=true 按 executionSteps 生成执行任务，false 停止工作流；by 由服务端固定' },
   { method: 'POST', path: '/api/formation/workflows/decide', body: ['id', 'action', 'expectedVersion'], desc: '工作流等待用户决定时（如超过最大返工次数 MAX_REWORKS_REACHED）：action=continue 允许再返工一次，stop 停止；by 由服务端固定' },
-  { method: 'POST', path: '/api/formation/machine-check', body: ['checks', 'cwd', 'timeoutMs', 'lockedFiles'], desc: 'V2 阶段 5 机器验收：白名单命令、无 shell、cwd realpath 限工作区、逐条超时；lockedFiles 在执行前后校验 SHA-256 防验收脚本被改动' },
+  { method: 'POST', path: '/api/formation/machine-check', body: ['checks', 'cwd', 'timeoutMs', 'lockedFiles', 'isolate', 'sourceRoot', 'runId'], desc: 'V2 阶段 5 机器验收：白名单命令、无 shell、cwd realpath 限工作区、逐条超时；lockedFiles 在执行前后校验 SHA-256 防验收脚本被改动；isolate=true 时先复制工作区快照到 sessions/.formation/acceptance/<runId>/workspace 并在快照内执行（目录隔离+哈希留证，非 OS 级只读隔离）' },
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
   { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
   { method: 'GET', path: '/api/artifact', query: ['id', 'taskId', 'mode', 'raw', 'download'], desc: '读取任务产物：默认文本（256KB 截断）；raw=1 返回原始字节（图片/PDF 内联，其余附件），download=1 强制附件；mode=diff 时返回该任务改动相对 git HEAD 的统一 diff（非 git 目录明确返回无基线）' },
@@ -1804,9 +1805,20 @@ export function createPanelServer(opts) {
     }
     if (req.method === 'POST' && pathname === '/api/formation/machine-check') {
       const body = await readBody(req);
-      const checkRes = await runMachineChecks(body.checks ?? [], { cwd: body.cwd || workspaceRoot, workspaceRoot, timeoutMs: body.timeoutMs, lockedFiles: body.lockedFiles });
-      log({ at: new Date().toISOString(), action: 'machine-check', count: Array.isArray(body.checks) ? body.checks.length : 0, ok: checkRes.ok, commands: (body.checks ?? []).map((c) => (typeof c === 'string' ? c : c?.command)).slice(0, 10) });
-      return sendJson(res, 200, { ok: true, check: checkRes });
+      let checkWorkspace = workspaceRoot;
+      let checkCwd = body.cwd || workspaceRoot;
+      let acceptance = null;
+      if (body.isolate === true) {
+        const sourceRoot = String(body.sourceRoot || workspaceRoot);
+        const snap = createAcceptanceSnapshot({ sourceRoot, acceptanceRoot: join(sessionsRoot, '.formation', 'acceptance'), runId: body.runId });
+        checkWorkspace = snap.workspaceRoot;
+        checkCwd = body.cwd ? resolve(snap.workspaceRoot, String(body.cwd)) : snap.workspaceRoot;
+        acceptance = { runId: snap.runId, snapshotRoot: snap.snapshotRoot, workspaceRoot: snap.workspaceRoot, manifestPath: snap.manifestPath, sourceRoot: snap.manifest.sourceRoot, fileCount: snap.manifest.fileCount, totalBytes: snap.manifest.totalBytes, note: snap.manifest.note };
+        log({ at: new Date().toISOString(), action: 'machine-check-isolated', runId: snap.runId, sourceRoot: snap.manifest.sourceRoot, fileCount: snap.manifest.fileCount, totalBytes: snap.manifest.totalBytes });
+      }
+      const checkRes = await runMachineChecks(body.checks ?? [], { cwd: checkCwd, workspaceRoot: checkWorkspace, timeoutMs: body.timeoutMs, lockedFiles: body.lockedFiles });
+      log({ at: new Date().toISOString(), action: 'machine-check', count: Array.isArray(body.checks) ? body.checks.length : 0, ok: checkRes.ok, commands: (body.checks ?? []).map((c) => (typeof c === 'string' ? c : c?.command)).slice(0, 10), ...(acceptance ? { isolatedRunId: acceptance.runId } : {}) });
+      return sendJson(res, 200, { ok: true, check: checkRes, ...(acceptance ? { acceptance } : {}) });
     }
     // ---- V2 阶段 6：表现统计 / 智能选成员 / 编队对比 / 整体验收报告 --------------
     if (req.method === 'GET' && pathname === '/api/formation/performance') {

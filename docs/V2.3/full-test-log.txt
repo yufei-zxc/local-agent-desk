@@ -42,7 +42,7 @@
 
 ==================================================
 全部通过：21 项
-临时目录：C:\Users\Lenovo\AppData\Local\Temp\agent-collab-e2e-JW6SUw
+临时目录：C:\Users\Lenovo\AppData\Local\Temp\agent-collab-e2e-52GO3u
 
 ── 1. 能力归一化（兼容老写法） ──
   ✓ 字符串数组 → 全部 1.0
@@ -455,7 +455,7 @@
 
 [1] 成功任务记成本三字段（mock 不占桌面）
   ✓ ledger driverCost=1
-  ✓ ledger wallMs 数值（504）
+  ✓ ledger wallMs 数值（502）
   ✓ mock desktopMs=0
   ✓ results.json 同三字段
 
@@ -2816,10 +2816,10 @@ PASS 全部通过：107 项通过，0 项失败
 
 ========== 接口层 5b · 最短停留 880ms / step2 600ms（Act1 收完即放行） ==========
   OK    I30 数据秒回时 finish 不立即放行
-  OK    I31 0.4s 时仍在停留  → 406ms
+  OK    I31 0.4s 时仍在停留  → 404ms
   OK    I32 0.6s 时仍在停留  → 608ms
-  OK    I33 0.9s 左右已放行  → 935ms
-  OK    I34 停留落在 880–1480ms  → 936ms
+  OK    I33 0.9s 左右已放行  → 938ms
+  OK    I34 停留落在 880–1480ms  → 939ms
   OK    I34b rail 第一段写 600ms（= step2 落点）  → 600ms
   OK    I34c 最短停留写入 880ms  → 880ms
   OK    I35 放行时点亮第三颗点
@@ -3114,6 +3114,8 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ cwd 越界 → CHECK_CWD_OUTSIDE_WORKSPACE
   ✓ 命令超时 → timedOut=true 且 ok=false
   ✓ P2-6 大输出按字节保留尾部且不切断多字节字符（无替换符、结尾完整）
+  ✓ P1-4 验收快照复制文件并排除 node_modules，manifest 记录文件与哈希
+  ✓ P1-4 修改快照内文件不影响原工作区（原目录只作为只读复制源）
   ✓ npm --version 可运行（或明确给出不支持原因，不静默 ENOENT）
   ✓ 内联执行参数 -e → 拒绝 CHECK_EVAL_ARG_BLOCKED
   ✓ 改名伪装 node.exe（非受信目录）→ 拒绝 CHECK_COMMAND_UNTRUSTED_PATH
@@ -3144,6 +3146,7 @@ PASS 全部通过：107 项通过，0 项失败
 
 [5] 面板 HTTP：工作流创建/查询/机器验收接口
   ✓ POST machine-check → 200 且 ok=true
+  ✓ P1-4 POST machine-check isolate=true 在独立快照目录执行并返回 acceptance
   ✓ POST workflows 创建 200
   ✓ Mock 审查输出无末行 VERDICT → 停在 awaiting_user（VERDICT_MISSING，不放行不猜）
   ✓ GET workflows 列表包含该工作流
@@ -3162,7 +3165,7 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ workflows.json 损坏 → 改名为 .corrupt-* 留证，不直接覆盖
 
 ==================================================
-全部通过：42 项
+全部通过：45 项
 
 [1] 阶段 6 纯函数：结构化会议产出、表现统计、智能选成员、编队对比、验收报告
   ✓ extractFindings 解析 AGREE/DISAGREE 与中文行

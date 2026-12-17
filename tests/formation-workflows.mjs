@@ -3,12 +3,13 @@
  * V2 阶段 4b/5 测试：工作流编排（模式 A/B/C/D）、独立审查+返工循环、机器验收执行、面板 HTTP。
  * 跑法：node tests/formation-workflows.mjs
  */
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TaskEngine } from '../src/formation/task-engine.mjs';
 import { WorkflowManager, WorkflowError, parseVerdict } from '../src/formation/workflow-manager.mjs';
 import { runMachineChecks } from '../src/formation/machine-check.mjs';
+import { createAcceptanceSnapshot } from '../src/formation/acceptance-sandbox.mjs';
 import { MockDriver } from '../src/drivers/MockDriver.mjs';
 import { CollabController } from '../src/controller/CollabController.mjs';
 import { Notifier } from '../src/notify/channels.mjs';
@@ -55,6 +56,16 @@ console.log('\n[1] 机器验收执行器（真实跑命令）');
   const BIG_SCRIPT = script('big.mjs', 'process.stdout.write("中文".repeat(40000));');
   const bigRes = await runMachineChecks([{ name: 'big', command: process.execPath, args: [BIG_SCRIPT] }], { workspaceRoot: WORKSPACE, timeoutMs: 10000 });
   ok('P2-6 大输出按字节保留尾部且不切断多字节字符（无替换符、结尾完整）', bigRes.ok === true && bigRes.results[0].stdoutTail.endsWith('中文') && !bigRes.results[0].stdoutTail.includes('\uFFFD'), JSON.stringify(bigRes.results[0]?.stdoutTail?.slice(-20)));
+  const snapSrc = dir();
+  mkdirSync(join(snapSrc, 'sub'), { recursive: true });
+  writeFileSync(join(snapSrc, 'a.txt'), 'hello acceptance', 'utf8');
+  writeFileSync(join(snapSrc, 'sub', 'b.txt'), '中文内容', 'utf8');
+  mkdirSync(join(snapSrc, 'node_modules'), { recursive: true });
+  writeFileSync(join(snapSrc, 'node_modules', 'skip.txt'), 'skip', 'utf8');
+  const snap = createAcceptanceSnapshot({ sourceRoot: snapSrc, acceptanceRoot: join(TMP, 'acceptance'), runId: 'run-unit-1' });
+  writeFileSync(join(snap.workspaceRoot, 'a.txt'), 'mutated in snapshot', 'utf8');
+  ok('P1-4 验收快照复制文件并排除 node_modules，manifest 记录文件与哈希', snap.manifest.fileCount === 2 && snap.manifest.totalBytes === Buffer.byteLength('hello acceptance') + Buffer.byteLength('中文内容') && snap.manifest.files.some((f) => f.path === 'a.txt' && /^[0-9a-f]{64}$/.test(f.sha256)) && snap.manifest.skipped.some((s) => s.path === 'node_modules') && existsSync(snap.manifestPath), JSON.stringify(snap.manifest).slice(0, 300));
+  ok('P1-4 修改快照内文件不影响原工作区（原目录只作为只读复制源）', readFileSync(join(snapSrc, 'a.txt'), 'utf8') === 'hello acceptance');
   // WorkBuddy P0-5 回归：内联执行参数被拒绝；改名伪装的可执行文件被拒
   // P1-4：Windows 下 npm（.cmd 包装）通过定位 npm-cli.js 用 node 直接跑
   const npmRes = await runMachineChecks([{ name: 'npm-version', command: 'npm', args: ['--version'] }], { workspaceRoot: WORKSPACE, timeoutMs: 20000 });
@@ -175,6 +186,10 @@ console.log('\n[5] 面板 HTTP：工作流创建/查询/机器验收接口');
   };
   const mc = await call('POST', '/api/formation/machine-check', { checks: [{ name: 'ok', command: process.execPath, args: [OK_SCRIPT] }] });
   ok('POST machine-check → 200 且 ok=true', mc.status === 200 && mc.data?.check?.ok === true, `${mc.status} ${JSON.stringify(mc.data).slice(0, 300)}`);
+  const isoSrc = dir();
+  writeFileSync(join(isoSrc, 'x.txt'), 'isolated', 'utf8');
+  const iso = await call('POST', '/api/formation/machine-check', { checks: [{ name: 'iso', command: process.execPath, args: [OK_SCRIPT] }], isolate: true, sourceRoot: isoSrc, runId: 'run-http-1' });
+  ok('P1-4 POST machine-check isolate=true 在独立快照目录执行并返回 acceptance', iso.status === 200 && iso.data?.check?.ok === true && iso.data?.acceptance?.runId === 'run-http-1' && iso.data?.acceptance?.fileCount === 1 && existsSync(join(iso.data.acceptance.workspaceRoot, 'x.txt')) && iso.data.acceptance.manifestPath.startsWith(join(sessionsRoot, '.formation', 'acceptance')), JSON.stringify(iso.data).slice(0, 300));
   const created = await call('POST', '/api/formation/workflows', { mode: 'D', objective: 'HTTP工作流', config: { executor: { memberId: 'exec' }, reviewer: { memberId: 'rev' }, prompt: '做一件事', maxReworks: 0 } });
   ok('POST workflows 创建 200', created.status === 200 && created.data?.workflow?.workflowId);
   const wid = created.data.workflow.workflowId;

@@ -64,7 +64,7 @@ MCP（`src/mcp/mcp-server.mjs`）：
 4. **WP-05-11 真实消息往返：已完成**：真实豆包两轮均返回可解析 JSON（`status=COMPLETED`、80-120 字 summary、evidence.wordCount），修复了子任务提示词与客户端产物协议冲突及结果提取（`extractJsonObject`），并新增 `RESULT_BLOCKED` 识别。
 5. **WP-08-14 成员中途离线：已完成（P1-2）**：`dynamic-collab.tick()` 新增第 4.5 步健康轮询（ACTIVE 编队存在 DISPATCHED/RUNNING 子任务时探测成员，离线自动暂停请求/编队并写审计 `collab.member_offline_paused`/`MEMBER_OFFLINE`，不自动恢复）；`server.mjs` 新增 15s 周期 tick；`v23-dynamic` 105+ 项、`v23-panel` [7] 1s 定时器独立用例通过；真实桌面掉线场景未真机验证。
 6. **WP-07-10 浏览器实点：已完成**：`formation-center.html`「动态协作」页签与 `workflow.html` 成员表现/整体验收报告/生成验收报告/刷新按钮均已真实浏览器点击验证。
-7. 权限快照/临时授权目前是服务端校验 + 记录 + 撤销，不是 OS 级文件/命令隔离；P1-4 已给出独立验收目录/只读隔离最终方案（`P1-可靠性补齐与收尾-报告-20261218.md` §二），代码实现列入后续迭代。
+7. 权限快照/临时授权目前是服务端校验 + 记录 + 撤销，不是 OS 级文件/命令隔离；P1-4 已完成方案与代码（`acceptance-sandbox.mjs` 快照隔离 + `machine-check isolate:true`，目录隔离+哈希留证，仍非 OS 级只读隔离，详见 `P1-可靠性补齐与收尾-报告-20261218.md` §二）。
 8. 结果质量六项：`formatValid` 已接真实数据源（动态子任务结构化结果校验自动回写 true/false，`RESULT_BLOCKED` 保持 null）并支持面板/API 人工回写（`POST /api/formation/engine/quality-evidence`，source `panel:manual`）；`contentMatchesGoal`/`reviewTrusted` 仍由工作流机器验收/独立审查或人工回写产生，普通任务默认 null；`completed`/`artifactExists`/`returnedSuccess` 由真实结果计算。
 9. `V2.3_动态编队_独立执行清单.docx` 已找到并更新（`C:\Users\Lenovo\Doubao\chats\2026-12-17\new-chat-1\V2.3-docs\`）：116 项 ☑115 / ◐1（WP-03-02 真实飞书投递待凭据）/ !0；验收结论以本报告、`P0-生产灰度与真机验收-报告-20261217.md`、`P1-可靠性补齐与收尾-报告-20261218.md` 与 `docs/工作台项目进度.md` 第九节清单为准。
 10. **P1 收尾状态（7/9 完成 + 2 项部分）**：P1-2、P1-3、P1-4（方案）、P1-6（GUI 锁真机多进程并发/陈旧回收 3/3，双 GUI 成员同时派单未单独构造）、P1-7（watchdog 自愈已验证，脚本管道阻塞修复待下次启动生效）、P1-8（千问快捷方式实点，9225 调试口正常）、P1-9（V2 P2 清理 + P1 独立用例）已完成；P1-1/P1-5 待 lark-cli 凭据真机验证。Git 提交 `daba244`。
