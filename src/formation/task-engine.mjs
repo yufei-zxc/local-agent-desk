@@ -42,6 +42,84 @@ const TRANSITIONS = {
 
 const RETRYABLE = new Set([ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT]);
 const SUMMARY_CHARS = 500;
+const PERMISSION_FLAGS = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto'];
+
+/** V2.2：权限快照只收白名单字段，限制大小，不持久化任何凭据或任意对象。 */
+function normalizePermissionSnapshot(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const permissions = raw.permissions && typeof raw.permissions === 'object' && !Array.isArray(raw.permissions)
+    ? Object.fromEntries(PERMISSION_FLAGS.filter((k) => k in raw.permissions).map((k) => [k, Boolean(raw.permissions[k])]))
+    : null;
+  const capabilities = raw.capabilities && typeof raw.capabilities === 'object' && !Array.isArray(raw.capabilities)
+    ? Object.fromEntries(Object.entries(raw.capabilities).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)).slice(0, 30)
+      .map(([k, v]) => [String(k).slice(0, 60), Math.max(0, Math.min(1, v))]))
+    : null;
+  return {
+    capturedAt: typeof raw.capturedAt === 'string' ? raw.capturedAt.slice(0, 40) : nowIso(),
+    memberId: raw.memberId ? String(raw.memberId).slice(0, 80) : null,
+    memberName: raw.memberName ? String(raw.memberName).slice(0, 120) : null,
+    roleId: raw.roleId ? String(raw.roleId).slice(0, 80) : null,
+    roleName: raw.roleName ? String(raw.roleName).slice(0, 120) : null,
+    capabilities,
+    allowedRoles: Array.isArray(raw.allowedRoles) ? raw.allowedRoles.slice(0, 30).map((x) => String(x).slice(0, 60)) : null,
+    permissions,
+    inheritedFromParentTaskId: raw.inheritedFromParentTaskId ? String(raw.inheritedFromParentTaskId).slice(0, 80) : null,
+    parentRoleId: raw.parentRoleId ? String(raw.parentRoleId).slice(0, 80) : null,
+  };
+}
+
+/** V2.2：子任务权限边界 = 父任务权限 ∩ 子任务自身职位权限；父任务无权限快照时沿用子任务自身快照。 */
+function inheritPermissionSnapshot(parentSnap, childRaw, { targetMemberId, parentTaskId }) {
+  const own = normalizePermissionSnapshot(childRaw);
+  if (!parentSnap) return own;
+  const base = own ?? {
+    capturedAt: nowIso(), memberId: targetMemberId, memberName: null, roleId: null, roleName: null,
+    capabilities: null, allowedRoles: null, permissions: null,
+    inheritedFromParentTaskId: null, parentRoleId: null,
+  };
+  const parentPerms = parentSnap.permissions && typeof parentSnap.permissions === 'object' ? parentSnap.permissions : null;
+  let permissions = base.permissions;
+  if (parentPerms) {
+    permissions = { ...parentPerms };
+    if (base.permissions) {
+      for (const k of PERMISSION_FLAGS) {
+        if (k in base.permissions && k in permissions) permissions[k] = Boolean(base.permissions[k] && permissions[k]);
+      }
+    }
+  }
+  return {
+    ...base,
+    permissions,
+    inheritedFromParentTaskId: parentTaskId,
+    parentRoleId: parentSnap.roleId ?? null,
+  };
+}
+
+/** V2.2：结果质量六项分项记录；null 表示缺少机器证据、未评估，不冒充通过。 */
+function computeResultQuality(task, { fullReadable = false, fullLength = 0 } = {}) {
+  const meta = task.result?.meta && typeof task.result.meta === 'object' && !Array.isArray(task.result.meta) ? task.result.meta : {};
+  const artifacts = Array.isArray(task.result?.artifacts) ? task.result.artifacts : [];
+  const checked = artifacts.map((a) => {
+    const p = typeof a === 'string' ? a : (a && typeof a.path === 'string' ? a.path : null);
+    return p ? { path: p, exists: existsSync(p) } : null;
+  }).filter(Boolean);
+  const boolOrNull = (v) => (typeof v === 'boolean' ? v : null);
+  return {
+    completed: task.status === ENGINE_STATUS.SUCCEEDED,
+    artifactExists: checked.length ? checked.every((x) => x.exists) : null,
+    formatValid: boolOrNull(meta.formatValid),
+    contentMatchesGoal: boolOrNull(meta.contentMatchesGoal),
+    reviewTrusted: boolOrNull(meta.reviewTrusted),
+    returnedSuccess: task.status === ENGINE_STATUS.SUCCEEDED && Boolean(task.result) && fullReadable,
+    evidence: {
+      status: task.status,
+      artifacts: checked,
+      fullLength,
+      sources: meta.qualityEvidence ?? null,
+      note: 'null 表示未评估（缺少对应机器证据），不代表通过',
+    },
+  };
+}
 
 export class EngineError extends Error {
   constructor(message, { status = 400, code = 'engine-error', field = null } = {}) {
@@ -198,6 +276,12 @@ export class TaskEngine {
         throw new EngineError(`同一任务求助次数已达上限 ${this.maxHelpCount}`, { status: 409, code: 'HELP_LIMIT_EXCEEDED', field: 'parentTaskId' });
       }
     }
+    // V2.2：任务权限快照（入队时固化）；子任务不得突破父任务的权限边界
+    const parentSnapshot = parent ? normalizePermissionSnapshot(parent.permissionSnapshot) : null;
+    if (parentSnapshot?.permissions?.canCallAgents === false) {
+      throw new EngineError('父任务权限快照不允许再调用其他成员（canCallAgents=false）', { status: 409, code: 'HELP_PERMISSION_DENIED', field: 'parentTaskId' });
+    }
+    const permissionSnapshot = inheritPermissionSnapshot(parentSnapshot, input.permissionSnapshot, { targetMemberId, parentTaskId });
     const requiresApproval = Boolean(input.requiresApproval);
     const timeoutMs = Number(input.timeoutMs) > 0 ? Math.min(Number(input.timeoutMs), 60 * 60 * 1000) : this.defaultTimeoutMs;
     const maxAttempts = Number(input.maxAttempts) > 0 ? Math.min(Number(input.maxAttempts), 10) : this.defaultMaxAttempts;
@@ -224,6 +308,7 @@ export class TaskEngine {
       prompt: prompt.slice(0, 20000),
       promptSha256,
       context: input.context != null ? asText(input.context).slice(0, 20000) : null,
+      permissionSnapshot,
       status: initialStatus,
       attempts: 0,
       maxAttempts,
@@ -245,7 +330,7 @@ export class TaskEngine {
       this.timers.add(t);
     }
     this.#persist();
-    this.#audit({ action: 'ask', taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, helpDepth, requiresApproval, promptSha256 });
+    this.#audit({ action: 'ask', taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, helpDepth, requiresApproval, promptSha256, permissionRoleId: permissionSnapshot?.roleId ?? null, permissionInheritedFrom: permissionSnapshot?.inheritedFromParentTaskId ?? null });
     if (initialStatus === ENGINE_STATUS.WAITING_APPROVAL) {
       try {
         this.onEvent?.({
@@ -444,16 +529,22 @@ export class TaskEngine {
     throw new EngineError(`任务已是终态（${task.status}），不能取消`, { status: 409, code: 'ALREADY_TERMINAL', field: 'taskId' });
   }
 
-  retry(taskId, { by = 'requester', expectedVersion } = {}) {
+  retry(taskId, { by = 'requester', expectedVersion, allowSideEffects = false } = {}) {
     const task = this.tasks.get(String(taskId ?? ''));
     if (!task) throw new EngineError(`任务不存在：${taskId}`, { status: 404, code: 'TASK_NOT_FOUND', field: 'taskId' });
     this.#assertVersion(task, expectedVersion);
     if (!RETRYABLE.has(task.status)) throw new EngineError(`只有失败/超时的任务可以重试（当前 ${task.status}）`, { status: 409, code: 'NOT_RETRYABLE', field: 'taskId' });
     if (task.attempts >= task.maxAttempts) throw new EngineError(`已达到最大尝试次数（${task.maxAttempts}）`, { status: 409, code: 'MAX_ATTEMPTS', field: 'taskId' });
-    this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}` });
+    // V2.2：已实际派发过的任务重试可能重复产生副作用，必须由调用方显式确认
+    if (task.startedAt && task.attempts >= 1 && allowSideEffects !== true) {
+      throw new EngineError(`该任务已实际派发过（attempts=${task.attempts}），重试可能重复产生副作用；确认后传 allowSideEffects=true`, { status: 409, code: 'RETRY_SIDE_EFFECT_RISK', field: 'allowSideEffects' });
+    }
+    this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? ' (allowSideEffects)' : ''}` });
     task.error = null;
+    task.startedAt = null;
     this.queue.push(task.taskId);
     this.#persist();
+    this.#audit({ action: 'retry', taskId: task.taskId, version: task.version, by, allowSideEffects: allowSideEffects === true, attempts: task.attempts });
     this.#schedule();
     return { task: this.get(task.taskId) };
   }
@@ -525,6 +616,39 @@ export class TaskEngine {
     return this.get(task.taskId);
   }
 
+  /**
+   * V2.2：回写机器验收/独立审查结果到任务结果 meta（不改变任务状态与 version）。
+   * 仅接受布尔白名单 formatValid/contentMatchesGoal/reviewTrusted；无证据就不写，保持 null。
+   */
+  recordQualityEvidence(taskId, patch = {}, { by = 'system', source = null } = {}) {
+    const task = this.tasks.get(String(taskId ?? ''));
+    if (!task) throw new EngineError(`任务不存在：${taskId}`, { status: 404, code: 'TASK_NOT_FOUND', field: 'taskId' });
+    const allowed = ['formatValid', 'contentMatchesGoal', 'reviewTrusted'];
+    const updates = {};
+    if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+      for (const k of allowed) if (typeof patch[k] === 'boolean') updates[k] = patch[k];
+    }
+    if (!Object.keys(updates).length) {
+      throw new EngineError('至少提供一个布尔证据项（formatValid/contentMatchesGoal/reviewTrusted）', { status: 400, code: 'NO_QUALITY_EVIDENCE', field: 'patch' });
+    }
+    if (task.status !== ENGINE_STATUS.SUCCEEDED || !task.result) {
+      throw new EngineError(`只有已成功且有结果的任务可回写质量证据（当前 ${task.status}）`, { status: 409, code: 'NO_RESULT_TO_EVIDENCE', field: 'taskId' });
+    }
+    const meta = task.result.meta && typeof task.result.meta === 'object' && !Array.isArray(task.result.meta) ? { ...task.result.meta } : {};
+    const evidence = meta.qualityEvidence && typeof meta.qualityEvidence === 'object' && !Array.isArray(meta.qualityEvidence) ? { ...meta.qualityEvidence } : {};
+    const at = nowIso();
+    for (const [k, v] of Object.entries(updates)) {
+      meta[k] = v;
+      evidence[k] = { value: v, by: String(by ?? 'system').slice(0, 120), source: source ? String(source).slice(0, 120) : null, at };
+    }
+    meta.qualityEvidence = evidence;
+    task.result.meta = meta;
+    task.updatedAt = at;
+    this.#persist();
+    this.#audit({ action: 'quality.evidence', taskId: task.taskId, by: String(by ?? '').slice(0, 120), source: source ? String(source).slice(0, 120) : null, ...updates });
+    return { task: this.get(task.taskId), updated: updates };
+  }
+
   /** 成员忙闲与队列长度（阶段 4 成员排队/忙闲检测） */
   stats() {
     this.expireApprovals();
@@ -546,18 +670,23 @@ export class TaskEngine {
       taskId: task.taskId, status: task.status, title: task.title, targetMemberId: task.targetMemberId,
       attempts: task.attempts, createdAt: task.createdAt, updatedAt: task.updatedAt, finishedAt: task.finishedAt,
       error: task.error ?? null, artifacts: task.result?.artifacts ?? [], meta: task.result?.meta ?? null,
+      permissionSnapshot: task.permissionSnapshot ?? null,
     };
     if (task.status !== ENGINE_STATUS.SUCCEEDED || !task.result) {
-      return { ...out, summary: null, output: null, total: 0, offset: 0, truncated: false, nextOffset: null, resultPath: null };
+      const quality = computeResultQuality(task, { fullReadable: false, fullLength: 0 });
+      return { ...out, quality, summary: null, output: null, total: 0, offset: 0, truncated: false, nextOffset: null, resultPath: null };
     }
     let full = '';
-    try { full = readFileSync(task.result.resultPath, 'utf8'); } catch { full = ''; }
+    let fullReadable = true;
+    try { full = readFileSync(task.result.resultPath, 'utf8'); } catch { full = ''; fullReadable = false; }
+    const quality = computeResultQuality(task, { fullReadable, fullLength: full.length });
     const off = Math.max(0, Number(offset) || 0);
     const lim = Math.max(1, Math.min(Number(limit) || 4000, 20000));
     const slice = full.slice(off, off + lim);
     const next = off + slice.length < full.length ? off + slice.length : null;
     return {
       ...out,
+      quality,
       summary: task.result.summary,
       output: slice,
       total: full.length,

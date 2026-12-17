@@ -104,7 +104,7 @@ try {
     const c = engine.ask({ idempotencyKey: 'c', targetMemberId: 'm2', prompt: 'child', title: 'child', parentTaskId: p.task.taskId });
     for (let i = 0; i < 100 && engine.get(c.task.taskId).status !== 'running'; i++) await sleep(10);
     ok('子任务进入 running', engine.get(c.task.taskId).status === 'running', engine.get(c.task.taskId).status);
-    engine.retry(p.task.taskId, { by: 'local-operator' });
+    engine.retry(p.task.taskId, { by: 'local-operator', allowSideEffects: true });
     const pNow = engine.get(p.task.taskId);
     const cancelRes = engine.cancel(p.task.taskId, { by: 'local-operator', expectedVersion: pNow.version });
     ok('取消父任务级联返回子任务 ID', cancelRes.changed === true && (cancelRes.cascaded || []).includes(c.task.taskId), JSON.stringify(cancelRes.cascaded));

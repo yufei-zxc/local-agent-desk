@@ -107,12 +107,12 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/formation/snapshots', query: ['sessionId', 'limit'], desc: '单次任务编队快照：带 sessionId 返回该会话 formation.json 与变更历史；不带则列出所有会话的编队记录' },
   { method: 'POST', path: '/api/formation/snapshots', body: ['sessionId', 'teamId', 'team', 'label', 'reason'], desc: '从模板或给定编队创建单次任务快照（严格校验，失败 422），固化到 sessions/{sessionId}/formation.json；再次创建生成新 revision 并留痕 history' },
   { method: 'GET', path: '/api/formation/engine/roster', query: ['sessionId'], desc: 'V2 任务引擎名册（list_agents 数据源）：成员真实状态/能力/可担任职位 + 职位 + 该会话编队快照（若已生成）' },
-  { method: 'POST', path: '/api/formation/engine/ask', body: ['idempotencyKey', 'targetMemberId', 'prompt', 'title', 'context', 'requesterId', 'sessionId', 'timeoutMs', 'maxAttempts', 'parentTaskId', 'requiresApproval', 'waitMs'], desc: 'V2 任务引擎：入队并调度一位成员执行（幂等键去重；成员离线/禁用明确报错；受限二级求助：parentTaskId 计算层级/次数/环路；requiresApproval 进入 waiting_approval；可按 waitMs 同步等待并附结果）' },
+  { method: 'POST', path: '/api/formation/engine/ask', body: ['idempotencyKey', 'targetMemberId', 'prompt', 'title', 'context', 'requesterId', 'sessionId', 'targetRoleId', 'timeoutMs', 'maxAttempts', 'parentTaskId', 'requiresApproval', 'waitMs'], desc: 'V2 任务引擎：入队并调度一位成员执行（幂等键去重；入队固化成员/职位权限快照，子任务继承父任务权限边界；成员离线/禁用明确报错；受限二级求助：parentTaskId 计算层级/次数/环路；requiresApproval 进入 waiting_approval；可按 waitMs 同步等待并附结果）' },
   { method: 'GET', path: '/api/formation/engine/tasks', query: ['status', 'sessionId', 'memberId', 'limit'], desc: 'V2 任务引擎：任务列表（持久化在 sessions/.formation/tasks.json）' },
   { method: 'GET', path: '/api/formation/engine/task', query: ['id'], desc: 'V2 任务引擎：单个任务详情（状态、尝试次数、错误、历史）' },
   { method: 'GET', path: '/api/formation/engine/result', query: ['id', 'offset', 'limit'], desc: 'V2 任务引擎：取结果（摘要 + 分页正文 + 全文路径，防止大结果撑爆上下文）' },
   { method: 'POST', path: '/api/formation/engine/cancel', body: ['id', 'expectedVersion'], desc: 'V2 任务引擎：取消排队中/执行中的任务（终态返回 409；by 由服务端固定为 local-operator，忽略请求体伪造；支持 expectedVersion 乐观锁）' },
-  { method: 'POST', path: '/api/formation/engine/retry', body: ['id', 'expectedVersion'], desc: 'V2 任务引擎：重试失败/超时任务（不超过 maxAttempts；支持 expectedVersion 乐观锁）' },
+  { method: 'POST', path: '/api/formation/engine/retry', body: ['id', 'expectedVersion', 'allowSideEffects'], desc: 'V2 任务引擎：重试失败/超时任务（不超过 maxAttempts；支持 expectedVersion 乐观锁；已实际派发过的任务重试必须 allowSideEffects=true，防止重复副作用）' },
   { method: 'GET', path: '/api/formation/engine/stats', desc: 'V2 任务引擎：成员忙闲与队列长度（每成员 busy/runningTaskId/queued/waitingApproval）、求助上限配置' },
   { method: 'POST', path: '/api/formation/engine/approve', body: ['id', 'decision', 'note', 'expectedVersion'], desc: 'V2 阶段 4：人工审批等待中的任务（approve 入队执行 / reject 取消）；by 由服务端固定为 local-operator 并记录 bindingDigest；支持 expectedVersion 乐观锁' },
   { method: 'GET', path: '/api/formation/workflows', query: ['sessionId', 'status', 'mode', 'limit'], desc: 'V2 阶段 4b/5：协作工作流列表（模式 A 中途求助 / B 聊天后派活 / C 先会议再执行 / D 开发-审查-返工），读取前先推进状态' },
@@ -1179,6 +1179,8 @@ export function createPanelServer(opts) {
    * V2 阶段 1：成员仓库实时视图 = collab.json 原始 drivers + 真实探活 + 可选 profile + 控制器运行时负载。
    * 每次读取都现探活（与 /api/drivers 同源），不用缓存冒充在线。
    */
+  let agentRosterCache = null; // 最近一次探活名册缓存：供工作流同步建节点时固化权限快照
+
   async function formationAgentList() {
     const probes = await controller.probeDrivers();
     const now = new Date().toISOString();
@@ -1188,6 +1190,7 @@ export function createPanelServer(opts) {
       ? { loadOf: (id) => stats.load[id] ?? 0, inFlightOf: (id) => stats.inFlight[id] ?? 0 }
       : null;
     const agents = buildAgentRegistry({ driverSpecs, probes, profileStore, runtime, lastConnectedAt });
+    agentRosterCache = { agents, at: now };
     return { agents, probedAt: now, profilesPath: profileStore.path };
   }
 
@@ -1197,11 +1200,55 @@ export function createPanelServer(opts) {
     return { roles: roleManager.list(), agents };
   }
 
+  function composeTaskPermissionSnapshot(agent, targetMemberId, { targetRoleId = null, sessionId = null } = {}) {
+    let roleId = targetRoleId ? String(targetRoleId) : null;
+    if (!roleId && sessionId) {
+      try {
+        const snap = readFormationSnapshot(sessionsRoot, sessionId);
+        const slot = (snap?.slots ?? []).find((s) => s.memberId === targetMemberId);
+        if (slot?.roleId) roleId = slot.roleId;
+      } catch { /* 没有编队快照就不推断职位 */ }
+    }
+    const role = roleId ? roleManager.get(roleId) : null;
+    return {
+      capturedAt: new Date().toISOString(),
+      memberId: agent?.id ?? targetMemberId,
+      memberName: agent?.name ?? null,
+      roleId: role?.id ?? roleId,
+      roleName: role?.name ?? null,
+      capabilities: agent?.capabilities ?? null,
+      allowedRoles: agent?.allowedRoles ?? null,
+      permissions: role?.permissions ? { ...role.permissions } : null,
+    };
+  }
+
+  /** V2.2：入队时固化成员能力与职位权限快照（只读现探活名册 + 职位表，不写配置文件） */
+  async function buildTaskPermissionSnapshot(targetMemberId, { targetRoleId = null, sessionId = null } = {}) {
+    try {
+      const { agents } = await formationAgentList();
+      const agent = (agents ?? []).find((a) => a.id === targetMemberId || a.memberId === targetMemberId) ?? null;
+      return composeTaskPermissionSnapshot(agent, targetMemberId, { targetRoleId, sessionId });
+    } catch {
+      return null;
+    }
+  }
+
+  /** V2.2：工作流同步建节点时用最近一次探活名册缓存 + 职位表固化快照（不阻塞同步 create/confirm） */
+  function buildTaskPermissionSnapshotSync(targetMemberId, { targetRoleId = null, sessionId = null } = {}) {
+    try {
+      const agent = (agentRosterCache?.agents ?? []).find((a) => a.id === targetMemberId || a.memberId === targetMemberId) ?? null;
+      return composeTaskPermissionSnapshot(agent, targetMemberId, { targetRoleId, sessionId });
+    } catch {
+      return null;
+    }
+  }
+
   const workspaceRoot = opts.workspaceRoot ?? resolve(HERE, '..', '..');
   const workflowManager = new WorkflowManager({
     path: opts.workflowsPath ?? join(sessionsRoot, '.formation', 'workflows.json'),
     engine: taskEngine,
     workspaceRoot,
+    permissionSnapshotProvider: (memberId, meta = {}) => buildTaskPermissionSnapshotSync(memberId, { targetRoleId: meta.roleId ?? null, sessionId: meta.sessionId ?? null }),
   });
 
   async function handleApi(req, res, url) {
@@ -1526,12 +1573,17 @@ export function createPanelServer(opts) {
     }
     if (req.method === 'POST' && pathname === '/api/formation/engine/ask') {
       const body = await readBody(req);
+      const targetMemberId = String(body.targetMemberId ?? '').trim();
+      const permissionSnapshot = targetMemberId
+        ? await buildTaskPermissionSnapshot(targetMemberId, { targetRoleId: body.targetRoleId, sessionId: body.sessionId })
+        : null;
       const r = taskEngine.ask({
         idempotencyKey: body.idempotencyKey, requesterId: body.requesterId, sessionId: body.sessionId,
         targetMemberId: body.targetMemberId, targetRoleId: body.targetRoleId,
         title: body.title, prompt: body.prompt, context: body.context,
         timeoutMs: body.timeoutMs, maxAttempts: body.maxAttempts,
         parentTaskId: body.parentTaskId, requiresApproval: body.requiresApproval, approvalTimeoutMs: body.approvalTimeoutMs,
+        permissionSnapshot,
       });
       log({ at: new Date().toISOString(), action: 'engine-ask', taskId: r.task.taskId, deduplicated: r.deduplicated, target: r.task.targetMemberId });
       if (body.waitMs !== undefined) {
@@ -1568,7 +1620,7 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       const id = String(body.id ?? body.taskId ?? '').trim();
       if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
-      const r = taskEngine.retry(id, { by: 'local-operator', expectedVersion: body.expectedVersion });
+      const r = taskEngine.retry(id, { by: 'local-operator', expectedVersion: body.expectedVersion, allowSideEffects: body.allowSideEffects === true });
       return sendJson(res, 200, { ok: true, ...r });
     }
 
@@ -1579,6 +1631,7 @@ export function createPanelServer(opts) {
     }
     if (req.method === 'POST' && pathname === '/api/formation/workflows') {
       const body = await readBody(req);
+      await formationAgentList().catch(() => {}); // 刷新名册缓存，供节点固化权限快照
       const wf = workflowManager.create({ mode: body.mode, sessionId: body.sessionId, objective: body.objective, config: body.config, requesterId: body.requesterId });
       log({ at: new Date().toISOString(), action: 'workflow-created', workflowId: wf.workflowId, mode: wf.mode });
       return sendJson(res, 200, { ok: true, workflow: wf });
@@ -1593,6 +1646,7 @@ export function createPanelServer(opts) {
     }
     if (req.method === 'POST' && pathname === '/api/formation/workflows/confirm') {
       const body = await readBody(req);
+      await formationAgentList().catch(() => {}); // 刷新名册缓存，供执行节点固化权限快照
       const wf = workflowManager.confirm(String(body.id ?? body.workflowId ?? '').trim(), { approved: typeof body.approved === 'boolean' ? body.approved : undefined, by: 'local-operator', note: body.note ?? null, executionSteps: body.executionSteps, expectedVersion: body.expectedVersion });
       log({ at: new Date().toISOString(), action: 'workflow-confirmed', workflowId: wf.workflowId, approved: Boolean(body.approved) });
       return sendJson(res, 200, { ok: true, workflow: wf });

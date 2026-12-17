@@ -90,7 +90,9 @@ console.log('\n[2] TaskEngine：超时、取消、重试、失败、重启恢复
   const tFail = await engine.waitFor(failT.task.taskId);
   ok('dispatcher 抛错 → status=failed，保留错误码', tFail.status === 'failed' && tFail.error?.code === 'MOCK_FAIL');
   mode = 'ok';
-  const retried = engine.retry(failT.task.taskId, { by: 'test' });
+  let sideErr = null; try { engine.retry(failT.task.taskId, { by: 'test' }); } catch (e) { sideErr = e; }
+  ok('已派发过的失败任务重试未确认副作用 → 409 RETRY_SIDE_EFFECT_RISK', sideErr instanceof EngineError && sideErr.status === 409 && sideErr.code === 'RETRY_SIDE_EFFECT_RISK', JSON.stringify(sideErr?.code));
+  const retried = engine.retry(failT.task.taskId, { by: 'test', allowSideEffects: true });
   const tRetry = await engine.waitFor(failT.task.taskId);
   ok('retry 后重新执行 → succeeded，attempts=2', retried.ok !== false && tRetry.status === 'succeeded' && tRetry.attempts === 2);
   let againErr = null; try { engine.retry(failT.task.taskId); } catch (e) { againErr = e; }

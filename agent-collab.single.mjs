@@ -5729,6 +5729,79 @@ var init_formation_snapshot = __esm({
 import { appendFileSync as appendFileSync3, existsSync as existsSync13, mkdirSync as mkdirSync11, readFileSync as readFileSync11, renameSync as renameSync7, writeFileSync as writeFileSync10 } from "node:fs";
 import { dirname as dirname10, join as join9 } from "node:path";
 import { randomUUID as randomUUID7, randomBytes, createHash as createHash3 } from "node:crypto";
+function normalizePermissionSnapshot(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const permissions = raw.permissions && typeof raw.permissions === "object" && !Array.isArray(raw.permissions) ? Object.fromEntries(PERMISSION_FLAGS.filter((k) => k in raw.permissions).map((k) => [k, Boolean(raw.permissions[k])])) : null;
+  const capabilities = raw.capabilities && typeof raw.capabilities === "object" && !Array.isArray(raw.capabilities) ? Object.fromEntries(Object.entries(raw.capabilities).filter(([, v]) => typeof v === "number" && Number.isFinite(v)).slice(0, 30).map(([k, v]) => [String(k).slice(0, 60), Math.max(0, Math.min(1, v))])) : null;
+  return {
+    capturedAt: typeof raw.capturedAt === "string" ? raw.capturedAt.slice(0, 40) : nowIso(),
+    memberId: raw.memberId ? String(raw.memberId).slice(0, 80) : null,
+    memberName: raw.memberName ? String(raw.memberName).slice(0, 120) : null,
+    roleId: raw.roleId ? String(raw.roleId).slice(0, 80) : null,
+    roleName: raw.roleName ? String(raw.roleName).slice(0, 120) : null,
+    capabilities,
+    allowedRoles: Array.isArray(raw.allowedRoles) ? raw.allowedRoles.slice(0, 30).map((x) => String(x).slice(0, 60)) : null,
+    permissions,
+    inheritedFromParentTaskId: raw.inheritedFromParentTaskId ? String(raw.inheritedFromParentTaskId).slice(0, 80) : null,
+    parentRoleId: raw.parentRoleId ? String(raw.parentRoleId).slice(0, 80) : null
+  };
+}
+function inheritPermissionSnapshot(parentSnap, childRaw, { targetMemberId, parentTaskId }) {
+  const own = normalizePermissionSnapshot(childRaw);
+  if (!parentSnap) return own;
+  const base = own ?? {
+    capturedAt: nowIso(),
+    memberId: targetMemberId,
+    memberName: null,
+    roleId: null,
+    roleName: null,
+    capabilities: null,
+    allowedRoles: null,
+    permissions: null,
+    inheritedFromParentTaskId: null,
+    parentRoleId: null
+  };
+  const parentPerms = parentSnap.permissions && typeof parentSnap.permissions === "object" ? parentSnap.permissions : null;
+  let permissions = base.permissions;
+  if (parentPerms) {
+    permissions = { ...parentPerms };
+    if (base.permissions) {
+      for (const k of PERMISSION_FLAGS) {
+        if (k in base.permissions && k in permissions) permissions[k] = Boolean(base.permissions[k] && permissions[k]);
+      }
+    }
+  }
+  return {
+    ...base,
+    permissions,
+    inheritedFromParentTaskId: parentTaskId,
+    parentRoleId: parentSnap.roleId ?? null
+  };
+}
+function computeResultQuality(task, { fullReadable = false, fullLength = 0 } = {}) {
+  const meta = task.result?.meta && typeof task.result.meta === "object" && !Array.isArray(task.result.meta) ? task.result.meta : {};
+  const artifacts = Array.isArray(task.result?.artifacts) ? task.result.artifacts : [];
+  const checked = artifacts.map((a) => {
+    const p = typeof a === "string" ? a : a && typeof a.path === "string" ? a.path : null;
+    return p ? { path: p, exists: existsSync13(p) } : null;
+  }).filter(Boolean);
+  const boolOrNull = (v) => typeof v === "boolean" ? v : null;
+  return {
+    completed: task.status === ENGINE_STATUS.SUCCEEDED,
+    artifactExists: checked.length ? checked.every((x) => x.exists) : null,
+    formatValid: boolOrNull(meta.formatValid),
+    contentMatchesGoal: boolOrNull(meta.contentMatchesGoal),
+    reviewTrusted: boolOrNull(meta.reviewTrusted),
+    returnedSuccess: task.status === ENGINE_STATUS.SUCCEEDED && Boolean(task.result) && fullReadable,
+    evidence: {
+      status: task.status,
+      artifacts: checked,
+      fullLength,
+      sources: meta.qualityEvidence ?? null,
+      note: "null \u8868\u793A\u672A\u8BC4\u4F30\uFF08\u7F3A\u5C11\u5BF9\u5E94\u673A\u5668\u8BC1\u636E\uFF09\uFF0C\u4E0D\u4EE3\u8868\u901A\u8FC7"
+    }
+  };
+}
 function task_actor(input) {
   return String(input.requesterId ?? "requester").slice(0, 120) || "requester";
 }
@@ -5747,7 +5820,7 @@ function normalizeResult(raw) {
   if (!output) output = "\uFF08\u6210\u5458\u672A\u8FD4\u56DE\u6B63\u6587\uFF09";
   return { output, artifacts, meta, summary };
 }
-var ENGINE_STATUS, TERMINAL_STATUSES, TRANSITIONS, RETRYABLE, SUMMARY_CHARS, EngineError, clone3, nowIso, asText, TaskEngine;
+var ENGINE_STATUS, TERMINAL_STATUSES, TRANSITIONS, RETRYABLE, SUMMARY_CHARS, PERMISSION_FLAGS, EngineError, clone3, nowIso, asText, TaskEngine;
 var init_task_engine = __esm({
   "src/formation/task-engine.mjs"() {
     ENGINE_STATUS = Object.freeze({
@@ -5771,6 +5844,7 @@ var init_task_engine = __esm({
     };
     RETRYABLE = /* @__PURE__ */ new Set([ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT]);
     SUMMARY_CHARS = 500;
+    PERMISSION_FLAGS = ["canWriteFiles", "canRunCommands", "canCallAgents", "canReviewOthers", "canApprove", "hasVeto"];
     EngineError = class extends Error {
       constructor(message, { status = 400, code = "engine-error", field = null } = {}) {
         super(message);
@@ -5913,6 +5987,11 @@ var init_task_engine = __esm({
             throw new EngineError(`\u540C\u4E00\u4EFB\u52A1\u6C42\u52A9\u6B21\u6570\u5DF2\u8FBE\u4E0A\u9650 ${this.maxHelpCount}`, { status: 409, code: "HELP_LIMIT_EXCEEDED", field: "parentTaskId" });
           }
         }
+        const parentSnapshot = parent ? normalizePermissionSnapshot(parent.permissionSnapshot) : null;
+        if (parentSnapshot?.permissions?.canCallAgents === false) {
+          throw new EngineError("\u7236\u4EFB\u52A1\u6743\u9650\u5FEB\u7167\u4E0D\u5141\u8BB8\u518D\u8C03\u7528\u5176\u4ED6\u6210\u5458\uFF08canCallAgents=false\uFF09", { status: 409, code: "HELP_PERMISSION_DENIED", field: "parentTaskId" });
+        }
+        const permissionSnapshot = inheritPermissionSnapshot(parentSnapshot, input.permissionSnapshot, { targetMemberId, parentTaskId });
         const requiresApproval = Boolean(input.requiresApproval);
         const timeoutMs = Number(input.timeoutMs) > 0 ? Math.min(Number(input.timeoutMs), 60 * 60 * 1e3) : this.defaultTimeoutMs;
         const maxAttempts = Number(input.maxAttempts) > 0 ? Math.min(Number(input.maxAttempts), 10) : this.defaultMaxAttempts;
@@ -5940,6 +6019,7 @@ ${targetMemberId}`).digest("hex");
           prompt: prompt.slice(0, 2e4),
           promptSha256,
           context: input.context != null ? asText(input.context).slice(0, 2e4) : null,
+          permissionSnapshot,
           status: initialStatus,
           attempts: 0,
           maxAttempts,
@@ -5966,7 +6046,7 @@ ${targetMemberId}`).digest("hex");
           this.timers.add(t);
         }
         this.#persist();
-        this.#audit({ action: "ask", taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, helpDepth, requiresApproval, promptSha256 });
+        this.#audit({ action: "ask", taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, helpDepth, requiresApproval, promptSha256, permissionRoleId: permissionSnapshot?.roleId ?? null, permissionInheritedFrom: permissionSnapshot?.inheritedFromParentTaskId ?? null });
         if (initialStatus === ENGINE_STATUS.WAITING_APPROVAL) {
           try {
             this.onEvent?.({
@@ -6208,16 +6288,21 @@ ${targetMemberId}`).digest("hex");
         }
         throw new EngineError(`\u4EFB\u52A1\u5DF2\u662F\u7EC8\u6001\uFF08${task.status}\uFF09\uFF0C\u4E0D\u80FD\u53D6\u6D88`, { status: 409, code: "ALREADY_TERMINAL", field: "taskId" });
       }
-      retry(taskId, { by = "requester", expectedVersion } = {}) {
+      retry(taskId, { by = "requester", expectedVersion, allowSideEffects = false } = {}) {
         const task = this.tasks.get(String(taskId ?? ""));
         if (!task) throw new EngineError(`\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${taskId}`, { status: 404, code: "TASK_NOT_FOUND", field: "taskId" });
         this.#assertVersion(task, expectedVersion);
         if (!RETRYABLE.has(task.status)) throw new EngineError(`\u53EA\u6709\u5931\u8D25/\u8D85\u65F6\u7684\u4EFB\u52A1\u53EF\u4EE5\u91CD\u8BD5\uFF08\u5F53\u524D ${task.status}\uFF09`, { status: 409, code: "NOT_RETRYABLE", field: "taskId" });
         if (task.attempts >= task.maxAttempts) throw new EngineError(`\u5DF2\u8FBE\u5230\u6700\u5927\u5C1D\u8BD5\u6B21\u6570\uFF08${task.maxAttempts}\uFF09`, { status: 409, code: "MAX_ATTEMPTS", field: "taskId" });
-        this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}` });
+        if (task.startedAt && task.attempts >= 1 && allowSideEffects !== true) {
+          throw new EngineError(`\u8BE5\u4EFB\u52A1\u5DF2\u5B9E\u9645\u6D3E\u53D1\u8FC7\uFF08attempts=${task.attempts}\uFF09\uFF0C\u91CD\u8BD5\u53EF\u80FD\u91CD\u590D\u4EA7\u751F\u526F\u4F5C\u7528\uFF1B\u786E\u8BA4\u540E\u4F20 allowSideEffects=true`, { status: 409, code: "RETRY_SIDE_EFFECT_RISK", field: "allowSideEffects" });
+        }
+        this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? " (allowSideEffects)" : ""}` });
         task.error = null;
+        task.startedAt = null;
         this.queue.push(task.taskId);
         this.#persist();
+        this.#audit({ action: "retry", taskId: task.taskId, version: task.version, by, allowSideEffects: allowSideEffects === true, attempts: task.attempts });
         this.#schedule();
         return { task: this.get(task.taskId) };
       }
@@ -6285,6 +6370,38 @@ ${targetMemberId}`).digest("hex");
         this.#audit({ action: "approval.notify", taskId: task.taskId, ...patch });
         return this.get(task.taskId);
       }
+      /**
+       * V2.2：回写机器验收/独立审查结果到任务结果 meta（不改变任务状态与 version）。
+       * 仅接受布尔白名单 formatValid/contentMatchesGoal/reviewTrusted；无证据就不写，保持 null。
+       */
+      recordQualityEvidence(taskId, patch = {}, { by = "system", source = null } = {}) {
+        const task = this.tasks.get(String(taskId ?? ""));
+        if (!task) throw new EngineError(`\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${taskId}`, { status: 404, code: "TASK_NOT_FOUND", field: "taskId" });
+        const allowed = ["formatValid", "contentMatchesGoal", "reviewTrusted"];
+        const updates = {};
+        if (patch && typeof patch === "object" && !Array.isArray(patch)) {
+          for (const k of allowed) if (typeof patch[k] === "boolean") updates[k] = patch[k];
+        }
+        if (!Object.keys(updates).length) {
+          throw new EngineError("\u81F3\u5C11\u63D0\u4F9B\u4E00\u4E2A\u5E03\u5C14\u8BC1\u636E\u9879\uFF08formatValid/contentMatchesGoal/reviewTrusted\uFF09", { status: 400, code: "NO_QUALITY_EVIDENCE", field: "patch" });
+        }
+        if (task.status !== ENGINE_STATUS.SUCCEEDED || !task.result) {
+          throw new EngineError(`\u53EA\u6709\u5DF2\u6210\u529F\u4E14\u6709\u7ED3\u679C\u7684\u4EFB\u52A1\u53EF\u56DE\u5199\u8D28\u91CF\u8BC1\u636E\uFF08\u5F53\u524D ${task.status}\uFF09`, { status: 409, code: "NO_RESULT_TO_EVIDENCE", field: "taskId" });
+        }
+        const meta = task.result.meta && typeof task.result.meta === "object" && !Array.isArray(task.result.meta) ? { ...task.result.meta } : {};
+        const evidence = meta.qualityEvidence && typeof meta.qualityEvidence === "object" && !Array.isArray(meta.qualityEvidence) ? { ...meta.qualityEvidence } : {};
+        const at = nowIso();
+        for (const [k, v] of Object.entries(updates)) {
+          meta[k] = v;
+          evidence[k] = { value: v, by: String(by ?? "system").slice(0, 120), source: source ? String(source).slice(0, 120) : null, at };
+        }
+        meta.qualityEvidence = evidence;
+        task.result.meta = meta;
+        task.updatedAt = at;
+        this.#persist();
+        this.#audit({ action: "quality.evidence", taskId: task.taskId, by: String(by ?? "").slice(0, 120), source: source ? String(source).slice(0, 120) : null, ...updates });
+        return { task: this.get(task.taskId), updated: updates };
+      }
       /** 成员忙闲与队列长度（阶段 4 成员排队/忙闲检测） */
       stats() {
         this.expireApprovals();
@@ -6315,23 +6432,29 @@ ${targetMemberId}`).digest("hex");
           finishedAt: task.finishedAt,
           error: task.error ?? null,
           artifacts: task.result?.artifacts ?? [],
-          meta: task.result?.meta ?? null
+          meta: task.result?.meta ?? null,
+          permissionSnapshot: task.permissionSnapshot ?? null
         };
         if (task.status !== ENGINE_STATUS.SUCCEEDED || !task.result) {
-          return { ...out, summary: null, output: null, total: 0, offset: 0, truncated: false, nextOffset: null, resultPath: null };
+          const quality2 = computeResultQuality(task, { fullReadable: false, fullLength: 0 });
+          return { ...out, quality: quality2, summary: null, output: null, total: 0, offset: 0, truncated: false, nextOffset: null, resultPath: null };
         }
         let full = "";
+        let fullReadable = true;
         try {
           full = readFileSync11(task.result.resultPath, "utf8");
         } catch {
           full = "";
+          fullReadable = false;
         }
+        const quality = computeResultQuality(task, { fullReadable, fullLength: full.length });
         const off = Math.max(0, Number(offset) || 0);
         const lim = Math.max(1, Math.min(Number(limit) || 4e3, 2e4));
         const slice = full.slice(off, off + lim);
         const next = off + slice.length < full.length ? off + slice.length : null;
         return {
           ...out,
+          quality,
           summary: task.result.summary,
           output: slice,
           total: full.length,
@@ -6912,6 +7035,7 @@ var init_workflow_manager = __esm({
         this.engine = opts.engine;
         this.workspaceRoot = opts.workspaceRoot ?? process.cwd();
         this.checksRunner = opts.checksRunner ?? runMachineChecks;
+        this.permissionSnapshotProvider = typeof opts.permissionSnapshotProvider === "function" ? opts.permissionSnapshotProvider : null;
         this.workflows = /* @__PURE__ */ new Map();
         this.busy = /* @__PURE__ */ new Set();
         this.pendingTick = /* @__PURE__ */ new Set();
@@ -7025,9 +7149,26 @@ var init_workflow_manager = __esm({
           throw e;
         }
       }
+      #resolvePermissionSnapshot(memberId, { roleId = null, sessionId = null } = {}) {
+        if (!this.permissionSnapshotProvider) return null;
+        try {
+          const snap = this.permissionSnapshotProvider(memberId, { roleId, sessionId });
+          return snap && typeof snap === "object" && !Array.isArray(snap) ? snap : null;
+        } catch {
+          return null;
+        }
+      }
+      #recordQuality(taskId, patch, { source = null } = {}) {
+        if (!taskId || typeof this.engine.recordQualityEvidence !== "function") return;
+        try {
+          this.engine.recordQualityEvidence(taskId, patch, { by: "workflow", source });
+        } catch {
+        }
+      }
       #createNode(wf, kind, { memberId, roleId = null, title, prompt, context = null }) {
         const index = wf.nodes.length;
         const node = { nodeId: `n${index + 1}`, kind, memberId, roleId, title, taskId: null, status: "queued", error: null, verdict: null, checksOk: null, createdAt: nowIso2(), finishedAt: null };
+        const permissionSnapshot = this.#resolvePermissionSnapshot(memberId, { roleId: roleId ?? null, sessionId: wf.sessionId ?? null });
         const r = this.engine.ask({
           idempotencyKey: `${wf.workflowId}:${node.nodeId}:${kind}`,
           requesterId: wf.requesterId,
@@ -7038,7 +7179,8 @@ var init_workflow_manager = __esm({
           prompt,
           context,
           timeoutMs: wf.config.timeoutMs,
-          requiresApproval: Boolean(wf.config.requiresApproval)
+          requiresApproval: Boolean(wf.config.requiresApproval),
+          permissionSnapshot
         });
         node.taskId = r.task.taskId;
         node.status = r.task.status;
@@ -7263,6 +7405,10 @@ ${this.#opinionsText(wf).slice(0, 2e3)}` : null);
           const out = this.engine.getResult(latest.taskId, { limit: 2e4 }).output ?? "";
           const verdict = parseVerdict(out);
           latest.verdict = verdict;
+          if (verdict === "PASS" || verdict === "FAIL") {
+            const reviewed = wf.nodes[wf.nodes.length - 2] ?? null;
+            if (reviewed) this.#recordQuality(reviewed.taskId, { reviewTrusted: verdict === "PASS" }, { source: `workflow:${wf.workflowId}:review:${latest.nodeId}` });
+          }
           if (verdict === "UNKNOWN") {
             wf.status = "awaiting_user";
             wf.awaitingReason = "VERDICT_MISSING";
@@ -7294,6 +7440,7 @@ ${out.slice(-800)}`);
           const res = await this.checksRunner(wf.config.checks, { cwd: wf.config.cwd ?? this.workspaceRoot, workspaceRoot: this.workspaceRoot, timeoutMs: wf.config.checkTimeoutMs, lockedFiles: wf.config.lockedFiles });
           wf.checks = res;
           latest.checksOk = Boolean(res.ok);
+          this.#recordQuality(latest.taskId, { contentMatchesGoal: Boolean(res.ok) }, { source: `workflow:${wf.workflowId}:machine-check:${latest.nodeId}` });
           if (!res.ok) {
             const detail = (res.results ?? []).map((r) => `- ${r.command ?? r.name}: exit=${r.exitCode} ${r.reason ?? ""} ${String(r.stderrTail ?? "").slice(-200)}`).join("\n");
             this.#reviewFailed(wf, `\u673A\u5668\u9A8C\u6536\u672A\u901A\u8FC7\uFF08${res.summary || (res.error?.message ?? "")}\uFF09\uFF1A
@@ -14312,6 +14459,7 @@ ${task.context}` : task.prompt;
       participants: participants.map((p) => ({ id: p.id, name: p.name, seat: p.seat, persona: p.persona, title: p.title, bound: Boolean(members[p.seat - 1]?.conversationId) }))
     };
   }
+  let agentRosterCache = null;
   async function formationAgentList() {
     const probes = await controller.probeDrivers();
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
@@ -14319,17 +14467,58 @@ ${task.context}` : task.prompt;
     const stats = typeof controller.runtimeStats === "function" ? controller.runtimeStats() : null;
     const runtime = stats ? { loadOf: (id) => stats.load[id] ?? 0, inFlightOf: (id) => stats.inFlight[id] ?? 0 } : null;
     const agents = buildAgentRegistry({ driverSpecs, probes, profileStore, runtime, lastConnectedAt });
+    agentRosterCache = { agents, at: now2 };
     return { agents, probedAt: now2, profilesPath: profileStore.path };
   }
   async function formationContext() {
     const { agents } = await formationAgentList();
     return { roles: roleManager.list(), agents };
   }
+  function composeTaskPermissionSnapshot(agent, targetMemberId, { targetRoleId = null, sessionId = null } = {}) {
+    let roleId = targetRoleId ? String(targetRoleId) : null;
+    if (!roleId && sessionId) {
+      try {
+        const snap = readFormationSnapshot(sessionsRoot, sessionId);
+        const slot = (snap?.slots ?? []).find((s) => s.memberId === targetMemberId);
+        if (slot?.roleId) roleId = slot.roleId;
+      } catch {
+      }
+    }
+    const role = roleId ? roleManager.get(roleId) : null;
+    return {
+      capturedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      memberId: agent?.id ?? targetMemberId,
+      memberName: agent?.name ?? null,
+      roleId: role?.id ?? roleId,
+      roleName: role?.name ?? null,
+      capabilities: agent?.capabilities ?? null,
+      allowedRoles: agent?.allowedRoles ?? null,
+      permissions: role?.permissions ? { ...role.permissions } : null
+    };
+  }
+  async function buildTaskPermissionSnapshot(targetMemberId, { targetRoleId = null, sessionId = null } = {}) {
+    try {
+      const { agents } = await formationAgentList();
+      const agent = (agents ?? []).find((a) => a.id === targetMemberId || a.memberId === targetMemberId) ?? null;
+      return composeTaskPermissionSnapshot(agent, targetMemberId, { targetRoleId, sessionId });
+    } catch {
+      return null;
+    }
+  }
+  function buildTaskPermissionSnapshotSync(targetMemberId, { targetRoleId = null, sessionId = null } = {}) {
+    try {
+      const agent = (agentRosterCache?.agents ?? []).find((a) => a.id === targetMemberId || a.memberId === targetMemberId) ?? null;
+      return composeTaskPermissionSnapshot(agent, targetMemberId, { targetRoleId, sessionId });
+    } catch {
+      return null;
+    }
+  }
   const workspaceRoot = opts.workspaceRoot ?? resolve6(HERE, "..", "..");
   const workflowManager = new WorkflowManager({
     path: opts.workflowsPath ?? join20(sessionsRoot, ".formation", "workflows.json"),
     engine: taskEngine,
-    workspaceRoot
+    workspaceRoot,
+    permissionSnapshotProvider: (memberId, meta = {}) => buildTaskPermissionSnapshotSync(memberId, { targetRoleId: meta.roleId ?? null, sessionId: meta.sessionId ?? null })
   });
   async function handleApi(req, res, url) {
     const { pathname } = url;
@@ -14665,6 +14854,8 @@ ${task.context}` : task.prompt;
     }
     if (req.method === "POST" && pathname === "/api/formation/engine/ask") {
       const body = await readBody(req);
+      const targetMemberId = String(body.targetMemberId ?? "").trim();
+      const permissionSnapshot = targetMemberId ? await buildTaskPermissionSnapshot(targetMemberId, { targetRoleId: body.targetRoleId, sessionId: body.sessionId }) : null;
       const r = taskEngine.ask({
         idempotencyKey: body.idempotencyKey,
         requesterId: body.requesterId,
@@ -14678,7 +14869,8 @@ ${task.context}` : task.prompt;
         maxAttempts: body.maxAttempts,
         parentTaskId: body.parentTaskId,
         requiresApproval: body.requiresApproval,
-        approvalTimeoutMs: body.approvalTimeoutMs
+        approvalTimeoutMs: body.approvalTimeoutMs,
+        permissionSnapshot
       });
       log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "engine-ask", taskId: r.task.taskId, deduplicated: r.deduplicated, target: r.task.targetMemberId });
       if (body.waitMs !== void 0) {
@@ -14715,7 +14907,7 @@ ${task.context}` : task.prompt;
       const body = await readBody(req);
       const id = String(body.id ?? body.taskId ?? "").trim();
       if (!id) return sendJson(res, 400, { error: "\u4EFB\u52A1 id \u5FC5\u586B", field: "id" });
-      const r = taskEngine.retry(id, { by: "local-operator", expectedVersion: body.expectedVersion });
+      const r = taskEngine.retry(id, { by: "local-operator", expectedVersion: body.expectedVersion, allowSideEffects: body.allowSideEffects === true });
       return sendJson(res, 200, { ok: true, ...r });
     }
     if (req.method === "GET" && pathname === "/api/formation/workflows") {
@@ -14725,6 +14917,8 @@ ${task.context}` : task.prompt;
     }
     if (req.method === "POST" && pathname === "/api/formation/workflows") {
       const body = await readBody(req);
+      await formationAgentList().catch(() => {
+      });
       const wf = workflowManager.create({ mode: body.mode, sessionId: body.sessionId, objective: body.objective, config: body.config, requesterId: body.requesterId });
       log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "workflow-created", workflowId: wf.workflowId, mode: wf.mode });
       return sendJson(res, 200, { ok: true, workflow: wf });
@@ -14740,6 +14934,8 @@ ${task.context}` : task.prompt;
     }
     if (req.method === "POST" && pathname === "/api/formation/workflows/confirm") {
       const body = await readBody(req);
+      await formationAgentList().catch(() => {
+      });
       const wf = workflowManager.confirm(String(body.id ?? body.workflowId ?? "").trim(), { approved: typeof body.approved === "boolean" ? body.approved : void 0, by: "local-operator", note: body.note ?? null, executionSteps: body.executionSteps, expectedVersion: body.expectedVersion });
       log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "workflow-confirmed", workflowId: wf.workflowId, approved: Boolean(body.approved) });
       return sendJson(res, 200, { ok: true, workflow: wf });
@@ -15286,12 +15482,12 @@ var init_server = __esm({
       { method: "GET", path: "/api/formation/snapshots", query: ["sessionId", "limit"], desc: "\u5355\u6B21\u4EFB\u52A1\u7F16\u961F\u5FEB\u7167\uFF1A\u5E26 sessionId \u8FD4\u56DE\u8BE5\u4F1A\u8BDD formation.json \u4E0E\u53D8\u66F4\u5386\u53F2\uFF1B\u4E0D\u5E26\u5219\u5217\u51FA\u6240\u6709\u4F1A\u8BDD\u7684\u7F16\u961F\u8BB0\u5F55" },
       { method: "POST", path: "/api/formation/snapshots", body: ["sessionId", "teamId", "team", "label", "reason"], desc: "\u4ECE\u6A21\u677F\u6216\u7ED9\u5B9A\u7F16\u961F\u521B\u5EFA\u5355\u6B21\u4EFB\u52A1\u5FEB\u7167\uFF08\u4E25\u683C\u6821\u9A8C\uFF0C\u5931\u8D25 422\uFF09\uFF0C\u56FA\u5316\u5230 sessions/{sessionId}/formation.json\uFF1B\u518D\u6B21\u521B\u5EFA\u751F\u6210\u65B0 revision \u5E76\u7559\u75D5 history" },
       { method: "GET", path: "/api/formation/engine/roster", query: ["sessionId"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\u540D\u518C\uFF08list_agents \u6570\u636E\u6E90\uFF09\uFF1A\u6210\u5458\u771F\u5B9E\u72B6\u6001/\u80FD\u529B/\u53EF\u62C5\u4EFB\u804C\u4F4D + \u804C\u4F4D + \u8BE5\u4F1A\u8BDD\u7F16\u961F\u5FEB\u7167\uFF08\u82E5\u5DF2\u751F\u6210\uFF09" },
-      { method: "POST", path: "/api/formation/engine/ask", body: ["idempotencyKey", "targetMemberId", "prompt", "title", "context", "requesterId", "sessionId", "timeoutMs", "maxAttempts", "parentTaskId", "requiresApproval", "waitMs"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u5165\u961F\u5E76\u8C03\u5EA6\u4E00\u4F4D\u6210\u5458\u6267\u884C\uFF08\u5E42\u7B49\u952E\u53BB\u91CD\uFF1B\u6210\u5458\u79BB\u7EBF/\u7981\u7528\u660E\u786E\u62A5\u9519\uFF1B\u53D7\u9650\u4E8C\u7EA7\u6C42\u52A9\uFF1AparentTaskId \u8BA1\u7B97\u5C42\u7EA7/\u6B21\u6570/\u73AF\u8DEF\uFF1BrequiresApproval \u8FDB\u5165 waiting_approval\uFF1B\u53EF\u6309 waitMs \u540C\u6B65\u7B49\u5F85\u5E76\u9644\u7ED3\u679C\uFF09" },
+      { method: "POST", path: "/api/formation/engine/ask", body: ["idempotencyKey", "targetMemberId", "prompt", "title", "context", "requesterId", "sessionId", "targetRoleId", "timeoutMs", "maxAttempts", "parentTaskId", "requiresApproval", "waitMs"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u5165\u961F\u5E76\u8C03\u5EA6\u4E00\u4F4D\u6210\u5458\u6267\u884C\uFF08\u5E42\u7B49\u952E\u53BB\u91CD\uFF1B\u5165\u961F\u56FA\u5316\u6210\u5458/\u804C\u4F4D\u6743\u9650\u5FEB\u7167\uFF0C\u5B50\u4EFB\u52A1\u7EE7\u627F\u7236\u4EFB\u52A1\u6743\u9650\u8FB9\u754C\uFF1B\u6210\u5458\u79BB\u7EBF/\u7981\u7528\u660E\u786E\u62A5\u9519\uFF1B\u53D7\u9650\u4E8C\u7EA7\u6C42\u52A9\uFF1AparentTaskId \u8BA1\u7B97\u5C42\u7EA7/\u6B21\u6570/\u73AF\u8DEF\uFF1BrequiresApproval \u8FDB\u5165 waiting_approval\uFF1B\u53EF\u6309 waitMs \u540C\u6B65\u7B49\u5F85\u5E76\u9644\u7ED3\u679C\uFF09" },
       { method: "GET", path: "/api/formation/engine/tasks", query: ["status", "sessionId", "memberId", "limit"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u4EFB\u52A1\u5217\u8868\uFF08\u6301\u4E45\u5316\u5728 sessions/.formation/tasks.json\uFF09" },
       { method: "GET", path: "/api/formation/engine/task", query: ["id"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u5355\u4E2A\u4EFB\u52A1\u8BE6\u60C5\uFF08\u72B6\u6001\u3001\u5C1D\u8BD5\u6B21\u6570\u3001\u9519\u8BEF\u3001\u5386\u53F2\uFF09" },
       { method: "GET", path: "/api/formation/engine/result", query: ["id", "offset", "limit"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u53D6\u7ED3\u679C\uFF08\u6458\u8981 + \u5206\u9875\u6B63\u6587 + \u5168\u6587\u8DEF\u5F84\uFF0C\u9632\u6B62\u5927\u7ED3\u679C\u6491\u7206\u4E0A\u4E0B\u6587\uFF09" },
       { method: "POST", path: "/api/formation/engine/cancel", body: ["id", "expectedVersion"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u53D6\u6D88\u6392\u961F\u4E2D/\u6267\u884C\u4E2D\u7684\u4EFB\u52A1\uFF08\u7EC8\u6001\u8FD4\u56DE 409\uFF1Bby \u7531\u670D\u52A1\u7AEF\u56FA\u5B9A\u4E3A local-operator\uFF0C\u5FFD\u7565\u8BF7\u6C42\u4F53\u4F2A\u9020\uFF1B\u652F\u6301 expectedVersion \u4E50\u89C2\u9501\uFF09" },
-      { method: "POST", path: "/api/formation/engine/retry", body: ["id", "expectedVersion"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u91CD\u8BD5\u5931\u8D25/\u8D85\u65F6\u4EFB\u52A1\uFF08\u4E0D\u8D85\u8FC7 maxAttempts\uFF1B\u652F\u6301 expectedVersion \u4E50\u89C2\u9501\uFF09" },
+      { method: "POST", path: "/api/formation/engine/retry", body: ["id", "expectedVersion", "allowSideEffects"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u91CD\u8BD5\u5931\u8D25/\u8D85\u65F6\u4EFB\u52A1\uFF08\u4E0D\u8D85\u8FC7 maxAttempts\uFF1B\u652F\u6301 expectedVersion \u4E50\u89C2\u9501\uFF1B\u5DF2\u5B9E\u9645\u6D3E\u53D1\u8FC7\u7684\u4EFB\u52A1\u91CD\u8BD5\u5FC5\u987B allowSideEffects=true\uFF0C\u9632\u6B62\u91CD\u590D\u526F\u4F5C\u7528\uFF09" },
       { method: "GET", path: "/api/formation/engine/stats", desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u6210\u5458\u5FD9\u95F2\u4E0E\u961F\u5217\u957F\u5EA6\uFF08\u6BCF\u6210\u5458 busy/runningTaskId/queued/waitingApproval\uFF09\u3001\u6C42\u52A9\u4E0A\u9650\u914D\u7F6E" },
       { method: "POST", path: "/api/formation/engine/approve", body: ["id", "decision", "note", "expectedVersion"], desc: "V2 \u9636\u6BB5 4\uFF1A\u4EBA\u5DE5\u5BA1\u6279\u7B49\u5F85\u4E2D\u7684\u4EFB\u52A1\uFF08approve \u5165\u961F\u6267\u884C / reject \u53D6\u6D88\uFF09\uFF1Bby \u7531\u670D\u52A1\u7AEF\u56FA\u5B9A\u4E3A local-operator \u5E76\u8BB0\u5F55 bindingDigest\uFF1B\u652F\u6301 expectedVersion \u4E50\u89C2\u9501" },
       { method: "GET", path: "/api/formation/workflows", query: ["sessionId", "status", "mode", "limit"], desc: "V2 \u9636\u6BB5 4b/5\uFF1A\u534F\u4F5C\u5DE5\u4F5C\u6D41\u5217\u8868\uFF08\u6A21\u5F0F A \u4E2D\u9014\u6C42\u52A9 / B \u804A\u5929\u540E\u6D3E\u6D3B / C \u5148\u4F1A\u8BAE\u518D\u6267\u884C / D \u5F00\u53D1-\u5BA1\u67E5-\u8FD4\u5DE5\uFF09\uFF0C\u8BFB\u53D6\u524D\u5148\u63A8\u8FDB\u72B6\u6001" },

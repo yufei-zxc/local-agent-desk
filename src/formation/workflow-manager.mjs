@@ -46,6 +46,8 @@ export class WorkflowManager {
     this.engine = opts.engine;
     this.workspaceRoot = opts.workspaceRoot ?? process.cwd();
     this.checksRunner = opts.checksRunner ?? runMachineChecks;
+    // V2.2：节点入队时固化权限快照（同步解析器由面板注入；缺省时节点无快照）
+    this.permissionSnapshotProvider = typeof opts.permissionSnapshotProvider === 'function' ? opts.permissionSnapshotProvider : null;
     this.workflows = new Map();
     this.busy = new Set();
     this.pendingTick = new Set();
@@ -158,9 +160,23 @@ export class WorkflowManager {
     }
   }
 
+  #resolvePermissionSnapshot(memberId, { roleId = null, sessionId = null } = {}) {
+    if (!this.permissionSnapshotProvider) return null;
+    try {
+      const snap = this.permissionSnapshotProvider(memberId, { roleId, sessionId });
+      return snap && typeof snap === 'object' && !Array.isArray(snap) ? snap : null;
+    } catch { return null; }
+  }
+
+  #recordQuality(taskId, patch, { source = null } = {}) {
+    if (!taskId || typeof this.engine.recordQualityEvidence !== 'function') return;
+    try { this.engine.recordQualityEvidence(taskId, patch, { by: 'workflow', source }); } catch { /* 证据回写失败不阻塞工作流推进 */ }
+  }
+
   #createNode(wf, kind, { memberId, roleId = null, title, prompt, context = null }) {
     const index = wf.nodes.length;
     const node = { nodeId: `n${index + 1}`, kind, memberId, roleId, title, taskId: null, status: 'queued', error: null, verdict: null, checksOk: null, createdAt: nowIso(), finishedAt: null };
+    const permissionSnapshot = this.#resolvePermissionSnapshot(memberId, { roleId: roleId ?? null, sessionId: wf.sessionId ?? null });
     const r = this.engine.ask({
       idempotencyKey: `${wf.workflowId}:${node.nodeId}:${kind}`,
       requesterId: wf.requesterId,
@@ -172,6 +188,7 @@ export class WorkflowManager {
       context,
       timeoutMs: wf.config.timeoutMs,
       requiresApproval: Boolean(wf.config.requiresApproval),
+      permissionSnapshot,
     });
     node.taskId = r.task.taskId;
     node.status = r.task.status;
@@ -334,6 +351,10 @@ export class WorkflowManager {
       const out = this.engine.getResult(latest.taskId, { limit: 20000 }).output ?? '';
       const verdict = parseVerdict(out);
       latest.verdict = verdict;
+      if (verdict === 'PASS' || verdict === 'FAIL') {
+        const reviewed = wf.nodes[wf.nodes.length - 2] ?? null;
+        if (reviewed) this.#recordQuality(reviewed.taskId, { reviewTrusted: verdict === 'PASS' }, { source: `workflow:${wf.workflowId}:review:${latest.nodeId}` });
+      }
       if (verdict === 'UNKNOWN') {
         // 没有明确 VERDICT 行：不猜、不放行，交人工决定（拒绝/返工由人定）
         wf.status = 'awaiting_user'; wf.awaitingReason = 'VERDICT_MISSING';
@@ -357,6 +378,7 @@ export class WorkflowManager {
       const res = await this.checksRunner(wf.config.checks, { cwd: wf.config.cwd ?? this.workspaceRoot, workspaceRoot: this.workspaceRoot, timeoutMs: wf.config.checkTimeoutMs, lockedFiles: wf.config.lockedFiles });
       wf.checks = res;
       latest.checksOk = Boolean(res.ok);
+      this.#recordQuality(latest.taskId, { contentMatchesGoal: Boolean(res.ok) }, { source: `workflow:${wf.workflowId}:machine-check:${latest.nodeId}` });
       if (!res.ok) {
         const detail = (res.results ?? []).map((r) => `- ${r.command ?? r.name}: exit=${r.exitCode} ${r.reason ?? ''} ${String(r.stderrTail ?? '').slice(-200)}`).join('\n');
         this.#reviewFailed(wf, `机器验收未通过（${res.summary || (res.error?.message ?? '')}）：\n${detail}`);
