@@ -4,7 +4,7 @@
 > **接手开发请读 [`HANDOVER-TO-DOUBAO.md`](./HANDOVER-TO-DOUBAO.md)**：当前真实状态、60 秒上手命令、待办优先级与验收标准、禁区清单、已踩过的坑。
 > 需要历史背景与完整风险清单再读 [`HANDOVER.md`](./HANDOVER.md)。
 
-把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI + 千问办公 UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证**。5 个成员可用；核心命题按「链路 + 配置择优」口径已验证（2/5 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。
+把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI + 千问办公 UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证 → V2 权限/质量/验收补齐 → V2.3 Agent 自主求助与动态编队（生产灰度 + 真实三 Agent 闭环 + P1 9/9 完成；邀请与审批通知走企业微信机器人，飞书通道已禁用）**。5 个成员可用；核心命题按「链路 + 配置择优」口径已验证（2/5 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。最新状态与验收结论见 [`docs/工作台项目进度.md`](./docs/工作台项目进度.md) 及 [`docs/V2.3/final-acceptance-report.md`](./docs/V2.3/final-acceptance-report.md)（分支 `v2.3-dynamic`，HEAD `331301b`，未 push）。
 
 ## 边界
 
