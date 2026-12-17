@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TaskEngine, EngineError } from '../src/formation/task-engine.mjs';
 import { WorkflowManager } from '../src/formation/workflow-manager.mjs';
+import { validateTeam, agentCapabilityLevel } from '../src/formation/formation-validator.mjs';
+import { PRESET_ROLES } from '../src/formation/role-manager.mjs';
 import { createPanelServer } from '../src/panel/server.mjs';
 import { CollabController } from '../src/controller/CollabController.mjs';
 import { MockDriver } from '../src/drivers/MockDriver.mjs';
@@ -279,6 +281,29 @@ console.log('\n[7] 面板 HTTP：工作流节点固化权限快照 + 子求助�
   const child = await call('POST', '/api/formation/engine/ask', { idempotencyKey: 'http-wf-child', targetMemberId: 'wf-other', targetRoleId: 'executor', title: '子求助', prompt: '求助', parentTaskId: taskId, requiresApproval: true });
   ok('HTTP 工作流节点子求助被父权限门禁拒绝 → 409 HELP_PERMISSION_DENIED', child.status === 409 && child.data?.code === 'HELP_PERMISSION_DENIED', `${child.status} ${JSON.stringify(child.data)}`);
   await panel.close();
+}
+
+console.log('\n[8] 真实能力口径：预设职位可被真实在线成员满足（同义能力派生，不篡改原始能力表）');
+{
+  const realAgents = [
+    { id: 'qwenwork-ui', name: 'qwenwork-ui', status: 'connected', statusLabel: '在线', capabilities: { 'file-write': 0.92, 'local-exec': 0.9, 'doc-gen': 0.9, 'gui-control': 0.85 } },
+    { id: 'doubao', name: 'doubao', status: 'connected', statusLabel: '在线', capabilities: { 'file-write': 0.9, 'local-exec': 0.9, 'gui-control': 0.85 } },
+    { id: 'workbuddy-ui', name: 'workbuddy-ui', status: 'connected', statusLabel: '在线', capabilities: { 'file-write': 0.95, 'local-exec': 0.95, 'doc-gen': 0.9, writing: 0.9, 'gui-control': 0.8 } },
+  ];
+  const team = {
+    id: 'basic-default', name: '基础编队（默认）', status: 'template',
+    slots: [
+      { slotId: 's-captain', roleId: 'captain', memberId: 'qwenwork-ui', isCaptain: true },
+      { slotId: 's-executor', roleId: 'executor', memberId: 'doubao' },
+      { slotId: 's-reviewer', roleId: 'requirement-reviewer', memberId: 'workbuddy-ui' },
+    ],
+  };
+  const v = validateTeam(team, { roles: PRESET_ROLES, agents: realAgents, mode: 'template' });
+  ok('真实在线成员可组成可保存的模板编队（队长/主执行者/需求审查员）', v.ok === true && v.errors.length === 0, JSON.stringify(v.errors));
+  ok('同义能力不篡改成员原始能力表（doubao 仍只声明 3 项）', JSON.stringify(realAgents[1].capabilities) === JSON.stringify({ 'file-write': 0.9, 'local-exec': 0.9, 'gui-control': 0.85 }) && agentCapabilityLevel(realAgents[1], 'file-read') === 0.9 && agentCapabilityLevel(realAgents[0], 'analysis') === 0.9);
+  const badReviewer = validateTeam({ ...team, slots: [{ slotId: 's-tester', roleId: 'tester', memberId: 'workbuddy-ui', isCaptain: true }] }, { roles: PRESET_ROLES, agents: realAgents, mode: 'template' });
+  ok('不做牵连的能力仍严格要求：tester 缺 testing → MISSING_CAPABILITY', badReviewer.ok === false && badReviewer.errors.some((e) => e.code === 'MISSING_CAPABILITY' && e.capability === 'testing'), JSON.stringify(badReviewer.errors));
+  ok('队长必需能力改为 analysis，规划师仍要求 analysis+planning', PRESET_ROLES.find((r) => r.id === 'captain').requiredCapabilities.join(',') === 'analysis' && PRESET_ROLES.find((r) => r.id === 'planner').requiredCapabilities.join(',') === 'analysis,planning');
 }
 
 try { rmSync(TMP, { recursive: true, force: true }); } catch { /* 忽略清理失败 */ }

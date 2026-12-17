@@ -5061,7 +5061,7 @@ var init_role_manager = __esm({
         responsibilities: "\u7406\u89E3\u76EE\u6807\u3001\u51B3\u5B9A\u7F16\u961F\u3001\u5206\u6D3E\u4EFB\u52A1\u3001\u8DDF\u8FDB\u8FDB\u5EA6\u3001\u6574\u5408\u5404\u65B9\u7ED3\u679C\u5E76\u5BF9\u7528\u6237\u8D1F\u8D23\u3002",
         whenToUse: "\u6BCF\u4E2A\u4EFB\u52A1\u90FD\u6070\u597D\u9700\u8981\u4E00\u540D\u961F\u957F\uFF1B\u9700\u8981\u7EDF\u4E00\u5165\u53E3\u3001\u5206\u53D1\u4E0E\u6536\u53E3\u65F6\u3002",
         whenNotToUse: "\u5177\u4F53\u6267\u884C\u3001\u5BA1\u67E5\u81EA\u5DF1\u6D3E\u51FA\u7684\u5DE5\u4F5C\u65F6\uFF08\u5BA1\u67E5\u987B\u53E6\u6709\u4ED6\u4EBA\uFF09\u3002",
-        requiredCapabilities: ["analysis", "planning"],
+        requiredCapabilities: ["analysis"],
         forbiddenActions: ["\u4E0D\u5F97\u72EC\u7ACB\u5BA1\u67E5\u81EA\u5DF1\u5B8C\u6210\u7684\u5DE5\u4F5C", "\u4E0D\u5F97\u7ED5\u8FC7\u5BA1\u6279\u6267\u884C\u9AD8\u98CE\u9669\u64CD\u4F5C"],
         permissions: { canWriteFiles: false, canRunCommands: false, canCallAgents: true, canReviewOthers: false, canApprove: true, hasVeto: false }
       },
@@ -5253,6 +5253,16 @@ var init_role_manager = __esm({
 });
 
 // src/formation/formation-validator.mjs
+function agentCapabilityLevel(agent, capability) {
+  const caps = agent?.capabilities ?? {};
+  const keys = [capability, ...CAPABILITY_SYNONYMS[capability] ?? []];
+  let level = 0;
+  for (const k of keys) {
+    const v = caps[k];
+    if (typeof v === "number" && Number.isFinite(v) && v > level) level = v;
+  }
+  return level;
+}
 function isReviewerRole(role) {
   if (!role) return false;
   return REVIEWER_ROLE_IDS.includes(role.id) || Boolean(role.permissions?.canReviewOthers && !EXECUTOR_ROLE_IDS.includes(role.id));
@@ -5322,8 +5332,7 @@ function validateTeam(team, ctx = {}) {
     }
     if (role) {
       for (const cap of role.requiredCapabilities ?? []) {
-        const v = agent.capabilities?.[cap];
-        if (!(typeof v === "number" && v > 0)) {
+        if (!(agentCapabilityLevel(agent, cap) > 0)) {
           pushErr("MISSING_CAPABILITY", `\u6210\u5458 ${agent.name || memberId} \u7F3A\u5C11\u804C\u4F4D\u300C${role.name}\u300D\u5FC5\u9700\u80FD\u529B\uFF1A${cap}`, { slotId: sid, memberId, roleId: role.id, capability: cap });
         }
       }
@@ -5360,12 +5369,17 @@ function validateTeam(team, ctx = {}) {
   }
   return { ok: errors.length === 0, errors, warnings };
 }
-var EXECUTOR_ROLE_IDS, REVIEWER_ROLE_IDS, TEAM_STATUS;
+var EXECUTOR_ROLE_IDS, REVIEWER_ROLE_IDS, TEAM_STATUS, CAPABILITY_SYNONYMS;
 var init_formation_validator = __esm({
   "src/formation/formation-validator.mjs"() {
     EXECUTOR_ROLE_IDS = ["executor", "co-executor", "writer", "researcher"];
     REVIEWER_ROLE_IDS = ["code-reviewer", "requirement-reviewer", "tester", "security-auditor", "final-auditor"];
     TEAM_STATUS = { DRAFT: "draft", TEMPLATE: "template" };
+    CAPABILITY_SYNONYMS = Object.freeze({
+      "file-read": ["file-write"],
+      "analysis": ["planning", "doc-gen"],
+      "document-writing": ["doc-gen", "writing"]
+    });
   }
 });
 
@@ -24694,7 +24708,10 @@ function renderRoleDetail() {
   const permNames = { canWriteFiles: '\u53EF\u5199\u6587\u4EF6', canRunCommands: '\u53EF\u6267\u884C\u547D\u4EE4', canCallAgents: '\u53EF\u8C03\u7528\u6210\u5458', canReviewOthers: '\u53EF\u5BA1\u67E5\u4ED6\u4EBA', canApprove: '\u53EF\u5BA1\u6279', hasVeto: '\u6709\u5426\u51B3\u6743' };
   const permHtml = Object.entries(permNames).map(([k, label]) => \`<span class="badge \${perms[k] ? 'ok' : ''}">\${perms[k] ? '\u2713' : '\u2717'} \${label}</span>\`).join(' ');
   const agent = slot.memberId ? agentById(slot.memberId) : null;
-  const missing = agent ? (role.requiredCapabilities || []).filter((c) => Number(agent.capabilities?.[c] || 0) < 0.5) : [];
+  // \u4E0E formation-validator \u7684 CAPABILITY_SYNONYMS \u4FDD\u6301\u4E00\u81F4\uFF1A\u540C\u4E49\u80FD\u529B\u53EF\u6EE1\u8DB3\u804C\u4F4D\u5FC5\u9700\u80FD\u529B
+  const CAP_SYNONYMS = { 'file-read': ['file-write'], 'analysis': ['planning', 'doc-gen'], 'document-writing': ['doc-gen', 'writing'] };
+  const capLevel = (a, c) => Math.max(0, ...[c, ...(CAP_SYNONYMS[c] || [])].map((k) => Number(a?.capabilities?.[k] || 0)));
+  const missing = agent ? (role.requiredCapabilities || []).filter((c) => capLevel(agent, c) <= 0) : [];
   const ov = slot.roleOverrides || {};
   box.innerHTML = \`
     <div class="row"><strong>\${esc(role.name)}</strong><span class="badge \${role.preset ? 'accent' : ''}">\${role.preset ? '\u7CFB\u7EDF\u9884\u8BBE' : '\u81EA\u5B9A\u4E49'}</span><span class="badge">\${esc(role.id)}</span></div>

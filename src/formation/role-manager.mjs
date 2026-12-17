@@ -26,7 +26,7 @@ export const PRESET_ROLES = [
     responsibilities: '理解目标、决定编队、分派任务、跟进进度、整合各方结果并对用户负责。',
     whenToUse: '每个任务都恰好需要一名队长；需要统一入口、分发与收口时。',
     whenNotToUse: '具体执行、审查自己派出的工作时（审查须另有他人）。',
-    requiredCapabilities: ['analysis', 'planning'],
+    requiredCapabilities: ['analysis'],
     forbiddenActions: ['不得独立审查自己完成的工作', '不得绕过审批执行高风险操作'],
     permissions: { canWriteFiles: false, canRunCommands: false, canCallAgents: true, canReviewOthers: false, canApprove: true, hasVeto: false },
   },

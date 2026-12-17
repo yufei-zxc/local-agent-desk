@@ -19,6 +19,31 @@ export const REVIEWER_ROLE_IDS = ['code-reviewer', 'requirement-reviewer', 'test
 
 export const TEAM_STATUS = { DRAFT: 'draft', TEMPLATE: 'template' };
 
+/**
+ * 能力同义映射（只做语义上必然/合理具备的派生，不修改成员原始能力表，避免虚构分数）：
+ *  - 能写文件的成员必然能读文件：file-read ← file-write
+ *  - 能生成结构化文档/做规划的成员具备分析能力：analysis ← planning / doc-gen
+ *  - doc-gen / writing 视为文档编写能力：document-writing ← doc-gen / writing
+ *  - planning / code-review / testing / local-exec 必须成员自己明确声明，不做牵连
+ */
+export const CAPABILITY_SYNONYMS = Object.freeze({
+  'file-read': ['file-write'],
+  'analysis': ['planning', 'doc-gen'],
+  'document-writing': ['doc-gen', 'writing'],
+});
+
+/** 成员在某项职位能力上的有效等级（0 表示不具备）；取成员显式声明与该能力同义来源的最大值。 */
+export function agentCapabilityLevel(agent, capability) {
+  const caps = agent?.capabilities ?? {};
+  const keys = [capability, ...(CAPABILITY_SYNONYMS[capability] ?? [])];
+  let level = 0;
+  for (const k of keys) {
+    const v = caps[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v > level) level = v;
+  }
+  return level;
+}
+
 export function isReviewerRole(role) {
   if (!role) return false;
   return REVIEWER_ROLE_IDS.includes(role.id) || Boolean(role.permissions?.canReviewOthers && !EXECUTOR_ROLE_IDS.includes(role.id));
@@ -99,11 +124,10 @@ export function validateTeam(team, ctx = {}) {
     if (Array.isArray(agent.allowedRoles) && agent.allowedRoles.length && role && !agent.allowedRoles.includes(role.id)) {
       pushErr('ROLE_NOT_ALLOWED', `成员 ${agent.name || memberId} 的可担任职位不含 ${role.name || role.id}`, { slotId: sid, memberId, roleId: role.id });
     }
-    // 必需能力：每项都要真实具备（等级 number > 0）
+    // 必需能力：每项都要真实具备（显式声明或同义能力派生，等级 > 0）
     if (role) {
       for (const cap of role.requiredCapabilities ?? []) {
-        const v = agent.capabilities?.[cap];
-        if (!(typeof v === 'number' && v > 0)) {
+        if (!(agentCapabilityLevel(agent, cap) > 0)) {
           pushErr('MISSING_CAPABILITY', `成员 ${agent.name || memberId} 缺少职位「${role.name}」必需能力：${cap}`, { slotId: sid, memberId, roleId: role.id, capability: cap });
         }
       }

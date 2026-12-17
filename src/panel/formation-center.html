@@ -537,7 +537,10 @@ function renderRoleDetail() {
   const permNames = { canWriteFiles: '可写文件', canRunCommands: '可执行命令', canCallAgents: '可调用成员', canReviewOthers: '可审查他人', canApprove: '可审批', hasVeto: '有否决权' };
   const permHtml = Object.entries(permNames).map(([k, label]) => `<span class="badge ${perms[k] ? 'ok' : ''}">${perms[k] ? '✓' : '✗'} ${label}</span>`).join(' ');
   const agent = slot.memberId ? agentById(slot.memberId) : null;
-  const missing = agent ? (role.requiredCapabilities || []).filter((c) => Number(agent.capabilities?.[c] || 0) < 0.5) : [];
+  // 与 formation-validator 的 CAPABILITY_SYNONYMS 保持一致：同义能力可满足职位必需能力
+  const CAP_SYNONYMS = { 'file-read': ['file-write'], 'analysis': ['planning', 'doc-gen'], 'document-writing': ['doc-gen', 'writing'] };
+  const capLevel = (a, c) => Math.max(0, ...[c, ...(CAP_SYNONYMS[c] || [])].map((k) => Number(a?.capabilities?.[k] || 0)));
+  const missing = agent ? (role.requiredCapabilities || []).filter((c) => capLevel(agent, c) <= 0) : [];
   const ov = slot.roleOverrides || {};
   box.innerHTML = `
     <div class="row"><strong>${esc(role.name)}</strong><span class="badge ${role.preset ? 'accent' : ''}">${role.preset ? '系统预设' : '自定义'}</span><span class="badge">${esc(role.id)}</span></div>
