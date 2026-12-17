@@ -5,14 +5,25 @@
 const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
 
 /** 从一段文本里抽取结构化的同意/分歧条目（约定行首 AGREE:/DISAGREE:，也兼容中文 同意:/分歧:）。 */
-export function extractFindings(text, by = null, target = null) {
+export function extractFindings(text, by = null, target = null, knownMembers = null) {
+  const known = knownMembers instanceof Set ? knownMembers : new Set(Array.isArray(knownMembers) ? knownMembers : []);
   const out = { agreements: [], disagreements: [] };
+  const mk = (rawPoint) => {
+    let point = String(rawPoint ?? '').trim();
+    let tgt = target && target !== '其他成员' ? target : null;
+    // P2-1：约定行格式「分歧: <对象成员> <理由>」，能从已知成员中识别出对象时解析出来
+    if (!tgt && known.size) {
+      const m = point.match(/^([^\s，,。:：]+)[\s，,]+(.+)$/);
+      if (m && known.has(m[1])) { tgt = m[1]; point = m[2].trim(); }
+    }
+    return { target: tgt, point: point.slice(0, 500) };
+  };
   for (const rawLine of String(text ?? '').split(/\r?\n/)) {
     const line = rawLine.trim().replace(/^[-*•\d.、\s]+/, '');
     let m = line.match(/^(AGREE|同意)\s*[:：]\s*(.+)$/i);
-    if (m) { out.agreements.push({ by, target, point: m[2].trim().slice(0, 500) }); continue; }
+    if (m) { const p = mk(m[2]); out.agreements.push({ by, target: p.target, point: p.point }); continue; }
     m = line.match(/^(DISAGREE|分歧|反对|不同意)\s*[:：]\s*(.+)$/i);
-    if (m) out.disagreements.push({ by, target, point: m[2].trim().slice(0, 500) });
+    if (m) { const p = mk(m[2]); out.disagreements.push({ by, target: p.target, point: p.point }); }
   }
   return out;
 }
@@ -21,16 +32,17 @@ export function extractFindings(text, by = null, target = null) {
 export function collectReviewFindings(reviews = []) {
   const agreements = [];
   const disagreements = [];
+  const memberIds = new Set((reviews ?? []).filter(Boolean).map((r) => String(r.memberId ?? '').trim()).filter(Boolean));
   for (const r of reviews) {
     if (!r || r.status !== 'succeeded') continue;
-    const f = extractFindings(r.output ?? '', r.memberId ?? null, r.targetMemberId ?? null);
+    const f = extractFindings(r.output ?? '', r.memberId ?? null, r.targetMemberId ?? null, memberIds);
     agreements.push(...f.agreements);
     disagreements.push(...f.disagreements);
   }
   return { agreements, disagreements };
 }
 
-/** 按成员统计历史任务表现：只统计终态任务。 */
+/** 按成员统计历史任务表现：只统计终态任务；cancelled 单列，不计入 total/成功率（P2-2）。 */
 export function computePerformance(tasks = []) {
   const map = new Map();
   for (const t of tasks) {
@@ -38,15 +50,18 @@ export function computePerformance(tasks = []) {
     if (!memberId) continue;
     const row = map.get(memberId) ?? { memberId, total: 0, succeeded: 0, failed: 0, cancelled: 0, other: 0, totalDurationMs: 0, timed: 0 };
     const status = String(t.status ?? '');
-    if (status === 'succeeded') row.succeeded += 1;
-    else if (status === 'failed' || status === 'timeout') row.failed += 1;
+    let counted = false;
+    if (status === 'succeeded') { row.succeeded += 1; counted = true; }
+    else if (status === 'failed' || status === 'timeout') { row.failed += 1; counted = true; }
     else if (status === 'cancelled') row.cancelled += 1;
     else if (['queued', 'waiting_approval', 'running'].includes(status)) continue; // 未终态不计入
-    else row.other += 1;
-    row.total += 1;
-    const a = Date.parse(t.createdAt ?? '');
-    const b = Date.parse(t.finishedAt ?? '');
-    if (Number.isFinite(a) && Number.isFinite(b) && b >= a) { row.totalDurationMs += (b - a); row.timed += 1; }
+    else { row.other += 1; counted = true; }
+    if (counted) {
+      row.total += 1;
+      const a = Date.parse(t.createdAt ?? '');
+      const b = Date.parse(t.finishedAt ?? '');
+      if (Number.isFinite(a) && Number.isFinite(b) && b >= a) { row.totalDurationMs += (b - a); row.timed += 1; }
+    }
     map.set(memberId, row);
   }
   return [...map.values()].map((r) => ({

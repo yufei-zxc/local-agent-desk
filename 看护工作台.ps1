@@ -99,10 +99,16 @@ try {
     } else {
       if (-not $downSince) { $downSince = (Get-Date -Format 'MM-dd HH:mm:ss'); Write-Log 'panel down detected' }
       try {
-        $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $launcher -NoBrowser 2>&1 | Out-String
-        $code = $LASTEXITCODE
+        # 不用管道收集输出：面板进程会继承管道写端，导致看护器一直卡在 Out-String 里，
+        # 面板存活期间无法继续巡检/写 relaunch ok 日志。改为重定向到文件并只等待启动器进程退出。
+        $launchOut = Join-Path $root 'workbench-watchdog-launch.log'
+        $launchErr = Join-Path $root 'workbench-watchdog-launch.err.log'
+        $p = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher, '-NoBrowser') -WindowStyle Hidden -PassThru -RedirectStandardOutput $launchOut -RedirectStandardError $launchErr
+        $p.WaitForExit()
+        $code = $p.ExitCode
         if ($code -ne 0) {
-          $tail = (@($out -split "\r?\n") | Where-Object { $_.Trim() } | Select-Object -Last 8) -join ' | '
+          $out = if (Test-Path -LiteralPath $launchOut) { Get-Content -LiteralPath $launchOut -Raw -ErrorAction SilentlyContinue } else { '' }
+          $tail = (@([string]$out -split "\r?\n") | Where-Object { $_.Trim() } | Select-Object -Last 8) -join ' | '
           Write-Log "launcher exit=$code shell=$shell out=$tail"
         }
         $port = Find-PanelPort

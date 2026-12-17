@@ -15,12 +15,13 @@ export const SUBTASK_STATUS = Object.freeze({
   RESULT_RECEIVED: 'RESULT_RECEIVED',
   VERIFIED: 'VERIFIED',
   RETURNED: 'RETURNED',
+  REWORKED: 'REWORKED',
   NEEDS_ATTENTION: 'NEEDS_ATTENTION',
   FAILED: 'FAILED',
   TIMEOUT: 'TIMEOUT',
   CANCELLED: 'CANCELLED',
 });
-const TERMINAL = new Set([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED]);
+const TERMINAL = new Set([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.REWORKED]);
 const IN_FLIGHT = new Set([SUBTASK_STATUS.DISPATCHED, SUBTASK_STATUS.RUNNING]);
 
 export class SubtaskError extends Error {
@@ -48,22 +49,69 @@ const TOOL_PERMISSION_MAP = {
   'review': 'canReviewOthers',
 };
 
-function normalizeStructuredResult(task, engineResult) {
-  const out = String(engineResult?.output ?? '');
-  let parsed = null;
-  try {
-    const trimmed = out.trim();
-    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    parsed = JSON.parse(fenced ? fenced[1].trim() : trimmed);
-  } catch {
-    // 尝试提取最外层 JSON 对象
-    const start = out.indexOf('{');
-    const end = out.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try { parsed = JSON.parse(out.slice(start, end + 1)); } catch { parsed = null; }
+/**
+ * 从引擎输出中提取 JSON 对象。
+ * 真实客户端（GUI driver）的产物协议是「把结果写入产物文件 + 末尾追加 `## 回报` 段」，
+ * 引擎输出 = 聊天文本 + `---` + 产物文件内容，因此需要先剥离 `## 回报` 段，
+ * 再依次尝试整体解析、代码围栏解析与括号配对扫描。
+ */
+function extractJsonObject(text) {
+  let body = String(text ?? '');
+  const reportIdx = body.lastIndexOf('## 回报');
+  if (reportIdx > 0) body = body.slice(0, reportIdx);
+  const trimmed = body.trim();
+  const candidates = [trimmed];
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) candidates.push(fenced[1].trim());
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch { /* try next */ }
+  }
+  for (let start = body.indexOf('{'); start >= 0; start = body.indexOf('{', start + 1)) {
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < body.length; i += 1) {
+      const ch = body[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const parsed = JSON.parse(body.slice(start, i + 1));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+          } catch { /* try next start */ }
+          break;
+        }
+      }
     }
   }
+  return null;
+}
+
+function normalizeStructuredResult(task, engineResult) {
+  let out = String(engineResult?.output ?? '');
+  let parsed = extractJsonObject(out);
+  if (!parsed && engineResult?.resultPath && existsSync(engineResult.resultPath)) {
+    try {
+      const full = readFileSync(engineResult.resultPath, 'utf8');
+      if (full && full !== out) { out = full; parsed = extractJsonObject(full); }
+    } catch { /* ignore */ }
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const blocked = out.match(/(?:^|\n)\s*BLOCKED\s*[:：]\s*([^\n]+)/);
+    if (blocked) {
+      return { ok: false, error: { code: 'RESULT_BLOCKED', message: `成员报告阻塞：${blocked[1].trim().slice(0, 200)}` }, parsed: null };
+    }
     return { ok: false, error: { code: 'RESULT_NOT_STRUCTURED', message: '子任务结果必须是 JSON 对象（status/summary/artifacts）' }, parsed: null };
   }
   const status = String(parsed.status ?? '').toUpperCase();
@@ -131,6 +179,19 @@ export class SubtaskManager {
       if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
       appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), scope: 'dynamic-subtask', ...event }) + '\n', 'utf8');
     } catch { /* ignore */ }
+  }
+
+  /** P1-3：把动态子任务结构化结果校验结果回写为引擎任务的质量证据 formatValid（真实机器数据源） */
+  #recordFormatEvidence(engineTaskId, valid) {
+    try {
+      if (!engineTaskId || typeof this.engine?.recordQualityEvidence !== 'function') return;
+      const cur = typeof this.engine.get === 'function' ? this.engine.get(engineTaskId) : null;
+      if (cur?.result?.meta?.formatValid === valid) return;
+      this.engine.recordQualityEvidence(engineTaskId, { formatValid: valid === true }, {
+        by: 'system:dynamic',
+        source: valid === true ? 'dynamic-subtask:structured-result-valid' : 'dynamic-subtask:structured-result-invalid',
+      });
+    } catch { /* 质量证据回写失败不影响子任务主流程 */ }
   }
 
   get(subtaskId) {
@@ -218,8 +279,8 @@ export class SubtaskManager {
       parentTaskId: formation.parentTaskId,
       objective, inputRefs, expectedOutput,
       allowedTools, forbiddenActions,
-      resultSchema: { status: 'COMPLETED | FAILED | NEED_REWORK', summary: '非空摘要', artifacts: ['产物路径（可选）'], evidence: '可选证据' },
-      instruction: '只完成上述子任务，不要读取未提供的上下文或凭据；按 resultSchema 返回 JSON 对象。',
+      resultSchema: { status: 'COMPLETED | FAILED | NEED_REWORK', summary: '非空摘要（任务要求的正文/结论写在这里）', artifacts: ['实际产物文件绝对路径（没有则空数组）'], evidence: '可选证据' },
+      instruction: '只完成上述子任务，不要读取未提供的上下文或凭据；产物文件的内容必须按 resultSchema 返回一个 JSON 对象（summary 中写结论/正文，artifacts 填实际产物路径），不要只写说明文。',
     };
     const subtaskId = `ds-${now.toString(36)}-${randomUUID().slice(0, 6)}`;
     minimalContext.subtaskId = subtaskId;
@@ -229,7 +290,12 @@ export class SubtaskManager {
       inputRefs.length ? `输入引用：${inputRefs.join('、')}` : '输入引用：无（仅本子任务说明）',
       allowedTools.length ? `允许工具：${allowedTools.join('、')}` : '允许工具：无（仅文本回答，不得调用工具）',
       forbiddenActions.length ? `禁止操作：${forbiddenActions.join('；')}` : '禁止操作：不得访问无关文件/凭据',
-      '请只返回 JSON：{"status":"COMPLETED|FAILED|NEED_REWORK","summary":"...","artifacts":[],"evidence":{}}',
+      '【产物文件内容格式（强约束）】',
+      '- 驱动要求你把结果写入产物文件；该文件的内容必须是一个可解析的 JSON 对象，不要写 Markdown 标题、代码围栏或额外说明文字。',
+      '- JSON 结构：{"status":"COMPLETED|FAILED|NEED_REWORK","summary":"<非空摘要；任务要求的正文/结论写在这里>","artifacts":["<实际产出的文件绝对路径，没有则为空数组>"],"evidence":{<可选证据>}}',
+      '- status 只能是 COMPLETED / FAILED / NEED_REWORK；summary 必须非空；artifacts 必须是数组（没有产物就填 []）。',
+      '- 若驱动在文件末尾追加 `## 回报` 段，可照常保留；但 JSON 对象本身必须完整（从 { 开始到 } 结束）且可被 JSON.parse 解析。',
+      '- 无法完成时把 status 设为 FAILED 并在 summary 说明原因；不要用纯文本说明代替 JSON。',
     ].join('\n');
     const permissionSnapshot = {
       capturedAt: atIso,
@@ -298,7 +364,7 @@ export class SubtaskManager {
     s.status = to;
     s.updatedAt = at;
     if (IN_FLIGHT.has(to) && !s.startedAt) s.startedAt = at;
-    if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(to)) s.finishedAt = at;
+    if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.REWORKED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(to)) s.finishedAt = at;
     if (error !== undefined) s.error = error;
     s.history = s.history ?? [];
     s.history.push({ at, from, to, by: str(by, 120), note: note ? str(note, 300) : null });
@@ -312,7 +378,7 @@ export class SubtaskManager {
     const s = this.subtasks.get(String(subtaskId ?? ''));
     if (!s) throw new SubtaskError(`子任务不存在：${subtaskId}`, { status: 404, code: 'SUBTASK_NOT_FOUND', field: 'subtaskId' });
     if (!s.engineTaskId) return clone(s);
-    if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(s.status)) return clone(s);
+    if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.REWORKED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(s.status)) return clone(s);
     let task;
     try { task = this.engine.get(s.engineTaskId); } catch { task = null; }
     if (!task) {
@@ -341,8 +407,10 @@ export class SubtaskManager {
       try { engineResult = this.engine.getResult(s.engineTaskId, { limit: 20000 }); } catch { engineResult = { output: '' }; }
       const parsed = normalizeStructuredResult(task, engineResult);
       if (!parsed.ok) {
+        if (parsed.error?.code !== 'RESULT_BLOCKED') this.#recordFormatEvidence(s.engineTaskId, false);
         return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: 'system', note: 'invalid structured result', error: parsed.error });
       }
+      this.#recordFormatEvidence(s.engineTaskId, true);
       const artifacts = parsed.parsed.artifacts ?? [];
       const missing = checkArtifactsExist(artifacts, this.workspaceRoot);
       if (missing.length) {
@@ -381,9 +449,13 @@ export class SubtaskManager {
     return this.#transition(s, accepted ? SUBTASK_STATUS.VERIFIED : SUBTASK_STATUS.RETURNED, { by: verifier, note: accepted ? 'verified' : `returned: ${reason ?? ''}`.trim() });
   }
 
-  rework(subtaskId, { by, reason = null, objective = null, expectedOutput = null, idempotencyKey = null, formation = null, chain = [] } = {}) {
+  rework(subtaskId, { by, reason = null, objective = null, expectedOutput = null, idempotencyKey = null, timeoutMs = null, formation = null, chain = [] } = {}) {
     const old = this.subtasks.get(String(subtaskId ?? ''));
     if (!old) throw new SubtaskError(`子任务不存在：${subtaskId}`, { status: 404, code: 'SUBTASK_NOT_FOUND', field: 'subtaskId' });
+    if (old.status === SUBTASK_STATUS.REWORKED) {
+      const child = [...this.subtasks.values()].find((x) => x.reworkOf === old.subtaskId && (!idempotencyKey || x.idempotencyKey === idempotencyKey));
+      if (child) return { subtask: clone(child), deduplicated: true };
+    }
     if (![SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.NEEDS_ATTENTION].includes(old.status)) {
       throw new SubtaskError(`当前状态 ${old.status} 不允许退回返工`, { status: 409, code: 'SUBTASK_NOT_RETURNABLE', field: 'subtaskId' });
     }
@@ -393,6 +465,13 @@ export class SubtaskManager {
     }
     if (!formation) throw new SubtaskError('rework 需要 formation', { status: 500, code: 'MISSING_FORMATION_CONTEXT' });
     const newObjective = objective ? `${objective}` : `${old.objective}\n【返工要求】${reason || '按上一轮反馈修正'}`;
+    // 返工必须获得新的执行时限：旧子任务可能已过期（NEEDS_ATTENTION/TIMEOUT），
+    // 若沿用旧 deadline 会只剩 1s，导致返工任务秒超时；旧时限过短时回退到默认子任务时限。
+    const oldDuration = Date.parse(old.deadline) - Date.parse(old.createdAt);
+    const inherited = Number.isFinite(oldDuration) && oldDuration > 0 ? oldDuration : 0;
+    const freshTimeoutMs = Number(timeoutMs) > 0
+      ? Math.min(Number(timeoutMs), 60 * 60 * 1000)
+      : Math.min(Math.max(inherited, this.defaultTimeoutMs), 60 * 60 * 1000);
     const out = this.dispatch({
       formationId: formation.formationId,
       assigneeId: old.assigneeId,
@@ -403,8 +482,12 @@ export class SubtaskManager {
       forbiddenActions: old.forbiddenActions,
       idempotencyKey: idempotencyKey || undefined,
       reworkOf: old.subtaskId,
-      timeoutMs: Math.max(1000, Date.parse(old.deadline) - Date.now()),
+      timeoutMs: freshTimeoutMs,
     }, { formation, chain });
+    if (!out.deduplicated) {
+      // 旧子任务被新返工子任务取代：转 REWORKED 退出 active 集合，否则 complete() 会永远报 SUBTASKS_ACTIVE
+      this.#transition(old, SUBTASK_STATUS.REWORKED, { by: str(by, 120) || 'system', note: `reworked into ${out.subtask.subtaskId}` });
+    }
     this.#audit({ action: 'subtask.rework', oldSubtaskId: old.subtaskId, newSubtaskId: out.subtask.subtaskId, by: str(by, 120), reason: reason ? str(reason, 300) : null });
     return out;
   }

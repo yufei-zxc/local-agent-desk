@@ -112,6 +112,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/formation/engine/tasks', query: ['status', 'sessionId', 'memberId', 'limit'], desc: 'V2 任务引擎：任务列表（持久化在 sessions/.formation/tasks.json）' },
   { method: 'GET', path: '/api/formation/engine/task', query: ['id'], desc: 'V2 任务引擎：单个任务详情（状态、尝试次数、错误、历史）' },
   { method: 'GET', path: '/api/formation/engine/result', query: ['id', 'offset', 'limit'], desc: 'V2 任务引擎：取结果（摘要 + 分页正文 + 全文路径，防止大结果撑爆上下文）' },
+  { method: 'POST', path: '/api/formation/engine/quality-evidence', body: ['taskId', 'formatValid', 'contentMatchesGoal', 'reviewTrusted'], desc: 'V2.2/V2.3：人工回写结果质量证据（仅布尔白名单；by 固定 local-operator、source=panel:manual；无证据不写保持 null）' },
   { method: 'POST', path: '/api/formation/engine/cancel', body: ['id', 'expectedVersion'], desc: 'V2 任务引擎：取消排队中/执行中的任务（终态返回 409；by 由服务端固定为 local-operator，忽略请求体伪造；支持 expectedVersion 乐观锁）' },
   { method: 'POST', path: '/api/formation/engine/retry', body: ['id', 'expectedVersion', 'allowSideEffects'], desc: 'V2 任务引擎：重试失败/超时任务（不超过 maxAttempts；支持 expectedVersion 乐观锁；已实际派发过的任务重试必须 allowSideEffects=true，防止重复副作用）' },
   { method: 'GET', path: '/api/formation/engine/stats', desc: 'V2 任务引擎：成员忙闲与队列长度（每成员 busy/runningTaskId/queued/waitingApproval）、求助上限配置' },
@@ -1318,7 +1319,32 @@ export function createPanelServer(opts) {
         transport: async (inv) => {
           log({ at: new Date().toISOString(), action: 'v23-invitation-queued', invitationId: inv.invitationId, inviteeId: inv.inviteeId, requestId: inv.requestId });
           try { hub.broadcast('formation.dynamic', { type: 'invitation', invitationId: inv.invitationId, inviteeId: inv.inviteeId }); } catch { /* ignore */ }
-          return { ok: true, channel: 'panel-invitation-queue', detail: '邀请已写入待响应队列，需受邀成员通过响应接口明确接受或拒绝' };
+          // P1-1：面板待响应队列 + SSE 之外，尝试通过飞书消息通道真实推送邀请；
+          // 无凭据/失败时如实记录并回退队列（不阻塞邀请创建、不伪造已推送）。
+          let push = null;
+          try {
+            if (feishuApprovals && typeof feishuApprovals.sendText === 'function' && feishuApprovals.enabled) {
+              const text = [
+                '【Agent 工作台协作邀请】',
+                `邀请：${inv.invitationId}`,
+                `受邀成员：${inv.inviteeId}`,
+                `发起成员：${inv.requesterId ?? '-'}`,
+                `请求：${inv.requestId ?? '-'}`,
+                `说明：${String(inv.note ?? inv.taskDescription ?? '请在面板「动态协作」页或通过 respond_invitation 接受/拒绝').slice(0, 300)}`,
+              ].join('\n');
+              const res = await feishuApprovals.sendText(text, { idempotencyKey: `invite-${inv.invitationId}` });
+              push = res;
+              log({ at: new Date().toISOString(), action: 'v23-invitation-pushed', invitationId: inv.invitationId, inviteeId: inv.inviteeId, ok: Boolean(res?.ok), channel: res?.ok ? 'feishu' : null, error: res?.error ?? null });
+            }
+          } catch (e) {
+            push = { ok: false, error: e?.message ?? String(e) };
+            log({ at: new Date().toISOString(), action: 'v23-invitation-push-failed', invitationId: inv.invitationId, error: push.error });
+          }
+          return {
+            ok: true,
+            channel: push?.ok ? 'panel-invitation-queue+feishu' : 'panel-invitation-queue',
+            detail: push?.ok ? '邀请已写入待响应队列并通过飞书消息推送' : '邀请已写入待响应队列，需受邀成员通过响应接口明确接受或拒绝',
+          };
         },
         autoRecover: false,
       });
@@ -1716,6 +1742,17 @@ export function createPanelServer(opts) {
       if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
       return sendJson(res, 200, { ok: true, ...taskEngine.getResult(id, { offset: q.get('offset') ?? 0, limit: q.get('limit') ?? 4000 }) });
     }
+    if (req.method === 'POST' && pathname === '/api/formation/engine/quality-evidence') {
+      const body = await readBody(req);
+      const id = String(body.taskId ?? body.id ?? '').trim();
+      if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'taskId' });
+      const patch = {};
+      for (const k of ['formatValid', 'contentMatchesGoal', 'reviewTrusted']) if (typeof body[k] === 'boolean') patch[k] = body[k];
+      if (!Object.keys(patch).length) return sendJson(res, 400, { error: '至少提供一个布尔证据项（formatValid/contentMatchesGoal/reviewTrusted）', code: 'NO_QUALITY_EVIDENCE', field: 'patch' });
+      const r = taskEngine.recordQualityEvidence(id, patch, { by: 'local-operator', source: 'panel:manual' });
+      log({ at: new Date().toISOString(), action: 'engine-quality-evidence', taskId: id, updated: r.updated });
+      return sendJson(res, 200, { ok: true, updated: r.updated, quality: taskEngine.getResult(id, { limit: 200 }).quality });
+    }
     if (req.method === 'POST' && pathname === '/api/formation/engine/cancel') {
       const body = await readBody(req);
       const id = String(body.id ?? body.taskId ?? '').trim();
@@ -1796,8 +1833,12 @@ export function createPanelServer(opts) {
       await workflowManager.tick().catch(() => {});
       const report = buildAcceptanceReport({ workflows: workflowManager.list({ limit: 200 }), tasks: taskEngine.list({ limit: 200 }), teams: teamManager.list() });
       const reportPath = join(sessionsRoot, '.formation', 'acceptance-report.md');
-      try { const { mkdirSync: _mk, writeFileSync: _wf } = await import('node:fs'); _mk(join(sessionsRoot, '.formation'), { recursive: true }); _wf(reportPath, report, 'utf8'); } catch { /* 落盘失败仍返回内容 */ }
-      return sendJson(res, 200, { ok: true, report, reportPath });
+      let reportSaved = false; let saveError = null;
+      try { const { mkdirSync: _mk, writeFileSync: _wf } = await import('node:fs'); _mk(join(sessionsRoot, '.formation'), { recursive: true }); _wf(reportPath, report, 'utf8'); reportSaved = true; } catch (e) {
+        saveError = e?.message ?? String(e);
+        log({ at: new Date().toISOString(), action: 'acceptance-report-save-failed', error: saveError });
+      }
+      return sendJson(res, 200, { ok: true, report, reportPath: reportSaved ? reportPath : null, reportSaved, ...(saveError ? { saveError } : {}) });
     }
 
     // ---- V2.3 动态协作（Agent 自主求助与动态编队）功能开关默认关闭，关闭时只返回真实关闭状态、不写任何动态数据 ----
@@ -2347,6 +2388,18 @@ export function createPanelServer(opts) {
     createReadStream(file).pipe(res);
   }
 
+  // P1-2：动态协作周期推进（在途成员健康轮询/超时/过期）。仅在动态协作已初始化后运行；
+  // unref 不阻塞进程退出，close() 时清理。
+  const dynamicTickMs = Number.isFinite(Number(opts.dynamicTickIntervalMs)) ? Number(opts.dynamicTickIntervalMs) : 15000;
+  let dynamicTickTimer = null;
+  if (dynamicTickMs > 0) {
+    dynamicTickTimer = setInterval(() => {
+      if (!dynamicCollab) return;
+      try { dynamicCollab.tick().catch(() => {}); } catch { /* ignore */ }
+    }, Math.max(1000, dynamicTickMs));
+    if (typeof dynamicTickTimer.unref === 'function') dynamicTickTimer.unref();
+  }
+
   return {
     server,
     sessionsRoot,
@@ -2365,6 +2418,7 @@ export function createPanelServer(opts) {
     },
     close() {
       return new Promise((ok) => {
+        try { if (dynamicTickTimer) clearInterval(dynamicTickTimer); } catch { /* ignore */ }
         try { feishuApprovals?.close(); } catch { /* ignore */ }
         hub.close();
         lock.releaseProcess();

@@ -52,6 +52,9 @@ console.log('\n[1] 机器验收执行器（真实跑命令）');
   ok('cwd 越界 → CHECK_CWD_OUTSIDE_WORKSPACE', outCwd.results[0].reason === 'CHECK_CWD_OUTSIDE_WORKSPACE');
   const timeoutRes = await runMachineChecks([{ name: 'slow', command: process.execPath, args: [SLOW_SCRIPT], timeoutMs: 150 }], { workspaceRoot: WORKSPACE });
   ok('命令超时 → timedOut=true 且 ok=false', timeoutRes.ok === false && timeoutRes.results[0].timedOut === true);
+  const BIG_SCRIPT = script('big.mjs', 'process.stdout.write("中文".repeat(40000));');
+  const bigRes = await runMachineChecks([{ name: 'big', command: process.execPath, args: [BIG_SCRIPT] }], { workspaceRoot: WORKSPACE, timeoutMs: 10000 });
+  ok('P2-6 大输出按字节保留尾部且不切断多字节字符（无替换符、结尾完整）', bigRes.ok === true && bigRes.results[0].stdoutTail.endsWith('中文') && !bigRes.results[0].stdoutTail.includes('\uFFFD'), JSON.stringify(bigRes.results[0]?.stdoutTail?.slice(-20)));
   // WorkBuddy P0-5 回归：内联执行参数被拒绝；改名伪装的可执行文件被拒
   // P1-4：Windows 下 npm（.cmd 包装）通过定位 npm-cli.js 用 node 直接跑
   const npmRes = await runMachineChecks([{ name: 'npm-version', command: 'npm', args: ['--version'] }], { workspaceRoot: WORKSPACE, timeoutMs: 20000 });

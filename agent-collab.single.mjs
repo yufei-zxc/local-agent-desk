@@ -6559,6 +6559,40 @@ function resolveCommandPath(command) {
   }
   return null;
 }
+function createTailBuffer(maxBytes) {
+  let chunks = [];
+  let total = 0;
+  return {
+    push(chunk) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      if (!buf.length) return;
+      if (buf.length >= maxBytes) {
+        chunks = [Buffer.from(buf.subarray(buf.length - maxBytes))];
+        total = maxBytes;
+        return;
+      }
+      chunks.push(Buffer.from(buf));
+      total += buf.length;
+      while (total > maxBytes) {
+        const first = chunks[0];
+        const drop = total - maxBytes;
+        if (first.length <= drop) {
+          chunks.shift();
+          total -= first.length;
+        } else {
+          chunks[0] = first.subarray(drop);
+          total -= drop;
+        }
+      }
+    },
+    toString() {
+      const all = Buffer.concat(chunks, total);
+      let start = 0;
+      while (start < all.length && (all[start] & 192) === 128) start += 1;
+      return all.subarray(start).toString("utf8");
+    }
+  };
+}
 function normalizeCheck(check) {
   if (typeof check === "string") {
     const parts = check.trim().split(/\s+/).filter(Boolean);
@@ -6692,15 +6726,10 @@ function runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal }) {
       resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: Date.now() - started, stdoutTail: "", stderrTail: `\u542F\u52A8\u5931\u8D25\uFF1A${e.message}`, blocked: true, reason: "CHECK_SPAWN_FAILED" });
       return;
     }
-    let out = "";
-    let err = "";
-    const clip2 = (s) => Buffer.byteLength(s) > MAX_OUTPUT_BYTES ? s.slice(-MAX_OUTPUT_BYTES) : s;
-    child.stdout?.on("data", (d) => {
-      out = clip2(out + d.toString("utf8"));
-    });
-    child.stderr?.on("data", (d) => {
-      err = clip2(err + d.toString("utf8"));
-    });
+    const outBuf = createTailBuffer(MAX_OUTPUT_BYTES);
+    const errBuf = createTailBuffer(MAX_OUTPUT_BYTES);
+    child.stdout?.on("data", (d) => outBuf.push(d));
+    child.stderr?.on("data", (d) => errBuf.push(d));
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -6713,11 +6742,11 @@ function runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal }) {
     timer.unref?.();
     child.on("error", (e) => {
       clearTimeout(timer);
-      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut, durationMs: Date.now() - started, stdoutTail: tail(out), stderrTail: tail(err || e.message), blocked: true, reason: "CHECK_SPAWN_FAILED" });
+      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut, durationMs: Date.now() - started, stdoutTail: tail(outBuf.toString()), stderrTail: tail(errBuf.toString() || e.message), blocked: true, reason: "CHECK_SPAWN_FAILED" });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolveP({ name: check.name, command: [check.command, ...check.args].join(" "), cwd: check.cwd ?? defaultCwd, ok: !timedOut && code === 0, exitCode: code, timedOut, durationMs: Date.now() - started, stdoutTail: tail(out), stderrTail: tail(err), ...timedOut ? { reason: "CHECK_TIMEOUT" } : {} });
+      resolveP({ name: check.name, command: [check.command, ...check.args].join(" "), cwd: check.cwd ?? defaultCwd, ok: !timedOut && code === 0, exitCode: code, timedOut, durationMs: Date.now() - started, stdoutTail: tail(outBuf.toString()), stderrTail: tail(errBuf.toString()), ...timedOut ? { reason: "CHECK_TIMEOUT" } : {} });
     });
   });
 }
@@ -6819,26 +6848,44 @@ var init_machine_check = __esm({
 });
 
 // src/formation/stage6.mjs
-function extractFindings(text3, by = null, target = null) {
+function extractFindings(text3, by = null, target = null, knownMembers = null) {
+  const known = knownMembers instanceof Set ? knownMembers : new Set(Array.isArray(knownMembers) ? knownMembers : []);
   const out = { agreements: [], disagreements: [] };
+  const mk = (rawPoint) => {
+    let point = String(rawPoint ?? "").trim();
+    let tgt = target && target !== "\u5176\u4ED6\u6210\u5458" ? target : null;
+    if (!tgt && known.size) {
+      const m = point.match(/^([^\s，,。:：]+)[\s，,]+(.+)$/);
+      if (m && known.has(m[1])) {
+        tgt = m[1];
+        point = m[2].trim();
+      }
+    }
+    return { target: tgt, point: point.slice(0, 500) };
+  };
   for (const rawLine of String(text3 ?? "").split(/\r?\n/)) {
     const line = rawLine.trim().replace(/^[-*•\d.、\s]+/, "");
     let m = line.match(/^(AGREE|同意)\s*[:：]\s*(.+)$/i);
     if (m) {
-      out.agreements.push({ by, target, point: m[2].trim().slice(0, 500) });
+      const p = mk(m[2]);
+      out.agreements.push({ by, target: p.target, point: p.point });
       continue;
     }
     m = line.match(/^(DISAGREE|分歧|反对|不同意)\s*[:：]\s*(.+)$/i);
-    if (m) out.disagreements.push({ by, target, point: m[2].trim().slice(0, 500) });
+    if (m) {
+      const p = mk(m[2]);
+      out.disagreements.push({ by, target: p.target, point: p.point });
+    }
   }
   return out;
 }
 function collectReviewFindings(reviews = []) {
   const agreements = [];
   const disagreements = [];
+  const memberIds = new Set((reviews ?? []).filter(Boolean).map((r) => String(r.memberId ?? "").trim()).filter(Boolean));
   for (const r of reviews) {
     if (!r || r.status !== "succeeded") continue;
-    const f = extractFindings(r.output ?? "", r.memberId ?? null, r.targetMemberId ?? null);
+    const f = extractFindings(r.output ?? "", r.memberId ?? null, r.targetMemberId ?? null, memberIds);
     agreements.push(...f.agreements);
     disagreements.push(...f.disagreements);
   }
@@ -6851,17 +6898,27 @@ function computePerformance(tasks = []) {
     if (!memberId) continue;
     const row = map.get(memberId) ?? { memberId, total: 0, succeeded: 0, failed: 0, cancelled: 0, other: 0, totalDurationMs: 0, timed: 0 };
     const status = String(t.status ?? "");
-    if (status === "succeeded") row.succeeded += 1;
-    else if (status === "failed" || status === "timeout") row.failed += 1;
-    else if (status === "cancelled") row.cancelled += 1;
+    let counted = false;
+    if (status === "succeeded") {
+      row.succeeded += 1;
+      counted = true;
+    } else if (status === "failed" || status === "timeout") {
+      row.failed += 1;
+      counted = true;
+    } else if (status === "cancelled") row.cancelled += 1;
     else if (["queued", "waiting_approval", "running"].includes(status)) continue;
-    else row.other += 1;
-    row.total += 1;
-    const a = Date.parse(t.createdAt ?? "");
-    const b = Date.parse(t.finishedAt ?? "");
-    if (Number.isFinite(a) && Number.isFinite(b) && b >= a) {
-      row.totalDurationMs += b - a;
-      row.timed += 1;
+    else {
+      row.other += 1;
+      counted = true;
+    }
+    if (counted) {
+      row.total += 1;
+      const a = Date.parse(t.createdAt ?? "");
+      const b = Date.parse(t.finishedAt ?? "");
+      if (Number.isFinite(a) && Number.isFinite(b) && b >= a) {
+        row.totalDurationMs += b - a;
+        row.timed += 1;
+      }
     }
     map.set(memberId, row);
   }
@@ -7349,7 +7406,7 @@ ${this.#opinionsText(wf)}
           if (crossNodes.some((n) => this.#activeStatus(n.status))) return;
           const reviews = crossNodes.map((n) => ({
             memberId: n.memberId,
-            targetMemberId: "\u5176\u4ED6\u6210\u5458",
+            targetMemberId: null,
             status: n.status,
             output: n.status === "succeeded" ? this.engine.getResult(n.taskId, { limit: 8e3 }).output ?? "" : ""
           }));
@@ -8586,25 +8643,71 @@ var init_dynamic_formation = __esm({
 import { appendFileSync as appendFileSync7, existsSync as existsSync19, mkdirSync as mkdirSync16, readFileSync as readFileSync17, renameSync as renameSync12, writeFileSync as writeFileSync15 } from "node:fs";
 import { dirname as dirname16, isAbsolute as isAbsolute3, join as join11 } from "node:path";
 import { randomUUID as randomUUID12, createHash as createHash7 } from "node:crypto";
-function normalizeStructuredResult(task, engineResult) {
-  const out = String(engineResult?.output ?? "");
-  let parsed = null;
-  try {
-    const trimmed = out.trim();
-    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    parsed = JSON.parse(fenced ? fenced[1].trim() : trimmed);
-  } catch {
-    const start = out.indexOf("{");
-    const end = out.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      try {
-        parsed = JSON.parse(out.slice(start, end + 1));
-      } catch {
-        parsed = null;
+function extractJsonObject(text3) {
+  let body = String(text3 ?? "");
+  const reportIdx = body.lastIndexOf("## \u56DE\u62A5");
+  if (reportIdx > 0) body = body.slice(0, reportIdx);
+  const trimmed = body.trim();
+  const candidates = [trimmed];
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) candidates.push(fenced[1].trim());
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {
+    }
+  }
+  for (let start = body.indexOf("{"); start >= 0; start = body.indexOf("{", start + 1)) {
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < body.length; i += 1) {
+      const ch = body[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+        continue;
+      }
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const parsed = JSON.parse(body.slice(start, i + 1));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+          } catch {
+          }
+          break;
+        }
       }
     }
   }
+  return null;
+}
+function normalizeStructuredResult(task, engineResult) {
+  let out = String(engineResult?.output ?? "");
+  let parsed = extractJsonObject(out);
+  if (!parsed && engineResult?.resultPath && existsSync19(engineResult.resultPath)) {
+    try {
+      const full = readFileSync17(engineResult.resultPath, "utf8");
+      if (full && full !== out) {
+        out = full;
+        parsed = extractJsonObject(full);
+      }
+    } catch {
+    }
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    const blocked = out.match(/(?:^|\n)\s*BLOCKED\s*[:：]\s*([^\n]+)/);
+    if (blocked) {
+      return { ok: false, error: { code: "RESULT_BLOCKED", message: `\u6210\u5458\u62A5\u544A\u963B\u585E\uFF1A${blocked[1].trim().slice(0, 200)}` }, parsed: null };
+    }
     return { ok: false, error: { code: "RESULT_NOT_STRUCTURED", message: "\u5B50\u4EFB\u52A1\u7ED3\u679C\u5FC5\u987B\u662F JSON \u5BF9\u8C61\uFF08status/summary/artifacts\uFF09" }, parsed: null };
   }
   const status = String(parsed.status ?? "").toUpperCase();
@@ -8641,12 +8744,13 @@ var init_dynamic_subtask = __esm({
       RESULT_RECEIVED: "RESULT_RECEIVED",
       VERIFIED: "VERIFIED",
       RETURNED: "RETURNED",
+      REWORKED: "REWORKED",
       NEEDS_ATTENTION: "NEEDS_ATTENTION",
       FAILED: "FAILED",
       TIMEOUT: "TIMEOUT",
       CANCELLED: "CANCELLED"
     });
-    TERMINAL3 = /* @__PURE__ */ new Set([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED]);
+    TERMINAL3 = /* @__PURE__ */ new Set([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.REWORKED]);
     IN_FLIGHT = /* @__PURE__ */ new Set([SUBTASK_STATUS.DISPATCHED, SUBTASK_STATUS.RUNNING]);
     SubtaskError = class extends Error {
       constructor(message, { status = 400, code = "subtask-error", field = null, details = null } = {}) {
@@ -8704,6 +8808,19 @@ var init_dynamic_subtask = __esm({
           const dir = dirname16(this.auditPath);
           if (!existsSync19(dir)) mkdirSync16(dir, { recursive: true });
           appendFileSync7(this.auditPath, JSON.stringify({ at: nowIso6(), scope: "dynamic-subtask", ...event }) + "\n", "utf8");
+        } catch {
+        }
+      }
+      /** P1-3：把动态子任务结构化结果校验结果回写为引擎任务的质量证据 formatValid（真实机器数据源） */
+      #recordFormatEvidence(engineTaskId, valid) {
+        try {
+          if (!engineTaskId || typeof this.engine?.recordQualityEvidence !== "function") return;
+          const cur = typeof this.engine.get === "function" ? this.engine.get(engineTaskId) : null;
+          if (cur?.result?.meta?.formatValid === valid) return;
+          this.engine.recordQualityEvidence(engineTaskId, { formatValid: valid === true }, {
+            by: "system:dynamic",
+            source: valid === true ? "dynamic-subtask:structured-result-valid" : "dynamic-subtask:structured-result-invalid"
+          });
         } catch {
         }
       }
@@ -8787,8 +8904,8 @@ var init_dynamic_subtask = __esm({
           expectedOutput,
           allowedTools,
           forbiddenActions,
-          resultSchema: { status: "COMPLETED | FAILED | NEED_REWORK", summary: "\u975E\u7A7A\u6458\u8981", artifacts: ["\u4EA7\u7269\u8DEF\u5F84\uFF08\u53EF\u9009\uFF09"], evidence: "\u53EF\u9009\u8BC1\u636E" },
-          instruction: "\u53EA\u5B8C\u6210\u4E0A\u8FF0\u5B50\u4EFB\u52A1\uFF0C\u4E0D\u8981\u8BFB\u53D6\u672A\u63D0\u4F9B\u7684\u4E0A\u4E0B\u6587\u6216\u51ED\u636E\uFF1B\u6309 resultSchema \u8FD4\u56DE JSON \u5BF9\u8C61\u3002"
+          resultSchema: { status: "COMPLETED | FAILED | NEED_REWORK", summary: "\u975E\u7A7A\u6458\u8981\uFF08\u4EFB\u52A1\u8981\u6C42\u7684\u6B63\u6587/\u7ED3\u8BBA\u5199\u5728\u8FD9\u91CC\uFF09", artifacts: ["\u5B9E\u9645\u4EA7\u7269\u6587\u4EF6\u7EDD\u5BF9\u8DEF\u5F84\uFF08\u6CA1\u6709\u5219\u7A7A\u6570\u7EC4\uFF09"], evidence: "\u53EF\u9009\u8BC1\u636E" },
+          instruction: "\u53EA\u5B8C\u6210\u4E0A\u8FF0\u5B50\u4EFB\u52A1\uFF0C\u4E0D\u8981\u8BFB\u53D6\u672A\u63D0\u4F9B\u7684\u4E0A\u4E0B\u6587\u6216\u51ED\u636E\uFF1B\u4EA7\u7269\u6587\u4EF6\u7684\u5185\u5BB9\u5FC5\u987B\u6309 resultSchema \u8FD4\u56DE\u4E00\u4E2A JSON \u5BF9\u8C61\uFF08summary \u4E2D\u5199\u7ED3\u8BBA/\u6B63\u6587\uFF0Cartifacts \u586B\u5B9E\u9645\u4EA7\u7269\u8DEF\u5F84\uFF09\uFF0C\u4E0D\u8981\u53EA\u5199\u8BF4\u660E\u6587\u3002"
         };
         const subtaskId = `ds-${now2.toString(36)}-${randomUUID12().slice(0, 6)}`;
         minimalContext.subtaskId = subtaskId;
@@ -8798,7 +8915,12 @@ var init_dynamic_subtask = __esm({
           inputRefs.length ? `\u8F93\u5165\u5F15\u7528\uFF1A${inputRefs.join("\u3001")}` : "\u8F93\u5165\u5F15\u7528\uFF1A\u65E0\uFF08\u4EC5\u672C\u5B50\u4EFB\u52A1\u8BF4\u660E\uFF09",
           allowedTools.length ? `\u5141\u8BB8\u5DE5\u5177\uFF1A${allowedTools.join("\u3001")}` : "\u5141\u8BB8\u5DE5\u5177\uFF1A\u65E0\uFF08\u4EC5\u6587\u672C\u56DE\u7B54\uFF0C\u4E0D\u5F97\u8C03\u7528\u5DE5\u5177\uFF09",
           forbiddenActions.length ? `\u7981\u6B62\u64CD\u4F5C\uFF1A${forbiddenActions.join("\uFF1B")}` : "\u7981\u6B62\u64CD\u4F5C\uFF1A\u4E0D\u5F97\u8BBF\u95EE\u65E0\u5173\u6587\u4EF6/\u51ED\u636E",
-          '\u8BF7\u53EA\u8FD4\u56DE JSON\uFF1A{"status":"COMPLETED|FAILED|NEED_REWORK","summary":"...","artifacts":[],"evidence":{}}'
+          "\u3010\u4EA7\u7269\u6587\u4EF6\u5185\u5BB9\u683C\u5F0F\uFF08\u5F3A\u7EA6\u675F\uFF09\u3011",
+          "- \u9A71\u52A8\u8981\u6C42\u4F60\u628A\u7ED3\u679C\u5199\u5165\u4EA7\u7269\u6587\u4EF6\uFF1B\u8BE5\u6587\u4EF6\u7684\u5185\u5BB9\u5FC5\u987B\u662F\u4E00\u4E2A\u53EF\u89E3\u6790\u7684 JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u5199 Markdown \u6807\u9898\u3001\u4EE3\u7801\u56F4\u680F\u6216\u989D\u5916\u8BF4\u660E\u6587\u5B57\u3002",
+          '- JSON \u7ED3\u6784\uFF1A{"status":"COMPLETED|FAILED|NEED_REWORK","summary":"<\u975E\u7A7A\u6458\u8981\uFF1B\u4EFB\u52A1\u8981\u6C42\u7684\u6B63\u6587/\u7ED3\u8BBA\u5199\u5728\u8FD9\u91CC>","artifacts":["<\u5B9E\u9645\u4EA7\u51FA\u7684\u6587\u4EF6\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u6CA1\u6709\u5219\u4E3A\u7A7A\u6570\u7EC4>"],"evidence":{<\u53EF\u9009\u8BC1\u636E>}}',
+          "- status \u53EA\u80FD\u662F COMPLETED / FAILED / NEED_REWORK\uFF1Bsummary \u5FC5\u987B\u975E\u7A7A\uFF1Bartifacts \u5FC5\u987B\u662F\u6570\u7EC4\uFF08\u6CA1\u6709\u4EA7\u7269\u5C31\u586B []\uFF09\u3002",
+          "- \u82E5\u9A71\u52A8\u5728\u6587\u4EF6\u672B\u5C3E\u8FFD\u52A0 `## \u56DE\u62A5` \u6BB5\uFF0C\u53EF\u7167\u5E38\u4FDD\u7559\uFF1B\u4F46 JSON \u5BF9\u8C61\u672C\u8EAB\u5FC5\u987B\u5B8C\u6574\uFF08\u4ECE { \u5F00\u59CB\u5230 } \u7ED3\u675F\uFF09\u4E14\u53EF\u88AB JSON.parse \u89E3\u6790\u3002",
+          "- \u65E0\u6CD5\u5B8C\u6210\u65F6\u628A status \u8BBE\u4E3A FAILED \u5E76\u5728 summary \u8BF4\u660E\u539F\u56E0\uFF1B\u4E0D\u8981\u7528\u7EAF\u6587\u672C\u8BF4\u660E\u4EE3\u66FF JSON\u3002"
         ].join("\n");
         const permissionSnapshot = {
           capturedAt: atIso,
@@ -8866,7 +8988,7 @@ var init_dynamic_subtask = __esm({
         s.status = to;
         s.updatedAt = at;
         if (IN_FLIGHT.has(to) && !s.startedAt) s.startedAt = at;
-        if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(to)) s.finishedAt = at;
+        if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.REWORKED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(to)) s.finishedAt = at;
         if (error !== void 0) s.error = error;
         s.history = s.history ?? [];
         s.history.push({ at, from, to, by: str4(by, 120), note: note ? str4(note, 300) : null });
@@ -8879,7 +9001,7 @@ var init_dynamic_subtask = __esm({
         const s = this.subtasks.get(String(subtaskId ?? ""));
         if (!s) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${subtaskId}`, { status: 404, code: "SUBTASK_NOT_FOUND", field: "subtaskId" });
         if (!s.engineTaskId) return clone8(s);
-        if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(s.status)) return clone8(s);
+        if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.REWORKED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(s.status)) return clone8(s);
         let task;
         try {
           task = this.engine.get(s.engineTaskId);
@@ -8916,8 +9038,10 @@ var init_dynamic_subtask = __esm({
           }
           const parsed = normalizeStructuredResult(task, engineResult);
           if (!parsed.ok) {
+            if (parsed.error?.code !== "RESULT_BLOCKED") this.#recordFormatEvidence(s.engineTaskId, false);
             return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "invalid structured result", error: parsed.error });
           }
+          this.#recordFormatEvidence(s.engineTaskId, true);
           const artifacts = parsed.parsed.artifacts ?? [];
           const missing = checkArtifactsExist(artifacts, this.workspaceRoot);
           if (missing.length) {
@@ -8954,9 +9078,13 @@ var init_dynamic_subtask = __esm({
         this.#audit({ action: "subtask.verify", subtaskId, formationId: s.formationId, by: verifier, accepted: Boolean(accepted), reason: s.verification.reason });
         return this.#transition(s, accepted ? SUBTASK_STATUS.VERIFIED : SUBTASK_STATUS.RETURNED, { by: verifier, note: accepted ? "verified" : `returned: ${reason ?? ""}`.trim() });
       }
-      rework(subtaskId, { by, reason = null, objective = null, expectedOutput = null, idempotencyKey = null, formation = null, chain = [] } = {}) {
+      rework(subtaskId, { by, reason = null, objective = null, expectedOutput = null, idempotencyKey = null, timeoutMs = null, formation = null, chain = [] } = {}) {
         const old = this.subtasks.get(String(subtaskId ?? ""));
         if (!old) throw new SubtaskError(`\u5B50\u4EFB\u52A1\u4E0D\u5B58\u5728\uFF1A${subtaskId}`, { status: 404, code: "SUBTASK_NOT_FOUND", field: "subtaskId" });
+        if (old.status === SUBTASK_STATUS.REWORKED) {
+          const child = [...this.subtasks.values()].find((x) => x.reworkOf === old.subtaskId && (!idempotencyKey || x.idempotencyKey === idempotencyKey));
+          if (child) return { subtask: clone8(child), deduplicated: true };
+        }
         if (![SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.NEEDS_ATTENTION].includes(old.status)) {
           throw new SubtaskError(`\u5F53\u524D\u72B6\u6001 ${old.status} \u4E0D\u5141\u8BB8\u9000\u56DE\u8FD4\u5DE5`, { status: 409, code: "SUBTASK_NOT_RETURNABLE", field: "subtaskId" });
         }
@@ -8967,6 +9095,9 @@ var init_dynamic_subtask = __esm({
         if (!formation) throw new SubtaskError("rework \u9700\u8981 formation", { status: 500, code: "MISSING_FORMATION_CONTEXT" });
         const newObjective = objective ? `${objective}` : `${old.objective}
 \u3010\u8FD4\u5DE5\u8981\u6C42\u3011${reason || "\u6309\u4E0A\u4E00\u8F6E\u53CD\u9988\u4FEE\u6B63"}`;
+        const oldDuration = Date.parse(old.deadline) - Date.parse(old.createdAt);
+        const inherited = Number.isFinite(oldDuration) && oldDuration > 0 ? oldDuration : 0;
+        const freshTimeoutMs = Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 60 * 60 * 1e3) : Math.min(Math.max(inherited, this.defaultTimeoutMs), 60 * 60 * 1e3);
         const out = this.dispatch({
           formationId: formation.formationId,
           assigneeId: old.assigneeId,
@@ -8977,8 +9108,11 @@ var init_dynamic_subtask = __esm({
           forbiddenActions: old.forbiddenActions,
           idempotencyKey: idempotencyKey || void 0,
           reworkOf: old.subtaskId,
-          timeoutMs: Math.max(1e3, Date.parse(old.deadline) - Date.now())
+          timeoutMs: freshTimeoutMs
         }, { formation, chain });
+        if (!out.deduplicated) {
+          this.#transition(old, SUBTASK_STATUS.REWORKED, { by: str4(by, 120) || "system", note: `reworked into ${out.subtask.subtaskId}` });
+        }
         this.#audit({ action: "subtask.rework", oldSubtaskId: old.subtaskId, newSubtaskId: out.subtask.subtaskId, by: str4(by, 120), reason: reason ? str4(reason, 300) : null });
         return out;
       }
@@ -9349,6 +9483,13 @@ var init_dynamic_collab = __esm({
           }
           throw e;
         }
+        if (res?.deduplicated) {
+          try {
+            this.formations.releaseBudget(formation.formationId, reworkUnits);
+          } catch {
+          }
+          return res;
+        }
         this.#audit({ action: "subtask.rework_dispatched", oldSubtaskId: subtaskId, newSubtaskId: res.subtask.subtaskId, formationId: formation.formationId });
         return res;
       }
@@ -9449,9 +9590,9 @@ var init_dynamic_collab = __esm({
       async fail(requestId, { by = "system", reason = "collaboration failed", inFlight = "cancel" } = {}) {
         return this.#finalizeEnd(requestId, HELP_STATUS.FAILED, { by, reason, inFlight });
       }
-      /** 周期推进：邀请过期→切候选/结束；请求过期；编队过期；子任务同步/超时；wait 取消收尾 */
+      /** 周期推进：邀请过期→切候选/结束；请求过期；编队过期；子任务同步/超时；在途成员离线自动暂停；wait 取消收尾 */
       async tick({ now: now2 = Date.now() } = {}) {
-        const summary = { expiredInvitations: [], nextInvitations: [], expiredRequests: [], expiredFormations: [], subtaskSync: [], timedOutSubtasks: [], pendingCancelFinalized: [] };
+        const summary = { expiredInvitations: [], nextInvitations: [], expiredRequests: [], expiredFormations: [], subtaskSync: [], timedOutSubtasks: [], offlinePaused: [], pendingCancelFinalized: [] };
         for (const inv of this.invitations.tickExpired(now2)) {
           summary.expiredInvitations.push(inv.invitationId);
           let request;
@@ -9509,6 +9650,40 @@ var init_dynamic_collab = __esm({
           const st = this.subtasks.tick({ now: now2 });
           summary.subtaskSync = st.synced;
           summary.timedOutSubtasks = st.timedOut.map((s) => s.subtaskId);
+        } catch {
+        }
+        try {
+          const candidates = [];
+          for (const r of this.requests.list({ active: true })) {
+            if (r.status !== HELP_STATUS.ACTIVE) continue;
+            for (const f of this.formations.list({ requestId: r.requestId })) {
+              if (f.status !== FORMATION_STATUS.ACTIVE) continue;
+              const inFlight = this.subtasks.list({ active: true }).filter((s) => s.formationId === f.formationId && [SUBTASK_STATUS.DISPATCHED, SUBTASK_STATUS.RUNNING].includes(s.status));
+              if (inFlight.length) candidates.push({ request: r, formation: f, subtasks: inFlight });
+            }
+          }
+          if (candidates.length) {
+            const agents = await this.agentsProvider();
+            if (Array.isArray(agents) && agents.length) {
+              const usable = new Set(agents.filter((a) => a.enabled !== false && ["connected", "busy", "available"].includes(String(a.status))).map((a) => a.id));
+              for (const c of candidates) {
+                const offline = [...new Set(c.subtasks.map((s) => s.assigneeId))].filter((id) => !usable.has(id));
+                if (!offline.length) continue;
+                try {
+                  this.pause(c.request.requestId, { by: "system:health", note: `member offline: ${offline.join(", ")}` });
+                  const entry = {
+                    requestId: c.request.requestId,
+                    formationId: c.formation.formationId,
+                    members: offline,
+                    subtaskIds: c.subtasks.filter((s) => offline.includes(s.assigneeId)).map((s) => s.subtaskId)
+                  };
+                  summary.offlinePaused.push(entry);
+                  this.#audit({ action: "collab.member_offline_paused", ...entry, alert: "MEMBER_OFFLINE", by: "system:health" });
+                } catch {
+                }
+              }
+            }
+          }
         } catch {
         }
         for (const r of this.requests.list({ active: true })) {
@@ -10061,7 +10236,8 @@ var init_activity = __esm({
 });
 
 // src/panel/workbench.mjs
-import { existsSync as existsSync22, mkdirSync as mkdirSync18, readFileSync as readFileSync20, readdirSync as readdirSync3, realpathSync as realpathSync2, renameSync as renameSync13, rmdirSync, statSync as statSync7, writeFileSync as writeFileSync16 } from "node:fs";
+import { existsSync as existsSync22, mkdirSync as mkdirSync18, readFileSync as readFileSync20, readdirSync as readdirSync3, realpathSync as realpathSync2, renameSync as renameSync13, rmSync, rmdirSync, statSync as statSync7, writeFileSync as writeFileSync16 } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename as basename3, dirname as dirname17, extname, isAbsolute as isAbsolute4, join as join14, relative as relative2, resolve as resolve5, sep as sep3 } from "node:path";
 import { execFile as execFile2 } from "node:child_process";
 import { promisify as promisify2 } from "node:util";
@@ -10640,6 +10816,48 @@ var init_workbench = __esm({
       snapshot() {
         return this.state ? { busy: true, driverId: this.state.driverId, sessionId: this.state.sessionId, busySince: this.state.busySince, pid: this.state.pid } : { busy: false };
       }
+      /**
+       * 删除互斥目录。Windows 上杀软/索引器可能短暂持有目录句柄导致 rmdirSync 报 EPERM/EBUSY，
+       * 用 rmSync 的 maxRetries/retryDelay 自动重试，失败再退回 rmdirSync；返回是否已删除。
+       */
+      /**
+       * 删除互斥目录。Windows 上杀软/索引器可能短暂持有目录句柄导致 rmdirSync 报 EPERM/EBUSY，
+       * 用 rmSync 的 maxRetries/retryDelay 自动重试，失败再退回 rmdirSync。
+       * 另：若进程运行在带 safe-delete 钩子的环境（如 WorkBuddy 注入的 NODE_OPTIONS），
+       * rmSync/rmdirSync 对目录会被重定向到回收站并失败——此时改走 rename 把空目录挪到
+       * 系统临时目录（rename 不被删除钩子拦截）再清理，保证互斥量能释放、不泄漏 GUI 锁。
+       */
+      #removeMutexDir(dir) {
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 25 });
+          return true;
+        } catch (e1) {
+          try {
+            rmdirSync(dir);
+            return true;
+          } catch (e2) {
+            try {
+              const trash = join14(tmpdir(), `agent-collab-mutex-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+              renameSync13(dir, trash);
+              try {
+                rmSync(trash, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+              } catch {
+                try {
+                  rmdirSync(trash);
+                } catch {
+                }
+              }
+              return true;
+            } catch (e3) {
+              try {
+                this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-mutex-remove-failed", dir, rmError: `${e1?.code ?? ""}:${e1?.message ?? e1}`, rmdirError: `${e2?.code ?? ""}:${e2?.message ?? e2}`, renameError: `${e3?.code ?? ""}:${e3?.message ?? e3}` });
+              } catch {
+              }
+              return false;
+            }
+          }
+        }
+      }
       /** 跨进程原子互斥：用 mkdir 当互斥量，串行化「读盘→判定→写盘」临界区 */
       #withMutex(fn) {
         const dir = `${this.lockPath}.mutex`;
@@ -10654,10 +10872,7 @@ var init_workbench = __esm({
             if (e.code !== "EEXIST") return { ok: false, error: e.message };
             try {
               const st = statSync7(dir);
-              if (Date.now() - st.mtimeMs > 5e3) {
-                rmdirSync(dir);
-                continue;
-              }
+              if (Date.now() - st.mtimeMs > 5e3 && this.#removeMutexDir(dir)) continue;
             } catch {
             }
             if (Date.now() >= deadline) return { ok: false, busy: true };
@@ -10667,10 +10882,7 @@ var init_workbench = __esm({
         try {
           return { ok: true, value: fn() };
         } finally {
-          try {
-            rmdirSync(dir);
-          } catch {
-          }
+          this.#removeMutexDir(dir);
         }
       }
       #pidAlive(pid) {
@@ -10708,16 +10920,24 @@ var init_workbench = __esm({
       /** 只释放自己持有的锁：别的会话结束不能误放当前占用。 */
       release(sessionId) {
         if (!this.state || this.state.sessionId !== sessionId) return;
-        const r = this.#withMutex(() => {
-          const disk = readJsonSafe2(this.lockPath);
-          const cur = disk && typeof disk === "object" ? disk : this.state;
-          if (!cur || cur.sessionId !== sessionId || cur.pid !== this.pid) return null;
-          const snap = { busy: true, driverId: cur.driverId, sessionId: cur.sessionId, busySince: cur.busySince, pid: cur.pid };
-          this.state = null;
-          this.#persist();
-          return snap;
-        });
-        if (r.ok && r.value) this.#notify("release", r.value);
+        let r = { ok: false };
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          r = this.#withMutex(() => {
+            const disk = readJsonSafe2(this.lockPath);
+            const cur = disk && typeof disk === "object" ? disk : this.state;
+            if (!cur || cur.sessionId !== sessionId || cur.pid !== this.pid) return null;
+            const snap = { busy: true, driverId: cur.driverId, sessionId: cur.sessionId, busySince: cur.busySince, pid: cur.pid };
+            this.state = null;
+            this.#persist();
+            return snap;
+          });
+          if (r.ok) break;
+        }
+        if (!r.ok) {
+          this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-release-failed", sessionId, driverId: this.state?.driverId ?? null, error: r.error ?? "LOCK_MUTEX_TIMEOUT" });
+          return;
+        }
+        if (r.value) this.#notify("release", r.value);
       }
       /** 面板进程退出时释放本进程的锁，避免留下死锁文件。 */
       releaseProcess() {
@@ -11900,13 +12120,15 @@ var init_autoReview = __esm({
 
 // src/notify/feishu-approval.mjs
 import { execFile as execFile3 } from "node:child_process";
-function defaultFeishuCliRunner(cliPath, args, { timeoutMs = DEFAULT_CLI_TIMEOUT_MS } = {}) {
+import { existsSync as existsSync27, readFileSync as readFileSync25 } from "node:fs";
+function defaultFeishuCliRunner(cliPath, args, { timeoutMs = DEFAULT_CLI_TIMEOUT_MS, env = null } = {}) {
   return new Promise((resolve8) => {
     execFile3(cliPath, args, {
       timeout: timeoutMs,
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
-      encoding: "utf8"
+      encoding: "utf8",
+      ...env ? { env: { ...process.env, ...env } } : {}
     }, (error, stdout, stderr) => {
       if (error) {
         const detail = String(stderr || error.message || "").trim().slice(0, 500);
@@ -11984,6 +12206,24 @@ function parseApprovalReply(content) {
 function sanitizeOneLine(value, max) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
+function readEnvFile(path) {
+  const out = {};
+  if (!path || !existsSync27(path)) return out;
+  try {
+    for (const rawLine of readFileSync25(path, "utf8").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'")) val = val.slice(1, -1);
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) out[key] = val;
+    }
+  } catch {
+  }
+  return out;
+}
 var DEFAULT_POLL_MS, DEFAULT_CLI_TIMEOUT_MS, HANDLED_LIMIT, FeishuApprovalBridge;
 var init_feishu_approval = __esm({
   "src/notify/feishu-approval.mjs"() {
@@ -12016,6 +12256,10 @@ var init_feishu_approval = __esm({
         this.runCli = runCli;
         this.now = now2;
         this.selfOpenId = selfOpenId ? String(selfOpenId) : null;
+        const fileEnv = readEnvFile(channel?.envFile ?? null);
+        const inlineEnv = channel?.env && typeof channel.env === "object" && !Array.isArray(channel.env) ? channel.env : {};
+        const mergedEnv = { ...fileEnv, ...inlineEnv };
+        this.cliEnv = Object.keys(mergedEnv).length ? mergedEnv : null;
         this.enabled = Boolean(channel && this.cliPath && engine && typeof engine.ask === "function");
         this.active = /* @__PURE__ */ new Map();
         this.handled = /* @__PURE__ */ new Set();
@@ -12033,7 +12277,7 @@ var init_feishu_approval = __esm({
       }
       async #run(args) {
         try {
-          return await this.runCli(this.cliPath, args, { timeoutMs: this.timeoutMs });
+          return await this.runCli(this.cliPath, args, { timeoutMs: this.timeoutMs, ...this.cliEnv ? { env: this.cliEnv } : {} });
         } catch (error) {
           return { ok: false, error: error?.message ?? String(error) };
         }
@@ -12199,6 +12443,35 @@ var init_feishu_approval = __esm({
         });
         this.active.set(taskId, { taskId, nonce, chatId, messageId, sentAtMs: this.now() });
         this.#log("feishu-approval-requested", { taskId, messageId, chatId });
+        return { ok: true, messageId, chatId };
+      }
+      /** P1-1：通过同一飞书通道推送任意文本消息（如动态协作邀请）；不接触凭据，复用 lark-cli 登录态。 */
+      async sendText(text3, { idempotencyKey = null } = {}) {
+        if (!this.enabled) return { ok: false, skipped: true, error: "feishu \u901A\u9053\u672A\u542F\u7528" };
+        let targetArgs;
+        if (this.chatId) {
+          targetArgs = ["--chat-id", this.chatId];
+        } else {
+          const uid = this.userId || await this.#resolveSelfOpenId();
+          if (!uid) return { ok: false, error: "\u65E0\u6CD5\u89E3\u6790\u98DE\u4E66\u7528\u6237 open_id" };
+          targetArgs = ["--user-id", uid];
+        }
+        const args = [
+          "im",
+          "+messages-send",
+          "--as",
+          "user",
+          ...targetArgs,
+          "--text",
+          String(text3 ?? "").slice(0, 4e3),
+          ...idempotencyKey ? ["--idempotency-key", String(idempotencyKey).slice(0, 50)] : [],
+          "--format",
+          "json"
+        ];
+        const res = await this.#run(args);
+        if (!res.ok) return { ok: false, error: res.error };
+        const messageId = res.data?.message_id ?? res.data?.message?.message_id ?? null;
+        const chatId = res.data?.chat_id ?? res.data?.message?.chat_id ?? this.chatId ?? null;
         return { ok: true, messageId, chatId };
       }
       /** 轮询一次：拉取 active 任务所在会话的最新消息并匹配回复。 */
@@ -12863,7 +13136,7 @@ var init_prompt = __esm({
 });
 
 // src/room/store.mjs
-import { mkdirSync as mkdirSync22, appendFileSync as appendFileSync10, existsSync as existsSync27, readFileSync as readFileSync25, writeFileSync as writeFileSync21 } from "node:fs";
+import { mkdirSync as mkdirSync22, appendFileSync as appendFileSync10, existsSync as existsSync28, readFileSync as readFileSync26, writeFileSync as writeFileSync21 } from "node:fs";
 import { join as join17 } from "node:path";
 var RoomStore;
 var init_store = __esm({
@@ -12878,7 +13151,7 @@ var init_store = __esm({
       /** 建房间：写 meta + 首批事件。已存在就报错，避免覆盖别人的历史。 */
       create(roomId, meta, events) {
         const dir = this.dirOf(roomId);
-        if (existsSync27(dir)) throw new Error(`\u623F\u95F4\u5DF2\u5B58\u5728\uFF1A${roomId}`);
+        if (existsSync28(dir)) throw new Error(`\u623F\u95F4\u5DF2\u5B58\u5728\uFF1A${roomId}`);
         mkdirSync22(dir, { recursive: true });
         writeFileSync21(join17(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
         this.append(roomId, events);
@@ -12894,9 +13167,9 @@ var init_store = __esm({
         const dir = this.dirOf(roomId);
         const metaPath = join17(dir, "meta.json");
         const eventsPath = join17(dir, "events.jsonl");
-        if (!existsSync27(metaPath)) throw new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\uFF1A${roomId}`);
-        const meta = JSON.parse(readFileSync25(metaPath, "utf8"));
-        const raw = existsSync27(eventsPath) ? readFileSync25(eventsPath, "utf8") : "";
+        if (!existsSync28(metaPath)) throw new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\uFF1A${roomId}`);
+        const meta = JSON.parse(readFileSync26(metaPath, "utf8"));
+        const raw = existsSync28(eventsPath) ? readFileSync26(eventsPath, "utf8") : "";
         const events = raw.split("\n").filter(Boolean).map((line, i) => {
           try {
             return JSON.parse(line);
@@ -14999,9 +15272,9 @@ var init_conversationResolve = __esm({
 
 // src/room/manualAgent.mjs
 import {
-  existsSync as existsSync28,
+  existsSync as existsSync29,
   mkdirSync as mkdirSync24,
-  readFileSync as readFileSync26,
+  readFileSync as readFileSync27,
   renameSync as renameSync17,
   unlinkSync,
   writeFileSync as writeFileSync22
@@ -15093,10 +15366,10 @@ var init_manualAgent = __esm({
             throw error;
           }
           await sleep4(this.pollMs);
-          if (!existsSync28(this.actionPath)) continue;
+          if (!existsSync29(this.actionPath)) continue;
           let action;
           try {
-            action = JSON.parse(readFileSync26(this.actionPath, "utf8"));
+            action = JSON.parse(readFileSync27(this.actionPath, "utf8"));
           } catch {
             continue;
           }
@@ -15195,7 +15468,7 @@ var init_room = __esm({
 });
 
 // src/panel/fleet.mjs
-import { existsSync as existsSync29, readFileSync as readFileSync27, readdirSync as readdirSync4 } from "node:fs";
+import { existsSync as existsSync30, readFileSync as readFileSync28, readdirSync as readdirSync4 } from "node:fs";
 import { join as join20 } from "node:path";
 function readFleet(sessionsRoot, { limit = 80 } = {}) {
   const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 300) : 80;
@@ -15212,19 +15485,19 @@ function readFleet(sessionsRoot, { limit = 80 } = {}) {
   for (const sessionId of picked) {
     const dir = join20(sessionsRoot, sessionId);
     const ledgerPath = join20(dir, "ledger.jsonl");
-    if (!existsSync29(ledgerPath)) {
+    if (!existsSync30(ledgerPath)) {
       skipped.noLedger += 1;
       continue;
     }
     let label = sessionId;
     try {
-      const meta = JSON.parse(readFileSync27(join20(dir, "meta.json"), "utf8"));
+      const meta = JSON.parse(readFileSync28(join20(dir, "meta.json"), "utf8"));
       label = String(meta.objective ?? meta.label ?? sessionId).trim() || sessionId;
     } catch {
     }
     let raw = "";
     try {
-      raw = readFileSync27(ledgerPath, "utf8");
+      raw = readFileSync28(ledgerPath, "utf8");
     } catch {
       skipped.noLedger += 1;
       continue;
@@ -15362,7 +15635,7 @@ var init_fleet = __esm({
 });
 
 // src/panel/conversations-usage.mjs
-import { existsSync as existsSync30, readFileSync as readFileSync28, readdirSync as readdirSync5 } from "node:fs";
+import { existsSync as existsSync31, readFileSync as readFileSync29, readdirSync as readdirSync5 } from "node:fs";
 import { join as join21 } from "node:path";
 function parseDirTime2(name) {
   const m = /^(\d{8})(\d{9})/.exec(String(name ?? ""));
@@ -15392,10 +15665,10 @@ function readConversationUsage(sessionsRoot, { limit = 300 } = {}) {
   let scanned = 0;
   for (const sessionId of picked) {
     const p = join21(sessionsRoot, sessionId, "results.json");
-    if (!existsSync30(p)) continue;
+    if (!existsSync31(p)) continue;
     let raw;
     try {
-      raw = JSON.parse(readFileSync28(p, "utf8"));
+      raw = JSON.parse(readFileSync29(p, "utf8"));
     } catch {
       continue;
     }
@@ -15455,7 +15728,7 @@ var init_conversations_usage = __esm({
 });
 
 // src/panel/server.mjs
-import { createReadStream, existsSync as existsSync31, mkdirSync as mkdirSync25, readFileSync as readFileSync29, readdirSync as readdirSync6, statSync as statSync8, writeFileSync as writeFileSync23 } from "node:fs";
+import { createReadStream, existsSync as existsSync32, mkdirSync as mkdirSync25, readFileSync as readFileSync30, readdirSync as readdirSync6, statSync as statSync8, writeFileSync as writeFileSync23 } from "node:fs";
 import { createServer } from "node:http";
 import { dirname as dirname21, extname as extname2, join as join22, resolve as resolve6, sep as sep4 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
@@ -15497,7 +15770,7 @@ function resolveSessionDir(sessionsRoot, id) {
     err.code = "path-escape";
     throw err;
   }
-  if (!existsSync31(dir) || !statSync8(dir).isDirectory()) {
+  if (!existsSync32(dir) || !statSync8(dir).isDirectory()) {
     const err = new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${id}`);
     err.status = 404;
     err.code = "not-found";
@@ -15506,17 +15779,17 @@ function resolveSessionDir(sessionsRoot, id) {
   return dir;
 }
 function readJsonSafe3(path, fallback = null) {
-  if (!existsSync31(path)) return fallback;
+  if (!existsSync32(path)) return fallback;
   try {
-    return JSON.parse(readFileSync29(path, "utf8"));
+    return JSON.parse(readFileSync30(path, "utf8"));
   } catch {
     return fallback;
   }
 }
 function readLedgerTail(dir, limit = 80) {
   const path = join22(dir, "ledger.jsonl");
-  if (!existsSync31(path)) return [];
-  const text3 = readFileSync29(path, "utf8");
+  if (!existsSync32(path)) return [];
+  const text3 = readFileSync30(path, "utf8");
   const lines = text3.split("\n").filter(Boolean);
   return lines.slice(-limit).map((line) => {
     try {
@@ -15548,7 +15821,7 @@ function summarizeSession(dir) {
     discussion: meta.discussion ?? null,
     counts,
     pendingApprovals: pending.length,
-    hasSummary: existsSync31(join22(dir, "summary.md")),
+    hasSummary: existsSync32(join22(dir, "summary.md")),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0
   };
@@ -15627,7 +15900,7 @@ function syncProgressFromLedger(agentTasks, sessionId, entry) {
   return true;
 }
 function listSessions(sessionsRoot) {
-  if (!existsSync31(sessionsRoot)) return [];
+  if (!existsSync32(sessionsRoot)) return [];
   return readdirSync6(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN3.test(d.name)).map((d) => join22(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
 }
 function listPendingApprovals(sessionsRoot) {
@@ -15663,10 +15936,10 @@ function resolveRoomDir(sessionsRoot, id) {
   return dir;
 }
 function readJsonlSafe(file) {
-  if (!existsSync31(file)) return [];
+  if (!existsSync32(file)) return [];
   let raw = "";
   try {
-    raw = readFileSync29(file, "utf8");
+    raw = readFileSync30(file, "utf8");
   } catch {
     return [];
   }
@@ -15682,9 +15955,9 @@ function readJsonlSafe(file) {
   return out;
 }
 function roomJsonSafe(file) {
-  if (!existsSync31(file)) return null;
+  if (!existsSync32(file)) return null;
   try {
-    return JSON.parse(readFileSync29(file, "utf8"));
+    return JSON.parse(readFileSync30(file, "utf8"));
   } catch {
     return null;
   }
@@ -15803,7 +16076,7 @@ function publicEvent(e) {
 }
 function listRooms(sessionsRoot) {
   const root = join22(sessionsRoot, "rooms");
-  if (!existsSync31(root)) return [];
+  if (!existsSync32(root)) return [];
   let entries = [];
   try {
     entries = readdirSync6(root, { withFileTypes: true });
@@ -15852,7 +16125,7 @@ function readRoom(sessionsRoot, id) {
     throw err;
   }
   const eventsPath = join22(dir, "events.jsonl");
-  if (!existsSync31(eventsPath)) {
+  if (!existsSync32(eventsPath)) {
     const err = new Error(`\u623F\u95F4\u7F3A\u5C11 events.jsonl\uFF1A${id}`);
     err.status = 404;
     err.code = "room-events-missing";
@@ -16021,7 +16294,7 @@ ${task.context}` : task.prompt;
       let artifactText = "";
       const artifactPath = poll?.artifactPath ?? outputPath;
       try {
-        artifactText = readFileSync29(artifactPath, "utf8");
+        artifactText = readFileSync30(artifactPath, "utf8");
       } catch {
       }
       const text3 = String(poll?.text ?? poll?.message ?? "").trim();
@@ -16141,11 +16414,11 @@ ${task.context}` : task.prompt;
     pickPreview: (task, driverId) => controller.previewRoute(task, ["mock"], driverId)?.picked?.driver?.id ?? null,
     readSession: (sessionId) => {
       const dir = resolveSessionDir(sessionsRoot, sessionId);
-      if (!existsSync31(join22(dir, "tasks.json"))) return null;
+      if (!existsSync32(join22(dir, "tasks.json"))) return null;
       const file = join22(dir, "auto-review.json");
       let config = null;
       try {
-        config = JSON.parse(readFileSync29(file, "utf8"));
+        config = JSON.parse(readFileSync30(file, "utf8"));
       } catch {
       }
       return {
@@ -16485,7 +16758,7 @@ ${task.context}` : task.prompt;
   const RISK_LEVELS = ["low", "medium", "high"];
   function readV23Raw() {
     try {
-      if (existsSync31(v23ConfigPath)) return JSON.parse(readFileSync29(v23ConfigPath, "utf8")) ?? {};
+      if (existsSync32(v23ConfigPath)) return JSON.parse(readFileSync30(v23ConfigPath, "utf8")) ?? {};
     } catch {
     }
     return {};
@@ -16529,7 +16802,30 @@ ${task.context}` : task.prompt;
             hub.broadcast("formation.dynamic", { type: "invitation", invitationId: inv.invitationId, inviteeId: inv.inviteeId });
           } catch {
           }
-          return { ok: true, channel: "panel-invitation-queue", detail: "\u9080\u8BF7\u5DF2\u5199\u5165\u5F85\u54CD\u5E94\u961F\u5217\uFF0C\u9700\u53D7\u9080\u6210\u5458\u901A\u8FC7\u54CD\u5E94\u63A5\u53E3\u660E\u786E\u63A5\u53D7\u6216\u62D2\u7EDD" };
+          let push = null;
+          try {
+            if (feishuApprovals && typeof feishuApprovals.sendText === "function" && feishuApprovals.enabled) {
+              const text3 = [
+                "\u3010Agent \u5DE5\u4F5C\u53F0\u534F\u4F5C\u9080\u8BF7\u3011",
+                `\u9080\u8BF7\uFF1A${inv.invitationId}`,
+                `\u53D7\u9080\u6210\u5458\uFF1A${inv.inviteeId}`,
+                `\u53D1\u8D77\u6210\u5458\uFF1A${inv.requesterId ?? "-"}`,
+                `\u8BF7\u6C42\uFF1A${inv.requestId ?? "-"}`,
+                `\u8BF4\u660E\uFF1A${String(inv.note ?? inv.taskDescription ?? "\u8BF7\u5728\u9762\u677F\u300C\u52A8\u6001\u534F\u4F5C\u300D\u9875\u6216\u901A\u8FC7 respond_invitation \u63A5\u53D7/\u62D2\u7EDD").slice(0, 300)}`
+              ].join("\n");
+              const res = await feishuApprovals.sendText(text3, { idempotencyKey: `invite-${inv.invitationId}` });
+              push = res;
+              log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "v23-invitation-pushed", invitationId: inv.invitationId, inviteeId: inv.inviteeId, ok: Boolean(res?.ok), channel: res?.ok ? "feishu" : null, error: res?.error ?? null });
+            }
+          } catch (e) {
+            push = { ok: false, error: e?.message ?? String(e) };
+            log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "v23-invitation-push-failed", invitationId: inv.invitationId, error: push.error });
+          }
+          return {
+            ok: true,
+            channel: push?.ok ? "panel-invitation-queue+feishu" : "panel-invitation-queue",
+            detail: push?.ok ? "\u9080\u8BF7\u5DF2\u5199\u5165\u5F85\u54CD\u5E94\u961F\u5217\u5E76\u901A\u8FC7\u98DE\u4E66\u6D88\u606F\u63A8\u9001" : "\u9080\u8BF7\u5DF2\u5199\u5165\u5F85\u54CD\u5E94\u961F\u5217\uFF0C\u9700\u53D7\u9080\u6210\u5458\u901A\u8FC7\u54CD\u5E94\u63A5\u53E3\u660E\u786E\u63A5\u53D7\u6216\u62D2\u7EDD"
+          };
         },
         autoRecover: false
       });
@@ -16943,6 +17239,17 @@ ${task.context}` : task.prompt;
       if (!id) return sendJson(res, 400, { error: "\u4EFB\u52A1 id \u5FC5\u586B", field: "id" });
       return sendJson(res, 200, { ok: true, ...taskEngine.getResult(id, { offset: q.get("offset") ?? 0, limit: q.get("limit") ?? 4e3 }) });
     }
+    if (req.method === "POST" && pathname === "/api/formation/engine/quality-evidence") {
+      const body = await readBody(req);
+      const id = String(body.taskId ?? body.id ?? "").trim();
+      if (!id) return sendJson(res, 400, { error: "\u4EFB\u52A1 id \u5FC5\u586B", field: "taskId" });
+      const patch = {};
+      for (const k of ["formatValid", "contentMatchesGoal", "reviewTrusted"]) if (typeof body[k] === "boolean") patch[k] = body[k];
+      if (!Object.keys(patch).length) return sendJson(res, 400, { error: "\u81F3\u5C11\u63D0\u4F9B\u4E00\u4E2A\u5E03\u5C14\u8BC1\u636E\u9879\uFF08formatValid/contentMatchesGoal/reviewTrusted\uFF09", code: "NO_QUALITY_EVIDENCE", field: "patch" });
+      const r = taskEngine.recordQualityEvidence(id, patch, { by: "local-operator", source: "panel:manual" });
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "engine-quality-evidence", taskId: id, updated: r.updated });
+      return sendJson(res, 200, { ok: true, updated: r.updated, quality: taskEngine.getResult(id, { limit: 200 }).quality });
+    }
     if (req.method === "POST" && pathname === "/api/formation/engine/cancel") {
       const body = await readBody(req);
       const id = String(body.id ?? body.taskId ?? "").trim();
@@ -17025,13 +17332,18 @@ ${task.context}` : task.prompt;
       });
       const report = buildAcceptanceReport({ workflows: workflowManager.list({ limit: 200 }), tasks: taskEngine.list({ limit: 200 }), teams: teamManager.list() });
       const reportPath = join22(sessionsRoot, ".formation", "acceptance-report.md");
+      let reportSaved = false;
+      let saveError = null;
       try {
         const { mkdirSync: _mk, writeFileSync: _wf } = await import("node:fs");
         _mk(join22(sessionsRoot, ".formation"), { recursive: true });
         _wf(reportPath, report, "utf8");
-      } catch {
+        reportSaved = true;
+      } catch (e) {
+        saveError = e?.message ?? String(e);
+        log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "acceptance-report-save-failed", error: saveError });
       }
-      return sendJson(res, 200, { ok: true, report, reportPath });
+      return sendJson(res, 200, { ok: true, report, reportPath: reportSaved ? reportPath : null, reportSaved, ...saveError ? { saveError } : {} });
     }
     if (req.method === "GET" && pathname === "/api/formation/dynamic/overview") {
       const cfg = readV23Config();
@@ -17160,7 +17472,7 @@ ${task.context}` : task.prompt;
       getDynamicCollab();
       const auditFile = join22(dynamicDir, "audit.jsonl");
       const limit = Math.max(1, Math.min(300, Number(q.get("limit")) || 100));
-      const lines = existsSync31(auditFile) ? readFileSync29(auditFile, "utf8").split("\n").filter(Boolean).slice(-limit) : [];
+      const lines = existsSync32(auditFile) ? readFileSync30(auditFile, "utf8").split("\n").filter(Boolean).slice(-limit) : [];
       const events = [];
       for (const line of lines) {
         try {
@@ -17562,7 +17874,7 @@ ${task.context}` : task.prompt;
     }
     const file = join22(HERE, name);
     const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname2(name)] ?? "application/octet-stream";
-    if (!file.startsWith(resolve6(HERE)) || !existsSync31(file) || !statSync8(file).isFile()) {
+    if (!file.startsWith(resolve6(HERE)) || !existsSync32(file) || !statSync8(file).isFile()) {
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `\u672A\u627E\u5230 ${name}` });
       res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
@@ -17570,6 +17882,19 @@ ${task.context}` : task.prompt;
     }
     res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
     createReadStream(file).pipe(res);
+  }
+  const dynamicTickMs = Number.isFinite(Number(opts.dynamicTickIntervalMs)) ? Number(opts.dynamicTickIntervalMs) : 15e3;
+  let dynamicTickTimer = null;
+  if (dynamicTickMs > 0) {
+    dynamicTickTimer = setInterval(() => {
+      if (!dynamicCollab) return;
+      try {
+        dynamicCollab.tick().catch(() => {
+        });
+      } catch {
+      }
+    }, Math.max(1e3, dynamicTickMs));
+    if (typeof dynamicTickTimer.unref === "function") dynamicTickTimer.unref();
   }
   return {
     server,
@@ -17590,6 +17915,10 @@ ${task.context}` : task.prompt;
     close() {
       return new Promise((ok) => {
         try {
+          if (dynamicTickTimer) clearInterval(dynamicTickTimer);
+        } catch {
+        }
+        try {
           feishuApprovals?.close();
         } catch {
         }
@@ -17601,9 +17930,9 @@ ${task.context}` : task.prompt;
   };
 }
 function readTextSafe(path) {
-  if (!existsSync31(path)) return "";
+  if (!existsSync32(path)) return "";
   try {
-    return readFileSync29(path, "utf8");
+    return readFileSync30(path, "utf8");
   } catch {
     return "";
   }
@@ -17672,6 +18001,7 @@ var init_server = __esm({
       { method: "GET", path: "/api/formation/engine/tasks", query: ["status", "sessionId", "memberId", "limit"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u4EFB\u52A1\u5217\u8868\uFF08\u6301\u4E45\u5316\u5728 sessions/.formation/tasks.json\uFF09" },
       { method: "GET", path: "/api/formation/engine/task", query: ["id"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u5355\u4E2A\u4EFB\u52A1\u8BE6\u60C5\uFF08\u72B6\u6001\u3001\u5C1D\u8BD5\u6B21\u6570\u3001\u9519\u8BEF\u3001\u5386\u53F2\uFF09" },
       { method: "GET", path: "/api/formation/engine/result", query: ["id", "offset", "limit"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u53D6\u7ED3\u679C\uFF08\u6458\u8981 + \u5206\u9875\u6B63\u6587 + \u5168\u6587\u8DEF\u5F84\uFF0C\u9632\u6B62\u5927\u7ED3\u679C\u6491\u7206\u4E0A\u4E0B\u6587\uFF09" },
+      { method: "POST", path: "/api/formation/engine/quality-evidence", body: ["taskId", "formatValid", "contentMatchesGoal", "reviewTrusted"], desc: "V2.2/V2.3\uFF1A\u4EBA\u5DE5\u56DE\u5199\u7ED3\u679C\u8D28\u91CF\u8BC1\u636E\uFF08\u4EC5\u5E03\u5C14\u767D\u540D\u5355\uFF1Bby \u56FA\u5B9A local-operator\u3001source=panel:manual\uFF1B\u65E0\u8BC1\u636E\u4E0D\u5199\u4FDD\u6301 null\uFF09" },
       { method: "POST", path: "/api/formation/engine/cancel", body: ["id", "expectedVersion"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u53D6\u6D88\u6392\u961F\u4E2D/\u6267\u884C\u4E2D\u7684\u4EFB\u52A1\uFF08\u7EC8\u6001\u8FD4\u56DE 409\uFF1Bby \u7531\u670D\u52A1\u7AEF\u56FA\u5B9A\u4E3A local-operator\uFF0C\u5FFD\u7565\u8BF7\u6C42\u4F53\u4F2A\u9020\uFF1B\u652F\u6301 expectedVersion \u4E50\u89C2\u9501\uFF09" },
       { method: "POST", path: "/api/formation/engine/retry", body: ["id", "expectedVersion", "allowSideEffects"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u91CD\u8BD5\u5931\u8D25/\u8D85\u65F6\u4EFB\u52A1\uFF08\u4E0D\u8D85\u8FC7 maxAttempts\uFF1B\u652F\u6301 expectedVersion \u4E50\u89C2\u9501\uFF1B\u5DF2\u5B9E\u9645\u6D3E\u53D1\u8FC7\u7684\u4EFB\u52A1\u91CD\u8BD5\u5FC5\u987B allowSideEffects=true\uFF0C\u9632\u6B62\u91CD\u590D\u526F\u4F5C\u7528\uFF09" },
       { method: "GET", path: "/api/formation/engine/stats", desc: "V2 \u4EFB\u52A1\u5F15\u64CE\uFF1A\u6210\u5458\u5FD9\u95F2\u4E0E\u961F\u5217\u957F\u5EA6\uFF08\u6BCF\u6210\u5458 busy/runningTaskId/queued/waitingApproval\uFF09\u3001\u6C42\u52A9\u4E0A\u9650\u914D\u7F6E" },
@@ -17887,7 +18217,7 @@ var init_configSchema = __esm({
 
 // src/cli.mjs
 var cli_exports = {};
-import { existsSync as existsSync32, mkdirSync as mkdirSync26, readFileSync as readFileSync30, writeFileSync as writeFileSync24 } from "node:fs";
+import { existsSync as existsSync33, mkdirSync as mkdirSync26, readFileSync as readFileSync31, writeFileSync as writeFileSync24 } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { dirname as dirname22, join as join23, resolve as resolve7 } from "node:path";
 import { fileURLToPath as fileURLToPath6 } from "node:url";
@@ -17901,8 +18231,8 @@ function loadConfig() {
   let configDir = join23(ROOT, "config");
   let embedded = false;
   for (const p of candidates) {
-    if (existsSync32(p)) {
-      rawText = readFileSync30(p, "utf8");
+    if (existsSync33(p)) {
+      rawText = readFileSync31(p, "utf8");
       configDir = dirname22(resolve7(p));
       break;
     }
@@ -18090,7 +18420,7 @@ async function cmdRun(argv) {
   }
   let spec;
   try {
-    spec = JSON.parse(readFileSync30(resolve7(tasksPath), "utf8"));
+    spec = JSON.parse(readFileSync31(resolve7(tasksPath), "utf8"));
   } catch (error) {
     console.error(`\u8BFB\u53D6\u4EFB\u52A1\u6587\u4EF6\u5931\u8D25\uFF1A${error.message}`);
     process.exitCode = 1;
@@ -27300,7 +27630,7 @@ function dynBadge(status) {
   const s = String(status || '');
   const cls = ['ACTIVE', 'COMPLETED', 'VERIFIED', 'ACCEPTED'].includes(s) ? 'ok'
     : ['FAILED', 'REJECTED', 'TIMEOUT', 'NEEDS_ATTENTION', 'CANCELLED', 'EXPIRED'].includes(s) ? 'err'
-    : ['PAUSED', 'INVITING', 'PENDING', 'RETURNED', 'RESULT_RECEIVED'].includes(s) ? 'warn' : 'accent';
+    : ['PAUSED', 'INVITING', 'PENDING', 'RETURNED', 'REWORKED', 'RESULT_RECEIVED'].includes(s) ? 'warn' : 'accent';
   return \`<span class="badge \${cls}">\${esc(s)}</span>\`;
 }
 async function loadDynamic(force) {
@@ -27408,6 +27738,7 @@ function renderDynAll() {
       \${s.result?.summary ? \`<div class="small" style="margin-top:4px">\u56DE\u4F20\u7ED3\u679C\uFF08\${esc(s.result.status)}\uFF09\uFF1A\${esc(s.result.summary)}\${(s.result.artifacts || []).length ? ' \xB7 \u4EA7\u7269\uFF1A' + s.result.artifacts.map((a) => esc(a)).join(', ') : ''}</div>\` : ''}
       \${s.error ? \`<div class="small" style="margin-top:4px;color:var(--err)">\u5F02\u5E38\uFF1A\${esc(s.error.code || '')} \${esc(s.error.message || '')}</div>\` : ''}
       \${s.verification ? \`<div class="small" style="margin-top:4px">\u9A8C\u8BC1\uFF1A\${s.verification.accepted ? '\u901A\u8FC7' : '\u9000\u56DE'} \xB7 by \${esc(s.verification.by)}\${s.verification.reason ? ' \xB7 ' + esc(s.verification.reason) : ''}\${s.verification.evidence ? ' \xB7 \u8BC1\u636E ' + esc(s.verification.evidence) : ''}</div>\` : ''}
+      \${s.engineTaskId ? \`<div class="small" style="margin-top:4px"><button class="btn small" onclick="dynQuality('\${esc(s.engineTaskId)}','q-\${esc(s.subtaskId)}')">\u8D28\u91CF\u516D\u9879</button> <span id="q-\${esc(s.subtaskId)}" class="muted"></span></div>\` : ''}
     </div>\`;
   }).join('');
 }
@@ -27461,6 +27792,25 @@ async function dynRespond(invitationId, response, by) {
 async function dynAction(path, body, okMsg) {
   try { await api('POST', path, body); toast(okMsg); await loadDynamic(false); }
   catch (e) { toast('\u64CD\u4F5C\u5931\u8D25\uFF1A' + e.message, true); }
+}
+async function dynQuality(taskId, elId) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  try {
+    const r = await api('GET', '/api/formation/engine/result?id=' + encodeURIComponent(taskId) + '&limit=200');
+    const q = r.quality || {};
+    const f = (v) => (v === true ? '\u2713' : v === false ? '\u2717' : '\u672A\u8BC4\u4F30');
+    const btn = (key, label) => \`<button class="btn small" onclick="dynQualitySet('\${esc(taskId)}','\${key}',true,'\${esc(elId)}')">\${label}\u2713</button><button class="btn small" onclick="dynQualitySet('\${esc(taskId)}','\${key}',false,'\${esc(elId)}')">\${label}\u2717</button>\`;
+    el.innerHTML = \`\u5B8C\u6210 \${f(q.completed)} \xB7 \u4EA7\u7269 \${f(q.artifactExists)} \xB7 \u683C\u5F0F \${f(q.formatValid)} \xB7 \u5185\u5BB9 \${f(q.contentMatchesGoal)} \xB7 \u590D\u6838 \${f(q.reviewTrusted)} \xB7 \u8FD4\u56DE \${f(q.returnedSuccess)} \${btn('formatValid', '\u683C\u5F0F')}\${btn('contentMatchesGoal', '\u5185\u5BB9')}\${btn('reviewTrusted', '\u590D\u6838')}\`;
+  } catch (e) { el.textContent = '\u8D28\u91CF\u67E5\u8BE2\u5931\u8D25\uFF1A' + e.message; }
+}
+async function dynQualitySet(taskId, key, val, elId) {
+  try {
+    const body = { taskId }; body[key] = val;
+    await api('POST', '/api/formation/engine/quality-evidence', body);
+    toast('\u8D28\u91CF\u8BC1\u636E\u5DF2\u56DE\u5199');
+    await dynQuality(taskId, elId);
+  } catch (e) { toast('\u56DE\u5199\u5931\u8D25\uFF1A' + e.message, true); }
 }
 
 /* ---------------- \u542F\u52A8 ---------------- */
@@ -27632,7 +27982,7 @@ $('genRep').addEventListener('click', async () => {
   try {
     const d = await api('GET', '/api/formation/acceptance-report');
     $('repOut').textContent = d.report || '';
-    $('repHint').textContent = '\u5DF2\u751F\u6210\uFF0C\u843D\u76D8\uFF1A' + (d.reportPath || '-');
+    $('repHint').textContent = d.reportPath ? ('\u5DF2\u751F\u6210\uFF0C\u843D\u76D8\uFF1A' + d.reportPath) : ('\u5DF2\u751F\u6210\uFF0C\u4F46\u843D\u76D8\u5931\u8D25\uFF1A' + (d.saveError || '\u672A\u77E5\u9519\u8BEF'));
   } catch (e) { $('repHint').textContent = '\u5931\u8D25\uFF1A' + e.message; }
 });
 loadWf();

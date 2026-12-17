@@ -15,19 +15,21 @@
  *  - 不接触任何凭据原文，lark-cli 自己维护登录态。
  */
 import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 
 const DEFAULT_POLL_MS = 3000;
 const DEFAULT_CLI_TIMEOUT_MS = 15000;
 const HANDLED_LIMIT = 500;
 
 /** 调用 lark-cli 并解析 JSON 信封：{ ok, data } / { ok:false, error } */
-export function defaultFeishuCliRunner(cliPath, args, { timeoutMs = DEFAULT_CLI_TIMEOUT_MS } = {}) {
+export function defaultFeishuCliRunner(cliPath, args, { timeoutMs = DEFAULT_CLI_TIMEOUT_MS, env = null } = {}) {
   return new Promise((resolve) => {
     execFile(cliPath, args, {
       timeout: timeoutMs,
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
       encoding: 'utf8',
+      ...(env ? { env: { ...process.env, ...env } } : {}),
     }, (error, stdout, stderr) => {
       if (error) {
         const detail = String(stderr || error.message || '').trim().slice(0, 500);
@@ -109,6 +111,25 @@ function sanitizeOneLine(value, max) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/** P1-5：读取本地凭据环境文件（KEY=VALUE，# 注释，值两侧引号会被剥掉）；只给 lark-cli 子进程用，不打印内容。 */
+function readEnvFile(path) {
+  const out = {};
+  if (!path || !existsSync(path)) return out;
+  try {
+    for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) out[key] = val;
+    }
+  } catch { /* 读不到就按无额外凭据处理，由 lark-cli 自己报 not_configured */ }
+  return out;
+}
+
 export class FeishuApprovalBridge {
   /**
    * @param {object} opts
@@ -137,6 +158,11 @@ export class FeishuApprovalBridge {
     this.runCli = runCli;
     this.now = now;
     this.selfOpenId = selfOpenId ? String(selfOpenId) : null;
+    // P1-5：桌面启动面板不继承豆包会话环境变量；允许通过 channel.env / channel.envFile 提供 lark-cli 所需凭据
+    const fileEnv = readEnvFile(channel?.envFile ?? null);
+    const inlineEnv = channel?.env && typeof channel.env === 'object' && !Array.isArray(channel.env) ? channel.env : {};
+    const mergedEnv = { ...fileEnv, ...inlineEnv };
+    this.cliEnv = Object.keys(mergedEnv).length ? mergedEnv : null;
     this.enabled = Boolean(channel && this.cliPath && engine && typeof engine.ask === 'function');
     this.active = new Map(); // taskId → { taskId, nonce, chatId, messageId, sentAtMs }
     this.handled = new Set();
@@ -155,7 +181,7 @@ export class FeishuApprovalBridge {
 
   async #run(args) {
     try {
-      return await this.runCli(this.cliPath, args, { timeoutMs: this.timeoutMs });
+      return await this.runCli(this.cliPath, args, { timeoutMs: this.timeoutMs, ...(this.cliEnv ? { env: this.cliEnv } : {}) });
     } catch (error) {
       return { ok: false, error: error?.message ?? String(error) };
     }
@@ -307,6 +333,30 @@ export class FeishuApprovalBridge {
     });
     this.active.set(taskId, { taskId, nonce, chatId, messageId, sentAtMs: this.now() });
     this.#log('feishu-approval-requested', { taskId, messageId, chatId });
+    return { ok: true, messageId, chatId };
+  }
+
+  /** P1-1：通过同一飞书通道推送任意文本消息（如动态协作邀请）；不接触凭据，复用 lark-cli 登录态。 */
+  async sendText(text, { idempotencyKey = null } = {}) {
+    if (!this.enabled) return { ok: false, skipped: true, error: 'feishu 通道未启用' };
+    let targetArgs;
+    if (this.chatId) {
+      targetArgs = ['--chat-id', this.chatId];
+    } else {
+      const uid = this.userId || await this.#resolveSelfOpenId();
+      if (!uid) return { ok: false, error: '无法解析飞书用户 open_id' };
+      targetArgs = ['--user-id', uid];
+    }
+    const args = [
+      'im', '+messages-send', '--as', 'user', ...targetArgs,
+      '--text', String(text ?? '').slice(0, 4000),
+      ...(idempotencyKey ? ['--idempotency-key', String(idempotencyKey).slice(0, 50)] : []),
+      '--format', 'json',
+    ];
+    const res = await this.#run(args);
+    if (!res.ok) return { ok: false, error: res.error };
+    const messageId = res.data?.message_id ?? res.data?.message?.message_id ?? null;
+    const chatId = res.data?.chat_id ?? res.data?.message?.chat_id ?? this.chatId ?? null;
     return { ok: true, messageId, chatId };
   }
 

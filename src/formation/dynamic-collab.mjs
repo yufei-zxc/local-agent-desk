@@ -291,6 +291,11 @@ export class DynamicCollaboration {
       try { this.formations.releaseBudget(formation.formationId, reworkUnits); } catch { /* ignore */ }
       throw e;
     }
+    if (res?.deduplicated) {
+      // 重复返工命中幂等：不重复扣预算、不重复记派发审计
+      try { this.formations.releaseBudget(formation.formationId, reworkUnits); } catch { /* ignore */ }
+      return res;
+    }
     this.#audit({ action: 'subtask.rework_dispatched', oldSubtaskId: subtaskId, newSubtaskId: res.subtask.subtaskId, formationId: formation.formationId });
     return res;
   }
@@ -395,9 +400,9 @@ export class DynamicCollaboration {
     return this.#finalizeEnd(requestId, HELP_STATUS.FAILED, { by, reason, inFlight });
   }
 
-  /** 周期推进：邀请过期→切候选/结束；请求过期；编队过期；子任务同步/超时；wait 取消收尾 */
+  /** 周期推进：邀请过期→切候选/结束；请求过期；编队过期；子任务同步/超时；在途成员离线自动暂停；wait 取消收尾 */
   async tick({ now = Date.now() } = {}) {
-    const summary = { expiredInvitations: [], nextInvitations: [], expiredRequests: [], expiredFormations: [], subtaskSync: [], timedOutSubtasks: [], pendingCancelFinalized: [] };
+    const summary = { expiredInvitations: [], nextInvitations: [], expiredRequests: [], expiredFormations: [], subtaskSync: [], timedOutSubtasks: [], offlinePaused: [], pendingCancelFinalized: [] };
     // 1) 邀请过期：对仍在 INVITING 的请求切下一候选或失败
     for (const inv of this.invitations.tickExpired(now)) {
       summary.expiredInvitations.push(inv.invitationId);
@@ -441,6 +446,39 @@ export class DynamicCollaboration {
       summary.subtaskSync = st.synced;
       summary.timedOutSubtasks = st.timedOut.map((s) => s.subtaskId);
     } catch { /* ignore */ }
+    // 4.5) 在途成员健康轮询：执行中途成员掉线 → 自动暂停协作并告警（不伪造结果、不自动恢复）
+    try {
+      const candidates = [];
+      for (const r of this.requests.list({ active: true })) {
+        if (r.status !== HELP_STATUS.ACTIVE) continue;
+        for (const f of this.formations.list({ requestId: r.requestId })) {
+          if (f.status !== FORMATION_STATUS.ACTIVE) continue;
+          const inFlight = this.subtasks.list({ active: true }).filter((s) => s.formationId === f.formationId && [SUBTASK_STATUS.DISPATCHED, SUBTASK_STATUS.RUNNING].includes(s.status));
+          if (inFlight.length) candidates.push({ request: r, formation: f, subtasks: inFlight });
+        }
+      }
+      if (candidates.length) {
+        const agents = await this.agentsProvider();
+        if (Array.isArray(agents) && agents.length) {
+          const usable = new Set(agents.filter((a) => a.enabled !== false && ['connected', 'busy', 'available'].includes(String(a.status))).map((a) => a.id));
+          for (const c of candidates) {
+            const offline = [...new Set(c.subtasks.map((s) => s.assigneeId))].filter((id) => !usable.has(id));
+            if (!offline.length) continue;
+            try {
+              this.pause(c.request.requestId, { by: 'system:health', note: `member offline: ${offline.join(', ')}` });
+              const entry = {
+                requestId: c.request.requestId,
+                formationId: c.formation.formationId,
+                members: offline,
+                subtaskIds: c.subtasks.filter((s) => offline.includes(s.assigneeId)).map((s) => s.subtaskId),
+              };
+              summary.offlinePaused.push(entry);
+              this.#audit({ action: 'collab.member_offline_paused', ...entry, alert: 'MEMBER_OFFLINE', by: 'system:health' });
+            } catch { /* ignore */ }
+          }
+        }
+      }
+    } catch { /* 健康检查失败不影响 tick 其他步骤 */ }
     // 5) pendingCancel 收尾
     for (const r of this.requests.list({ active: true })) {
       if (!r.pendingCancel) continue;

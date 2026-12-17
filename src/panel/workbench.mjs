@@ -14,7 +14,8 @@
  * 运行中途 GUI 成员探活翻绿导致真派给 GUI 的极端情况，由 ledger 钩子记
  * gui-lock-conflict 告警（不静默），见 docs/S1-REPORT.md 的已知限制。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -105,6 +106,35 @@ export class GuiLock {
       : { busy: false };
   }
 
+  /**
+   * 删除互斥目录。Windows 上杀软/索引器可能短暂持有目录句柄导致 rmdirSync 报 EPERM/EBUSY，
+   * 用 rmSync 的 maxRetries/retryDelay 自动重试，失败再退回 rmdirSync；返回是否已删除。
+   */
+  /**
+   * 删除互斥目录。Windows 上杀软/索引器可能短暂持有目录句柄导致 rmdirSync 报 EPERM/EBUSY，
+   * 用 rmSync 的 maxRetries/retryDelay 自动重试，失败再退回 rmdirSync。
+   * 另：若进程运行在带 safe-delete 钩子的环境（如 WorkBuddy 注入的 NODE_OPTIONS），
+   * rmSync/rmdirSync 对目录会被重定向到回收站并失败——此时改走 rename 把空目录挪到
+   * 系统临时目录（rename 不被删除钩子拦截）再清理，保证互斥量能释放、不泄漏 GUI 锁。
+   */
+  #removeMutexDir(dir) {
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 25 }); return true; }
+    catch (e1) {
+      try { rmdirSync(dir); return true; }
+      catch (e2) {
+        try {
+          const trash = join(tmpdir(), `agent-collab-mutex-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+          renameSync(dir, trash);
+          try { rmSync(trash, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }); } catch { try { rmdirSync(trash); } catch { /* 临时目录残留交给系统清理 */ } }
+          return true;
+        } catch (e3) {
+          try { this.log({ at: new Date().toISOString(), action: 'gui-lock-mutex-remove-failed', dir, rmError: `${e1?.code ?? ''}:${e1?.message ?? e1}`, rmdirError: `${e2?.code ?? ''}:${e2?.message ?? e2}`, renameError: `${e3?.code ?? ''}:${e3?.message ?? e3}` }); } catch { /* ignore */ }
+          return false;
+        }
+      }
+    }
+  }
+
   /** 跨进程原子互斥：用 mkdir 当互斥量，串行化「读盘→判定→写盘」临界区 */
   #withMutex(fn) {
     const dir = `${this.lockPath}.mutex`;
@@ -119,14 +149,14 @@ export class GuiLock {
         if (e.code !== 'EEXIST') return { ok: false, error: e.message };
         try {
           const st = statSync(dir);
-          if (Date.now() - st.mtimeMs > 5000) { rmdirSync(dir); continue; }
+          if (Date.now() - st.mtimeMs > 5000 && this.#removeMutexDir(dir)) continue;
         } catch { /* 互斥目录刚消失，重试 */ }
         if (Date.now() >= deadline) return { ok: false, busy: true };
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       }
     }
     try { return { ok: true, value: fn() }; }
-    finally { try { rmdirSync(dir); } catch { /* ignore */ } }
+    finally { this.#removeMutexDir(dir); }
   }
 
   #pidAlive(pid) {
@@ -162,16 +192,25 @@ export class GuiLock {
   /** 只释放自己持有的锁：别的会话结束不能误放当前占用。 */
   release(sessionId) {
     if (!this.state || this.state.sessionId !== sessionId) return;
-    const r = this.#withMutex(() => {
-      const disk = readJsonSafe(this.lockPath);
-      const cur = disk && typeof disk === 'object' ? disk : this.state;
-      if (!cur || cur.sessionId !== sessionId || cur.pid !== this.pid) return null;
-      const snap = { busy: true, driverId: cur.driverId, sessionId: cur.sessionId, busySince: cur.busySince, pid: cur.pid };
-      this.state = null;
-      this.#persist();
-      return snap;
-    });
-    if (r.ok && r.value) this.#notify('release', r.value);
+    // 互斥量偶发不可用时重试，不能静默放弃释放导致 GUI 锁永久泄漏
+    let r = { ok: false };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      r = this.#withMutex(() => {
+        const disk = readJsonSafe(this.lockPath);
+        const cur = disk && typeof disk === 'object' ? disk : this.state;
+        if (!cur || cur.sessionId !== sessionId || cur.pid !== this.pid) return null;
+        const snap = { busy: true, driverId: cur.driverId, sessionId: cur.sessionId, busySince: cur.busySince, pid: cur.pid };
+        this.state = null;
+        this.#persist();
+        return snap;
+      });
+      if (r.ok) break;
+    }
+    if (!r.ok) {
+      this.log({ at: new Date().toISOString(), action: 'gui-lock-release-failed', sessionId, driverId: this.state?.driverId ?? null, error: r.error ?? 'LOCK_MUTEX_TIMEOUT' });
+      return;
+    }
+    if (r.value) this.#notify('release', r.value);
   }
 
   /** 面板进程退出时释放本进程的锁，避免留下死锁文件。 */

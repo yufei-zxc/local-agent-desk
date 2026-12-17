@@ -42,7 +42,7 @@
 
 ==================================================
 全部通过：21 项
-临时目录：C:\Users\Lenovo\AppData\Local\Temp\agent-collab-e2e-9YsFFU
+临时目录：C:\Users\Lenovo\AppData\Local\Temp\agent-collab-e2e-JW6SUw
 
 ── 1. 能力归一化（兼容老写法） ──
   ✓ 字符串数组 → 全部 1.0
@@ -455,7 +455,7 @@
 
 [1] 成功任务记成本三字段（mock 不占桌面）
   ✓ ledger driverCost=1
-  ✓ ledger wallMs 数值（505）
+  ✓ ledger wallMs 数值（504）
   ✓ mock desktopMs=0
   ✓ results.json 同三字段
 
@@ -496,8 +496,7 @@
 
 [4] schema 未知键报错带行号（真实 cli 路径）
   ✓ 未知键配置 exit 非 0
-  ✓ stderr 带行号（file:///C:/Users/Lenovo/.dsh/agent-collab/src/cli.mjs:59
-）
+  ✓ stderr 带行号（file:///C:/Users/Lenovo/.dsh/agent-collab/src/cli.mjs:59）
 
 [5] 硬编码路径 env 覆盖（P1-A）
   ✓ WORKBUDDY_CLI_PATH 覆盖 CLI 默认路径
@@ -1266,6 +1265,7 @@ PASS 全部通过：9 项通过，0 项失败
   ✓ GET /api/formation/engine/tasks 可达
   ✓ GET /api/formation/engine/task 可达
   ✓ GET /api/formation/engine/result 可达
+  ✓ POST /api/formation/engine/quality-evidence 可达
   ✓ POST /api/formation/engine/cancel 可达
   ✓ POST /api/formation/engine/retry 可达
   ✓ GET /api/formation/engine/stats 可达
@@ -1354,7 +1354,7 @@ PASS 全部通过：9 项通过，0 项失败
   ✓ 同源派的那一单能查到阶段
 
 ==================================================
-全部通过：117 项
+全部通过：118 项
 
 [0] 同一秒连续派单不会共用会话目录
   ✓ 第二次派单拿到不同 sessionId
@@ -1761,6 +1761,19 @@ PASS 全部通过：43 项通过，0 项失败
 全部通过：18 项
 
 [1] git 仓库：相对 HEAD 的统一 diff
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
 warning: in the working copy of 'app.js', LF will be replaced by CRLF the next time Git touches it
   ✓ 返回 200
   ✓ 基线写明 git HEAD
@@ -1776,6 +1789,19 @@ warning: in the working copy of 'app.js', LF will be replaced by CRLF the next t
   ✓ 任务不存在：404
 
 [3] 超大 diff 截断
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
 warning: in the working copy of 'big.txt', LF will be replaced by CRLF the next time Git touches it
   ✓ 标记截断
   ✓ 响应体积受控
@@ -2790,10 +2816,10 @@ PASS 全部通过：107 项通过，0 项失败
 
 ========== 接口层 5b · 最短停留 880ms / step2 600ms（Act1 收完即放行） ==========
   OK    I30 数据秒回时 finish 不立即放行
-  OK    I31 0.4s 时仍在停留  → 403ms
-  OK    I32 0.6s 时仍在停留  → 604ms
-  OK    I33 0.9s 左右已放行  → 933ms
-  OK    I34 停留落在 880–1480ms  → 934ms
+  OK    I31 0.4s 时仍在停留  → 406ms
+  OK    I32 0.6s 时仍在停留  → 608ms
+  OK    I33 0.9s 左右已放行  → 935ms
+  OK    I34 停留落在 880–1480ms  → 936ms
   OK    I34b rail 第一段写 600ms（= step2 落点）  → 600ms
   OK    I34c 最短停留写入 880ms  → 880ms
   OK    I35 放行时点亮第三颗点
@@ -3087,6 +3113,7 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ 非白名单命令 → 明确拒绝 CHECK_COMMAND_NOT_ALLOWED
   ✓ cwd 越界 → CHECK_CWD_OUTSIDE_WORKSPACE
   ✓ 命令超时 → timedOut=true 且 ok=false
+  ✓ P2-6 大输出按字节保留尾部且不切断多字节字符（无替换符、结尾完整）
   ✓ npm --version 可运行（或明确给出不支持原因，不静默 ENOENT）
   ✓ 内联执行参数 -e → 拒绝 CHECK_EVAL_ARG_BLOCKED
   ✓ 改名伪装 node.exe（非受信目录）→ 拒绝 CHECK_COMMAND_UNTRUSTED_PATH
@@ -3135,13 +3162,16 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ workflows.json 损坏 → 改名为 .corrupt-* 留证，不直接覆盖
 
 ==================================================
-全部通过：41 项
+全部通过：42 项
 
 [1] 阶段 6 纯函数：结构化会议产出、表现统计、智能选成员、编队对比、验收报告
   ✓ extractFindings 解析 AGREE/DISAGREE 与中文行
   ✓ collectReviewFindings 只汇总成功审查节点
+  ✓ P2-1 交叉审查分歧/同意对象解析为具体成员 b，理由剥离对象名
+  ✓ P2-1 未写对象成员时 target 为 null，不再硬编码「其他成员」
   ✓ computePerformance：成功率/平均耗时正确且不计运行中任务
   ✓ computePerformance 按成功率降序
+  ✓ P2-2 cancelled 单列且不计入 total/成功率/平均耗时
   ✓ 智能选成员：只留在授权候选内，越权职位/离线被排除
   ✓ 智能选成员：给出打分原因与历史表现
   ✓ 智能选成员：不传 roleId 时 connected 候选按能力排序，离线仍被排除、无能力命中排最后
@@ -3167,7 +3197,7 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ GET acceptance-report 返回 Markdown 且落盘
 
 ==================================================
-全部通过：23 项
+全部通过：26 项
 
 [1] machine-check：realpath 边界 + lockedFiles 哈希锁定
   ✓ 锁定文件未被改动 → 可执行且通过
@@ -3327,17 +3357,25 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ 服务端权限检查：临时角色未授权工具被拒 → 403 SUBTASK_PERMISSION_DENIED
   ✓ 循环求助拦截：成员在请求链中 → 409 HELP_CYCLE
   ✓ 结构化结果接收 → RESULT_RECEIVED，携带 summary/artifacts
+  ✓ P1-3 结构化结果校验通过 → 引擎任务 formatValid=true（真实机器证据）
   ✓ 执行者不能自审 → 403 SELF_VERIFY_FORBIDDEN
   ✓ 父任务负责人验证通过 → VERIFIED（不能仅凭 COMPLETED 自动可信）
   ✓ 终态子任务不能再次验证 → 409 SUBTASK_NOT_VERIFIABLE
+  ✓ 真实产物协议输出（引擎头 + 标题 + JSON + ## 回报）可提取结构化结果
+  ✓ 成员按驱动约定写 BLOCKED → NEEDS_ATTENTION（RESULT_BLOCKED）
   ✓ 非结构化结果 → NEEDS_ATTENTION（RESULT_NOT_STRUCTURED）
   ✓ 产物引用不存在 → NEEDS_ATTENTION（RESULT_INCOMPLETE）
+  ✓ P1-3 非结构化结果 → formatValid=false；BLOCKED 保持 null 不冒充；缺产物但 JSON 合规 → true
   ✓ 成员返回 FAILED → FAILED 记录错误
   ✓ 父任务验证不通过 → RETURNED
   ✓ 退回返工创建新子任务并关联 reworkOf
+  ✓ 返工后旧子任务转 REWORKED 并退出 active 集合
+  ✓ 对已返工旧子任务重复 rework 幂等返回已有返工子任务
   ✓ 返工子任务可再次接收结果
   ✓ 子任务超时处理 → TIMEOUT（走 tick 期限扫描）
   ✓ 人工接管 → NEEDS_ATTENTION 并记录 MANUAL_TAKEOVER
+  ✓ 超时/过期子任务返工获得新的执行时限（不继承已过期 deadline）
+  ✓ 旧时限过短（50ms）的返工回退到默认子任务时限，不再秒超时
 
 [6] WP-06 编排生命周期、审计与重启恢复
   ✓ 求助→匹配→邀请（PENDING）状态机推进
@@ -3366,8 +3404,18 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ 重启后无法确认的在途子任务标 NEEDS_ATTENTION，不假装成功
   ✓ 重启后 PENDING 邀请保留
   ✓ 重启后过期邀请可被 tick 处理
+  ✓ 返工后旧子任务 RETURNED→REWORKED，重复返工幂等且不重复扣预算
+  ✓ 返工结果验收通过后协作可受控 COMPLETED 并撤销临时授权
+  ✓ 成员在线时 tick 不误暂停，请求/编队保持 ACTIVE
+  ✓ 健康探测异常时 tick 不崩溃、不误暂停
+  ✓ 在途成员离线 → 自动暂停请求/编队并记录 MEMBER_OFFLINE 告警
+  ✓ 自动暂停写入审计 collab.member_offline_paused（alert=MEMBER_OFFLINE）
+  ✓ 已暂停后重复 tick 不重复告警
+  ✓ 离线期间恢复被拒 → MEMBER_UNAVAILABLE
+  ✓ 成员恢复在线后可人工恢复 ACTIVE
+  ✓ 自动暂停恢复后仍可验收并受控 COMPLETED
 
-=== v23-dynamic: 89 通过, 0 失败 ===
+=== v23-dynamic: 107 通过, 0 失败 ===
 
 [1] WP-07/09 功能开关默认关闭 + 旧接口与页面入口
   ✓ 默认关闭：overview 返回 enabled=false 且 snapshot=null（无伪造数据）
@@ -3391,6 +3439,10 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ HTTP 派发动态子任务成功并复用引擎任务
   ✓ 重复幂等键不重复执行
   ✓ HTTP 同步到真实结构化结果 RESULT_RECEIVED
+  ✓ P1-3 动态子任务结构化校验回写 formatValid=true 到引擎任务质量六项
+  ✓ P1-3 质量证据回写只收布尔白名单（非布尔被拒 400 NO_QUALITY_EVIDENCE）
+  ✓ P1-3 面板人工回写质量证据成功（by 固定 local-operator，忽略伪造 by）
+  ✓ P1-3 质量证据来源记录为 panel:manual / local-operator
   ✓ 执行者自审被拒 → 403 SELF_VERIFY_FORBIDDEN
   ✓ HTTP 验收通过 → VERIFIED
   ✓ HTTP 受控完成：请求/编队 COMPLETED 且临时授权已撤销
@@ -3417,7 +3469,20 @@ PASS 全部通过：107 项通过，0 项失败
   ✓ 关闭后动态写接口重新拒绝 403 FEATURE_DISABLED
   ✓ 动态协作数据目录存在且为独立目录（未写 config/teams.json / roles.json / agents.json profiles）
 
-=== v23-panel: 36 通过, 0 失败 ===
+[7] P1-2 面板周期 tick 独立用例：1s 定时器（生产默认 15s）驱动在途成员离线自动暂停
+  ✓ P1-2 定时器用例：求助成功并邀请 t2
+  ✓ P1-2 定时器用例：子任务已派发在途
+  ✓ P1-2 定时器用例：未手动调 overview，周期 tick 自动检测离线并写审计
+  ✓ P1-2 定时器用例：overview 显示请求/编队已自动 PAUSED
+
+[8] P2-3 验收报告落盘失败不静默：返回 reportPath=null + saveError
+  ✓ P2-3 落盘失败如实返回 reportSaved=false / reportPath=null / saveError，报告正文仍返回
+
+[9] P1-1 邀请真实消息通道推送：飞书通道可用时 delivery 记为 panel-invitation-queue+feishu
+  ✓ P1-1 邀请经飞书通道推送并记 delivery=panel-invitation-queue+feishu
+  ✓ P1-1 飞书推送文本包含邀请 ID 与受邀成员，幂等键绑定邀请 ID
+
+=== v23-panel: 47 通过, 0 失败 ===
 
 [1] 回复解析
   ok 1. 纯文本 同意
@@ -3456,4 +3521,13 @@ PASS 全部通过：107 项通过，0 项失败
   ok 24. 凭据缺失时请求明确失败但不崩
   ok 25. 自查找失败后退避，不重复调用/刷日志
 
-FEISHU_APPROVAL_RESULT pass=25 fail=0
+[7] P1-1 飞书通道推送任意文本（协作邀请）
+  ok 26. sendText 通过 lark-cli im +messages-send 发送并返回 messageId/chatId
+  ok 27. sendText 带 --text 与 --idempotency-key
+  ok 28. 凭据缺失时 sendText 明确失败不崩、不伪造成功
+
+[8] P1-5 桌面启动长期凭据：channel.envFile 解析并传给 lark-cli 子进程
+  ok 29. P1-5 envFile 解析为子进程 env，且结果不回显凭据值
+
+FEISHU_APPROVAL_RESULT pass=29 fail=0
+npm_test_exit=0

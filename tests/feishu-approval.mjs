@@ -170,5 +170,30 @@ const failedLogs = logs.filter((e) => e.action === 'feishu-approval-self-lookup-
 ok('凭据缺失时请求明确失败但不崩', r4.ok === false && r5.ok === false);
 ok('自查找失败后退避，不重复调用/刷日志', lookupCalls === 1 && failedLogs.length === 1, JSON.stringify({ lookupCalls, logCount: failedLogs.length }));
 
+console.log('\n[7] P1-1 飞书通道推送任意文本（协作邀请）');
+const beforeCalls = calls.length;
+const pushed = await bridge.sendText('【Agent 工作台协作邀请】邀请 inv-test-1', { idempotencyKey: 'invite-inv-test-1' });
+const sendArgs = calls.slice(beforeCalls).find((a) => a[0] === 'im' && a[1] === '+messages-send') || [];
+ok('sendText 通过 lark-cli im +messages-send 发送并返回 messageId/chatId', pushed.ok === true && pushed.messageId === 'om_req' && pushed.chatId === 'oc_test', JSON.stringify(pushed));
+ok('sendText 带 --text 与 --idempotency-key', sendArgs.includes('--text') && sendArgs[sendArgs.indexOf('--text') + 1].includes('协作邀请') && sendArgs.includes('--idempotency-key') && sendArgs[sendArgs.indexOf('--idempotency-key') + 1] === 'invite-inv-test-1', JSON.stringify(sendArgs));
+const pushedFail = await bridge3.sendText('邀请失败用例', { idempotencyKey: 'invite-fail-1' });
+ok('凭据缺失时 sendText 明确失败不崩、不伪造成功', pushedFail.ok === false && /not_configured|无法解析飞书用户 open_id/.test(String(pushedFail.error || '')), JSON.stringify(pushedFail));
+
+console.log('\n[8] P1-5 桌面启动长期凭据：channel.envFile 解析并传给 lark-cli 子进程');
+{
+  const envDir = mkdtempSync(join(tmpdir(), 'feishu-env-'));
+  const envFile = join(envDir, 'lark.env');
+  writeFileSync(envFile, '# comment\nLARK_APP_ID="app_test_123"\nLARK_APP_SECRET=secret_xyz\nINVALID LINE\n', 'utf8');
+  let seenOpts = null;
+  const envBridge = new FeishuApprovalBridge({
+    engine: engine2,
+    channels: [{ type: 'feishu', enabled: true, cliPath: 'mock-lark', userId: 'ou_env', envFile }],
+    runCli: async (_cli, args, opts) => { seenOpts = opts; return { ok: true, data: { message_id: 'om_env', chat_id: 'oc_env' } }; },
+  });
+  const envRes = await envBridge.sendText('env test', { idempotencyKey: 'env-1' });
+  ok('P1-5 envFile 解析为子进程 env，且结果不回显凭据值', envRes.ok === true && seenOpts?.env?.LARK_APP_ID === 'app_test_123' && seenOpts?.env?.LARK_APP_SECRET === 'secret_xyz' && !JSON.stringify(envRes).includes('secret_xyz'), JSON.stringify({ env: seenOpts?.env, res: envRes }));
+  envBridge.close();
+}
+
 console.log(`\nFEISHU_APPROVAL_RESULT pass=${pass} fail=${fail}`);
 if (fail) { console.log('FAILED:', failures.join(' | ')); process.exit(1); }

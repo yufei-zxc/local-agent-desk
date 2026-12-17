@@ -1,0 +1,323 @@
+{
+  "startedAt": "2026-12-17T15:04:37.368Z",
+  "sessionId": "v23-real-loop-20261217",
+  "steps": {
+    "preflight": {
+      "panel": {
+        "pid": 19592,
+        "ok": true,
+        "lock": {
+          "busy": false
+        }
+      },
+      "enabled": true,
+      "agents": {
+        "doubao": {
+          "status": "connected",
+          "enabled": true
+        },
+        "qwenwork-ui": {
+          "status": "connected",
+          "enabled": true
+        },
+        "workbuddy-ui": {
+          "status": "connected",
+          "enabled": true
+        }
+      }
+    },
+    "parentTask": {
+      "taskId": "ft-mxroxa46-0c6886",
+      "status": "succeeded",
+      "target": "qwenwork-ui",
+      "permissionSnapshot": {
+        "capturedAt": "2026-12-17T15:04:37.494Z",
+        "memberId": "qwenwork-ui",
+        "memberName": "qwenwork-ui",
+        "roleId": "captain",
+        "roleName": "队长",
+        "capabilities": {
+          "file-write": 0.92,
+          "local-exec": 0.9,
+          "doc-gen": 0.9,
+          "gui-control": 0.85
+        },
+        "allowedRoles": null,
+        "permissions": {
+          "canWriteFiles": false,
+          "canRunCommands": false,
+          "canCallAgents": true,
+          "canReviewOthers": false,
+          "canApprove": true,
+          "hasVeto": false
+        },
+        "inheritedFromParentTaskId": null,
+        "parentRoleId": null
+      },
+      "artifacts": [
+        "C:\\Users\\Lenovo\\.dsh\\agent-collab\\sessions\\v23-real-loop-20261217\\artifacts\\ft-mxroxa46-0c6886.md"
+      ],
+      "summary": "产物已落盘（134 字节）\n\n---\n\nV2.3 真机闭环父任务已由 qwenwork-ui 接收。\n\n## 回报\n结论：已将该句原样写入指定产物文件。\n遗留：无",
+      "elapsedMs": 16495,
+      "quality": {
+        "error": "Request with GET/HEAD method cannot have body."
+      }
+    },
+    "helpRequest1": {
+      "ok": true,
+      "code": "INVITING",
+      "requestId": "hr-mxroxqi1-81fbc3",
+      "status": "INVITING",
+      "riskLevel": "low",
+      "candidates": [
+        {
+          "memberId": "doubao",
+          "score": 0.918,
+          "reasons": [
+            "具备能力 gui-control（显式声明 0.85）",
+            "具备工具能力 file-write（显式声明 0.9）",
+            "在线状态 connected，当前负载 0"
+          ]
+        },
+        {
+          "memberId": "workbuddy-ui",
+          "score": 0.89,
+          "reasons": [
+            "具备能力 gui-control（显式声明 0.8）",
+            "具备工具能力 file-write（显式声明 0.95）",
+            "在线状态 connected，当前负载 0"
+          ]
+        }
+      ],
+      "excluded": [
+        {
+          "memberId": "mock-planner",
+          "codes": [
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "mock-writer",
+          "codes": [
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "workbuddy",
+          "codes": [
+            "MEMBER_DISABLED",
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "qwenwork-ui",
+          "codes": [
+            "EXCLUDED_SELF"
+          ]
+        },
+        {
+          "memberId": "dsh",
+          "codes": [
+            "MEMBER_DISABLED"
+          ]
+        }
+      ],
+      "invitation": {
+        "invitationId": "inv-mxroxqi1-8bf3f9",
+        "inviteeId": "doubao",
+        "status": "PENDING",
+        "delivery": {
+          "attempted": true,
+          "ok": true,
+          "channel": "panel-invitation-queue",
+          "detail": "邀请已写入待响应队列，需受邀成员通过响应接口明确接受或拒绝",
+          "error": null,
+          "at": "2026-12-17T15:04:58.810Z"
+        }
+      }
+    },
+    "accept1": {
+      "requestStatus": "ACTIVE",
+      "formationId": "df-mxroxqlp-7ba21e",
+      "type": "DYNAMIC",
+      "status": "ACTIVE",
+      "members": [
+        {
+          "memberId": "doubao",
+          "tempRole": "executor",
+          "temporaryPermissions": {
+            "canWriteFiles": true,
+            "canRunCommands": false,
+            "canCallAgents": false,
+            "canReviewOthers": false,
+            "canApprove": false,
+            "hasVeto": false
+          },
+          "capabilitiesSnapshot": {
+            "file-write": 0.9,
+            "local-exec": 0.9,
+            "gui-control": 0.85
+          }
+        }
+      ],
+      "budget": {
+        "limit": 20,
+        "used": 0
+      },
+      "expiresAt": "2026-12-17T15:14:58.729Z"
+    },
+    "subtask1Dispatch": {
+      "subtaskId": "ds-mxroxqmk-1dc8ef",
+      "engineTaskId": "ft-mxroxqmk-98f271",
+      "deduplicated": false,
+      "budgetAfter": {
+        "limit": 20,
+        "used": 1
+      }
+    },
+    "subtask1Result": {
+      "subtask": {
+        "subtaskId": "ds-mxroxqmk-1dc8ef",
+        "status": "NEEDS_ATTENTION",
+        "assigneeId": "doubao",
+        "reworkOf": null,
+        "engineTaskId": "ft-mxroxqmk-98f271",
+        "attempts": 1,
+        "result": null,
+        "verification": null,
+        "error": {
+          "code": "RESULT_NOT_STRUCTURED",
+          "message": "子任务结果必须是 JSON 对象（status/summary/artifacts）"
+        },
+        "history": [
+          "∅→DISPATCHED@2026-12-17T15:04:58.892Z",
+          "DISPATCHED→RUNNING@2026-12-17T15:04:58.937Z",
+          "RUNNING→NEEDS_ATTENTION@2026-12-17T15:05:20.652Z"
+        ]
+      },
+      "quality": {
+        "error": "Request with GET/HEAD method cannot have body."
+      }
+    },
+    "reworkFromNeedsAttention": {
+      "oldSubtaskStatusAfterRework": "REWORKED",
+      "newSubtaskId": "ds-mxrp2cjm-1cbc2f",
+      "engineTaskId": "ft-mxrp2cjo-d20a74",
+      "reworkOf": "ds-mxroxqmk-1dc8ef",
+      "deduplicated": false
+    },
+    "subtask2Result": {
+      "subtask": {
+        "subtaskId": "ds-mxrp8ax0-eca3ce",
+        "status": "RESULT_RECEIVED",
+        "assigneeId": "doubao",
+        "reworkOf": "ds-mxrp4bbj-5254c5",
+        "engineTaskId": "ft-mxrp8ax2-ab264e",
+        "attempts": 1,
+        "result": {
+          "status": "COMPLETED",
+          "summary": "动态子任务返回统一结构化 JSON，可把状态、摘要、产物路径和证据分开记录，父任务负责人无需翻聊天记录即可核对任务是否完成、产物是否真实存在、内容是否可追溯，减少口头回报和上下文截断造成的误判，并支撑自动验收、退回返工与审计留痕。",
+          "artifacts": [],
+          "evidence": {
+            "wordCount": 115
+          }
+        },
+        "verification": null,
+        "error": null,
+        "history": [
+          "∅→DISPATCHED@2026-12-17T15:13:11.748Z",
+          "DISPATCHED→RUNNING@2026-12-17T15:13:11.810Z",
+          "RUNNING→RESULT_RECEIVED@2026-12-17T15:13:30.953Z",
+          "RESULT_RECEIVED→RESULT_RECEIVED@2026-12-17T15:13:30.975Z"
+        ]
+      },
+      "quality": {
+        "error": "Request with GET/HEAD method cannot have body."
+      }
+    },
+    "reworkFromTimeout": {
+      "oldSubtaskStatusAfterRework": "REWORKED",
+      "newSubtaskId": "ds-mxrp4bbj-5254c5",
+      "engineTaskId": "ft-mxrp4bbk-e5607e",
+      "reworkOf": "ds-mxrp2cjm-1cbc2f",
+      "deduplicated": false
+    },
+    "reworkFromLockFail": {
+      "oldSubtaskStatusAfterRework": "REWORKED",
+      "newSubtaskId": "ds-mxrp8ax0-eca3ce",
+      "engineTaskId": "ft-mxrp8ax2-ab264e",
+      "reworkOf": "ds-mxrp4bbj-5254c5",
+      "deduplicated": false
+    },
+    "rework": {
+      "returnedStatus": "RETURNED",
+      "oldSubtaskStatusAfterRework": "REWORKED",
+      "newSubtaskId": "ds-mxrp8psh-01ad83",
+      "engineTaskId": "ft-mxrp8psh-605e15",
+      "reworkOf": "ds-mxrp8ax0-eca3ce",
+      "deduplicated": false
+    },
+    "subtask3Result": {
+      "subtask": {
+        "subtaskId": "ds-mxrp8psh-01ad83",
+        "status": "FAILED",
+        "assigneeId": "doubao",
+        "reworkOf": "ds-mxrp8ax0-eca3ce",
+        "engineTaskId": "ft-mxrp8psh-605e15",
+        "attempts": 1,
+        "result": null,
+        "verification": null,
+        "error": {
+          "code": "GUI_LOCK_BUSY",
+          "message": "桌面 GUI 正被 doubao 占用（session=engine:ft-mxrp8ax2-ab264e），等待超时"
+        },
+        "history": [
+          "∅→DISPATCHED@2026-12-17T15:13:31.025Z",
+          "DISPATCHED→RUNNING@2026-12-17T15:13:31.082Z",
+          "RUNNING→FAILED@2026-12-17T15:15:31.289Z"
+        ]
+      },
+      "quality": {
+        "error": "Request with GET/HEAD method cannot have body."
+      }
+    }
+  },
+  "errors": [
+    {
+      "at": "2026-12-17T15:05:21.071Z",
+      "message": "首轮子任务未得到 RESULT_RECEIVED：NEEDS_ATTENTION RESULT_NOT_STRUCTURED 子任务结果必须是 JSON 对象（status/summary/artifacts）",
+      "status": null,
+      "data": null
+    },
+    {
+      "at": "2026-12-17T15:08:36.019Z",
+      "message": "返工子任务未得到 RESULT_RECEIVED：TIMEOUT TIMEOUT 任务超时（1s）",
+      "status": null,
+      "data": null
+    },
+    {
+      "at": "2026-12-17T15:10:07.774Z",
+      "message": "返工子任务未得到 RESULT_RECEIVED：FAILED GUI_LOCK_BUSY 桌面 GUI 正被 gui-lock-mutex 占用（session=-），等待超时",
+      "status": null,
+      "data": null
+    },
+    {
+      "at": "2026-12-17T15:15:31.790Z",
+      "message": "返工子任务未得到 RESULT_RECEIVED：FAILED GUI_LOCK_BUSY 桌面 GUI 正被 doubao 占用（session=engine:ft-mxrp8ax2-ab264e），等待超时",
+      "status": null,
+      "data": null
+    },
+    {
+      "at": "2026-12-17T15:19:16.808Z",
+      "message": "POST /api/formation/dynamic/rework-subtask -> 409 COLLAB_NOT_ACTIVE 协作不在 ACTIVE 状态，不能返工派发",
+      "status": 409,
+      "data": {
+        "error": "协作不在 ACTIVE 状态，不能返工派发",
+        "code": "COLLAB_NOT_ACTIVE",
+        "field": "formationId"
+      }
+    }
+  ],
+  "updatedAt": "2026-12-17T15:19:16.808Z",
+  "continuedAt": "2026-12-17T15:19:16.735Z"
+}

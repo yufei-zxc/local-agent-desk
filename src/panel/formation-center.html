@@ -942,7 +942,7 @@ function dynBadge(status) {
   const s = String(status || '');
   const cls = ['ACTIVE', 'COMPLETED', 'VERIFIED', 'ACCEPTED'].includes(s) ? 'ok'
     : ['FAILED', 'REJECTED', 'TIMEOUT', 'NEEDS_ATTENTION', 'CANCELLED', 'EXPIRED'].includes(s) ? 'err'
-    : ['PAUSED', 'INVITING', 'PENDING', 'RETURNED', 'RESULT_RECEIVED'].includes(s) ? 'warn' : 'accent';
+    : ['PAUSED', 'INVITING', 'PENDING', 'RETURNED', 'REWORKED', 'RESULT_RECEIVED'].includes(s) ? 'warn' : 'accent';
   return `<span class="badge ${cls}">${esc(s)}</span>`;
 }
 async function loadDynamic(force) {
@@ -1050,6 +1050,7 @@ function renderDynAll() {
       ${s.result?.summary ? `<div class="small" style="margin-top:4px">回传结果（${esc(s.result.status)}）：${esc(s.result.summary)}${(s.result.artifacts || []).length ? ' · 产物：' + s.result.artifacts.map((a) => esc(a)).join(', ') : ''}</div>` : ''}
       ${s.error ? `<div class="small" style="margin-top:4px;color:var(--err)">异常：${esc(s.error.code || '')} ${esc(s.error.message || '')}</div>` : ''}
       ${s.verification ? `<div class="small" style="margin-top:4px">验证：${s.verification.accepted ? '通过' : '退回'} · by ${esc(s.verification.by)}${s.verification.reason ? ' · ' + esc(s.verification.reason) : ''}${s.verification.evidence ? ' · 证据 ' + esc(s.verification.evidence) : ''}</div>` : ''}
+      ${s.engineTaskId ? `<div class="small" style="margin-top:4px"><button class="btn small" onclick="dynQuality('${esc(s.engineTaskId)}','q-${esc(s.subtaskId)}')">质量六项</button> <span id="q-${esc(s.subtaskId)}" class="muted"></span></div>` : ''}
     </div>`;
   }).join('');
 }
@@ -1103,6 +1104,25 @@ async function dynRespond(invitationId, response, by) {
 async function dynAction(path, body, okMsg) {
   try { await api('POST', path, body); toast(okMsg); await loadDynamic(false); }
   catch (e) { toast('操作失败：' + e.message, true); }
+}
+async function dynQuality(taskId, elId) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  try {
+    const r = await api('GET', '/api/formation/engine/result?id=' + encodeURIComponent(taskId) + '&limit=200');
+    const q = r.quality || {};
+    const f = (v) => (v === true ? '✓' : v === false ? '✗' : '未评估');
+    const btn = (key, label) => `<button class="btn small" onclick="dynQualitySet('${esc(taskId)}','${key}',true,'${esc(elId)}')">${label}✓</button><button class="btn small" onclick="dynQualitySet('${esc(taskId)}','${key}',false,'${esc(elId)}')">${label}✗</button>`;
+    el.innerHTML = `完成 ${f(q.completed)} · 产物 ${f(q.artifactExists)} · 格式 ${f(q.formatValid)} · 内容 ${f(q.contentMatchesGoal)} · 复核 ${f(q.reviewTrusted)} · 返回 ${f(q.returnedSuccess)} ${btn('formatValid', '格式')}${btn('contentMatchesGoal', '内容')}${btn('reviewTrusted', '复核')}`;
+  } catch (e) { el.textContent = '质量查询失败：' + e.message; }
+}
+async function dynQualitySet(taskId, key, val, elId) {
+  try {
+    const body = { taskId }; body[key] = val;
+    await api('POST', '/api/formation/engine/quality-evidence', body);
+    toast('质量证据已回写');
+    await dynQuality(taskId, elId);
+  } catch (e) { toast('回写失败：' + e.message, true); }
 }
 
 /* ---------------- 启动 ---------------- */

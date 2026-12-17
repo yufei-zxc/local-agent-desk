@@ -160,7 +160,7 @@ $('genRep').addEventListener('click', async () => {
   try {
     const d = await api('GET', '/api/formation/acceptance-report');
     $('repOut').textContent = d.report || '';
-    $('repHint').textContent = '已生成，落盘：' + (d.reportPath || '-');
+    $('repHint').textContent = d.reportPath ? ('已生成，落盘：' + d.reportPath) : ('已生成，但落盘失败：' + (d.saveError || '未知错误'));
   } catch (e) { $('repHint').textContent = '失败：' + e.message; }
 });
 loadWf();

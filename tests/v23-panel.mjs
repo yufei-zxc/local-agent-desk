@@ -126,6 +126,15 @@ console.log('\n[3] WP-08 真实 HTTP 闭环：求助→匹配→邀请→接受�
     await sleep(60);
   }
   ok('HTTP 同步到真实结构化结果 RESULT_RECEIVED', cur?.status === 'RESULT_RECEIVED' && cur?.result?.status === 'COMPLETED', JSON.stringify({ status: cur?.status, result: cur?.result, err: cur?.error }));
+  const engId = sub.data?.subtask?.engineTaskId;
+  const qr = await call('GET', `/api/formation/engine/result?id=${encodeURIComponent(engId)}&limit=200`);
+  ok('P1-3 动态子任务结构化校验回写 formatValid=true 到引擎任务质量六项', qr.status === 200 && qr.data?.quality?.formatValid === true && qr.data?.quality?.contentMatchesGoal === null, JSON.stringify(qr.data?.quality));
+  const qBadReq = await call('POST', '/api/formation/engine/quality-evidence', { taskId: engId, formatValid: 'yes' });
+  ok('P1-3 质量证据回写只收布尔白名单（非布尔被拒 400 NO_QUALITY_EVIDENCE）', qBadReq.status === 400 && qBadReq.data?.code === 'NO_QUALITY_EVIDENCE');
+  const qWb = await call('POST', '/api/formation/engine/quality-evidence', { taskId: engId, contentMatchesGoal: true, reviewTrusted: false, by: 'forged' });
+  ok('P1-3 面板人工回写质量证据成功（by 固定 local-operator，忽略伪造 by）', qWb.status === 200 && qWb.data?.updated?.contentMatchesGoal === true && qWb.data?.updated?.reviewTrusted === false && qWb.data?.quality?.contentMatchesGoal === true && qWb.data?.quality?.reviewTrusted === false);
+  const qTask = await call('GET', `/api/formation/engine/task?id=${encodeURIComponent(engId)}`);
+  ok('P1-3 质量证据来源记录为 panel:manual / local-operator', qTask.data?.task?.result?.meta?.qualityEvidence?.contentMatchesGoal?.source === 'panel:manual' && qTask.data?.task?.result?.meta?.qualityEvidence?.contentMatchesGoal?.by === 'local-operator');
   const self = await call('POST', '/api/formation/dynamic/verify-subtask', { subtaskId: subId, accepted: true, by: inviteeId });
   ok('执行者自审被拒 → 403 SELF_VERIFY_FORBIDDEN', self.status === 403 && self.data?.code === 'SELF_VERIFY_FORBIDDEN');
   const ver = await call('POST', '/api/formation/dynamic/verify-subtask', { subtaskId: subId, accepted: true, by: 'local-operator', evidence: 'HTTP 核对通过' });
@@ -213,6 +222,120 @@ console.log('\n[6] WP-09 回滚验证：关闭开关后旧系统继续运行、�
 }
 
 await panel.close();
+
+console.log('\n[7] P1-2 面板周期 tick 独立用例：1s 定时器（生产默认 15s）驱动在途成员离线自动暂停');
+{
+  const tdir = join(TMP, 'timer'); mkdirSync(tdir, { recursive: true });
+  const tsessions = join(tdir, 'sessions'); mkdirSync(tsessions, { recursive: true });
+  const tcfg = join(tdir, 'v23.json');
+  writeFileSync(tcfg, JSON.stringify({ enabled: true, invitationPolicy: { autoAccept: false }, policy: { maxCollaboratorsPerParent: 2, maxBudgetUnits: 10 }, invitationTtlMs: 60000, subtaskTimeoutMs: 30000 }), 'utf8');
+  writeFileSync(join(tdir, 'roles.json'), JSON.stringify({ version: 1, roles: [] }), 'utf8');
+  writeFileSync(join(tdir, 'teams.json'), JSON.stringify({ version: 1, teams: [] }), 'utf8');
+  const online = { value: true };
+  const t1 = jsonDriver('t1', caps);
+  const t2 = jsonDriver('t2', caps);
+  t2.health = async () => ({ ok: online.value, detail: online.value ? 'ok' : 'offline' });
+  t2.assign = async (task) => ({ handleId: `h-t2-${task.taskId}`, taskId: task.taskId, driverId: 't2', assignedAt: Date.now() });
+  t2.readResult = async (handle) => {
+    if (Date.now() - handle.assignedAt < 5000) return { status: 'running' };
+    return { status: 'done', message: JSON.stringify({ status: 'COMPLETED', summary: 'late', artifacts: [] }), elapsedMs: 5000, artifactPath: null };
+  };
+  const tdrivers = [t1, t2];
+  const tcontroller = new CollabController({ drivers: tdrivers, sessionsRoot: tsessions, notifier: new Notifier({ channels: [{ type: 'json' }], outboxPath: join(tdir, 'outbox.jsonl') }) });
+  const tpanel = createPanelServer({
+    controller: tcontroller, sessionsRoot: tsessions, configDir: tdir,
+    rolesPath: join(tdir, 'roles.json'), teamsPath: join(tdir, 'teams.json'), agentsPath: join(tdir, 'agents.json'),
+    enginePath: join(tdir, 'tasks.json'), workflowsPath: join(tdir, 'workflows.json'),
+    workspaceRoot: tdir, presetsPath: join(tdir, 'presets.json'),
+    v23ConfigPath: tcfg, dynamicDir: join(tsessions, '.formation', 'dynamic'),
+    dynamicTickIntervalMs: 1000,
+    driverSpecs: tdrivers.map((d) => ({ id: d.id, kind: 'mock', enabled: true, capabilities: d.capabilities })),
+  });
+  const { url: turl } = await tpanel.listen(0);
+  const tcall = async (method, path, body) => {
+    const res = await fetch(turl + path, { method, headers: body !== undefined ? { 'content-type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const data = await res.json().catch(() => null);
+    return { status: res.status, data };
+  };
+  const rq = await tcall('POST', '/api/formation/dynamic/request-help', { parentTaskId: 'p-timer', requesterId: 't1', requiredCapabilities: ['file-write'], requiredTools: ['file-write'], taskDescription: '定时健康轮询', expectedOutput: '结果' });
+  const inv = rq.data?.invitation;
+  ok('P1-2 定时器用例：求助成功并邀请 t2', rq.status === 200 && inv?.inviteeId === 't2', JSON.stringify({ status: rq.status, invitee: inv?.inviteeId }));
+  const acc = await tcall('POST', '/api/formation/dynamic/respond-invitation', { invitationId: inv?.invitationId, response: 'ACCEPT', by: 't2' });
+  const fid = acc.data?.formation?.formationId;
+  const rid = rq.data?.request?.requestId;
+  const sub = await tcall('POST', '/api/formation/dynamic/dispatch-subtask', { formationId: fid, assigneeId: 't2', objective: '在途慢任务', expectedOutput: '结果', allowedTools: ['file-write'], idempotencyKey: 'timer-sub-1' });
+  ok('P1-2 定时器用例：子任务已派发在途', sub.status === 200 && Boolean(sub.data?.subtask?.subtaskId), JSON.stringify(sub.data).slice(0, 240));
+  await sleep(250);
+  online.value = false; // 成员中途离线；不调 overview（避免手动触发 tick），只等定时器
+  let pausedEvent = null;
+  for (let i = 0; i < 25 && !pausedEvent; i++) {
+    await sleep(200);
+    const aud = await tcall('GET', '/api/formation/dynamic/audit?limit=100');
+    pausedEvent = (aud.data?.events ?? []).find((e) => e.action === 'collab.member_offline_paused' && e.requestId === rid) ?? null;
+  }
+  ok('P1-2 定时器用例：未手动调 overview，周期 tick 自动检测离线并写审计', Boolean(pausedEvent) && pausedEvent.alert === 'MEMBER_OFFLINE' && pausedEvent.members?.includes('t2'), JSON.stringify(pausedEvent));
+  const ovT = await tcall('GET', '/api/formation/dynamic/overview');
+  ok('P1-2 定时器用例：overview 显示请求/编队已自动 PAUSED', ovT.data?.requests?.find((r) => r.requestId === rid)?.status === 'PAUSED' && ovT.data?.formations?.find((f) => f.formationId === fid)?.status === 'PAUSED');
+  await tpanel.close();
+}
+
+console.log('\n[8] P2-3 验收报告落盘失败不静默：返回 reportPath=null + saveError');
+{
+  const bdir = join(TMP, 'reportfail'); mkdirSync(bdir, { recursive: true });
+  const bsessions = join(bdir, 'sessions'); mkdirSync(bsessions, { recursive: true });
+  writeFileSync(join(bsessions, '.formation'), 'not-a-directory', 'utf8'); // 让报告落盘 mkdir 失败
+  writeFileSync(join(bdir, 'teams.json'), JSON.stringify({ version: 1, teams: [] }), 'utf8');
+  writeFileSync(join(bdir, 'roles.json'), JSON.stringify({ version: 1, roles: [] }), 'utf8');
+  const bd = [jsonDriver('b1', caps)];
+  const bcontroller = new CollabController({ drivers: bd, sessionsRoot: bsessions, notifier: new Notifier({ channels: [{ type: 'json' }], outboxPath: join(bdir, 'outbox.jsonl') }) });
+  const bpanel = createPanelServer({
+    controller: bcontroller, sessionsRoot: bsessions, configDir: bdir,
+    rolesPath: join(bdir, 'roles.json'), teamsPath: join(bdir, 'teams.json'), agentsPath: join(bdir, 'agents.json'),
+    enginePath: join(bdir, 'tasks.json'), workflowsPath: join(bdir, 'workflows.json'),
+    workspaceRoot: bdir, presetsPath: join(bdir, 'presets.json'),
+    driverSpecs: bd.map((d) => ({ id: d.id, kind: 'mock', enabled: true, capabilities: d.capabilities })),
+  });
+  const { url: burl } = await bpanel.listen(0);
+  const br = await fetch(burl + '/api/formation/acceptance-report');
+  const bd2 = await br.json().catch(() => null);
+  ok('P2-3 落盘失败如实返回 reportSaved=false / reportPath=null / saveError，报告正文仍返回', br.status === 200 && bd2?.reportSaved === false && bd2?.reportPath === null && typeof bd2?.saveError === 'string' && bd2.saveError.length > 0 && typeof bd2?.report === 'string' && bd2.report.length > 0, JSON.stringify({ saved: bd2?.reportSaved, path: bd2?.reportPath, err: bd2?.saveError }));
+  await bpanel.close();
+}
+
+console.log('\n[9] P1-1 邀请真实消息通道推送：飞书通道可用时 delivery 记为 panel-invitation-queue+feishu');
+{
+  const pdir = join(TMP, 'invpush'); mkdirSync(pdir, { recursive: true });
+  const psessions = join(pdir, 'sessions'); mkdirSync(psessions, { recursive: true });
+  const pcfg = join(pdir, 'v23.json');
+  writeFileSync(pcfg, JSON.stringify({ enabled: true, invitationPolicy: { autoAccept: false }, policy: { maxCollaboratorsPerParent: 2, maxBudgetUnits: 10 }, invitationTtlMs: 60000, subtaskTimeoutMs: 30000 }), 'utf8');
+  writeFileSync(join(pdir, 'roles.json'), JSON.stringify({ version: 1, roles: [] }), 'utf8');
+  writeFileSync(join(pdir, 'teams.json'), JSON.stringify({ version: 1, teams: [] }), 'utf8');
+  const pd = [jsonDriver('p1', caps), jsonDriver('p2', caps)];
+  const pcontroller = new CollabController({ drivers: pd, sessionsRoot: psessions, notifier: new Notifier({ channels: [{ type: 'json' }], outboxPath: join(pdir, 'outbox.jsonl') }) });
+  const pushedArgs = [];
+  const ppanel = createPanelServer({
+    controller: pcontroller, sessionsRoot: psessions, configDir: pdir,
+    rolesPath: join(pdir, 'roles.json'), teamsPath: join(pdir, 'teams.json'), agentsPath: join(pdir, 'agents.json'),
+    enginePath: join(pdir, 'tasks.json'), workflowsPath: join(pdir, 'workflows.json'),
+    workspaceRoot: pdir, presetsPath: join(pdir, 'presets.json'),
+    v23ConfigPath: pcfg, dynamicDir: join(psessions, '.formation', 'dynamic'),
+    notifyChannels: [{ type: 'feishu', enabled: true, cliPath: 'mock-lark', userId: 'ou_test', pollIntervalMs: 60000 }],
+    feishuApprovalRunner: async (_cli, args) => {
+      if (args[0] === 'im' && args[1] === '+messages-send') { pushedArgs.push(args); return { ok: true, data: { message_id: 'om_inv_1', chat_id: 'oc_inv_1' } }; }
+      return { ok: false, error: 'unexpected' };
+    },
+    driverSpecs: pd.map((d) => ({ id: d.id, kind: 'mock', enabled: true, capabilities: d.capabilities })),
+  });
+  const { url: purl } = await ppanel.listen(0);
+  const pr = await fetch(purl + '/api/formation/dynamic/request-help', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parentTaskId: 'p-inv', requesterId: 'p1', requiredCapabilities: ['file-write'], requiredTools: ['file-write'], taskDescription: '邀请推送验证', expectedOutput: '结果' }) });
+  const pj = await pr.json().catch(() => null);
+  const pov = await (await fetch(purl + '/api/formation/dynamic/overview')).json().catch(() => null);
+  const inv0 = (pov?.invitations ?? [])[0];
+  ok('P1-1 邀请经飞书通道推送并记 delivery=panel-invitation-queue+feishu', pr.status === 200 && pushedArgs.length === 1 && inv0?.delivery?.channel === 'panel-invitation-queue+feishu' && inv0?.delivery?.ok === true, JSON.stringify({ status: pr.status, pushes: pushedArgs.length, delivery: inv0?.delivery }));
+  ok('P1-1 飞书推送文本包含邀请 ID 与受邀成员，幂等键绑定邀请 ID', pushedArgs[0]?.includes('--text') && pushedArgs[0][pushedArgs[0].indexOf('--text') + 1].includes(inv0?.invitationId || '__missing__') && pushedArgs[0].includes('--idempotency-key') && pushedArgs[0][pushedArgs[0].indexOf('--idempotency-key') + 1] === `invite-${inv0?.invitationId}`, JSON.stringify(pushedArgs[0] || []).slice(0, 240));
+  await ppanel.close();
+}
+
 console.log(`\n=== v23-panel: ${pass} 通过, ${fail} 失败 ===`);
 if (fail) console.log('失败项：\n' + failures.join('\n'));
 try { rmSync(TMP, { recursive: true, force: true }); } catch { /* ignore */ }

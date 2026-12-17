@@ -60,6 +60,32 @@ export const DEFAULT_ALLOWED_COMMANDS = ['node', 'npm', 'pnpm', 'npx', 'yarn', '
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const tail = (s) => (s.length > 4000 ? s.slice(-4000) : s);
 
+/** P2-6：按字节保留尾部输出（Buffer 分块累积，避免按字符切片截断多字节字符与 O(n²) 拼接） */
+function createTailBuffer(maxBytes) {
+  let chunks = [];
+  let total = 0;
+  return {
+    push(chunk) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+      if (!buf.length) return;
+      if (buf.length >= maxBytes) { chunks = [Buffer.from(buf.subarray(buf.length - maxBytes))]; total = maxBytes; return; }
+      chunks.push(Buffer.from(buf)); total += buf.length;
+      while (total > maxBytes) {
+        const first = chunks[0];
+        const drop = total - maxBytes;
+        if (first.length <= drop) { chunks.shift(); total -= first.length; }
+        else { chunks[0] = first.subarray(drop); total -= drop; }
+      }
+    },
+    toString() {
+      const all = Buffer.concat(chunks, total);
+      let start = 0;
+      while (start < all.length && (all[start] & 0xc0) === 0x80) start += 1; // 丢弃被截断的 UTF-8 续字节
+      return all.subarray(start).toString('utf8');
+    },
+  };
+}
+
 export function normalizeCheck(check) {
   if (typeof check === 'string') {
     // 字符串形式按空白切分（不支持引号/管道，只用于简单命令；复杂参数请用 { command, args }）
@@ -191,10 +217,11 @@ function runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal }) {
       resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: Date.now() - started, stdoutTail: '', stderrTail: `启动失败：${e.message}`, blocked: true, reason: 'CHECK_SPAWN_FAILED' });
       return;
     }
-    let out = ''; let err = '';
-    const clip = (s) => (Buffer.byteLength(s) > MAX_OUTPUT_BYTES ? s.slice(-MAX_OUTPUT_BYTES) : s);
-    child.stdout?.on('data', (d) => { out = clip(out + d.toString('utf8')); });
-    child.stderr?.on('data', (d) => { err = clip(err + d.toString('utf8')); });
+    // P2-6：按 Buffer 累积并在字节层面保留尾部，避免多字节字符被切断与大输出 O(n²) 拼接
+    const outBuf = createTailBuffer(MAX_OUTPUT_BYTES);
+    const errBuf = createTailBuffer(MAX_OUTPUT_BYTES);
+    child.stdout?.on('data', (d) => outBuf.push(d));
+    child.stderr?.on('data', (d) => errBuf.push(d));
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -207,11 +234,11 @@ function runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal }) {
     timer.unref?.();
     child.on('error', (e) => {
       clearTimeout(timer);
-      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut, durationMs: Date.now() - started, stdoutTail: tail(out), stderrTail: tail(err || e.message), blocked: true, reason: 'CHECK_SPAWN_FAILED' });
+      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut, durationMs: Date.now() - started, stdoutTail: tail(outBuf.toString()), stderrTail: tail(errBuf.toString() || e.message), blocked: true, reason: 'CHECK_SPAWN_FAILED' });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolveP({ name: check.name, command: [check.command, ...check.args].join(' '), cwd: check.cwd ?? defaultCwd, ok: !timedOut && code === 0, exitCode: code, timedOut, durationMs: Date.now() - started, stdoutTail: tail(out), stderrTail: tail(err), ...(timedOut ? { reason: 'CHECK_TIMEOUT' } : {}) });
+      resolveP({ name: check.name, command: [check.command, ...check.args].join(' '), cwd: check.cwd ?? defaultCwd, ok: !timedOut && code === 0, exitCode: code, timedOut, durationMs: Date.now() - started, stdoutTail: tail(outBuf.toString()), stderrTail: tail(errBuf.toString()), ...(timedOut ? { reason: 'CHECK_TIMEOUT' } : {}) });
     });
   });
 }

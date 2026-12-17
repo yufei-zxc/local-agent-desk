@@ -299,7 +299,7 @@ export class WorkflowManager {
       }
       if (crossNodes.some((n) => this.#activeStatus(n.status))) return;
       const reviews = crossNodes.map((n) => ({
-        memberId: n.memberId, targetMemberId: '其他成员', status: n.status,
+        memberId: n.memberId, targetMemberId: null, status: n.status,
         output: n.status === 'succeeded' ? (this.engine.getResult(n.taskId, { limit: 8000 }).output ?? '') : '',
       }));
       const findings = collectReviewFindings(reviews);

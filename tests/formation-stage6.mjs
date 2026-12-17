@@ -39,6 +39,9 @@ console.log('\n[1] 阶段 6 纯函数：结构化会议产出、表现统计、�
   ok('extractFindings 解析 AGREE/DISAGREE 与中文行', f.agreements.length === 2 && f.disagreements.length === 1 && f.disagreements[0].point.includes('成本过高') && f.disagreements[0].by === 'm9');
   const col = collectReviewFindings([{ memberId: 'a', status: 'succeeded', output: '同意: b 好\n分歧: b 慢' }, { memberId: 'b', status: 'failed', output: '分歧: a 忽略' }]);
   ok('collectReviewFindings 只汇总成功审查节点', col.disagreements.length === 1 && col.agreements.length === 1 && col.disagreements[0].by === 'a');
+  ok('P2-1 交叉审查分歧/同意对象解析为具体成员 b，理由剥离对象名', col.disagreements[0].target === 'b' && col.agreements[0].target === 'b' && col.disagreements[0].point === '慢' && col.agreements[0].point === '好', JSON.stringify(col));
+  const colNoTarget = collectReviewFindings([{ memberId: 'a', status: 'succeeded', output: '分歧: 成本过高' }]);
+  ok('P2-1 未写对象成员时 target 为 null，不再硬编码「其他成员」', colNoTarget.disagreements[0]?.target === null && colNoTarget.disagreements[0]?.point === '成本过高', JSON.stringify(colNoTarget));
 
   const tasks = [
     { targetMemberId: 'm1', status: 'succeeded', createdAt: '2026-12-17T00:00:00.000Z', finishedAt: '2026-12-17T00:00:02.000Z' },
@@ -52,6 +55,12 @@ console.log('\n[1] 阶段 6 纯函数：结构化会议产出、表现统计、�
   const p1 = perf.find((p) => p.memberId === 'm1'); const p2 = perf.find((p) => p.memberId === 'm2');
   ok('computePerformance：成功率/平均耗时正确且不计运行中任务', p1.total === 3 && p1.succeeded === 2 && Math.abs(p1.successRate - 0.667) < 0.001 && p1.avgDurationMs === 2333 && p2.total === 1 && p2.successRate === 1);
   ok('computePerformance 按成功率降序', perf[0].memberId === 'm2');
+  const p3 = computePerformance([
+    { targetMemberId: 'm3', status: 'succeeded', createdAt: '2026-12-17T00:00:00.000Z', finishedAt: '2026-12-17T00:00:02.000Z' },
+    { targetMemberId: 'm3', status: 'cancelled', createdAt: '2026-12-17T00:00:00.000Z', finishedAt: '2026-12-17T00:00:09.000Z' },
+    { targetMemberId: 'm3', status: 'cancelled', createdAt: '2026-12-17T00:00:00.000Z', finishedAt: '2026-12-17T00:00:09.000Z' },
+  ]).find((p) => p.memberId === 'm3');
+  ok('P2-2 cancelled 单列且不计入 total/成功率/平均耗时', p3.total === 1 && p3.succeeded === 1 && p3.cancelled === 2 && p3.successRate === 1 && p3.avgDurationMs === 2000, JSON.stringify(p3));
 
   const candidates = [
     { memberId: 'writer', status: 'connected', allowedRoles: ['writer', 'executor'], capabilities: ['document-writing', 'file-write'], strengths: ['报告写作', '方案'], weaknesses: ['前端'], displayName: '写作员' },
