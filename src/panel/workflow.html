@@ -94,12 +94,12 @@ function cardHtml(w) {
   const steps = (w.config && (w.config.executionSteps || (w.config.meeting && w.config.meeting.executionSteps))) || [];
   let btns = '';
   if (w.status === 'awaiting_confirm') {
-    btns += '<button class="btn primary" data-act="confirm" data-id="' + esc(w.workflowId) + '"' + (steps.length ? '' : ' data-need-steps="1"') + '>确认执行</button>';
-    btns += '<button class="btn danger" data-act="reject" data-id="' + esc(w.workflowId) + '">拒绝</button>';
+    btns += '<button class="btn primary" data-act="confirm" data-id="' + esc(w.workflowId) + '" data-version="' + esc(w.version ?? '') + '"' + (steps.length ? '' : ' data-need-steps="1"') + '>确认执行</button>';
+    btns += '<button class="btn danger" data-act="reject" data-id="' + esc(w.workflowId) + '" data-version="' + esc(w.version ?? '') + '">拒绝</button>';
   }
   if (w.status === 'awaiting_user') {
-    btns += '<button class="btn primary" data-act="continue" data-id="' + esc(w.workflowId) + '">允许再返工一次</button>';
-    btns += '<button class="btn danger" data-act="stop" data-id="' + esc(w.workflowId) + '">停止</button>';
+    btns += '<button class="btn primary" data-act="continue" data-id="' + esc(w.workflowId) + '" data-version="' + esc(w.version ?? '') + '">允许再返工一次</button>';
+    btns += '<button class="btn danger" data-act="stop" data-id="' + esc(w.workflowId) + '" data-version="' + esc(w.version ?? '') + '">停止</button>';
   }
   btns += '<button class="btn" data-act="detail" data-id="' + esc(w.workflowId) + '">详情</button>';
   return '<div class="card" data-card="' + esc(w.workflowId) + '">' +
@@ -123,18 +123,19 @@ $('wfList').addEventListener('click', async (ev) => {
         (w.lastFeedback ? '<div style="margin-top:6px"><b>最近反馈：</b>' + esc(w.lastFeedback).slice(0, 600) + '</div>' : '');
       box.hidden = false; return;
     }
+    const expectedVersion = btn.dataset.version ? Number(btn.dataset.version) : undefined;
     if (act === 'confirm') {
       let steps;
       if (btn.dataset.needSteps === '1') {
         const raw = prompt('该工作流未预置执行步骤，请输入 executionSteps JSON 数组，例如 [{"memberId":"doubao","prompt":"执行任务"}]');
         if (!raw) return; steps = JSON.parse(raw);
       }
-      await api('POST', '/api/formation/workflows/confirm', { id, approved: true, by: 'panel', executionSteps: steps });
+      await api('POST', '/api/formation/workflows/confirm', { id, approved: true, by: 'panel', executionSteps: steps, expectedVersion });
     } else if (act === 'reject') {
       if (!confirm('确定拒绝并停止该工作流？')) return;
-      await api('POST', '/api/formation/workflows/confirm', { id, approved: false, by: 'panel' });
+      await api('POST', '/api/formation/workflows/confirm', { id, approved: false, by: 'panel', expectedVersion });
     } else if (act === 'continue' || act === 'stop') {
-      await api('POST', '/api/formation/workflows/decide', { id, action: act, by: 'panel' });
+      await api('POST', '/api/formation/workflows/decide', { id, action: act, by: 'panel', expectedVersion });
     }
     await loadWf();
   } catch (e) { alert('操作失败：' + e.message); }

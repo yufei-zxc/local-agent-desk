@@ -14,8 +14,8 @@
  * 运行中途 GUI 成员探活翻绿导致真派给 GUI 的极端情况，由 ledger 钩子记
  * gui-lock-conflict 告警（不静默），见 docs/S1-REPORT.md 的已知限制。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { normalizeTask, TaskProtocolError, validateTaskGraph } from '../protocol/task.mjs';
@@ -105,34 +105,87 @@ export class GuiLock {
       : { busy: false };
   }
 
+  /** 跨进程原子互斥：用 mkdir 当互斥量，串行化「读盘→判定→写盘」临界区 */
+  #withMutex(fn) {
+    const dir = `${this.lockPath}.mutex`;
+    const deadline = Date.now() + 2000;
+    let held = false;
+    while (!held) {
+      try {
+        mkdirSync(dirname(this.lockPath), { recursive: true });
+        mkdirSync(dir);
+        held = true;
+      } catch (e) {
+        if (e.code !== 'EEXIST') return { ok: false, error: e.message };
+        try {
+          const st = statSync(dir);
+          if (Date.now() - st.mtimeMs > 5000) { rmdirSync(dir); continue; }
+        } catch { /* 互斥目录刚消失，重试 */ }
+        if (Date.now() >= deadline) return { ok: false, busy: true };
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+    try { return { ok: true, value: fn() }; }
+    finally { try { rmdirSync(dir); } catch { /* ignore */ } }
+  }
+
+  #pidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    if (pid === this.pid) return false; // 同 pid 不可能活两次，视为陈旧
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  }
+
   acquire({ driverId, sessionId }) {
-    if (this.state) {
+    // 只把本进程持有的内存锁当快路径；别的进程留下的缓存快照必须回到盘上重新确认（对方可能已释放）
+    if (this.state && this.state.pid === this.pid) {
       return { ok: false, blockedBy: this.state.driverId, busySince: this.state.busySince, sessionId: this.state.sessionId };
     }
-    this.state = { driverId, sessionId, busySince: new Date().toISOString(), pid: this.pid };
-    this.#persist();
-    this.#notify('acquire', this.snapshot());
-    return { ok: true };
+    let result;
+    const r = this.#withMutex(() => {
+      const disk = readJsonSafe(this.lockPath);
+      if (disk && typeof disk === 'object' && this.#pidAlive(disk.pid)) {
+        this.state = disk; // 同步别的进程持有的锁
+        return { ok: false, blockedBy: disk.driverId, busySince: disk.busySince, sessionId: disk.sessionId };
+      }
+      this.state = { driverId, sessionId, busySince: new Date().toISOString(), pid: this.pid };
+      this.#persist();
+      return { ok: true };
+    });
+    if (!r.ok) {
+      return { ok: false, blockedBy: 'gui-lock-mutex', busySince: new Date().toISOString(), reason: r.error ?? 'LOCK_MUTEX_TIMEOUT' };
+    }
+    result = r.value;
+    if (result.ok) this.#notify('acquire', this.snapshot());
+    return result;
   }
 
   /** 只释放自己持有的锁：别的会话结束不能误放当前占用。 */
   release(sessionId) {
-    if (this.state && this.state.sessionId === sessionId) {
-      const snap = this.snapshot();   // 清空前先留快照，否则日志里 sessionId/driverId 全是 null
+    if (!this.state || this.state.sessionId !== sessionId) return;
+    const r = this.#withMutex(() => {
+      const disk = readJsonSafe(this.lockPath);
+      const cur = disk && typeof disk === 'object' ? disk : this.state;
+      if (!cur || cur.sessionId !== sessionId || cur.pid !== this.pid) return null;
+      const snap = { busy: true, driverId: cur.driverId, sessionId: cur.sessionId, busySince: cur.busySince, pid: cur.pid };
       this.state = null;
       this.#persist();
-      this.#notify('release', snap);
-    }
+      return snap;
+    });
+    if (r.ok && r.value) this.#notify('release', r.value);
   }
 
   /** 面板进程退出时释放本进程的锁，避免留下死锁文件。 */
   releaseProcess() {
-    if (this.state && this.state.pid === this.pid) {
-      const snap = this.snapshot();
+    if (!this.state || this.state.pid !== this.pid) return;
+    const r = this.#withMutex(() => {
+      const disk = readJsonSafe(this.lockPath);
+      if (!disk || typeof disk !== 'object' || disk.pid !== this.pid) return null;
+      const snap = { busy: true, driverId: disk.driverId, sessionId: disk.sessionId, busySince: disk.busySince, pid: disk.pid };
       this.state = null;
       this.#persist();
-      this.#notify('releaseProcess', snap);
-    }
+      return snap;
+    });
+    if (r.ok && r.value) this.#notify('releaseProcess', r.value);
   }
 
   /**

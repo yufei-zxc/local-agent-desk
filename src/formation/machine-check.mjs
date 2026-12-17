@@ -9,7 +9,8 @@
  */
 import { spawn } from 'node:child_process';
 import { resolve, sep, basename, dirname, join, isAbsolute } from 'node:path';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 const IS_WIN = process.platform === 'win32';
 const norm = (p) => (IS_WIN ? p.toLowerCase() : p);
@@ -77,7 +78,56 @@ export function normalizeCheck(check) {
   return { name: 'invalid', command: '', args: [], cwd: null, timeoutMs: null };
 }
 
-function runOne(check, { defaultCwd, timeoutMs, allowed }) {
+function normalizeLockedFiles(input) {
+  const out = [];
+  if (!input) return out;
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      if (!item || typeof item !== 'object' || !item.path || typeof item.sha256 !== 'string' || !/^[0-9a-fA-F]{64}$/.test(item.sha256)) {
+        throw Object.assign(new Error('lockedFiles 每项必须是 { path, sha256(64位hex) }'), { code: 'BAD_LOCKED_FILES' });
+      }
+      out.push({ path: String(item.path), sha256: item.sha256.toLowerCase() });
+    }
+  } else if (typeof input === 'object') {
+    for (const [p, h] of Object.entries(input)) {
+      if (typeof h !== 'string' || !/^[0-9a-fA-F]{64}$/.test(h)) {
+        throw Object.assign(new Error(`lockedFiles[${p}] 的 sha256 非法`), { code: 'BAD_LOCKED_FILES' });
+      }
+      out.push({ path: String(p), sha256: h.toLowerCase() });
+    }
+  } else {
+    throw Object.assign(new Error('lockedFiles 需为数组或 { 路径: sha256 } 对象'), { code: 'BAD_LOCKED_FILES' });
+  }
+  return out;
+}
+
+/** 验收脚本/夹具哈希锁定：执行前后都必须与锁定值一致，且不得经符号链接/联接点逃出工作区 */
+function verifyLockedFiles(locks, workspaceRootReal) {
+  for (const lock of locks) {
+    const raw = resolve(workspaceRootReal, lock.path);
+    let real;
+    try { real = realpathSync(raw); } catch {
+      return { ok: false, code: 'CHECK_LOCKED_FILE_MISSING', message: `锁定文件不存在：${lock.path}`, path: lock.path };
+    }
+    if (!under(real, workspaceRootReal)) {
+      return { ok: false, code: 'CHECK_LOCKED_FILE_OUTSIDE_WORKSPACE', message: `锁定文件逃出工作区：${lock.path}`, path: lock.path, realPath: real };
+    }
+    let st;
+    try { st = statSync(real); } catch {
+      return { ok: false, code: 'CHECK_LOCKED_FILE_MISSING', message: `锁定文件无法读取：${lock.path}`, path: lock.path };
+    }
+    if (!st.isFile()) {
+      return { ok: false, code: 'CHECK_LOCKED_FILE_NOT_FILE', message: `锁定路径不是文件：${lock.path}`, path: lock.path };
+    }
+    const actual = createHash('sha256').update(readFileSync(real)).digest('hex');
+    if (actual !== lock.sha256) {
+      return { ok: false, code: 'CHECK_LOCKED_FILE_TAMPERED', message: `锁定文件哈希不匹配（可能被改写）：${lock.path}`, path: lock.path, expected: lock.sha256, actual };
+    }
+  }
+  return { ok: true };
+}
+
+function runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal }) {
   const started = Date.now();
   return new Promise((resolveP) => {
     const cmdBase = basename(check.command).replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
@@ -125,9 +175,18 @@ function runOne(check, { defaultCwd, timeoutMs, allowed }) {
       resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: `可执行文件不在受信任目录：${realExe}`, blocked: true, reason: 'CHECK_COMMAND_UNTRUSTED_PATH' });
       return;
     }
+    let curCwd;
+    try { curCwd = realpathSync(check.cwd ?? defaultCwd); } catch {
+      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: Date.now() - started, stdoutTail: '', stderrTail: '执行前 cwd 已不存在', blocked: true, reason: 'CHECK_CWD_CHANGED' });
+      return;
+    }
+    if (norm(curCwd) !== norm(check.cwd ?? defaultCwd) || !under(curCwd, workspaceReal)) {
+      resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: Date.now() - started, stdoutTail: '', stderrTail: `执行前 cwd 真实路径发生变化或逃出工作区：${curCwd}`, blocked: true, reason: 'CHECK_CWD_CHANGED' });
+      return;
+    }
     let child;
     try {
-      child = spawn(spawnCmd, spawnArgs, { cwd: check.cwd ?? defaultCwd, shell: false, windowsHide: true });
+      child = spawn(spawnCmd, spawnArgs, { cwd: curCwd, shell: false, windowsHide: true });
     } catch (e) {
       resolveP({ name: check.name, command: check.command, cwd: check.cwd ?? defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: Date.now() - started, stdoutTail: '', stderrTail: `启动失败：${e.message}`, blocked: true, reason: 'CHECK_SPAWN_FAILED' });
       return;
@@ -159,35 +218,74 @@ function runOne(check, { defaultCwd, timeoutMs, allowed }) {
 
 /**
  * @param {Array<string|object>} checks
- * @param {{cwd?: string, workspaceRoot?: string, timeoutMs?: number, allowed?: string[], stopOnFirstFailure?: boolean}} opts
+ * @param {{cwd?: string, workspaceRoot?: string, timeoutMs?: number, allowed?: string[], stopOnFirstFailure?: boolean, lockedFiles?: Array<{path:string,sha256:string}>|Record<string,string>}} opts
  */
 export async function runMachineChecks(checks = [], opts = {}) {
-  const workspaceRoot = resolve(opts.workspaceRoot ?? process.cwd());
-  const defaultCwd = resolve(opts.cwd ?? workspaceRoot);
+  const rawRoot = String(opts.workspaceRoot ?? process.cwd());
+  let workspaceRoot;
+  try { workspaceRoot = realpathSync(rawRoot); } catch { workspaceRoot = resolve(rawRoot); }
+  const rawCwd = opts.cwd !== undefined && opts.cwd !== null ? String(opts.cwd) : workspaceRoot;
+  const ranAt = new Date().toISOString();
+  let defaultCwd;
+  try {
+    defaultCwd = realpathSync(resolve(rawCwd));
+    if (!statSync(defaultCwd).isDirectory()) throw new Error('not dir');
+  } catch {
+    return { ok: false, error: { code: 'CHECK_CWD_NOT_FOUND', message: `cwd 不存在或不可访问：${rawCwd}` }, results: [], ranAt };
+  }
+  if (!under(defaultCwd, workspaceRoot)) {
+    return { ok: false, error: { code: 'CHECK_CWD_OUTSIDE_WORKSPACE', message: `cwd 不在允许范围内：${defaultCwd}（工作区 ${workspaceRoot}）` }, results: [], ranAt };
+  }
+  let lockedFiles;
+  try { lockedFiles = normalizeLockedFiles(opts.lockedFiles); } catch (e) {
+    return { ok: false, error: { code: e.code || 'BAD_LOCKED_FILES', message: e.message }, results: [], ranAt };
+  }
   const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 60000;
   const allowed = (opts.allowed ?? DEFAULT_ALLOWED_COMMANDS).map((c) => String(c).toLowerCase());
-  if (defaultCwd !== workspaceRoot && !defaultCwd.startsWith(workspaceRoot + sep)) {
-    return { ok: false, error: { code: 'CHECK_CWD_OUTSIDE_WORKSPACE', message: `cwd 不在允许范围内：${defaultCwd}` }, results: [], ranAt: new Date().toISOString() };
+  if (Array.isArray(checks) && checks.length > 50) {
+    return { ok: false, error: { code: 'CHECK_TOO_MANY', message: '一次最多 50 条验收命令' }, results: [], ranAt };
+  }
+  // 预检：锁定文件执行前必须完整且哈希一致
+  let lockCheck = verifyLockedFiles(lockedFiles, workspaceRoot);
+  if (!lockCheck.ok) {
+    return { ok: false, error: { code: lockCheck.code, message: lockCheck.message, path: lockCheck.path, expected: lockCheck.expected, actual: lockCheck.actual }, results: [], ranAt };
   }
   const results = [];
-  if (Array.isArray(checks) && checks.length > 50) {
-    return { ok: false, error: { code: 'CHECK_TOO_MANY', message: '一次最多 50 条验收命令' }, results: [], ranAt: new Date().toISOString() };
-  }
   for (const raw of checks ?? []) {
     const check = normalizeCheck(raw);
+    let c;
     if (check.cwd) {
-      const c = resolve(defaultCwd, check.cwd);
-      if (c !== workspaceRoot && !c.startsWith(workspaceRoot + sep)) {
-        results.push({ name: check.name, command: check.command, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: 'cwd 越界', blocked: true, reason: 'CHECK_CWD_OUTSIDE_WORKSPACE' });
+      try {
+        c = realpathSync(resolve(defaultCwd, check.cwd));
+      } catch {
+        results.push({ name: check.name, command: check.command, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: 'cwd 不存在或不可访问', blocked: true, reason: 'CHECK_CWD_NOT_FOUND' });
+        if (opts.stopOnFirstFailure) break;
+        continue;
+      }
+      if (!under(c, workspaceRoot)) {
+        results.push({ name: check.name, command: check.command, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: '', stderrTail: 'cwd 越界（真实路径不在工作区内）', blocked: true, reason: 'CHECK_CWD_OUTSIDE_WORKSPACE' });
         if (opts.stopOnFirstFailure) break;
         continue;
       }
       check.cwd = c;
     } else check.cwd = defaultCwd;
-    const r = await runOne(check, { defaultCwd, timeoutMs, allowed });
+    // 每条命令执行前再验一次锁定文件，缩小「执行者先改脚本再跑验收」窗口
+    lockCheck = verifyLockedFiles(lockedFiles, workspaceRoot);
+    if (!lockCheck.ok) {
+      return { ok: false, error: { code: lockCheck.code, message: lockCheck.message, path: lockCheck.path, expected: lockCheck.expected, actual: lockCheck.actual }, results, ranAt };
+    }
+    const r = await runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal: workspaceRoot });
     results.push(r);
     if (!r.ok && opts.stopOnFirstFailure) break;
   }
-  const ok = results.length > 0 && results.every((r) => r.ok);
-  return { ok, results, ranAt: new Date().toISOString(), summary: `${results.filter((r) => r.ok).length}/${results.length} 项通过` };
+  // 收尾再验一次：防止验收过程中脚本/夹具被改写
+  lockCheck = verifyLockedFiles(lockedFiles, workspaceRoot);
+  if (!lockCheck.ok) {
+    return {
+      ok: false, error: { code: lockCheck.code === 'CHECK_LOCKED_FILE_TAMPERED' ? 'CHECK_LOCKED_FILE_CHANGED' : lockCheck.code, message: `验收执行期间锁定文件发生变化：${lockCheck.message}`, path: lockCheck.path, expected: lockCheck.expected, actual: lockCheck.actual },
+      results, ranAt,
+    };
+  }
+  const ok = results.length > 0 && results.every((r) => r.ok) && lockCheck.ok;
+  return { ok, results, ranAt, summary: `${results.filter((r) => r.ok).length}/${results.length} 项通过` };
 }

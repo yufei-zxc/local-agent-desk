@@ -483,6 +483,7 @@ async function startPanel(config, port) {
     // V2 阶段 1：成员仓库 / 职位系统落盘到 config 同目录，成员清单取 collab.json 原始 drivers（含已禁用）
     configDir: config.configDir ?? join(ROOT, 'config'),
     driverSpecs: config.drivers,
+    notifyChannels: config.notify?.channels ?? [],
     log: (entry) => {
       // 只打 entry.error 会把「没有 error 字段的告警」整条丢掉，
       // 例如 job-taskid-collision —— 传了 log 也等于没传（收敛复审 R8-A 的实质）。

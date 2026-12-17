@@ -35,12 +35,13 @@ import { TASK_STATUS } from '../protocol/task.mjs';
 import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
-import { GuiLock, SseHub, JobRegistry, dispatch, forwardEvent, listArtifacts, readArtifactFile, readArtifactRaw, readTaskDiff, rolePreferenceOfTask } from './workbench.mjs';
+import { GuiLock, GUI_KINDS, SseHub, JobRegistry, dispatch, forwardEvent, listArtifacts, readArtifactFile, readArtifactRaw, readTaskDiff, rolePreferenceOfTask } from './workbench.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
 import { AutoReviewer } from './autoReview.mjs';
+import { FeishuApprovalBridge } from '../notify/feishu-approval.mjs';
 import {
   RoomStore,
   RoomRunner,
@@ -110,16 +111,16 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/formation/engine/tasks', query: ['status', 'sessionId', 'memberId', 'limit'], desc: 'V2 任务引擎：任务列表（持久化在 sessions/.formation/tasks.json）' },
   { method: 'GET', path: '/api/formation/engine/task', query: ['id'], desc: 'V2 任务引擎：单个任务详情（状态、尝试次数、错误、历史）' },
   { method: 'GET', path: '/api/formation/engine/result', query: ['id', 'offset', 'limit'], desc: 'V2 任务引擎：取结果（摘要 + 分页正文 + 全文路径，防止大结果撑爆上下文）' },
-  { method: 'POST', path: '/api/formation/engine/cancel', body: ['id', 'by'], desc: 'V2 任务引擎：取消排队中/执行中的任务（终态返回 409）' },
-  { method: 'POST', path: '/api/formation/engine/retry', body: ['id', 'by'], desc: 'V2 任务引擎：重试失败/超时任务（不超过 maxAttempts）' },
+  { method: 'POST', path: '/api/formation/engine/cancel', body: ['id', 'expectedVersion'], desc: 'V2 任务引擎：取消排队中/执行中的任务（终态返回 409；by 由服务端固定为 local-operator，忽略请求体伪造；支持 expectedVersion 乐观锁）' },
+  { method: 'POST', path: '/api/formation/engine/retry', body: ['id', 'expectedVersion'], desc: 'V2 任务引擎：重试失败/超时任务（不超过 maxAttempts；支持 expectedVersion 乐观锁）' },
   { method: 'GET', path: '/api/formation/engine/stats', desc: 'V2 任务引擎：成员忙闲与队列长度（每成员 busy/runningTaskId/queued/waitingApproval）、求助上限配置' },
-  { method: 'POST', path: '/api/formation/engine/approve', body: ['id', 'decision', 'by', 'note'], desc: 'V2 阶段 4：人工审批等待中的任务（approve 入队执行 / reject 取消）；超时自动取消（APPROVAL_TIMEOUT），非 waiting_approval 返回 409' },
+  { method: 'POST', path: '/api/formation/engine/approve', body: ['id', 'decision', 'note', 'expectedVersion'], desc: 'V2 阶段 4：人工审批等待中的任务（approve 入队执行 / reject 取消）；by 由服务端固定为 local-operator 并记录 bindingDigest；支持 expectedVersion 乐观锁' },
   { method: 'GET', path: '/api/formation/workflows', query: ['sessionId', 'status', 'mode', 'limit'], desc: 'V2 阶段 4b/5：协作工作流列表（模式 A 中途求助 / B 聊天后派活 / C 先会议再执行 / D 开发-审查-返工），读取前先推进状态' },
-  { method: 'POST', path: '/api/formation/workflows', body: ['mode', 'sessionId', 'objective', 'config', 'requesterId'], desc: '创建并启动协作工作流：A/B 用 config.steps[]；C 用 config.meeting.members[]+question 后等待人工确认；D 用 config.executor/reviewer/maxReworks/prompt/checks（执行者≠审查者）' },
+  { method: 'POST', path: '/api/formation/workflows', body: ['mode', 'sessionId', 'objective', 'config', 'requesterId'], desc: '创建并启动协作工作流：A/B 用 config.steps[]；C 用 config.meeting.members[]+question 后等待人工确认；D 用 config.executor/reviewer/maxReworks/prompt/checks（执行者≠审查者）；config.lockedFiles 用于验收脚本哈希锁定' },
   { method: 'GET', path: '/api/formation/workflows/get', query: ['id'], desc: '获取单个工作流详情（节点、返工次数、机器验收结果、等待/失败原因）并推进状态' },
-  { method: 'POST', path: '/api/formation/workflows/confirm', body: ['id', 'approved', 'by', 'note', 'executionSteps'], desc: '模式 C 会议观点汇总后人工确认：approved=true 按 executionSteps 生成执行任务，false 停止工作流' },
-  { method: 'POST', path: '/api/formation/workflows/decide', body: ['id', 'action', 'by'], desc: '工作流等待用户决定时（如超过最大返工次数 MAX_REWORKS_REACHED）：action=continue 允许再返工一次，stop 停止' },
-  { method: 'POST', path: '/api/formation/machine-check', body: ['checks', 'cwd', 'timeoutMs'], desc: 'V2 阶段 5 机器验收：真正执行预定义测试命令（白名单命令、无 shell、cwd 限工作区、逐条超时），返回每项 exitCode/输出尾部/耗时与整体 ok' },
+  { method: 'POST', path: '/api/formation/workflows/confirm', body: ['id', 'approved', 'note', 'executionSteps', 'expectedVersion'], desc: '模式 C 会议观点汇总后人工确认：approved=true 按 executionSteps 生成执行任务，false 停止工作流；by 由服务端固定' },
+  { method: 'POST', path: '/api/formation/workflows/decide', body: ['id', 'action', 'expectedVersion'], desc: '工作流等待用户决定时（如超过最大返工次数 MAX_REWORKS_REACHED）：action=continue 允许再返工一次，stop 停止；by 由服务端固定' },
+  { method: 'POST', path: '/api/formation/machine-check', body: ['checks', 'cwd', 'timeoutMs', 'lockedFiles'], desc: 'V2 阶段 5 机器验收：白名单命令、无 shell、cwd realpath 限工作区、逐条超时；lockedFiles 在执行前后校验 SHA-256 防验收脚本被改动' },
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
   { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
   { method: 'GET', path: '/api/artifact', query: ['id', 'taskId', 'mode', 'raw', 'download'], desc: '读取任务产物：默认文本（256KB 截断）；raw=1 返回原始字节（图片/PDF 内联，其余附件），download=1 强制附件；mode=diff 时返回该任务改动相对 git HEAD 的统一 diff（非 git 目录明确返回无基线）' },
@@ -721,23 +722,43 @@ export function createPanelServer(opts) {
       taskId: task.taskId, title: task.title, brief, outputPath,
       acceptance: { minBytes: 1 }, deadlineMs: task.timeoutMs, requiredCapabilities: [],
     };
-    const handle = await driver.assign(driverTask);
-    if (signal?.aborted) { try { await driver.abort(handle); } catch { /* ignore */ } }
-    const poll = await waitForResult(driver, handle, {
-      timeoutMs: task.timeoutMs, intervalMs: 200,
-      onTick: () => { if (signal?.aborted) { try { driver.abort(handle); } catch { /* ignore */ } } },
-    });
-    if (normalizeDriverStatus(poll?.status) !== 'done') {
-      throw new EngineError(poll?.message ?? '成员执行失败', { status: 502, code: 'MEMBER_FAILED' });
+    // V2.2：GUI 成员派单必须与工作台共用全局桌面锁，跨进程互斥
+    let guiLockHeld = false;
+    const lockSid = `engine:${task.taskId}`;
+    if (GUI_KINDS.has(driver.kind) && lock) {
+      const deadline = Date.now() + Math.min(Number(task.timeoutMs) || 60000, 120000);
+      for (;;) {
+        if (signal?.aborted) throw new EngineError('任务已取消（等待 GUI 锁期间）', { status: 409, code: 'TASK_CANCELLED' });
+        const acq = lock.acquire({ driverId: driver.id, sessionId: lockSid });
+        if (acq.ok) { guiLockHeld = true; break; }
+        if (Date.now() >= deadline) {
+          throw new EngineError(`桌面 GUI 正被 ${acq.blockedBy} 占用（session=${acq.sessionId ?? '-'}），等待超时`, { status: 409, code: 'GUI_LOCK_BUSY' });
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
     }
-    let artifactText = '';
-    const artifactPath = poll?.artifactPath ?? outputPath;
-    try { artifactText = readFileSync(artifactPath, 'utf8'); } catch { /* 无产物也可以返回聊天文本 */ }
-    const text = String(poll?.text ?? poll?.message ?? '').trim();
-    const output = [text, artifactText].filter(Boolean).join('\n\n---\n\n') || '（成员未返回内容）';
-    return { output, artifacts: [artifactPath], meta: { driverId: driver.id, elapsedMs: poll?.elapsedMs ?? null } };
+    try {
+      const handle = await driver.assign(driverTask);
+      if (signal?.aborted) { try { await driver.abort(handle); } catch { /* ignore */ } }
+      const poll = await waitForResult(driver, handle, {
+        timeoutMs: task.timeoutMs, intervalMs: 200,
+        onTick: () => { if (signal?.aborted) { try { driver.abort(handle); } catch { /* ignore */ } } },
+      });
+      if (normalizeDriverStatus(poll?.status) !== 'done') {
+        throw new EngineError(poll?.message ?? '成员执行失败', { status: 502, code: 'MEMBER_FAILED' });
+      }
+      let artifactText = '';
+      const artifactPath = poll?.artifactPath ?? outputPath;
+      try { artifactText = readFileSync(artifactPath, 'utf8'); } catch { /* 无产物也可以返回聊天文本 */ }
+      const text = String(poll?.text ?? poll?.message ?? '').trim();
+      const output = [text, artifactText].filter(Boolean).join('\n\n---\n\n') || '（成员未返回内容）';
+      return { output, artifacts: [artifactPath], meta: { driverId: driver.id, elapsedMs: poll?.elapsedMs ?? null } };
+    } finally {
+      if (guiLockHeld) { try { lock.release(lockSid); } catch { /* ignore */ } }
+    }
   }
 
+  let feishuApprovals = null;
   const taskEngine = new TaskEngine({
     path: opts.enginePath ?? join(sessionsRoot, '.formation', 'tasks.json'),
     dispatcher: dispatchEngineTask,
@@ -748,6 +769,12 @@ export function createPanelServer(opts) {
     onEvent: (ev) => {
       try { hub.broadcast('formation.task', ev); } catch { /* SSE 失败不影响任务 */ }
       try { workflowManager?.tick().catch(() => {}); } catch { /* 工作流推进失败不影响任务 */ }
+      if (ev.type === 'task.approval_requested') {
+        try {
+          const task = taskEngine.get(ev.taskId);
+          if (task) Promise.resolve(feishuApprovals?.request(task)).catch((error) => log({ at: new Date().toISOString(), action: 'feishu-approval-request-failed', taskId: ev.taskId, error: error?.message ?? String(error) }));
+        } catch { /* 飞书通知失败不影响审批任务创建 */ }
+      }
       if (ev.type === 'task.transition' && ['failed', 'timeout'].includes(ev.to)) {
         try {
           Promise.resolve(controller.notifier?.send?.({
@@ -764,6 +791,14 @@ export function createPanelServer(opts) {
   const driverSpecs = Array.isArray(opts.driverSpecs)
     ? opts.driverSpecs
     : controller.drivers.map((d) => ({ id: d.id, kind: d.kind, cost: d.cost, capabilities: d.capabilities ?? {}, enabled: true }));
+  // V2.2 审批身份（B 方案）：notify.channels 里 enabled 的 feishu 通道启用消息确认码审批
+  feishuApprovals = new FeishuApprovalBridge({
+    engine: taskEngine,
+    channels: opts.notifyChannels ?? [],
+    log,
+    ...(opts.feishuApprovalRunner ? { runCli: opts.feishuApprovalRunner } : {}),
+  });
+  feishuApprovals.start();
   /** 本进程内真实探活成功过的最近时间（ISO），只增不编。 */
   const lastConnectedAt = new Map();
 
@@ -1484,8 +1519,9 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       const id = String(body.id ?? body.taskId ?? '').trim();
       if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
-      const r = taskEngine.approve(id, { decision: body.decision, by: body.by || 'user', note: body.note ?? null });
-      log({ at: new Date().toISOString(), action: 'engine-approve', taskId: id, approved: r.approved, by: body.by || 'user' });
+      const actor = 'local-operator';
+      const r = taskEngine.approve(id, { decision: body.decision, by: actor, note: body.note ?? null, expectedVersion: body.expectedVersion });
+      log({ at: new Date().toISOString(), action: 'engine-approve', taskId: id, approved: r.approved, by: actor, ...(body.by !== undefined ? { claimedBy: String(body.by).slice(0, 120) } : {}) });
       return sendJson(res, 200, { ok: true, ...r });
     }
     if (req.method === 'POST' && pathname === '/api/formation/engine/ask') {
@@ -1524,14 +1560,15 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       const id = String(body.id ?? body.taskId ?? '').trim();
       if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
-      const r = taskEngine.cancel(id, { by: body.by || 'panel' });
+      const actor = 'local-operator';
+      const r = taskEngine.cancel(id, { by: actor, expectedVersion: body.expectedVersion });
       return sendJson(res, 200, { ok: true, ...r });
     }
     if (req.method === 'POST' && pathname === '/api/formation/engine/retry') {
       const body = await readBody(req);
       const id = String(body.id ?? body.taskId ?? '').trim();
       if (!id) return sendJson(res, 400, { error: '任务 id 必填', field: 'id' });
-      const r = taskEngine.retry(id, { by: body.by || 'panel' });
+      const r = taskEngine.retry(id, { by: 'local-operator', expectedVersion: body.expectedVersion });
       return sendJson(res, 200, { ok: true, ...r });
     }
 
@@ -1556,19 +1593,19 @@ export function createPanelServer(opts) {
     }
     if (req.method === 'POST' && pathname === '/api/formation/workflows/confirm') {
       const body = await readBody(req);
-      const wf = workflowManager.confirm(String(body.id ?? body.workflowId ?? '').trim(), { approved: typeof body.approved === 'boolean' ? body.approved : undefined, by: body.by || 'user', note: body.note ?? null, executionSteps: body.executionSteps });
+      const wf = workflowManager.confirm(String(body.id ?? body.workflowId ?? '').trim(), { approved: typeof body.approved === 'boolean' ? body.approved : undefined, by: 'local-operator', note: body.note ?? null, executionSteps: body.executionSteps, expectedVersion: body.expectedVersion });
       log({ at: new Date().toISOString(), action: 'workflow-confirmed', workflowId: wf.workflowId, approved: Boolean(body.approved) });
       return sendJson(res, 200, { ok: true, workflow: wf });
     }
     if (req.method === 'POST' && pathname === '/api/formation/workflows/decide') {
       const body = await readBody(req);
-      const r = workflowManager.decide(String(body.id ?? body.workflowId ?? '').trim(), { action: body.action, by: body.by || 'user' });
+      const r = workflowManager.decide(String(body.id ?? body.workflowId ?? '').trim(), { action: body.action, by: 'local-operator', expectedVersion: body.expectedVersion });
       log({ at: new Date().toISOString(), action: 'workflow-decided', workflowId: r.workflow.workflowId, decision: body.action });
       return sendJson(res, 200, { ok: true, ...r });
     }
     if (req.method === 'POST' && pathname === '/api/formation/machine-check') {
       const body = await readBody(req);
-      const checkRes = await runMachineChecks(body.checks ?? [], { cwd: body.cwd || workspaceRoot, workspaceRoot, timeoutMs: body.timeoutMs });
+      const checkRes = await runMachineChecks(body.checks ?? [], { cwd: body.cwd || workspaceRoot, workspaceRoot, timeoutMs: body.timeoutMs, lockedFiles: body.lockedFiles });
       log({ at: new Date().toISOString(), action: 'machine-check', count: Array.isArray(body.checks) ? body.checks.length : 0, ok: checkRes.ok, commands: (body.checks ?? []).map((c) => (typeof c === 'string' ? c : c?.command)).slice(0, 10) });
       return sendJson(res, 200, { ok: true, check: checkRes });
     }
@@ -2044,6 +2081,7 @@ export function createPanelServer(opts) {
     },
     close() {
       return new Promise((ok) => {
+        try { feishuApprovals?.close(); } catch { /* ignore */ }
         hub.close();
         lock.releaseProcess();
         server.close(() => ok());

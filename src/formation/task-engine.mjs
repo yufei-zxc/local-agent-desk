@@ -16,7 +16,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
 
 export const ENGINE_STATUS = Object.freeze({
   QUEUED: 'queued',
@@ -97,12 +97,13 @@ export class TaskEngine {
     let changed = false;
     for (const t of this.tasks.values()) {
       if (t.status === ENGINE_STATUS.RUNNING) {
+        t.version = (Number(t.version) || 1) + 1;
         t.status = ENGINE_STATUS.FAILED;
         t.finishedAt = nowIso();
         t.updatedAt = t.finishedAt;
         t.error = { code: 'ENGINE_RESTARTED', message: '工作台重启时该任务正在执行，已标记失败，可重试' };
         t.history = t.history ?? [];
-        t.history.push({ at: t.updatedAt, from: ENGINE_STATUS.RUNNING, to: ENGINE_STATUS.FAILED, by: 'engine', note: 'recovered-after-restart' });
+        t.history.push({ at: t.updatedAt, from: ENGINE_STATUS.RUNNING, to: ENGINE_STATUS.FAILED, by: 'engine', note: 'recovered-after-restart', version: t.version });
         changed = true;
       }
     }
@@ -121,6 +122,18 @@ export class TaskEngine {
       mkdirSync(dirname(this.auditPath), { recursive: true });
       appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), ...event }) + '\n', 'utf8');
     } catch { /* 审计失败不影响主流程 */ }
+  }
+
+  /** 生成审批确认码：6 位大写字母数字（去掉易混淆的 0/O/1/I），当前待审批任务内不重复。 */
+  #newApprovalNonce() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (;;) {
+      const bytes = randomBytes(6);
+      let code = '';
+      for (let i = 0; i < 6; i++) code += alphabet[bytes[i] % alphabet.length];
+      const clash = [...this.tasks.values()].some((t) => t.status === ENGINE_STATUS.WAITING_APPROVAL && t.approval?.nonce === code);
+      if (!clash) return code;
+    }
   }
 
   /* ---------------- 查询 ---------------- */
@@ -191,8 +204,12 @@ export class TaskEngine {
     const approvalTimeout = Number(input.approvalTimeoutMs) > 0 ? Number(input.approvalTimeoutMs) : this.approvalTimeoutMs;
     const at = nowIso();
     const initialStatus = requiresApproval ? ENGINE_STATUS.WAITING_APPROVAL : ENGINE_STATUS.QUEUED;
+    const taskId = `ft-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
+    const promptSha256 = createHash('sha256').update(`${prompt.slice(0, 20000)}\n${targetMemberId}`).digest('hex');
+    const approvalNonce = requiresApproval ? this.#newApprovalNonce() : null;
     const task = {
-      taskId: `ft-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`,
+      taskId,
+      version: 1,
       idempotencyKey,
       requesterId: String(input.requesterId ?? 'unknown').slice(0, 120),
       sessionId: input.sessionId ? String(input.sessionId).slice(0, 80) : null,
@@ -202,9 +219,10 @@ export class TaskEngine {
       helpDepth,
       chain,
       requiresApproval,
-      approval: requiresApproval ? { status: 'pending', requestedAt: at, decidedAt: null, expiresAt: new Date(Date.now() + approvalTimeout).toISOString(), by: null, note: null } : null,
+      approval: requiresApproval ? { status: 'pending', requestedAt: at, decidedAt: null, expiresAt: new Date(Date.now() + approvalTimeout).toISOString(), by: null, note: null, nonce: approvalNonce, binding: { taskId, targetMemberId, promptSha256, nonce: approvalNonce } } : null,
       title,
       prompt: prompt.slice(0, 20000),
+      promptSha256,
       context: input.context != null ? asText(input.context).slice(0, 20000) : null,
       status: initialStatus,
       attempts: 0,
@@ -216,7 +234,7 @@ export class TaskEngine {
       finishedAt: null,
       error: null,
       result: null,
-      history: [{ at, from: null, to: initialStatus, by: task_actor(input) }],
+      history: [{ at, from: null, to: initialStatus, by: task_actor(input), version: 1 }],
     };
     task.rootTaskId = rootTaskId ?? task.taskId;
     this.tasks.set(task.taskId, task);
@@ -227,18 +245,37 @@ export class TaskEngine {
       this.timers.add(t);
     }
     this.#persist();
-    this.#audit({ action: 'ask', taskId: task.taskId, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, helpDepth, requiresApproval });
+    this.#audit({ action: 'ask', taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, helpDepth, requiresApproval, promptSha256 });
+    if (initialStatus === ENGINE_STATUS.WAITING_APPROVAL) {
+      try {
+        this.onEvent?.({
+          type: 'task.approval_requested', taskId: task.taskId, title: task.title,
+          requesterId: task.requesterId, targetMemberId: task.targetMemberId, sessionId: task.sessionId,
+          expiresAt: task.approval?.expiresAt ?? null,
+        });
+      } catch { /* 审批通知失败不影响任务创建 */ }
+    }
     if (initialStatus === ENGINE_STATUS.QUEUED) this.#schedule();
     return { task: clone(task), deduplicated: false };
   }
 
   /* ---------------- 状态迁移 ---------------- */
+  #assertVersion(task, expectedVersion) {
+    if (expectedVersion === undefined || expectedVersion === null) return;
+    const cur = Number(task.version) || 1;
+    if (Number(expectedVersion) !== cur) {
+      throw new EngineError(`任务版本冲突：期望 ${expectedVersion}，当前 ${cur}`, { status: 409, code: 'VERSION_CONFLICT', field: 'expectedVersion' });
+    }
+  }
+
   #transition(task, to, { by = 'engine', note = null, error = null, result = undefined } = {}) {
     const from = task.status;
     if (!(TRANSITIONS[from] ?? []).includes(to)) {
       throw new EngineError(`非法状态迁移：${from} → ${to}`, { status: 409, code: 'BAD_TRANSITION' });
     }
     const at = nowIso();
+    const fromVersion = Number(task.version) || 1;
+    task.version = fromVersion + 1;
     task.status = to;
     task.updatedAt = at;
     if (to === ENGINE_STATUS.RUNNING) task.startedAt = at;
@@ -246,9 +283,14 @@ export class TaskEngine {
     if (error !== null) task.error = error;
     if (result !== undefined) task.result = result;
     task.history = task.history ?? [];
-    task.history.push({ at, from, to, by, note });
+    task.history.push({ at, from, to, by, note, version: task.version });
     this.#persist();
-    this.#audit({ action: 'transition', taskId: task.taskId, from, to, by, note, error: error?.code ?? null });
+    this.#audit({
+      action: 'transition', taskId: task.taskId, version: task.version, fromVersion, from, to, by, note,
+      error: error?.code ?? null, requesterId: task.requesterId, targetMemberId: task.targetMemberId,
+      sessionId: task.sessionId, parentTaskId: task.parentTaskId ?? null, rootTaskId: task.rootTaskId ?? null,
+      helpDepth: task.helpDepth ?? 0, attempts: task.attempts ?? 0, approvalStatus: task.approval?.status ?? null,
+    });
     if (this.onEvent) {
       try { this.onEvent({ type: 'task.transition', taskId: task.taskId, from, to, by, error: error?.code ?? null, targetMemberId: task.targetMemberId, sessionId: task.sessionId, title: task.title }); } catch { /* 事件回调失败不影响状态机 */ }
     }
@@ -340,34 +382,72 @@ export class TaskEngine {
     };
   }
 
+  #cancelDescendants(parentId, { by = 'requester', note = null } = {}) {
+    const done = [];
+    const kids = [...this.tasks.values()].filter((t) => t.parentTaskId === parentId);
+    for (const kid of kids) {
+      if (TERMINAL_STATUSES.has(kid.status)) {
+        if (kid.status === ENGINE_STATUS.CANCELLED) done.push(...this.#cancelDescendants(kid.taskId, { by, note }));
+        continue;
+      }
+      try {
+        if (kid.status === ENGINE_STATUS.WAITING_APPROVAL) {
+          if (kid.approval) kid.approval = { ...kid.approval, status: 'cancelled', decidedAt: nowIso(), by };
+          this.#transition(kid, ENGINE_STATUS.CANCELLED, { by, note: note || 'parent cancelled' });
+          done.push(kid.taskId);
+        } else if (kid.status === ENGINE_STATUS.QUEUED) {
+          this.queue = this.queue.filter((id) => id !== kid.taskId);
+          this.#transition(kid, ENGINE_STATUS.CANCELLED, { by, note: note || 'parent cancelled' });
+          done.push(kid.taskId);
+        } else if (kid.status === ENGINE_STATUS.RUNNING) {
+          kid.cancelRequested = true;
+          const entry = this.running.get(kid.taskId);
+          try { entry?.controller.abort(); } catch { /* ignore */ }
+          try { entry?.cancel('父任务已取消'); } catch { /* ignore */ }
+          done.push(kid.taskId);
+        }
+        done.push(...this.#cancelDescendants(kid.taskId, { by, note }));
+      } catch { /* 单个子任务取消失败不阻塞其余 */ }
+    }
+    return done;
+  }
+
   /* ---------------- 取消 / 重试 ---------------- */
-  cancel(taskId, { by = 'requester' } = {}) {
+  cancel(taskId, { by = 'requester', note = null, expectedVersion } = {}) {
     const task = this.tasks.get(String(taskId ?? ''));
     if (!task) throw new EngineError(`任务不存在：${taskId}`, { status: 404, code: 'TASK_NOT_FOUND', field: 'taskId' });
-    if (task.status === ENGINE_STATUS.CANCELLED) return { task: this.get(task.taskId), changed: false };
+    this.#assertVersion(task, expectedVersion);
+    if (task.status === ENGINE_STATUS.CANCELLED) {
+      const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || 'parent cancelled' });
+      return { task: this.get(task.taskId), changed: false, ...(cascaded.length ? { cascaded } : {}) };
+    }
     if (task.status === ENGINE_STATUS.WAITING_APPROVAL) {
       if (task.approval) task.approval = { ...task.approval, status: 'cancelled', decidedAt: nowIso(), by };
-      this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: 'cancelled while waiting approval' });
-      return { task: this.get(task.taskId), changed: true };
+      this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: note || 'cancelled while waiting approval' });
+      const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || 'parent cancelled' });
+      return { task: this.get(task.taskId), changed: true, ...(cascaded.length ? { cascaded } : {}) };
     }
     if (task.status === ENGINE_STATUS.QUEUED) {
       this.queue = this.queue.filter((id) => id !== task.taskId);
-      this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: 'cancelled while queued' });
-      return { task: this.get(task.taskId), changed: true };
+      this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: note || 'cancelled while queued' });
+      const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || 'parent cancelled' });
+      return { task: this.get(task.taskId), changed: true, ...(cascaded.length ? { cascaded } : {}) };
     }
     if (task.status === ENGINE_STATUS.RUNNING) {
       task.cancelRequested = true;
       const entry = this.running.get(task.taskId);
       try { entry?.controller.abort(); } catch { /* ignore */ }
       try { entry?.cancel('任务被取消'); } catch { /* ignore */ }
-      return { task: this.get(task.taskId), changed: true, note: '取消请求已发出' };
+      const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || 'parent cancelled' });
+      return { task: this.get(task.taskId), changed: true, note: '取消请求已发出', ...(cascaded.length ? { cascaded } : {}) };
     }
     throw new EngineError(`任务已是终态（${task.status}），不能取消`, { status: 409, code: 'ALREADY_TERMINAL', field: 'taskId' });
   }
 
-  retry(taskId, { by = 'requester' } = {}) {
+  retry(taskId, { by = 'requester', expectedVersion } = {}) {
     const task = this.tasks.get(String(taskId ?? ''));
     if (!task) throw new EngineError(`任务不存在：${taskId}`, { status: 404, code: 'TASK_NOT_FOUND', field: 'taskId' });
+    this.#assertVersion(task, expectedVersion);
     if (!RETRYABLE.has(task.status)) throw new EngineError(`只有失败/超时的任务可以重试（当前 ${task.status}）`, { status: 409, code: 'NOT_RETRYABLE', field: 'taskId' });
     if (task.attempts >= task.maxAttempts) throw new EngineError(`已达到最大尝试次数（${task.maxAttempts}）`, { status: 409, code: 'MAX_ATTEMPTS', field: 'taskId' });
     this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}` });
@@ -396,14 +476,21 @@ export class TaskEngine {
   }
 
   /** 人工审批：approve → 进入队列执行；reject → 取消（APPROVAL_REJECTED） */
-  approve(taskId, { decision, by = 'user', note = null } = {}) {
+  approve(taskId, { decision, by = 'user', note = null, expectedVersion } = {}) {
     this.expireApprovals();
     const task = this.tasks.get(String(taskId ?? ''));
     if (!task) throw new EngineError(`任务不存在：${taskId}`, { status: 404, code: 'TASK_NOT_FOUND', field: 'taskId' });
+    this.#assertVersion(task, expectedVersion);
     if (task.status !== ENGINE_STATUS.WAITING_APPROVAL) throw new EngineError(`任务不在等待批准状态（当前 ${task.status}）`, { status: 409, code: 'NOT_WAITING_APPROVAL', field: 'taskId' });
+    // 防自审自批：发起者不能审批自己发起的任务
+    if (by && task.requesterId && String(by) === String(task.requesterId)) {
+      throw new EngineError('发起者不能审批自己发起的任务', { status: 409, code: 'SELF_APPROVAL_FORBIDDEN', field: 'by' });
+    }
     const at = nowIso();
+    const binding = task.approval?.binding ?? null;
+    const digest = (kind) => (binding ? createHash('sha256').update(JSON.stringify({ ...binding, kind, by: String(by ?? ''), note: String(note ?? ''), at })).digest('hex') : null);
     if (decision === 'approve' || decision === true || decision === 'approved') {
-      task.approval = { ...(task.approval || {}), status: 'approved', decidedAt: at, by, note };
+      task.approval = { ...(task.approval || {}), status: 'approved', decidedAt: at, by, note, bindingDigest: digest('approve') };
       this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: 'approved' });
       this.queue.push(task.taskId);
       this.#persist();
@@ -411,11 +498,31 @@ export class TaskEngine {
       return { task: this.get(task.taskId), approved: true };
     }
     if (decision === 'reject' || decision === false || decision === 'rejected') {
-      task.approval = { ...(task.approval || {}), status: 'rejected', decidedAt: at, by, note };
+      task.approval = { ...(task.approval || {}), status: 'rejected', decidedAt: at, by, note, bindingDigest: digest('reject') };
       this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: 'rejected', error: { code: 'APPROVAL_REJECTED', message: note || '人工审批拒绝，任务已取消' } });
       return { task: this.get(task.taskId), approved: false };
     }
     throw new EngineError('decision 只能是 approve 或 reject', { status: 400, code: 'BAD_DECISION', field: 'decision' });
+  }
+
+  /**
+   * 记录审批通知/确认通道的投递元数据（不改变任务状态与 version）。
+   * 供飞书消息确认码等外部通道在任务对象上留下可追溯记录。
+   */
+  recordApprovalChannel(taskId, info = {}) {
+    const task = this.tasks.get(String(taskId ?? ''));
+    if (!task || !task.approval) return null;
+    const allowed = ['channel', 'status', 'messageId', 'chatId', 'sentAt', 'error', 'decision', 'confirmedBy', 'confirmMessageId', 'confirmedAt'];
+    const patch = {};
+    for (const k of allowed) {
+      if (info[k] !== undefined && info[k] !== null) patch[k] = String(info[k]).slice(0, 300);
+    }
+    if (!patch.channel) patch.channel = 'feishu';
+    task.approval.feishu = { ...(task.approval.feishu ?? {}), ...patch };
+    task.updatedAt = nowIso();
+    this.#persist();
+    this.#audit({ action: 'approval.notify', taskId: task.taskId, ...patch });
+    return this.get(task.taskId);
   }
 
   /** 成员忙闲与队列长度（阶段 4 成员排队/忙闲检测） */

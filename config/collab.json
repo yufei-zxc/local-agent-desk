@@ -27,6 +27,14 @@
         "$comment": "启用前把 enabled 改 true，并设 WECOM_WEBHOOK_URL；mentionOnApproval 填企业微信 userid，收到待批准通知时 @ 到人。",
         "mentionOnApproval": [],
         "timeoutMs": 8000
+      },
+      {
+        "type": "feishu",
+        "enabled": true,
+        "$comment": "V2.2 审批身份 B 方案：任务待批准时用飞书消息发确认码，轮询回复「同意/拒绝 + 确认码」。不填 userId/chatId 时用 lark-cli 当前用户给自己发；不填 approverOpenIds 时只认当前用户自己的 open_id。cliPath 为本机路径，换机器按实际改。",
+        "cliPath": "C:\\Users\\Lenovo\\AppData\\Local\\Doubao\\User Data\\Profile 3\\sandbox_envs_dir\\envs\\da251367-9cc5-4471-9ece-d7695f2f37f2\\override_dlcs\\lark-cli.exe",
+        "pollIntervalMs": 3000,
+        "timeoutMs": 15000
       }
     ]
   },

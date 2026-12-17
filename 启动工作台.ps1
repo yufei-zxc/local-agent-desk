@@ -16,7 +16,7 @@
 #    只是被再调用一次」也会多开一个网页。自动化里反复重启就会攒出一堆标签页。
 #    现在加 -NoBrowser：脚本化调用一律带上，双击（不带参数）行为不变，照常开页。
 
-param([switch]$NoBrowser, [switch]$WriteUrl)
+param([switch]$Restart, [switch]$NoBrowser, [switch]$WriteUrl)
 
 $ErrorActionPreference = 'Continue'
 $root     = 'C:\Users\Lenovo\.dsh\agent-collab'
@@ -41,6 +41,28 @@ function Write-Log($msg) {
 # 代理实测（20:20）：wscript 以最小化样式启动（复刻 .lnk 的 WindowStyle=7）后
 # sh.Run "charmap.exe", 1, False，冷启动的子窗口 IsWindowVisible=True —— 继承链确实在 .vbs 这层断掉。
 $script:UrlFile = Join-Path $root 'workbench-url.txt'
+
+# ---- 2026-12-17：双击并发保护 ----
+# 用户连点桌面图标时，多个 VBS/ps1 同时进入「停旧面板 → 起新面板」，
+# 会互相抢端口、互删 url 文件，甚至起出 7788+7789 两个面板（实测 20:51）。
+# 用命名互斥量把启动器串行化：第一个正常执行重启；后续并发者等它结束后
+# 不再重复重启，只负责确认面板在线并打开页面。
+$script:IsDuplicateLaunch = $false
+$script:LauncherMutex = New-Object System.Threading.Mutex($false, 'AgentCollabWorkbenchLauncher')
+$script:GotMutex = $false
+try { $script:GotMutex = $script:LauncherMutex.WaitOne(0) } catch { $script:GotMutex = $true }
+if (-not $script:GotMutex) {
+  Write-Log 'launcher duplicate: waiting for active launcher'
+  try { $script:GotMutex = $script:LauncherMutex.WaitOne(45000) } catch { $script:GotMutex = $true }
+  if (-not $script:GotMutex) {
+    Write-Log 'launcher duplicate: wait timeout'
+    exit 1
+  }
+  $script:IsDuplicateLaunch = $true
+  Write-Log 'launcher duplicate: acquired, skip restart'
+}
+# 拿到锁后清掉上一次的地址：重启失败时 VBS 不会误开旧页面。
+try { if (Test-Path -LiteralPath $script:UrlFile) { Remove-Item -LiteralPath $script:UrlFile -Force -ErrorAction SilentlyContinue } } catch { }
 
 function Write-UrlFile([string]$Url) {
   try {
@@ -138,6 +160,37 @@ function Resolve-Node {
   return $null
 }
 
+function Stop-PanelForRestart {
+  $stopped = 0
+  for ($p = $basePort; $p -lt ($basePort + 10); $p++) {
+    if (-not (Test-PortOpen $p)) { continue }
+    $h = Get-PanelHealth $p
+    if (-not $h) { continue }
+    $procId = 0
+    if ($h.PSObject.Properties['pid'] -and $h.pid) { [void][int]::TryParse([string]$h.pid, [ref]$procId) }
+    if ($procId -le 0) { continue }
+    $cmd = ''
+    try { $cmd = [string](Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).CommandLine } catch { }
+    if ($cmd -notmatch 'cli\.mjs' -or $cmd -notmatch 'panel') {
+      Write-Host "  [跳过] 端口 $p 的进程 $procId 不像工作台面板，不结束：$cmd" -ForegroundColor Yellow
+      Write-Log "restart skip non-panel port=$p pid=$procId"
+      continue
+    }
+    try {
+      Stop-Process -Id $procId -Force -ErrorAction Stop
+      $stopped++
+      Write-Host "  已结束旧面板（端口 $p，pid $procId）" -ForegroundColor Gray
+      Write-Log "restart stop pid=$procId port=$p"
+    } catch {
+      Write-Host "  [错误] 结束旧面板失败 pid=$procId：$($_.Exception.Message)" -ForegroundColor Red
+      Write-Log "restart stop failed pid=$procId err=$($_.Exception.Message)"
+    }
+    $waited = 0
+    while ((Test-PortOpen $p) -and $waited -lt 20) { Start-Sleep -Milliseconds 250; $waited++ }
+  }
+  return $stopped
+}
+
 # ⚠️ 2026-12-08 修：这行原来裸调 Clear-Host。在没有控制台句柄的环境里（WMI 起的隐藏进程、
 #    看护器用 -File 调用、任何无窗口宿主）它会抛
 #      Exception setting "CursorPosition": "句柄无效。"
@@ -156,6 +209,21 @@ if (-not (Test-Path -LiteralPath $root)) {
   Write-Log 'project root missing'
   Start-Sleep -Seconds 20
   exit 1
+}
+
+if ($Restart -and -not $script:IsDuplicateLaunch) {
+  Write-Host ''
+  Write-Host '  重启模式：先结束已在跑的面板，再起新进程…' -ForegroundColor Gray
+  $stopped = Stop-PanelForRestart
+  Write-Log "restart requested stopped=$stopped"
+  $still = Find-PanelPort -Confirm
+  if ($still) {
+    Write-Host "  [失败] 端口 $still 仍有面板在跑，重启未完成（未另启新实例）。" -ForegroundColor Red
+    Write-Log "restart aborted port=$still still alive"
+    exit 1
+  }
+} elseif ($Restart -and $script:IsDuplicateLaunch) {
+  Write-Log 'restart skipped for duplicate launcher'
 }
 
 $port = Find-PanelPort -Confirm
@@ -235,7 +303,7 @@ if ($WriteUrl) {
   # 由 .vbs 开页（推荐路径）。本脚本被 SW_HIDE 拉起，自己开页会继承隐藏标记，
   # 所以只把地址落盘，交给 GUI 宿主的 wscript 去开。
   Write-Host "  面板地址 $openUrl（交给 .vbs 开页）" -ForegroundColor Cyan
-  [void](Write-UrlFile $openUrl)
+  if (-not (Write-UrlFile $openUrl)) { exit 1 }
 } elseif ($NoBrowser) {
   Write-Host "  面板地址 $url（本次按 -NoBrowser 跳过开页）" -ForegroundColor Cyan
   Write-Log "browser skipped (-NoBrowser) $url"
@@ -269,4 +337,5 @@ try {
 Write-Host ''
 Write-Host '  面板在后台无窗口运行：没有黑窗口可误关，关浏览器不影响它。' -ForegroundColor DarkGray
 Start-Sleep -Seconds 1
+try { $script:LauncherMutex.ReleaseMutex() } catch { }
 exit 0

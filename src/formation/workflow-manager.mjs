@@ -90,6 +90,7 @@ export class WorkflowManager {
     const at = nowIso();
     const wf = {
       workflowId: `wf-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`,
+      version: 1,
       mode,
       sessionId: input.sessionId ? String(input.sessionId).slice(0, 80) : null,
       objective,
@@ -353,7 +354,7 @@ export class WorkflowManager {
       wf.updatedAt = nowIso(); this.#persist(); return;
     }
     if (Array.isArray(wf.config.checks) && wf.config.checks.length) {
-      const res = await this.checksRunner(wf.config.checks, { cwd: wf.config.cwd ?? this.workspaceRoot, workspaceRoot: this.workspaceRoot, timeoutMs: wf.config.checkTimeoutMs });
+      const res = await this.checksRunner(wf.config.checks, { cwd: wf.config.cwd ?? this.workspaceRoot, workspaceRoot: this.workspaceRoot, timeoutMs: wf.config.checkTimeoutMs, lockedFiles: wf.config.lockedFiles });
       wf.checks = res;
       latest.checksOk = Boolean(res.ok);
       if (!res.ok) {
@@ -396,14 +397,24 @@ export class WorkflowManager {
     }
   }
 
-  confirm(id, { approved, by = 'user', note = null, executionSteps = null } = {}) {
+  #assertVersion(wf, expectedVersion) {
+    if (expectedVersion === undefined || expectedVersion === null) return;
+    const cur = Number(wf.version) || 1;
+    if (Number(expectedVersion) !== cur) {
+      throw new WorkflowError(`工作流版本冲突：期望 ${expectedVersion}，当前 ${cur}`, { status: 409, code: 'VERSION_CONFLICT', field: 'expectedVersion' });
+    }
+  }
+
+  confirm(id, { approved, by = 'user', note = null, executionSteps = null, expectedVersion } = {}) {
     const wf = this.workflows.get(String(id ?? ''));
     if (!wf) throw new WorkflowError(`工作流不存在：${id}`, { status: 404, code: 'WORKFLOW_NOT_FOUND', field: 'id' });
+    this.#assertVersion(wf, expectedVersion);
     if (wf.mode !== 'C' || wf.status !== 'awaiting_confirm') throw new WorkflowError(`当前状态不能确认（status=${wf.status}）`, { status: 409, code: 'NOT_AWAITING_CONFIRM' });
     // WorkBuddy P1-7：approved 必须显式传布尔值，缺省不再默认「拒绝」
     if (typeof approved !== 'boolean') throw new WorkflowError('approved 必填（true 确认执行 / false 拒绝）', { field: 'approved', code: 'MISSING_APPROVAL_DECISION' });
     const at = nowIso();
     if (!approved) {
+      wf.version = (Number(wf.version) || 1) + 1;
       wf.status = 'stopped'; wf.awaitingReason = null; wf.stopReason = 'REJECTED_BY_USER';
       wf.confirmed = { approved: false, by, note, at };
       wf.updatedAt = at; this.#persist();
@@ -424,6 +435,7 @@ export class WorkflowManager {
       throw new WorkflowError(`创建执行任务失败，已回滚：${e.message}`, { status: 400, code: e.code || 'NODE_CREATE_FAILED' });
     }
     void created;
+    wf.version = (Number(wf.version) || 1) + 1;
     wf.phase = 'execute';
     wf.status = 'running';
     wf.confirmed = { approved: true, by, note, at };
@@ -432,12 +444,14 @@ export class WorkflowManager {
     return clone(wf);
   }
 
-  decide(id, { action, by = 'user' } = {}) {
+  decide(id, { action, by = 'user', expectedVersion } = {}) {
     const wf = this.workflows.get(String(id ?? ''));
     if (!wf) throw new WorkflowError(`工作流不存在：${id}`, { status: 404, code: 'WORKFLOW_NOT_FOUND', field: 'id' });
+    this.#assertVersion(wf, expectedVersion);
     if (wf.status !== 'awaiting_user') throw new WorkflowError(`只有等待用户决定的工作流可操作（当前 ${wf.status}）`, { status: 409, code: 'NOT_AWAITING_USER' });
     if (action !== 'continue' && action !== 'stop') throw new WorkflowError('action 必填，只能是 continue 或 stop', { status: 400, code: 'BAD_ACTION', field: 'action' });
     const at = nowIso();
+    wf.version = (Number(wf.version) || 1) + 1;
     if (action === 'continue') {
       wf.maxReworks += 1;
       wf.status = 'running';
