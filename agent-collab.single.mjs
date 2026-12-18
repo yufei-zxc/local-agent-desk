@@ -4889,9 +4889,114 @@ ${problems.join("\n")}`);
   }
 });
 
+// src/store/json-store.mjs
+import { copyFileSync, existsSync as existsSync9, mkdirSync as mkdirSync7, readFileSync as readFileSync7, renameSync as renameSync3, rmSync, writeFileSync as writeFileSync6 } from "node:fs";
+import { basename as basename2, dirname as dirname7, join as join8 } from "node:path";
+function assertPath(file) {
+  if (!file || typeof file !== "string") {
+    throw new JsonStoreError("\u7F3A\u5C11 JSON \u6587\u4EF6\u8DEF\u5F84", { code: "JSON_PATH_INVALID" });
+  }
+}
+function validateJsonSchema(data, schema, { path = null } = {}) {
+  if (!schema) return true;
+  let verdict;
+  try {
+    if (typeof schema === "function") verdict = schema(data);
+    else verdict = Boolean(data && typeof data === "object");
+  } catch (e) {
+    throw new JsonStoreError(`JSON \u7ED3\u6784\u6821\u9A8C\u5931\u8D25\uFF1A${e?.message ?? e}`, {
+      code: "JSON_SCHEMA_FAILED",
+      path,
+      cause: e
+    });
+  }
+  if (verdict === true) return true;
+  if (verdict && typeof verdict === "object" && verdict.ok === true) return true;
+  const detail = typeof verdict === "string" ? verdict : verdict && typeof verdict === "object" && typeof verdict.message === "string" ? verdict.message : "\u7ED3\u6784\u4E0D\u7B26\u5408 schema";
+  throw new JsonStoreError(`JSON \u7ED3\u6784\u6821\u9A8C\u5931\u8D25\uFF1A${detail}`, { code: "JSON_SCHEMA_FAILED", path });
+}
+function readJsonFile(file, { schema = null, defaultValue = null } = {}) {
+  assertPath(file);
+  if (!existsSync9(file)) return defaultValue;
+  let text3;
+  try {
+    text3 = readFileSync7(file, "utf8");
+  } catch (e) {
+    throw new JsonStoreError(`JSON \u8BFB\u53D6\u5931\u8D25\uFF1A${e?.message ?? e}`, {
+      code: "JSON_READ_FAILED",
+      path: file,
+      cause: e
+    });
+  }
+  let data;
+  try {
+    data = JSON.parse(text3);
+  } catch (e) {
+    throw new JsonStoreError(`JSON \u89E3\u6790\u5931\u8D25\uFF1A${e?.message ?? e}`, {
+      code: "JSON_PARSE_FAILED",
+      path: file,
+      cause: e
+    });
+  }
+  validateJsonSchema(data, schema, { path: file });
+  return data;
+}
+function writeJsonAtomic(file, data, { schema = null, spacing = 2 } = {}) {
+  assertPath(file);
+  validateJsonSchema(data, schema, { path: file });
+  let text3;
+  try {
+    text3 = JSON.stringify(data, null, spacing) + "\n";
+  } catch (e) {
+    throw new JsonStoreError(`JSON \u5E8F\u5217\u5316\u5931\u8D25\uFF1A${e?.message ?? e}`, {
+      code: "JSON_SERIALIZE_FAILED",
+      path: file,
+      cause: e
+    });
+  }
+  try {
+    mkdirSync7(dirname7(file), { recursive: true });
+  } catch (e) {
+    throw new JsonStoreError(`JSON \u76EE\u5F55\u521B\u5EFA\u5931\u8D25\uFF1A${e?.message ?? e}`, {
+      code: "JSON_WRITE_FAILED",
+      path: file,
+      cause: e
+    });
+  }
+  const tmp = `${file}.tmp-${process.pid}-${++tmpSeq}`;
+  try {
+    writeFileSync6(tmp, text3, "utf8");
+    renameSync3(tmp, file);
+  } catch (e) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+    }
+    throw new JsonStoreError(`JSON \u539F\u5B50\u5199\u5165\u5931\u8D25\uFF1A${e?.message ?? e}`, {
+      code: "JSON_WRITE_FAILED",
+      path: file,
+      cause: e
+    });
+  }
+  return file;
+}
+var JsonStoreError, tmpSeq;
+var init_json_store = __esm({
+  "src/store/json-store.mjs"() {
+    JsonStoreError = class extends Error {
+      constructor(message, { code = "JSON_STORE_ERROR", path = null, cause = null } = {}) {
+        super(message, cause ? { cause } : void 0);
+        this.name = "JsonStoreError";
+        this.code = code;
+        this.path = path;
+        if (cause) this.cause = cause;
+      }
+    };
+    tmpSeq = 0;
+  }
+});
+
 // src/formation/agent-registry.mjs
-import { existsSync as existsSync9, mkdirSync as mkdirSync7, readFileSync as readFileSync7, renameSync as renameSync3, writeFileSync as writeFileSync6 } from "node:fs";
-import { dirname as dirname7 } from "node:path";
 function buildAgentRegistry({ driverSpecs = [], probes = [], profileStore = null, runtime = null, lastConnectedAt = null } = {}) {
   const probeById = new Map((probes ?? []).map((p) => [p.id, p]));
   const agents = [];
@@ -4955,9 +5060,10 @@ function buildAgentRegistry({ driverSpecs = [], probes = [], profileStore = null
   }
   return agents;
 }
-var AGENT_STATUS, WORK_STATE, KIND_META, RegistryError, PROFILE_FIELDS, MAX_TEXT, MAX_ROLES, AgentProfileStore, STATUS_LABEL, WORK_STATE_LABEL;
+var AGENT_STATUS, WORK_STATE, KIND_META, RegistryError, PROFILE_FIELDS, MAX_TEXT, MAX_ROLES, isProfileStoreShape, AgentProfileStore, STATUS_LABEL, WORK_STATE_LABEL;
 var init_agent_registry = __esm({
   "src/formation/agent-registry.mjs"() {
+    init_json_store();
     AGENT_STATUS = {
       CONNECTED: "connected",
       AVAILABLE: "available",
@@ -4991,6 +5097,7 @@ var init_agent_registry = __esm({
     PROFILE_FIELDS = ["displayName", "strengths", "weaknesses", "allowedRoles", "interfaceNote"];
     MAX_TEXT = 500;
     MAX_ROLES = 30;
+    isProfileStoreShape = (data) => data && typeof data === "object" && !Array.isArray(data) && data.profiles && typeof data.profiles === "object" && !Array.isArray(data.profiles) || "agents.json \u5FC5\u987B\u662F\u5BF9\u8C61\u4E14 profiles \u4E3A\u5BF9\u8C61";
     AgentProfileStore = class {
       constructor(path) {
         this.path = path;
@@ -4999,11 +5106,9 @@ var init_agent_registry = __esm({
       }
       #load() {
         try {
-          if (!existsSync9(this.path)) return;
-          const raw = JSON.parse(readFileSync7(this.path, "utf8"));
-          if (raw && typeof raw === "object" && raw.profiles && typeof raw.profiles === "object") {
-            this.data = { version: 1, profiles: raw.profiles };
-          }
+          const raw = readJsonFile(this.path, { schema: isProfileStoreShape });
+          if (!raw) return;
+          this.data = { version: 1, profiles: raw.profiles };
         } catch {
           this.data = { version: 1, profiles: {} };
         }
@@ -5043,10 +5148,7 @@ var init_agent_registry = __esm({
         return next;
       }
       #persist() {
-        mkdirSync7(dirname7(this.path), { recursive: true });
-        const tmp = `${this.path}.tmp-${process.pid}`;
-        writeFileSync6(tmp, JSON.stringify(this.data, null, 2), "utf8");
-        renameSync3(tmp, this.path);
+        writeJsonAtomic(this.path, this.data, { schema: isProfileStoreShape });
       }
     };
     STATUS_LABEL = {
@@ -5879,7 +5981,7 @@ var init_collaborator_matcher = __esm({
 
 // src/formation/formation-snapshot.mjs
 import { existsSync as existsSync12, mkdirSync as mkdirSync10, readFileSync as readFileSync10, readdirSync, renameSync as renameSync6, writeFileSync as writeFileSync9 } from "node:fs";
-import { join as join8, resolve as resolve2, sep } from "node:path";
+import { join as join9, resolve as resolve2, sep } from "node:path";
 import { randomUUID as randomUUID6 } from "node:crypto";
 function sessionDirOf(sessionsRoot, sessionId) {
   const id = String(sessionId ?? "").trim();
@@ -5889,7 +5991,7 @@ function sessionDirOf(sessionsRoot, sessionId) {
   if (dir !== root && !dir.startsWith(root + sep)) throw new SnapshotError("\u4F1A\u8BDD\u8DEF\u5F84\u8D8A\u754C", { field: "sessionId" });
   return dir;
 }
-function writeJsonAtomic(file, data) {
+function writeJsonAtomic2(file, data) {
   mkdirSync10(resolve2(file, ".."), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync9(tmp, JSON.stringify(data, null, 2), "utf8");
@@ -5971,8 +6073,8 @@ function buildFormationSnapshot({ team, roles = [], agents = [], label = "", rea
 }
 function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents, label = "", reason = "created", metadata = {} }) {
   const dir = sessionDirOf(sessionsRoot, sessionId);
-  const file = join8(dir, "formation.json");
-  const historyFile = join8(dir, "formation-history.json");
+  const file = join9(dir, "formation.json");
+  const historyFile = join9(dir, "formation-history.json");
   const existing = readJson2(file, null);
   const history = readJson2(historyFile, []);
   const list2 = Array.isArray(history) ? history : [];
@@ -5990,19 +6092,19 @@ function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents,
     });
   }
   const snapshot = buildFormationSnapshot({ team, roles, agents, label, reason, revision, previous: existing, metadata });
-  writeJsonAtomic(file, snapshot);
+  writeJsonAtomic2(file, snapshot);
   list2.push({ at: snapshot.createdAt, action: "created", revision, snapshotId: snapshot.snapshotId, schemaVersion: snapshot.schemaVersion, formationId: snapshot.formationId, formationVersion: snapshot.formationVersion, label: snapshot.label, reason: snapshot.reason });
   while (list2.length > MAX_HISTORY) list2.shift();
-  writeJsonAtomic(historyFile, list2);
+  writeJsonAtomic2(historyFile, list2);
   return { snapshot, revision, history: list2 };
 }
 function readFormationSnapshot(sessionsRoot, sessionId) {
   const dir = sessionDirOf(sessionsRoot, sessionId);
-  return readJson2(join8(dir, "formation.json"), null);
+  return readJson2(join9(dir, "formation.json"), null);
 }
 function readFormationHistory(sessionsRoot, sessionId) {
   const dir = sessionDirOf(sessionsRoot, sessionId);
-  const raw = readJson2(join8(dir, "formation-history.json"), []);
+  const raw = readJson2(join9(dir, "formation-history.json"), []);
   return Array.isArray(raw) ? raw : [];
 }
 function listFormationSnapshots(sessionsRoot, limit = 60) {
@@ -6011,7 +6113,7 @@ function listFormationSnapshots(sessionsRoot, limit = 60) {
   const out = [];
   for (const name of readdirSync(root)) {
     if (!SESSION_ID_PATTERN.test(name)) continue;
-    const snap = readJson2(join8(root, name, "formation.json"), null);
+    const snap = readJson2(join9(root, name, "formation.json"), null);
     if (snap && snap.snapshotId) {
       out.push({
         sessionId: name,
@@ -6099,8 +6201,8 @@ var init_event_envelope = __esm({
 });
 
 // src/formation/task-engine.mjs
-import { appendFileSync as appendFileSync3, existsSync as existsSync13, mkdirSync as mkdirSync11, readFileSync as readFileSync11, renameSync as renameSync7, writeFileSync as writeFileSync10 } from "node:fs";
-import { dirname as dirname10, join as join9 } from "node:path";
+import { appendFileSync as appendFileSync3, existsSync as existsSync13, mkdirSync as mkdirSync11, readFileSync as readFileSync11, writeFileSync as writeFileSync10 } from "node:fs";
+import { dirname as dirname10, join as join10 } from "node:path";
 import { randomUUID as randomUUID8, randomBytes, createHash as createHash3 } from "node:crypto";
 function restoreTaskSnapshot(task, before) {
   for (const k of Object.keys(task)) delete task[k];
@@ -6197,10 +6299,11 @@ function normalizeResult(raw) {
   if (!output) output = "\uFF08\u6210\u5458\u672A\u8FD4\u56DE\u6B63\u6587\uFF09";
   return { output, artifacts, meta, summary };
 }
-var ENGINE_STATUS, TERMINAL_STATUSES, TRANSITIONS, ATTEMPT_STATUS, ATTEMPT_DELIVERY, ATTEMPT_TERMINAL, RETRYABLE, SUMMARY_CHARS, PERMISSION_FLAGS, EngineError, clone3, nowIso, asText, TaskEngine;
+var ENGINE_STATUS, TERMINAL_STATUSES, TRANSITIONS, ATTEMPT_STATUS, ATTEMPT_DELIVERY, ATTEMPT_TERMINAL, RETRYABLE, SUMMARY_CHARS, PERMISSION_FLAGS, EngineError, clone3, nowIso, asText, isTaskStoreShape, TaskEngine;
 var init_task_engine = __esm({
   "src/formation/task-engine.mjs"() {
     init_event_envelope();
+    init_json_store();
     ENGINE_STATUS = Object.freeze({
       QUEUED: "queued",
       WAITING_APPROVAL: "waiting_approval",
@@ -6256,13 +6359,14 @@ var init_task_engine = __esm({
     clone3 = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
     nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
     asText = (v) => typeof v === "string" ? v : JSON.stringify(v ?? null);
+    isTaskStoreShape = (data) => data && typeof data === "object" && !Array.isArray(data) && (data.tasks == null || Array.isArray(data.tasks)) && (data.queue == null || Array.isArray(data.queue)) || "tasks.json \u5FC5\u987B\u662F\u5BF9\u8C61\u4E14 tasks/queue \u4E3A\u6570\u7EC4";
     TaskEngine = class {
       constructor(opts = {}) {
         if (!opts.path) throw new Error("TaskEngine \u9700\u8981 path");
         this.path = opts.path;
         this.dir = dirname10(opts.path);
-        this.resultsDir = opts.resultsDir ?? join9(this.dir, "results");
-        this.auditPath = opts.auditPath ?? join9(this.dir, "formation-tasks.jsonl");
+        this.resultsDir = opts.resultsDir ?? join10(this.dir, "results");
+        this.auditPath = opts.auditPath ?? join10(this.dir, "formation-tasks.jsonl");
         this.dispatcher = opts.dispatcher ?? null;
         this.concurrency = Math.max(1, Number(opts.concurrency) || 1);
         this.defaultTimeoutMs = Number(opts.defaultTimeoutMs) > 0 ? Number(opts.defaultTimeoutMs) : 12e4;
@@ -6315,8 +6419,8 @@ var init_task_engine = __esm({
       /* ---------------- 持久化 ---------------- */
       #load() {
         try {
-          if (!existsSync13(this.path)) return;
-          const raw = JSON.parse(readFileSync11(this.path, "utf8"));
+          const raw = readJsonFile(this.path, { schema: isTaskStoreShape });
+          if (!raw) return;
           for (const t of raw.tasks ?? []) if (t && t.taskId) this.tasks.set(t.taskId, t);
           const queue = [];
           const seen = /* @__PURE__ */ new Set();
@@ -6404,10 +6508,11 @@ var init_task_engine = __esm({
       }
       #persist() {
         try {
-          mkdirSync11(this.dir, { recursive: true });
-          const tmp = `${this.path}.tmp-${process.pid}`;
-          writeFileSync10(tmp, JSON.stringify({ version: 1, queue: this.queue, tasks: [...this.tasks.values()] }, null, 2), "utf8");
-          renameSync7(tmp, this.path);
+          writeJsonAtomic(
+            this.path,
+            { version: 1, queue: this.queue, tasks: [...this.tasks.values()] },
+            { schema: isTaskStoreShape }
+          );
         } catch (e) {
           this.#recordError("persist", e, { phase: "write", path: this.path });
           if (e instanceof EngineError) throw e;
@@ -6861,7 +6966,7 @@ ${targetMemberId}`).digest("hex");
       }
       #storeResult(task, normalized) {
         mkdirSync11(this.resultsDir, { recursive: true });
-        const resultPath = join9(this.resultsDir, `${task.taskId}.txt`);
+        const resultPath = join10(this.resultsDir, `${task.taskId}.txt`);
         writeFileSync10(resultPath, normalized.output, "utf8");
         const summary = normalized.summary || normalized.output.slice(0, SUMMARY_CHARS);
         return {
@@ -7173,7 +7278,7 @@ var init_collab_modes = __esm({
 
 // src/formation/machine-check.mjs
 import { spawn } from "node:child_process";
-import { resolve as resolve3, sep as sep2, basename as basename2, dirname as dirname11, join as join10, isAbsolute as isAbsolute2 } from "node:path";
+import { resolve as resolve3, sep as sep2, basename as basename3, dirname as dirname11, join as join11, isAbsolute as isAbsolute2 } from "node:path";
 import { existsSync as existsSync14, realpathSync, readFileSync as readFileSync12, statSync as statSync5 } from "node:fs";
 import { createHash as createHash4 } from "node:crypto";
 function trustedRoots() {
@@ -7181,8 +7286,8 @@ function trustedRoots() {
   if (IS_WIN) {
     if (process.env.ProgramFiles) roots.push(process.env.ProgramFiles);
     if (process.env["ProgramFiles(x86)"]) roots.push(process.env["ProgramFiles(x86)"]);
-    if (process.env.SystemRoot) roots.push(join10(process.env.SystemRoot, "System32"));
-    if (process.env.LOCALAPPDATA) roots.push(join10(process.env.LOCALAPPDATA, "Programs"));
+    if (process.env.SystemRoot) roots.push(join11(process.env.SystemRoot, "System32"));
+    if (process.env.LOCALAPPDATA) roots.push(join11(process.env.LOCALAPPDATA, "Programs"));
   } else {
     roots.push("/usr/bin", "/usr/local/bin", "/bin", "/opt/homebrew/bin", "/opt/local/bin");
   }
@@ -7210,7 +7315,7 @@ function resolveCommandPath(command) {
   }
   const dirs = [dirname11(process.execPath), ...String(process.env.PATH ?? "").split(IS_WIN ? ";" : ":").filter(Boolean)];
   for (const d of dirs) for (const ext of exts) {
-    const p = join10(d, command + ext);
+    const p = join11(d, command + ext);
     if (existsSync14(p)) return p;
   }
   return null;
@@ -7318,7 +7423,7 @@ function verifyLockedFiles(locks, workspaceRootReal) {
 function runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal }) {
   const started = Date.now();
   return new Promise((resolveP) => {
-    const cmdBase = basename2(check.command).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+    const cmdBase = basename3(check.command).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
     if (!check.command) {
       resolveP({ name: check.name, command: check.command, cwd: defaultCwd, ok: false, exitCode: null, timedOut: false, durationMs: 0, stdoutTail: "", stderrTail: "\u547D\u4EE4\u4E3A\u7A7A", blocked: true, reason: "CHECK_EMPTY_COMMAND" });
       return;
@@ -7346,10 +7451,10 @@ function runOne(check, { defaultCwd, timeoutMs, allowed, workspaceReal }) {
     if (IS_WIN && /\.(cmd|bat)$/i.test(realExe)) {
       const dir = dirname11(realExe);
       const entryMap = {
-        npm: [join10(dir, "node_modules", "npm", "bin", "npm-cli.js")],
-        npx: [join10(dir, "node_modules", "npm", "bin", "npx-cli.js")],
-        pnpm: [join10(dir, "node_modules", "pnpm", "bin", "pnpm.cjs")],
-        yarn: [join10(dir, "node_modules", "yarn", "bin", "yarn.js"), join10(dir, "node_modules", "yarn", "bin", "yarn.cjs")]
+        npm: [join11(dir, "node_modules", "npm", "bin", "npm-cli.js")],
+        npx: [join11(dir, "node_modules", "npm", "bin", "npx-cli.js")],
+        pnpm: [join11(dir, "node_modules", "pnpm", "bin", "pnpm.cjs")],
+        yarn: [join11(dir, "node_modules", "yarn", "bin", "yarn.js"), join11(dir, "node_modules", "yarn", "bin", "yarn.cjs")]
       };
       const entry = (entryMap[cmdBase] ?? []).find((p) => existsSync14(p));
       if (!entry) {
@@ -7728,7 +7833,7 @@ var init_stage6 = __esm({
 });
 
 // src/formation/workflow-manager.mjs
-import { existsSync as existsSync15, mkdirSync as mkdirSync12, readFileSync as readFileSync13, renameSync as renameSync8, writeFileSync as writeFileSync11 } from "node:fs";
+import { existsSync as existsSync15, mkdirSync as mkdirSync12, readFileSync as readFileSync13, renameSync as renameSync7, writeFileSync as writeFileSync11 } from "node:fs";
 import { dirname as dirname12 } from "node:path";
 import { randomUUID as randomUUID9 } from "node:crypto";
 function parseVerdict(text3) {
@@ -7775,7 +7880,7 @@ var init_workflow_manager = __esm({
           for (const w of raw.workflows ?? []) if (w?.workflowId) this.workflows.set(w.workflowId, w);
         } catch {
           try {
-            if (existsSync15(this.path)) renameSync8(this.path, `${this.path}.corrupt-${Date.now()}`);
+            if (existsSync15(this.path)) renameSync7(this.path, `${this.path}.corrupt-${Date.now()}`);
           } catch {
           }
         }
@@ -7784,7 +7889,7 @@ var init_workflow_manager = __esm({
         mkdirSync12(dirname12(this.path), { recursive: true });
         const tmp = `${this.path}.tmp-${process.pid}`;
         writeFileSync11(tmp, JSON.stringify({ version: 1, workflows: [...this.workflows.values()] }, null, 2), "utf8");
-        renameSync8(tmp, this.path);
+        renameSync7(tmp, this.path);
       }
       get(id) {
         return clone4(this.workflows.get(String(id ?? "")) ?? null);
@@ -8321,7 +8426,7 @@ ${wf.lastFeedback || "\uFF08\u65E0\u53CD\u9988\uFF09"}
 });
 
 // src/formation/help-request.mjs
-import { appendFileSync as appendFileSync4, existsSync as existsSync16, mkdirSync as mkdirSync13, readFileSync as readFileSync14, renameSync as renameSync9, writeFileSync as writeFileSync12 } from "node:fs";
+import { appendFileSync as appendFileSync4, existsSync as existsSync16, mkdirSync as mkdirSync13, readFileSync as readFileSync14, renameSync as renameSync8, writeFileSync as writeFileSync12 } from "node:fs";
 import { dirname as dirname13 } from "node:path";
 import { randomUUID as randomUUID10, createHash as createHash5 } from "node:crypto";
 function classifyReason(text3 = "") {
@@ -8465,7 +8570,7 @@ var init_help_request = __esm({
         if (!existsSync16(dir)) mkdirSync13(dir, { recursive: true });
         const tmp = `${this.path}.tmp-${process.pid}`;
         writeFileSync12(tmp, JSON.stringify({ version: 1, updatedAt: nowIso3(), requests: [...this.requests.values()] }, null, 2), "utf8");
-        renameSync9(tmp, this.path);
+        renameSync8(tmp, this.path);
       }
       #audit(event) {
         try {
@@ -8671,7 +8776,7 @@ var init_help_request = __esm({
 });
 
 // src/formation/invitation-manager.mjs
-import { appendFileSync as appendFileSync5, existsSync as existsSync17, mkdirSync as mkdirSync14, readFileSync as readFileSync15, renameSync as renameSync10, writeFileSync as writeFileSync13 } from "node:fs";
+import { appendFileSync as appendFileSync5, existsSync as existsSync17, mkdirSync as mkdirSync14, readFileSync as readFileSync15, renameSync as renameSync9, writeFileSync as writeFileSync13 } from "node:fs";
 import { dirname as dirname14 } from "node:path";
 import { randomUUID as randomUUID11, createHash as createHash6 } from "node:crypto";
 function evaluateInvitationPolicy({ riskLevel = "low", policy = {} } = {}) {
@@ -8739,7 +8844,7 @@ var init_invitation_manager = __esm({
         if (!existsSync17(dir)) mkdirSync14(dir, { recursive: true });
         const tmp = `${this.path}.tmp-${process.pid}`;
         writeFileSync13(tmp, JSON.stringify({ version: 1, updatedAt: nowIso4(), invitations: [...this.invitations.values()] }, null, 2), "utf8");
-        renameSync10(tmp, this.path);
+        renameSync9(tmp, this.path);
       }
       #audit(event) {
         try {
@@ -8928,7 +9033,7 @@ var init_invitation_manager = __esm({
 });
 
 // src/formation/dynamic-formation.mjs
-import { appendFileSync as appendFileSync6, existsSync as existsSync18, mkdirSync as mkdirSync15, readFileSync as readFileSync16, renameSync as renameSync11, writeFileSync as writeFileSync14 } from "node:fs";
+import { appendFileSync as appendFileSync6, existsSync as existsSync18, mkdirSync as mkdirSync15, readFileSync as readFileSync16, renameSync as renameSync10, writeFileSync as writeFileSync14 } from "node:fs";
 import { dirname as dirname15 } from "node:path";
 import { randomUUID as randomUUID12 } from "node:crypto";
 function buildTempPermissions({ tempRole = "collaborator", request = {}, policy = {} } = {}) {
@@ -9015,7 +9120,7 @@ var init_dynamic_formation = __esm({
         if (!existsSync18(dir)) mkdirSync15(dir, { recursive: true });
         const tmp = `${this.path}.tmp-${process.pid}`;
         writeFileSync14(tmp, JSON.stringify({ version: 1, updatedAt: nowIso5(), formations: [...this.formations.values()] }, null, 2), "utf8");
-        renameSync11(tmp, this.path);
+        renameSync10(tmp, this.path);
       }
       #audit(event) {
         try {
@@ -9292,8 +9397,8 @@ var init_dynamic_formation = __esm({
 });
 
 // src/formation/dynamic-subtask.mjs
-import { appendFileSync as appendFileSync7, existsSync as existsSync19, mkdirSync as mkdirSync16, readFileSync as readFileSync17, renameSync as renameSync12, statSync as statSync6, writeFileSync as writeFileSync15 } from "node:fs";
-import { dirname as dirname16, isAbsolute as isAbsolute3, join as join11 } from "node:path";
+import { appendFileSync as appendFileSync7, existsSync as existsSync19, mkdirSync as mkdirSync16, readFileSync as readFileSync17, renameSync as renameSync11, statSync as statSync6, writeFileSync as writeFileSync15 } from "node:fs";
+import { dirname as dirname16, isAbsolute as isAbsolute3, join as join12 } from "node:path";
 import { randomUUID as randomUUID13, createHash as createHash7 } from "node:crypto";
 function extractJsonObject(text3) {
   let body = String(text3 ?? "");
@@ -9380,7 +9485,7 @@ function normalizeStructuredResult(task, engineResult) {
   };
 }
 function resolveArtifactPath(artifact, workspaceRoot) {
-  return isAbsolute3(artifact) ? artifact : join11(workspaceRoot, artifact);
+  return isAbsolute3(artifact) ? artifact : join12(workspaceRoot, artifact);
 }
 function collectArtifactEvidence(artifacts, workspaceRoot) {
   const evidence = [];
@@ -9521,7 +9626,7 @@ var init_dynamic_subtask = __esm({
         if (!existsSync19(dir)) mkdirSync16(dir, { recursive: true });
         const tmp = `${this.path}.tmp-${process.pid}`;
         writeFileSync15(tmp, JSON.stringify({ version: 1, updatedAt: nowIso6(), subtasks: [...this.subtasks.values()] }, null, 2), "utf8");
-        renameSync12(tmp, this.path);
+        renameSync11(tmp, this.path);
       }
       #audit(event) {
         try {
@@ -9987,7 +10092,7 @@ var init_dynamic_subtask = __esm({
 
 // src/formation/dynamic-collab.mjs
 import { appendFileSync as appendFileSync8, existsSync as existsSync20, mkdirSync as mkdirSync17, readFileSync as readFileSync18 } from "node:fs";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 var DynamicCollabError, clone9, nowIso7, str5, DynamicCollaboration;
 var init_dynamic_collab = __esm({
   "src/formation/dynamic-collab.mjs"() {
@@ -10018,7 +10123,7 @@ var init_dynamic_collab = __esm({
         this.engine = opts.engine;
         this.agentsProvider = opts.agentsProvider ?? (async () => []);
         this.workspaceRoot = opts.workspaceRoot ?? process.cwd();
-        this.auditPath = join12(this.dir, "audit.jsonl");
+        this.auditPath = join13(this.dir, "audit.jsonl");
         if (!existsSync20(this.dir)) mkdirSync17(this.dir, { recursive: true });
         this.invitationPolicy = {
           autoAccept: opts.invitationPolicy?.autoAccept === true,
@@ -10030,10 +10135,10 @@ var init_dynamic_collab = __esm({
         this.transport = opts.transport ?? null;
         this.revokeHook = opts.revokeHook ?? null;
         this.snapshotProvider = typeof opts.snapshotProvider === "function" ? opts.snapshotProvider : null;
-        this.requests = new HelpRequestManager({ path: join12(this.dir, "requests.json"), auditPath: join12(this.dir, "help-requests.jsonl"), maxAutoRequestsPerTask: opts.maxAutoRequestsPerTask ?? 2, defaultTimeoutMs: opts.defaultRequestTimeoutMs ?? 10 * 60 * 1e3 });
-        this.invitations = new InvitationManager({ path: join12(this.dir, "invitations.json"), auditPath: join12(this.dir, "invitations.jsonl"), defaultTtlMs: opts.invitationTtlMs ?? 60 * 1e3, allowParallel: opts.allowParallelInvites === true, maxParallelPerRequest: opts.maxParallelInvites ?? 1, transport: this.transport });
-        this.formations = new DynamicFormationManager({ path: join12(this.dir, "formations.json"), auditPath: join12(this.dir, "formations.jsonl"), policy: opts.policy ?? {} });
-        this.subtasks = new SubtaskManager({ path: join12(this.dir, "subtasks.json"), auditPath: join12(this.dir, "subtasks.jsonl"), engine: this.engine, workspaceRoot: this.workspaceRoot, defaultTimeoutMs: opts.subtaskTimeoutMs ?? 5 * 60 * 1e3, maxReworks: opts.maxReworks ?? 3 });
+        this.requests = new HelpRequestManager({ path: join13(this.dir, "requests.json"), auditPath: join13(this.dir, "help-requests.jsonl"), maxAutoRequestsPerTask: opts.maxAutoRequestsPerTask ?? 2, defaultTimeoutMs: opts.defaultRequestTimeoutMs ?? 10 * 60 * 1e3 });
+        this.invitations = new InvitationManager({ path: join13(this.dir, "invitations.json"), auditPath: join13(this.dir, "invitations.jsonl"), defaultTtlMs: opts.invitationTtlMs ?? 60 * 1e3, allowParallel: opts.allowParallelInvites === true, maxParallelPerRequest: opts.maxParallelInvites ?? 1, transport: this.transport });
+        this.formations = new DynamicFormationManager({ path: join13(this.dir, "formations.json"), auditPath: join13(this.dir, "formations.jsonl"), policy: opts.policy ?? {} });
+        this.subtasks = new SubtaskManager({ path: join13(this.dir, "subtasks.json"), auditPath: join13(this.dir, "subtasks.jsonl"), engine: this.engine, workspaceRoot: this.workspaceRoot, defaultTimeoutMs: opts.subtaskTimeoutMs ?? 5 * 60 * 1e3, maxReworks: opts.maxReworks ?? 3 });
         if (typeof opts.autoRecover === "boolean" ? opts.autoRecover : true) this.recover();
       }
       setTransport(fn) {
@@ -10625,8 +10730,8 @@ var init_dynamic_collab = __esm({
 
 // src/formation/acceptance-sandbox.mjs
 import { createHash as createHash8 } from "node:crypto";
-import { copyFileSync, existsSync as existsSync21, lstatSync, mkdirSync as mkdirSync18, readdirSync as readdirSync2, readFileSync as readFileSync19, statSync as statSync7, writeFileSync as writeFileSync16 } from "node:fs";
-import { join as join13, relative, resolve as resolve4, sep as sep3 } from "node:path";
+import { copyFileSync as copyFileSync2, existsSync as existsSync21, lstatSync, mkdirSync as mkdirSync18, readdirSync as readdirSync2, readFileSync as readFileSync19, statSync as statSync7, writeFileSync as writeFileSync16 } from "node:fs";
+import { join as join14, relative, resolve as resolve4, sep as sep3 } from "node:path";
 function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, exclude = [] } = {}) {
   if (!sourceRoot) throw new AcceptanceSnapshotError("\u7F3A\u5C11 sourceRoot");
   if (!acceptanceRoot) throw new AcceptanceSnapshotError("\u7F3A\u5C11 acceptanceRoot");
@@ -10634,8 +10739,8 @@ function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, ex
   if (!existsSync21(src) || !statSync7(src).isDirectory()) throw new AcceptanceSnapshotError(`\u5F85\u9A8C\u6536\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${src}`);
   const accRoot = resolve4(String(acceptanceRoot));
   const id = safeId(runId ?? `acc-${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`);
-  const snapshotRoot = join13(accRoot, id);
-  const workspaceRoot = join13(snapshotRoot, "workspace");
+  const snapshotRoot = join14(accRoot, id);
+  const workspaceRoot = join14(snapshotRoot, "workspace");
   if (existsSync21(workspaceRoot)) throw new AcceptanceSnapshotError(`\u9A8C\u6536\u5FEB\u7167\u5DF2\u5B58\u5728\uFF1A${workspaceRoot}`, { code: "SNAPSHOT_EXISTS" });
   mkdirSync18(workspaceRoot, { recursive: true });
   const excluded = new Set([...DEFAULT_EXCLUDES, ...Array.isArray(exclude) ? exclude : []].map((x) => String(x)));
@@ -10644,7 +10749,7 @@ function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, ex
   let totalBytes = 0;
   const walk = (dir) => {
     for (const entry of readdirSync2(dir, { withFileTypes: true })) {
-      const abs = join13(dir, entry.name);
+      const abs = join14(dir, entry.name);
       const rel = relative(src, abs).split(sep3).join("/");
       if (excluded.has(entry.name)) {
         skipped.push({ path: rel, reason: "excluded" });
@@ -10663,9 +10768,9 @@ function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, ex
         skipped.push({ path: rel, reason: "not-file" });
         continue;
       }
-      const dest = join13(workspaceRoot, rel.split("/").join(sep3));
-      mkdirSync18(join13(dest, ".."), { recursive: true });
-      copyFileSync(abs, dest);
+      const dest = join14(workspaceRoot, rel.split("/").join(sep3));
+      mkdirSync18(join14(dest, ".."), { recursive: true });
+      copyFileSync2(abs, dest);
       files.push({ path: rel, bytes: st.size, sha256: sha256File(abs) });
       totalBytes += st.size;
     }
@@ -10684,7 +10789,7 @@ function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, ex
     skipped,
     note: "\u76EE\u5F55\u5FEB\u7167\u9694\u79BB + \u54C8\u5E0C\u7559\u8BC1\uFF0C\u975E OS \u7EA7\u53EA\u8BFB\u9694\u79BB"
   };
-  const manifestPath = join13(snapshotRoot, "manifest.json");
+  const manifestPath = join14(snapshotRoot, "manifest.json");
   writeFileSync16(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
   return { runId: id, snapshotRoot, workspaceRoot, manifestPath, manifest };
 }
@@ -10708,7 +10813,7 @@ var init_acceptance_sandbox = __esm({
 import { appendFileSync as appendFileSync9, existsSync as existsSync22, readFileSync as readFileSync20, readdirSync as readdirSync3, statSync as statSync8 } from "node:fs";
 import { createHash as createHash9 } from "node:crypto";
 import { execFile as execFile2 } from "node:child_process";
-import { join as join14, relative as relative2, resolve as resolve5 } from "node:path";
+import { join as join15, relative as relative2, resolve as resolve5 } from "node:path";
 import { promisify } from "node:util";
 function hhmm(iso) {
   const d = new Date(iso);
@@ -10722,11 +10827,11 @@ function appendActivity(sessionDir, record) {
     throw new Error(`\u672A\u77E5\u7684\u52A8\u6001\u7C7B\u578B\uFF1A${record?.kind ?? "(\u7A7A)"}`);
   }
   const line = JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), ...record }) + "\n";
-  appendFileSync9(join14(sessionDir, ACTIVITY_FILE), line, "utf8");
+  appendFileSync9(join15(sessionDir, ACTIVITY_FILE), line, "utf8");
   return record;
 }
 function readActivity(sessionDir) {
-  const file = join14(sessionDir, ACTIVITY_FILE);
+  const file = join15(sessionDir, ACTIVITY_FILE);
   if (!existsSync22(file)) return [];
   const out = [];
   for (const line of readFileSync20(file, "utf8").split("\n")) {
@@ -10756,7 +10861,7 @@ function extractConclusion(text3) {
   return "";
 }
 function scopeOf(task, sessionDir) {
-  const workspace = task?.workspace ? resolve5(task.workspace) : join14(sessionDir, "artifacts");
+  const workspace = task?.workspace ? resolve5(task.workspace) : join15(sessionDir, "artifacts");
   const allowedPaths = Array.isArray(task?.allowedPaths) ? task.allowedPaths.map(toPosix) : [];
   const rel = toPosix(relative2(workspace, sessionDir));
   const ignore = rel && !rel.startsWith("..") ? [`${rel.replace(/\/+$/, "")}/`] : [];
@@ -10878,7 +10983,7 @@ async function snapshotGit(scope) {
   const budget = { left: MAX_TOTAL_HASH_BYTES };
   for (const [path, entry] of files) {
     if (entry.status !== "?") continue;
-    const info = readSmall(join14(workspace, path), budget);
+    const info = readSmall(join15(workspace, path), budget);
     if (info) entry.lines = info.lines;
   }
   return { mode: "git", root: top, prefix, files, renames, commit, truncated, error: null };
@@ -10912,7 +11017,7 @@ function snapshotHash(scope) {
         return;
       }
       if (ent.isSymbolicLink()) continue;
-      const abs = join14(dir, ent.name);
+      const abs = join15(dir, ent.name);
       const rel = toPosix(relative2(workspace, abs));
       if (isIgnored(rel, scope.ignore)) continue;
       if (ent.isDirectory()) {
@@ -11161,8 +11266,8 @@ var init_activity = __esm({
           if (snap.mode === "git" && !scope.repo) this.#repos.set(scope.workspace, { top: snap.root, prefix: snap.prefix });
           this.#baselines.set(task.taskId, { snap, scope, sessionDir: session.dir });
           return buildSummary({
-            objective: readJsonSafe(join14(session.dir, "meta.json"), {})?.objective ?? "",
-            tasks: readJsonSafe(join14(session.dir, "tasks.json"), []) ?? [],
+            objective: readJsonSafe(join15(session.dir, "meta.json"), {})?.objective ?? "",
+            tasks: readJsonSafe(join15(session.dir, "tasks.json"), []) ?? [],
             activity: readActivity(session.dir),
             currentTaskId: task.taskId
           });
@@ -11225,9 +11330,9 @@ var init_activity = __esm({
 });
 
 // src/panel/workbench.mjs
-import { existsSync as existsSync23, mkdirSync as mkdirSync19, readFileSync as readFileSync21, readdirSync as readdirSync4, realpathSync as realpathSync2, renameSync as renameSync13, rmSync, rmdirSync, statSync as statSync9, writeFileSync as writeFileSync17 } from "node:fs";
+import { existsSync as existsSync23, mkdirSync as mkdirSync19, readFileSync as readFileSync21, readdirSync as readdirSync4, realpathSync as realpathSync2, renameSync as renameSync12, rmSync as rmSync2, rmdirSync, statSync as statSync9, writeFileSync as writeFileSync17 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename as basename3, dirname as dirname17, extname, isAbsolute as isAbsolute4, join as join15, relative as relative3, resolve as resolve6, sep as sep4 } from "node:path";
+import { basename as basename4, dirname as dirname17, extname, isAbsolute as isAbsolute4, join as join16, relative as relative3, resolve as resolve6, sep as sep4 } from "node:path";
 import { execFile as execFile3 } from "node:child_process";
 import { promisify as promisify2 } from "node:util";
 function readJsonSafe2(path, fallback = null) {
@@ -11271,7 +11376,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   const objective = String(body.objective ?? "").trim() || "\u5DE5\u4F5C\u53F0\u6D3E\u5355";
   const label = typeof body.sessionLabel === "string" && body.sessionLabel.trim() ? body.sessionLabel.trim().slice(0, 20) : "workbench";
   const session = createSessionDir(sessionsRoot, label, { create: false });
-  const artifactsDir = join15(session.dir, "artifacts");
+  const artifactsDir = join16(session.dir, "artifacts");
   const tasks = [];
   for (let i = 0; i < body.tasks.length; i++) {
     const raw = body.tasks[i];
@@ -11288,7 +11393,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
     }
     let outputPath = String(raw.outputPath ?? "").trim();
     if (!outputPath) {
-      outputPath = join15(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
+      outputPath = join16(artifactsDir, `${raw.taskId == null ? defaultName : taskId}.md`);
     } else if (!isAbsolute4(outputPath)) {
       if (outputPath.includes(":")) {
         return { status: 400, payload: { error: `tasks[${i}].outputPath \u76F8\u5BF9\u8DEF\u5F84\u4E0D\u80FD\u5E26\u76D8\u7B26\uFF1A${outputPath}`, field: "outputPath", index: i } };
@@ -11386,7 +11491,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   };
   try {
     mkdirSync19(artifactsDir, { recursive: true });
-    writeFileSync17(join15(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
+    writeFileSync17(join16(session.dir, "tasks.json"), JSON.stringify(tasks, null, 2), "utf8");
     jobs.start({
       sessionId: session.id,
       dir: session.dir,
@@ -11423,7 +11528,7 @@ function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks =
   const review = body.autoReview;
   if (review && typeof review === "object" && review.driverId) {
     try {
-      writeFileSync17(join15(session.dir, "auto-review.json"), JSON.stringify({
+      writeFileSync17(join16(session.dir, "auto-review.json"), JSON.stringify({
         state: "pending",
         driverId: String(review.driverId).slice(0, 80),
         duty: typeof review.duty === "string" ? review.duty.slice(0, 600) : "",
@@ -11541,8 +11646,8 @@ function readArtifactFile(sessionDir, taskId) {
   if (typeof taskId !== "string" || !taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
-  const tasks = readJsonSafe2(join15(sessionDir, "tasks.json")) ?? [];
-  const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename3(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
+  const tasks = readJsonSafe2(join16(sessionDir, "tasks.json")) ?? [];
+  const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename4(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!raw) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
   const file = resolve6(String(raw.outputPath ?? ""));
   if (!inside(file, sessionDir)) {
@@ -11574,8 +11679,8 @@ function locateArtifactFile(sessionDir, taskId) {
   if (typeof taskId !== "string" || !taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
-  const tasks = readJsonSafe2(join15(sessionDir, "tasks.json")) ?? [];
-  const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename3(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
+  const tasks = readJsonSafe2(join16(sessionDir, "tasks.json")) ?? [];
+  const raw = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename4(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!raw) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
   const file = resolve6(String(raw.outputPath ?? ""));
   if (!inside(file, sessionDir)) {
@@ -11597,7 +11702,7 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
     if (/[\\/]/.test(raw) || raw === ".." || raw === "." || raw.includes("\0")) {
       return { status: 403, payload: { error: `\u4EA7\u7269\u540D\u4E0D\u5408\u6CD5\uFF1A${raw}`, code: "path-escape" } };
     }
-    const file2 = join15(sessionDir, "artifacts", raw);
+    const file2 = join16(sessionDir, "artifacts", raw);
     if (!inside(file2, sessionDir)) {
       return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${opts.name}`, code: "path-escape" } };
     }
@@ -11620,7 +11725,7 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
   }
   const mime = RAW_MIME.get(ext) ?? "application/octet-stream";
   const inline = opts.download !== true && RAW_INLINE_SAFE.has(ext);
-  const name = headerSafeName(basename3(file));
+  const name = headerSafeName(basename4(file));
   return {
     status: 200,
     headers: {
@@ -11634,20 +11739,20 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
   };
 }
 function listArtifacts(sessionDir) {
-  const dir = join15(sessionDir, "artifacts");
+  const dir = join16(sessionDir, "artifacts");
   if (!existsSync23(dir) || !statSync9(dir).isDirectory()) {
     return { status: 200, payload: { files: [], dir: relative3(sessionDir, dir) || "artifacts" } };
   }
-  const tasks = readJsonSafe2(join15(sessionDir, "tasks.json")) ?? [];
+  const tasks = readJsonSafe2(join16(sessionDir, "tasks.json")) ?? [];
   const byFile = /* @__PURE__ */ new Map();
   for (const t of tasks) {
     if (typeof t.outputPath !== "string" || !t.outputPath) continue;
-    byFile.set(basename3(t.outputPath).toLowerCase(), t.taskId ?? null);
+    byFile.set(basename4(t.outputPath).toLowerCase(), t.taskId ?? null);
   }
   const files = [];
   for (const ent of readdirSync4(dir, { withFileTypes: true })) {
     if (!ent.isFile()) continue;
-    const full = join15(dir, ent.name);
+    const full = join16(dir, ent.name);
     if (!inside(full, sessionDir)) continue;
     let st;
     try {
@@ -11677,8 +11782,8 @@ async function readTaskDiff(sessionDir, taskId) {
   if (typeof taskId !== "string" || !taskId) {
     return { status: 400, payload: { error: "\u9700\u8981 taskId \u53C2\u6570", field: "taskId" } };
   }
-  const tasks = readJsonSafe2(join15(sessionDir, "tasks.json")) ?? [];
-  const task = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename3(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
+  const tasks = readJsonSafe2(join16(sessionDir, "tasks.json")) ?? [];
+  const task = tasks.find((t) => t.taskId === taskId) ?? tasks.find((t) => typeof t.outputPath === "string" && basename4(t.outputPath).toLowerCase() === `${taskId}.md`.toLowerCase());
   if (!task) return { status: 404, payload: { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` } };
   if (!task.workspace) {
     return { status: 200, payload: { base: null, files: [], reason: "no-workspace", message: "\u8FD9\u6761\u4EFB\u52A1\u6CA1\u6709\u586B\u6539\u52A8\u76EE\u5F55\uFF0C\u53EA\u6709\u4F1A\u8BDD\u4EA7\u7269\uFF0C\u6CA1\u6709 git \u57FA\u7EBF" } };
@@ -11818,7 +11923,7 @@ var init_workbench = __esm({
        */
       #removeMutexDir(dir) {
         try {
-          rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 25 });
+          rmSync2(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 25 });
           return true;
         } catch (e1) {
           try {
@@ -11826,10 +11931,10 @@ var init_workbench = __esm({
             return true;
           } catch (e2) {
             try {
-              const trash = join15(tmpdir(), `agent-collab-mutex-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
-              renameSync13(dir, trash);
+              const trash = join16(tmpdir(), `agent-collab-mutex-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+              renameSync12(dir, trash);
               try {
-                rmSync(trash, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+                rmSync2(trash, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
               } catch {
                 try {
                   rmdirSync(trash);
@@ -11969,7 +12074,7 @@ var init_workbench = __esm({
         try {
           const tmp = `${this.lockPath}.tmp-${this.pid}`;
           writeFileSync17(tmp, JSON.stringify(this.state ?? null, null, 2), "utf8");
-          renameSync13(tmp, this.lockPath);
+          renameSync12(tmp, this.lockPath);
         } catch (error) {
           this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "gui-lock-persist-failed", error: error?.message ?? String(error) });
         }
@@ -12153,8 +12258,8 @@ data: ${JSON.stringify(payload)}
 });
 
 // src/panel/presets.mjs
-import { existsSync as existsSync24, mkdirSync as mkdirSync20, readFileSync as readFileSync22, renameSync as renameSync14, writeFileSync as writeFileSync18, copyFileSync as copyFileSync2 } from "node:fs";
-import { dirname as dirname18, isAbsolute as isAbsolute5, join as join16 } from "node:path";
+import { existsSync as existsSync24, mkdirSync as mkdirSync20, readFileSync as readFileSync22, renameSync as renameSync13, writeFileSync as writeFileSync18, copyFileSync as copyFileSync3 } from "node:fs";
+import { dirname as dirname18, isAbsolute as isAbsolute5, join as join17 } from "node:path";
 function builtinThreeRoles() {
   return {
     id: "builtin-three-roles",
@@ -12502,7 +12607,7 @@ var init_presets = __esm({
           };
         } catch (error) {
           try {
-            copyFileSync2(this.path, `${this.path}.corrupt-${Date.now()}`);
+            copyFileSync3(this.path, `${this.path}.corrupt-${Date.now()}`);
           } catch {
           }
           this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "presets-load-failed", error: error.message, path: this.path });
@@ -12515,13 +12620,13 @@ var init_presets = __esm({
         mkdirSync20(dirname18(this.path), { recursive: true });
         if (existsSync24(this.path)) {
           try {
-            copyFileSync2(this.path, `${this.path}.bak`);
+            copyFileSync3(this.path, `${this.path}.bak`);
           } catch {
           }
         }
         const tmp = `${this.path}.tmp`;
         writeFileSync18(tmp, JSON.stringify(this.data, null, 2), "utf8");
-        renameSync14(tmp, this.path);
+        renameSync13(tmp, this.path);
         return this.data;
       }
       // ---- 团队
@@ -12632,7 +12737,7 @@ var init_presets = __esm({
 });
 
 // src/panel/agentTasks.mjs
-import { existsSync as existsSync25, mkdirSync as mkdirSync21, readFileSync as readFileSync23, renameSync as renameSync15, writeFileSync as writeFileSync19, copyFileSync as copyFileSync3 } from "node:fs";
+import { existsSync as existsSync25, mkdirSync as mkdirSync21, readFileSync as readFileSync23, renameSync as renameSync14, writeFileSync as writeFileSync19, copyFileSync as copyFileSync4 } from "node:fs";
 import { dirname as dirname19 } from "node:path";
 function normalizeStatus2(s) {
   const v = str7(s, 20);
@@ -12690,7 +12795,7 @@ var init_agentTasks = __esm({
           this.data = { version: 1, runs: Array.isArray(raw.runs) ? raw.runs : [] };
         } catch (error) {
           try {
-            copyFileSync3(this.path, `${this.path}.corrupt-${Date.now()}`);
+            copyFileSync4(this.path, `${this.path}.corrupt-${Date.now()}`);
           } catch {
           }
           this.log({ at: now(), action: "agent-tasks-load-failed", error: error.message });
@@ -12702,13 +12807,13 @@ var init_agentTasks = __esm({
         mkdirSync21(dirname19(this.path), { recursive: true });
         if (existsSync25(this.path)) {
           try {
-            copyFileSync3(this.path, `${this.path}.bak`);
+            copyFileSync4(this.path, `${this.path}.bak`);
           } catch {
           }
         }
         const tmp = `${this.path}.tmp`;
         writeFileSync19(tmp, JSON.stringify(this.data, null, 2), "utf8");
-        renameSync15(tmp, this.path);
+        renameSync14(tmp, this.path);
       }
       #emit(run) {
         this.save();
@@ -12804,7 +12909,7 @@ var init_agentTasks = __esm({
 });
 
 // src/panel/memberBindings.mjs
-import { existsSync as existsSync26, mkdirSync as mkdirSync22, readFileSync as readFileSync24, renameSync as renameSync16, writeFileSync as writeFileSync20, copyFileSync as copyFileSync4 } from "node:fs";
+import { existsSync as existsSync26, mkdirSync as mkdirSync22, readFileSync as readFileSync24, renameSync as renameSync15, writeFileSync as writeFileSync20, copyFileSync as copyFileSync5 } from "node:fs";
 import { dirname as dirname20 } from "node:path";
 function text2(value, field, max, { required = true } = {}) {
   const out = String(value ?? "").trim();
@@ -12865,7 +12970,7 @@ var init_memberBindings = __esm({
           this.data = { version: VERSION2, bindings: clean };
         } catch (error) {
           try {
-            copyFileSync4(this.path, `${this.path}.corrupt-${Date.now()}`);
+            copyFileSync5(this.path, `${this.path}.corrupt-${Date.now()}`);
           } catch {
           }
           this.log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "member-bindings-load-failed", error: error.message });
@@ -12877,13 +12982,13 @@ var init_memberBindings = __esm({
         mkdirSync22(dirname20(this.path), { recursive: true });
         if (existsSync26(this.path)) {
           try {
-            copyFileSync4(this.path, `${this.path}.bak`);
+            copyFileSync5(this.path, `${this.path}.bak`);
           } catch {
           }
         }
         const tmp = `${this.path}.tmp`;
         writeFileSync20(tmp, JSON.stringify(this.data, null, 2), "utf8");
-        renameSync16(tmp, this.path);
+        renameSync15(tmp, this.path);
       }
       list() {
         return Object.entries(this.data.bindings).map(([driverId, row]) => ({ driverId, ...row }));
@@ -12921,7 +13026,7 @@ var init_memberBindings = __esm({
 
 // src/panel/autoReview.mjs
 import { existsSync as existsSync27, readFileSync as readFileSync25, writeFileSync as writeFileSync21 } from "node:fs";
-import { join as join17 } from "node:path";
+import { join as join18 } from "node:path";
 function buildReviewBody({ execSessionId, objective, tasks = [], results = [], activity = [], autoReview }) {
   const resultOf = new Map(results.map((r) => [r.taskId, r]));
   const changeOf = new Map(activity.filter((r) => r.kind === "change").map((r) => [r.taskId, r]));
@@ -13088,7 +13193,7 @@ var init_autoReview = __esm({
         this.#note(info.dir, `\u6CA1\u6709\u81EA\u52A8\u6D3E\u5BA1\u67E5\u5355\uFF1A${why}`);
       }
       #save(dir, patch) {
-        const file = join17(dir, "auto-review.json");
+        const file = join18(dir, "auto-review.json");
         let prev = {};
         try {
           prev = JSON.parse(readFileSync25(file, "utf8"));
@@ -14126,7 +14231,7 @@ var init_prompt = __esm({
 
 // src/room/store.mjs
 import { mkdirSync as mkdirSync23, appendFileSync as appendFileSync10, existsSync as existsSync29, readFileSync as readFileSync27, writeFileSync as writeFileSync22 } from "node:fs";
-import { join as join18 } from "node:path";
+import { join as join19 } from "node:path";
 var RoomStore;
 var init_store = __esm({
   "src/room/store.mjs"() {
@@ -14135,14 +14240,14 @@ var init_store = __esm({
         this.rootDir = rootDir;
       }
       dirOf(roomId) {
-        return join18(this.rootDir, roomId);
+        return join19(this.rootDir, roomId);
       }
       /** 建房间：写 meta + 首批事件。已存在就报错，避免覆盖别人的历史。 */
       create(roomId, meta, events) {
         const dir = this.dirOf(roomId);
         if (existsSync29(dir)) throw new Error(`\u623F\u95F4\u5DF2\u5B58\u5728\uFF1A${roomId}`);
         mkdirSync23(dir, { recursive: true });
-        writeFileSync22(join18(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
+        writeFileSync22(join19(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
         this.append(roomId, events);
         return dir;
       }
@@ -14150,12 +14255,12 @@ var init_store = __esm({
         if (!events?.length) return;
         const dir = this.dirOf(roomId);
         const lines = events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-        appendFileSync10(join18(dir, "events.jsonl"), lines, "utf8");
+        appendFileSync10(join19(dir, "events.jsonl"), lines, "utf8");
       }
       load(roomId) {
         const dir = this.dirOf(roomId);
-        const metaPath = join18(dir, "meta.json");
-        const eventsPath = join18(dir, "events.jsonl");
+        const metaPath = join19(dir, "meta.json");
+        const eventsPath = join19(dir, "events.jsonl");
         if (!existsSync29(metaPath)) throw new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\uFF1A${roomId}`);
         const meta = JSON.parse(readFileSync27(metaPath, "utf8"));
         const raw = existsSync29(eventsPath) ? readFileSync27(eventsPath, "utf8") : "";
@@ -15864,7 +15969,7 @@ var init_workbenchClient = __esm({
 
 // src/room/taskAgent.mjs
 import { appendFileSync as appendFileSync11, mkdirSync as mkdirSync24 } from "node:fs";
-import { join as join19 } from "node:path";
+import { join as join20 } from "node:path";
 function deliveryContract(pending, light = false) {
   const allowed = pending?.allowedActions ?? [];
   if (light) {
@@ -15922,7 +16027,7 @@ var init_taskAgent = __esm({
     JsonlTurnLedger = class {
       constructor(dir) {
         this.dir = dir;
-        this.path = join19(dir, "turns.jsonl");
+        this.path = join20(dir, "turns.jsonl");
       }
       /**
        * 只记元数据。不记 view.private、不记角色、不记 prompt 原文——
@@ -16264,27 +16369,27 @@ import {
   existsSync as existsSync30,
   mkdirSync as mkdirSync25,
   readFileSync as readFileSync28,
-  renameSync as renameSync17,
+  renameSync as renameSync16,
   unlinkSync,
   writeFileSync as writeFileSync23
 } from "node:fs";
-import { join as join20 } from "node:path";
+import { join as join21 } from "node:path";
 import { randomUUID as randomUUID14 } from "node:crypto";
 function sleep4(ms) {
   return new Promise((resolve9) => setTimeout(resolve9, ms));
 }
-function writeJsonAtomic2(file, value) {
+function writeJsonAtomic3(file, value) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync23(tmp, `${JSON.stringify(value, null, 2)}
 `, "utf8");
   try {
-    renameSync17(tmp, file);
+    renameSync16(tmp, file);
   } catch (error) {
     try {
       unlinkSync(file);
     } catch {
     }
-    renameSync17(tmp, file);
+    renameSync16(tmp, file);
   }
 }
 function removeIfExists(file) {
@@ -16317,15 +16422,15 @@ var init_manualAgent = __esm({
         this.timeoutMs = timeoutMs;
         this.now = now2;
         this.onPending = onPending;
-        this.dir = join20(roomDir, "manual");
-        this.pendingPath = join20(this.dir, "pending.json");
-        this.actionPath = join20(this.dir, "action.json");
+        this.dir = join21(roomDir, "manual");
+        this.pendingPath = join21(this.dir, "pending.json");
+        this.actionPath = join21(this.dir, "action.json");
       }
       async act({ prompt, view }) {
         mkdirSync25(this.dir, { recursive: true });
         const actionId = randomUUID14();
         removeIfExists(this.actionPath);
-        writeJsonAtomic2(this.pendingPath, {
+        writeJsonAtomic3(this.pendingPath, {
           actionId,
           actorId: this.id,
           round: view?.room?.round ?? null,
@@ -16458,7 +16563,7 @@ var init_room = __esm({
 
 // src/panel/fleet.mjs
 import { existsSync as existsSync31, readFileSync as readFileSync29, readdirSync as readdirSync5 } from "node:fs";
-import { join as join21 } from "node:path";
+import { join as join22 } from "node:path";
 function readFleet(sessionsRoot, { limit = 80 } = {}) {
   const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 300) : 80;
   let names = [];
@@ -16472,15 +16577,15 @@ function readFleet(sessionsRoot, { limit = 80 } = {}) {
   const tasks = [];
   const skipped = { noLedger: 0, badLines: 0 };
   for (const sessionId of picked) {
-    const dir = join21(sessionsRoot, sessionId);
-    const ledgerPath = join21(dir, "ledger.jsonl");
+    const dir = join22(sessionsRoot, sessionId);
+    const ledgerPath = join22(dir, "ledger.jsonl");
     if (!existsSync31(ledgerPath)) {
       skipped.noLedger += 1;
       continue;
     }
     let label = sessionId;
     try {
-      const meta = JSON.parse(readFileSync29(join21(dir, "meta.json"), "utf8"));
+      const meta = JSON.parse(readFileSync29(join22(dir, "meta.json"), "utf8"));
       label = String(meta.objective ?? meta.label ?? sessionId).trim() || sessionId;
     } catch {
     }
@@ -16625,7 +16730,7 @@ var init_fleet = __esm({
 
 // src/panel/conversations-usage.mjs
 import { existsSync as existsSync32, readFileSync as readFileSync30, readdirSync as readdirSync6 } from "node:fs";
-import { join as join22 } from "node:path";
+import { join as join23 } from "node:path";
 function parseDirTime2(name) {
   const m = /^(\d{8})(\d{9})/.exec(String(name ?? ""));
   if (!m) return null;
@@ -16653,7 +16758,7 @@ function readConversationUsage(sessionsRoot, { limit = 300 } = {}) {
   const map = /* @__PURE__ */ new Map();
   let scanned = 0;
   for (const sessionId of picked) {
-    const p = join22(sessionsRoot, sessionId, "results.json");
+    const p = join23(sessionsRoot, sessionId, "results.json");
     if (!existsSync32(p)) continue;
     let raw;
     try {
@@ -16719,7 +16824,7 @@ var init_conversations_usage = __esm({
 // src/panel/server.mjs
 import { createReadStream, existsSync as existsSync33, mkdirSync as mkdirSync26, readFileSync as readFileSync31, readdirSync as readdirSync7, statSync as statSync10, writeFileSync as writeFileSync24 } from "node:fs";
 import { createServer } from "node:http";
-import { dirname as dirname21, extname as extname2, join as join23, resolve as resolve7, sep as sep5 } from "node:path";
+import { dirname as dirname21, extname as extname2, join as join24, resolve as resolve7, sep as sep5 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 function checkRequestSource(req) {
   const host = String(req.headers.host ?? "");
@@ -16776,7 +16881,7 @@ function readJsonSafe3(path, fallback = null) {
   }
 }
 function readLedgerTail(dir, limit = 80) {
-  const path = join23(dir, "ledger.jsonl");
+  const path = join24(dir, "ledger.jsonl");
   if (!existsSync33(path)) return [];
   const text3 = readFileSync31(path, "utf8");
   const lines = text3.split("\n").filter(Boolean);
@@ -16789,9 +16894,9 @@ function readLedgerTail(dir, limit = 80) {
   });
 }
 function summarizeSession(dir) {
-  const meta = readJsonSafe3(join23(dir, "meta.json")) ?? {};
-  const results = readJsonSafe3(join23(dir, "results.json")) ?? [];
-  const approvals = readJsonSafe3(join23(dir, "approvals.json")) ?? [];
+  const meta = readJsonSafe3(join24(dir, "meta.json")) ?? {};
+  const results = readJsonSafe3(join24(dir, "results.json")) ?? [];
+  const approvals = readJsonSafe3(join24(dir, "approvals.json")) ?? [];
   const counts = {
     total: results.length,
     accepted: results.filter((r) => r.accepted).length,
@@ -16810,7 +16915,7 @@ function summarizeSession(dir) {
     discussion: meta.discussion ?? null,
     counts,
     pendingApprovals: pending.length,
-    hasSummary: existsSync33(join23(dir, "summary.md")),
+    hasSummary: existsSync33(join24(dir, "summary.md")),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0
   };
@@ -16823,10 +16928,10 @@ function describeJob(sessionsRoot, jobs, lock, id) {
     const { dir: _dir, ...rest2 } = rec;
     return { ...rest2, source: "memory" };
   }
-  const meta = readJsonSafe3(join23(dir, "meta.json")) ?? {};
-  const tasks = readJsonSafe3(join23(dir, "tasks.json")) ?? [];
-  const results = readJsonSafe3(join23(dir, "results.json"));
-  const approvals = readJsonSafe3(join23(dir, "approvals.json")) ?? [];
+  const meta = readJsonSafe3(join24(dir, "meta.json")) ?? {};
+  const tasks = readJsonSafe3(join24(dir, "tasks.json")) ?? [];
+  const results = readJsonSafe3(join24(dir, "results.json"));
+  const approvals = readJsonSafe3(join24(dir, "approvals.json")) ?? [];
   const snap = lock.snapshot();
   const lockedHere = Boolean(snap.busy && snap.sessionId === sessionId);
   const settled = Array.isArray(results) && results.length > 0;
@@ -16890,7 +16995,7 @@ function syncProgressFromLedger(agentTasks, sessionId, entry) {
 }
 function listSessions(sessionsRoot) {
   if (!existsSync33(sessionsRoot)) return [];
-  return readdirSync7(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN3.test(d.name)).map((d) => join23(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
+  return readdirSync7(sessionsRoot, { withFileTypes: true }).filter((d) => d.isDirectory() && ID_PATTERN3.test(d.name)).map((d) => join24(sessionsRoot, d.name)).map(summarizeSession).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
 }
 function listPendingApprovals(sessionsRoot) {
   const out = [];
@@ -16914,7 +17019,7 @@ function resolveRoomDir(sessionsRoot, id) {
     err.code = "bad-room-id";
     throw err;
   }
-  const root = resolve7(join23(sessionsRoot, "rooms"));
+  const root = resolve7(join24(sessionsRoot, "rooms"));
   const dir = resolve7(root, id);
   if (dir !== root && !dir.startsWith(root + sep5)) {
     const err = new Error(`\u623F\u95F4\u76EE\u5F55\u8D8A\u754C\uFF1A${id}`);
@@ -16953,7 +17058,7 @@ function roomJsonSafe(file) {
 }
 function readManualPending(sessionsRoot, id) {
   const dir = resolveRoomDir(sessionsRoot, id);
-  const meta = roomJsonSafe(join23(dir, "meta.json"));
+  const meta = roomJsonSafe(join24(dir, "meta.json"));
   if (!meta) {
     const err = new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\u6216\u7F3A\u5C11 meta.json\uFF1A${id}`);
     err.status = 404;
@@ -16961,7 +17066,7 @@ function readManualPending(sessionsRoot, id) {
     throw err;
   }
   if (!MANUAL_FORMAT_IDS.includes(meta.rulesetId)) return { pending: null };
-  const p = roomJsonSafe(join23(dir, "manual", "pending.json"));
+  const p = roomJsonSafe(join24(dir, "manual", "pending.json"));
   if (!p) return { pending: null };
   return {
     pending: {
@@ -17001,7 +17106,7 @@ function submitManualSpeak(sessionsRoot, input = {}) {
     throw err;
   }
   const dir = resolveRoomDir(sessionsRoot, roomId);
-  const meta = roomJsonSafe(join23(dir, "meta.json"));
+  const meta = roomJsonSafe(join24(dir, "meta.json"));
   if (!meta) {
     const err = new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\u6216\u7F3A\u5C11 meta.json\uFF1A${roomId}`);
     err.status = 404;
@@ -17014,7 +17119,7 @@ function submitManualSpeak(sessionsRoot, input = {}) {
     err.code = "manual-not-supported";
     throw err;
   }
-  const pending = roomJsonSafe(join23(dir, "manual", "pending.json"));
+  const pending = roomJsonSafe(join24(dir, "manual", "pending.json"));
   if (!pending) {
     const err = new Error("\u5F53\u524D\u6CA1\u6709\u8F6E\u5230\u672C\u4EBA\u5E2D\u4F4D\uFF0C\u6216 pending \u5DF2\u88AB\u5904\u7406");
     err.status = 409;
@@ -17027,10 +17132,10 @@ function submitManualSpeak(sessionsRoot, input = {}) {
     err.code = "stale-manual-turn";
     throw err;
   }
-  const manualDir = join23(dir, "manual");
+  const manualDir = join24(dir, "manual");
   mkdirSync26(manualDir, { recursive: true });
   try {
-    writeFileSync24(join23(manualDir, "action.json"), `${JSON.stringify({
+    writeFileSync24(join24(manualDir, "action.json"), `${JSON.stringify({
       actionId,
       actorId,
       content,
@@ -17064,7 +17169,7 @@ function publicEvent(e) {
   };
 }
 function listRooms(sessionsRoot) {
-  const root = join23(sessionsRoot, "rooms");
+  const root = join24(sessionsRoot, "rooms");
   if (!existsSync33(root)) return [];
   let entries = [];
   try {
@@ -17076,9 +17181,9 @@ function listRooms(sessionsRoot) {
   for (const ent of entries) {
     if (!ent.isDirectory()) continue;
     if (!ROOM_ID_PATTERN.test(ent.name)) continue;
-    const meta = roomJsonSafe(join23(root, ent.name, "meta.json"));
+    const meta = roomJsonSafe(join24(root, ent.name, "meta.json"));
     if (!meta) continue;
-    const events = readJsonlSafe(join23(root, ent.name, "events.jsonl"));
+    const events = readJsonlSafe(join24(root, ent.name, "events.jsonl"));
     const last = events.length ? events[events.length - 1] : null;
     const formMeta = getRoomFormat(meta.rulesetId);
     rooms.push({
@@ -17106,14 +17211,14 @@ function listRooms(sessionsRoot) {
 }
 function readRoom(sessionsRoot, id) {
   const dir = resolveRoomDir(sessionsRoot, id);
-  const meta = roomJsonSafe(join23(dir, "meta.json"));
+  const meta = roomJsonSafe(join24(dir, "meta.json"));
   if (!meta) {
     const err = new Error(`\u623F\u95F4\u4E0D\u5B58\u5728\u6216\u7F3A\u5C11 meta.json\uFF1A${id}`);
     err.status = 404;
     err.code = "room-not-found";
     throw err;
   }
-  const eventsPath = join23(dir, "events.jsonl");
+  const eventsPath = join24(dir, "events.jsonl");
   if (!existsSync33(eventsPath)) {
     const err = new Error(`\u623F\u95F4\u7F3A\u5C11 events.jsonl\uFF1A${id}`);
     err.status = 404;
@@ -17121,7 +17226,7 @@ function readRoom(sessionsRoot, id) {
     throw err;
   }
   const events = readJsonlSafe(eventsPath).map(publicEvent).filter(Boolean);
-  const turns = readJsonlSafe(join23(dir, "turns.jsonl")).map((t) => ({
+  const turns = readJsonlSafe(join24(dir, "turns.jsonl")).map((t) => ({
     at: t.at ?? null,
     round: t.round ?? null,
     phase: t.phase ?? null,
@@ -17203,11 +17308,11 @@ function createPanelServer(opts) {
     return 12 * 6e4;
   };
   const driverKindOf = (id) => controller.drivers.find((d) => d.id === id)?.kind ?? null;
-  const presets = new PresetStore(opts.presetsPath ?? join23(sessionsRoot, ".presets.json"), { log, driverKindOf });
+  const presets = new PresetStore(opts.presetsPath ?? join24(sessionsRoot, ".presets.json"), { log, driverKindOf });
   const configDir = opts.configDir ?? (opts.presetsPath ? dirname21(opts.presetsPath) : null);
-  const profileStore = new AgentProfileStore(opts.agentsPath ?? (configDir ? join23(configDir, "agents.json") : join23(sessionsRoot, ".agents.json")));
-  const roleManager = new RoleManager(opts.rolesPath ?? (configDir ? join23(configDir, "roles.json") : join23(sessionsRoot, ".roles.json")));
-  const teamManager = new TeamManager(opts.teamsPath ?? (configDir ? join23(configDir, "teams.json") : join23(sessionsRoot, ".teams.json")));
+  const profileStore = new AgentProfileStore(opts.agentsPath ?? (configDir ? join24(configDir, "agents.json") : join24(sessionsRoot, ".agents.json")));
+  const roleManager = new RoleManager(opts.rolesPath ?? (configDir ? join24(configDir, "roles.json") : join24(sessionsRoot, ".roles.json")));
+  const teamManager = new TeamManager(opts.teamsPath ?? (configDir ? join24(configDir, "teams.json") : join24(sessionsRoot, ".teams.json")));
   async function dispatchEngineTask(task, { signal, attemptId, markDelivered, markDeliveryUnknown } = {}) {
     const driver = (controller.drivers ?? []).find((d) => d.id === task.targetMemberId);
     const spec = (driverSpecs ?? []).find((d) => d.id === task.targetMemberId);
@@ -17225,7 +17330,7 @@ function createPanelServer(opts) {
       throw new EngineError(`\u6210\u5458 ${task.targetMemberId} \u79BB\u7EBF\uFF1A${h?.detail ?? "\u63A2\u6D3B\u5931\u8D25"}`, { status: 503, code: "MEMBER_OFFLINE" });
     }
     const sid = task.sessionId && /^[\p{L}\p{N}_-]{1,80}$/u.test(task.sessionId) ? task.sessionId : "_formation_engine";
-    const outputPath = join23(sessionsRoot, sid, "artifacts", `${task.taskId}.md`);
+    const outputPath = join24(sessionsRoot, sid, "artifacts", `${task.taskId}.md`);
     mkdirSync26(dirname21(outputPath), { recursive: true });
     const brief = task.context ? `${task.prompt}
 
@@ -17322,7 +17427,7 @@ ${task.context}` : task.prompt;
   }
   let feishuApprovals = null;
   const taskEngine = new TaskEngine({
-    path: opts.enginePath ?? join23(sessionsRoot, ".formation", "tasks.json"),
+    path: opts.enginePath ?? join24(sessionsRoot, ".formation", "tasks.json"),
     dispatcher: dispatchEngineTask,
     defaultTimeoutMs: opts.engineTimeoutMs ?? 3e5,
     maxHelpDepth: opts.maxHelpDepth,
@@ -17380,18 +17485,18 @@ ${task.context}` : task.prompt;
   feishuApprovals.start();
   const lastConnectedAt = /* @__PURE__ */ new Map();
   const hub = new SseHub({ pingMs: opts.ssePingMs ?? 15e3, log });
-  const lock = new GuiLock(join23(sessionsRoot, ".gui-lock.json"), {
+  const lock = new GuiLock(join24(sessionsRoot, ".gui-lock.json"), {
     log,
     onChange: (snap) => hub.broadcast("job.phase", { sessionId: snap.sessionId ?? null, phase: snap.busy ? "lock" : "unlock", lock: snap })
   });
   lock.init();
   const jobs = new JobRegistry(hub, { log });
   hub.start();
-  const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join23(sessionsRoot, ".agent-tasks.json"), {
+  const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join24(sessionsRoot, ".agent-tasks.json"), {
     log,
     onChange: (run) => hub.broadcast("agentTasks.updated", { runId: run.id, progress: run.progress })
   });
-  const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join23(sessionsRoot, ".member-bindings.json"), { log });
+  const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join24(sessionsRoot, ".member-bindings.json"), { log });
   const prevEvent = controller.onEvent;
   controller.onEvent = (evt) => {
     prevEvent(evt);
@@ -17431,8 +17536,8 @@ ${task.context}` : task.prompt;
     pickPreview: (task, driverId) => controller.previewRoute(task, ["mock"], driverId)?.picked?.driver?.id ?? null,
     readSession: (sessionId) => {
       const dir = resolveSessionDir(sessionsRoot, sessionId);
-      if (!existsSync33(join23(dir, "tasks.json"))) return null;
-      const file = join23(dir, "auto-review.json");
+      if (!existsSync33(join24(dir, "tasks.json"))) return null;
+      const file = join24(dir, "auto-review.json");
       let config = null;
       try {
         config = JSON.parse(readFileSync31(file, "utf8"));
@@ -17440,9 +17545,9 @@ ${task.context}` : task.prompt;
       }
       return {
         dir,
-        objective: (readJsonSafe3(join23(dir, "meta.json")) ?? {}).objective ?? "",
-        tasks: readJsonSafe3(join23(dir, "tasks.json")) ?? [],
-        results: readJsonSafe3(join23(dir, "results.json")) ?? [],
+        objective: (readJsonSafe3(join24(dir, "meta.json")) ?? {}).objective ?? "",
+        tasks: readJsonSafe3(join24(dir, "tasks.json")) ?? [],
+        results: readJsonSafe3(join24(dir, "results.json")) ?? [],
         activity: readActivity(dir),
         autoReview: config
       };
@@ -17545,7 +17650,7 @@ ${task.context}` : task.prompt;
     }
     const seed = Number.isInteger(input?.seed) ? input.seed >>> 0 : Date.now() % 1000000007;
     const roomId = makeRoomId({ ruleset: form.id, seed, now: Date.now() });
-    const store = new RoomStore(join23(sessionsRoot, "rooms"));
+    const store = new RoomStore(join24(sessionsRoot, "rooms"));
     let tick = Date.now();
     const clock = () => {
       tick += 1e3;
@@ -17757,13 +17862,13 @@ ${task.context}` : task.prompt;
   }
   const workspaceRoot = opts.workspaceRoot ?? resolve7(HERE, "..", "..");
   const workflowManager = new WorkflowManager({
-    path: opts.workflowsPath ?? join23(sessionsRoot, ".formation", "workflows.json"),
+    path: opts.workflowsPath ?? join24(sessionsRoot, ".formation", "workflows.json"),
     engine: taskEngine,
     workspaceRoot,
     permissionSnapshotProvider: (memberId, meta = {}) => buildTaskPermissionSnapshotSync(memberId, { targetRoleId: meta.roleId ?? null, sessionId: meta.sessionId ?? null })
   });
-  const v23ConfigPath = opts.v23ConfigPath ?? (configDir ? join23(configDir, "v23.json") : join23(sessionsRoot, ".formation", "v23.json"));
-  const dynamicDir = opts.dynamicDir ?? join23(sessionsRoot, ".formation", "dynamic");
+  const v23ConfigPath = opts.v23ConfigPath ?? (configDir ? join24(configDir, "v23.json") : join24(sessionsRoot, ".formation", "v23.json"));
+  const dynamicDir = opts.dynamicDir ?? join24(sessionsRoot, ".formation", "dynamic");
   const DEFAULT_V23_CONFIG = {
     enabled: false,
     invitationPolicy: { autoAccept: false, autoAcceptRiskLevels: ["low"], forbiddenRiskLevels: [] },
@@ -18391,7 +18496,7 @@ ${task.context}` : task.prompt;
       let acceptance = null;
       if (body.isolate === true) {
         const sourceRoot = String(body.sourceRoot || workspaceRoot);
-        const snap = createAcceptanceSnapshot({ sourceRoot, acceptanceRoot: join23(sessionsRoot, ".formation", "acceptance"), runId: body.runId });
+        const snap = createAcceptanceSnapshot({ sourceRoot, acceptanceRoot: join24(sessionsRoot, ".formation", "acceptance"), runId: body.runId });
         checkWorkspace = snap.workspaceRoot;
         checkCwd = body.cwd ? resolve7(snap.workspaceRoot, String(body.cwd)) : snap.workspaceRoot;
         acceptance = { runId: snap.runId, snapshotRoot: snap.snapshotRoot, workspaceRoot: snap.workspaceRoot, manifestPath: snap.manifestPath, sourceRoot: snap.manifest.sourceRoot, fileCount: snap.manifest.fileCount, totalBytes: snap.manifest.totalBytes, note: snap.manifest.note };
@@ -18425,12 +18530,12 @@ ${task.context}` : task.prompt;
       await workflowManager.tick().catch(() => {
       });
       const report = buildAcceptanceReport({ workflows: workflowManager.list({ limit: 200 }), tasks: taskEngine.list({ limit: 200 }), teams: teamManager.list() });
-      const reportPath = join23(sessionsRoot, ".formation", "acceptance-report.md");
+      const reportPath = join24(sessionsRoot, ".formation", "acceptance-report.md");
       let reportSaved = false;
       let saveError = null;
       try {
         const { mkdirSync: _mk, writeFileSync: _wf } = await import("node:fs");
-        _mk(join23(sessionsRoot, ".formation"), { recursive: true });
+        _mk(join24(sessionsRoot, ".formation"), { recursive: true });
         _wf(reportPath, report, "utf8");
         reportSaved = true;
       } catch (e) {
@@ -18583,7 +18688,7 @@ ${task.context}` : task.prompt;
     }
     if (req.method === "GET" && pathname === "/api/formation/dynamic/audit") {
       getDynamicCollab();
-      const auditFile = join23(dynamicDir, "audit.jsonl");
+      const auditFile = join24(dynamicDir, "audit.jsonl");
       const limit = Math.max(1, Math.min(300, Number(q.get("limit")) || 100));
       const lines = existsSync33(auditFile) ? readFileSync31(auditFile, "utf8").split("\n").filter(Boolean).slice(-limit) : [];
       const events = [];
@@ -18792,24 +18897,24 @@ ${task.context}` : task.prompt;
     }
     if (req.method === "GET" && pathname === "/api/session") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
-      const meta = readJsonSafe3(join23(dir, "meta.json")) ?? {};
+      const meta = readJsonSafe3(join24(dir, "meta.json")) ?? {};
       const store = new ApprovalStore(dir);
       const approvals = store.list();
-      const tasks = readJsonSafe3(join23(dir, "tasks.json")) ?? [];
+      const tasks = readJsonSafe3(join24(dir, "tasks.json")) ?? [];
       return sendJson(res, 200, {
         ...summarizeSession(dir),
         meta,
         tasks,
         // 依赖边由 tasks.json 现算，不另存文件：老会话没有 dependsOn 就是空数组
         dependencies: tasks.flatMap((t) => (Array.isArray(t.dependsOn) ? t.dependsOn : []).map((from) => ({ from, to: t.taskId }))),
-        results: readJsonSafe3(join23(dir, "results.json")) ?? [],
+        results: readJsonSafe3(join24(dir, "results.json")) ?? [],
         approvals,
         pending: approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING),
         ledger: readLedgerTail(dir, Number(q.get("tail") ?? 80)),
-        summary: readTextSafe(join23(dir, "summary.md")),
-        plan: readTextSafe(join23(dir, "plan.md")),
+        summary: readTextSafe(join24(dir, "summary.md")),
+        plan: readTextSafe(join24(dir, "plan.md")),
         activity: readActivity(dir),
-        autoReview: readJsonSafe3(join23(dir, "auto-review.json"))
+        autoReview: readJsonSafe3(join24(dir, "auto-review.json"))
       });
     }
     if (req.method === "POST" && pathname === "/api/session/notes") {
@@ -18820,7 +18925,7 @@ ${task.context}` : task.prompt;
       const dir = resolveSessionDir(sessionsRoot, body.sessionId);
       const taskId = typeof body.taskId === "string" ? body.taskId.slice(0, 80) : null;
       if (taskId) {
-        const tasks = readJsonSafe3(join23(dir, "tasks.json")) ?? [];
+        const tasks = readJsonSafe3(join24(dir, "tasks.json")) ?? [];
         if (!tasks.some((t) => t.taskId === taskId)) return sendJson(res, 404, { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}`, field: "taskId" });
       }
       const note = appendActivity(dir, {
@@ -18840,7 +18945,7 @@ ${task.context}` : task.prompt;
     if (req.method === "GET" && pathname === "/api/route") {
       const dir = resolveSessionDir(sessionsRoot, q.get("id"));
       const taskId = q.get("taskId");
-      const tasks = readJsonSafe3(join23(dir, "tasks.json")) ?? [];
+      const tasks = readJsonSafe3(join24(dir, "tasks.json")) ?? [];
       const raw = tasks.find((t) => t.taskId === taskId);
       if (!raw) return sendJson(res, 404, { error: `\u4F1A\u8BDD\u91CC\u6CA1\u6709\u4EFB\u52A1 ${taskId}` });
       const task = normalizeTask(raw, { workspaceRoot: dir, strictAbsolute: true });
@@ -18868,7 +18973,7 @@ ${task.context}` : task.prompt;
       if (!taskIds.length) return sendJson(res, 400, { error: "\u9700\u8981\u81F3\u5C11\u4E00\u4E2A taskId" });
       if (body.resume === false) {
         const store = new ApprovalStore(dir);
-        const tasks = readJsonSafe3(join23(dir, "tasks.json")) ?? [];
+        const tasks = readJsonSafe3(join24(dir, "tasks.json")) ?? [];
         const applied = [];
         for (const taskId of taskIds) {
           const task = tasks.find((t) => t.taskId === taskId);
@@ -18902,7 +19007,7 @@ ${task.context}` : task.prompt;
       const resumeSessionId = dir.split(/[\\/]/).pop();
       try {
         jobs.start({ sessionId: resumeSessionId, dir, taskCount: taskIds.length, taskIds, gui: null, driverId: null });
-        const sessionTasks = readJsonSafe3(join23(dir, "tasks.json")) ?? [];
+        const sessionTasks = readJsonSafe3(join24(dir, "tasks.json")) ?? [];
         const hasPreference = sessionTasks.some((t) => t?.role || t?.preferredDriverId);
         const resumeHooks = activityHooks();
         const result = await withLock(dir, () => controller.resume({
@@ -18985,7 +19090,7 @@ ${task.context}` : task.prompt;
     if (!/^[\w.-]+$/.test(name)) {
       return sendJson(res, 400, { error: "\u975E\u6CD5\u8DEF\u5F84" });
     }
-    const file = join23(HERE, name);
+    const file = join24(HERE, name);
     const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname2(name)] ?? "application/octet-stream";
     if (!file.startsWith(resolve7(HERE)) || !existsSync33(file) || !statSync10(file).isFile()) {
       const emb = embeddedAsset(`panel/${name}`);
@@ -19335,16 +19440,16 @@ var init_configSchema = __esm({
 var cli_exports = {};
 import { existsSync as existsSync34, mkdirSync as mkdirSync27, readFileSync as readFileSync32, writeFileSync as writeFileSync25 } from "node:fs";
 import { createServer as createNetServer } from "node:net";
-import { dirname as dirname22, join as join24, resolve as resolve8 } from "node:path";
+import { dirname as dirname22, join as join25, resolve as resolve8 } from "node:path";
 import { fileURLToPath as fileURLToPath6 } from "node:url";
 function loadConfig() {
   const candidates = [
     process.env.AGENT_COLLAB_CONFIG,
-    join24(ROOT, "config", "collab.json"),
-    join24(process.cwd(), "config", "collab.json")
+    join25(ROOT, "config", "collab.json"),
+    join25(process.cwd(), "config", "collab.json")
   ].filter(Boolean);
   let rawText = null;
-  let configDir = join24(ROOT, "config");
+  let configDir = join25(ROOT, "config");
   let embedded = false;
   for (const p of candidates) {
     if (existsSync34(p)) {
@@ -19378,7 +19483,7 @@ function buildController(config, { verbose = true } = {}) {
     console.log("\u5DF2\u8DF3\u8FC7\u6210\u5458\uFF1A");
     for (const s of skipped) console.log(`  - ${s.id}\uFF1A${s.reason}`);
   }
-  const outbox = join24(config.sessionsRoot, "outbox.jsonl");
+  const outbox = join25(config.sessionsRoot, "outbox.jsonl");
   const panelUrl = config.panel?.enabled === false ? null : `http://${config.panel.host}:${config.panel.port}`;
   const channels = (config.notify?.channels ?? [{ type: "json" }]).filter((c) => c.enabled !== false).map((c) => c.type === "json" ? { ...c, path: outbox } : c);
   const notifier = new Notifier({ channels, outboxPath: outbox, panelUrl });
@@ -19566,7 +19671,7 @@ async function cmdRun(argv) {
   }
   printResults(result);
   console.log(`
-\u8D26\u672C\uFF1A${join24(result.session.dir, "ledger.jsonl")}`);
+\u8D26\u672C\uFF1A${join25(result.session.dir, "ledger.jsonl")}`);
   console.log(`\u603B\u7ED3\uFF1A${result.summaryPath}`);
   console.log(`\u901A\u77E5\uFF1A${outbox}`);
   if (result.pendingApprovals?.length) {
@@ -19718,9 +19823,9 @@ async function startPanel(config, port) {
   const panel = createPanelServer({
     controller,
     sessionsRoot: config.sessionsRoot,
-    presetsPath: join24(config.configDir ?? join24(ROOT, "config"), "presets.json"),
+    presetsPath: join25(config.configDir ?? join25(ROOT, "config"), "presets.json"),
     // V2 阶段 1：成员仓库 / 职位系统落盘到 config 同目录，成员清单取 collab.json 原始 drivers（含已禁用）
-    configDir: config.configDir ?? join24(ROOT, "config"),
+    configDir: config.configDir ?? join25(ROOT, "config"),
     driverSpecs: config.drivers,
     notifyChannels: config.notify?.channels ?? [],
     log: (entry) => {
@@ -19731,7 +19836,7 @@ async function startPanel(config, port) {
   });
   const info = await panel.listen(actual, host);
   if (actual !== base) console.log(`\u7AEF\u53E3 ${base} \u88AB\u5360\u7528\uFF0C\u9762\u677F\u6539\u7528 ${actual}`);
-  const portFile = join24(config.sessionsRoot, ".panel-port.json");
+  const portFile = join25(config.sessionsRoot, ".panel-port.json");
   try {
     mkdirSync27(config.sessionsRoot, { recursive: true });
     writeFileSync25(portFile, JSON.stringify({

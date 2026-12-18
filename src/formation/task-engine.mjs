@@ -14,10 +14,11 @@
  *
  * 持久化：tasks.json（原子写）+ results/{taskId}.txt（大结果全文）+ formation-tasks.jsonl（审计）
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { makeEventEnvelope } from './event-envelope.mjs';
+import { readJsonFile, writeJsonAtomic } from '../store/json-store.mjs';
 
 export const ENGINE_STATUS = Object.freeze({
   QUEUED: 'queued',
@@ -166,6 +167,12 @@ export class EngineError extends Error {
 const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
 const nowIso = () => new Date().toISOString();
 const asText = (v) => (typeof v === 'string' ? v : JSON.stringify(v ?? null));
+/** P2-13：任务存储结构校验；兼容旧文件缺少 queue/tasks 字段的形态。 */
+const isTaskStoreShape = (data) => (
+  data && typeof data === 'object' && !Array.isArray(data)
+  && (data.tasks == null || Array.isArray(data.tasks))
+  && (data.queue == null || Array.isArray(data.queue))
+) || 'tasks.json 必须是对象且 tasks/queue 为数组';
 
 export class TaskEngine {
   constructor(opts = {}) {
@@ -215,8 +222,8 @@ export class TaskEngine {
   /* ---------------- 持久化 ---------------- */
   #load() {
     try {
-      if (!existsSync(this.path)) return;
-      const raw = JSON.parse(readFileSync(this.path, 'utf8'));
+      const raw = readJsonFile(this.path, { schema: isTaskStoreShape });
+      if (!raw) return;
       for (const t of raw.tasks ?? []) if (t && t.taskId) this.tasks.set(t.taskId, t);
       // 队列修复：只保留实际 queued 的任务；丢失/遗漏的 queued 任务按 tasks 顺序补回，避免重启后饿死。
       const queue = [];
@@ -302,10 +309,11 @@ export class TaskEngine {
 
   #persist() {
     try {
-      mkdirSync(this.dir, { recursive: true });
-      const tmp = `${this.path}.tmp-${process.pid}`;
-      writeFileSync(tmp, JSON.stringify({ version: 1, queue: this.queue, tasks: [...this.tasks.values()] }, null, 2), 'utf8');
-      renameSync(tmp, this.path);
+      writeJsonAtomic(
+        this.path,
+        { version: 1, queue: this.queue, tasks: [...this.tasks.values()] },
+        { schema: isTaskStoreShape },
+      );
     } catch (e) {
       this.#recordError('persist', e, { phase: 'write', path: this.path });
       if (e instanceof EngineError) throw e;

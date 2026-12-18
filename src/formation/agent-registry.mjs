@@ -10,8 +10,7 @@
  *    「端口开着」不等于可用，探活失败一律 offline/error，不猜。
  *  - 最近连接时间只记录本进程里真实探活成功的时间（lastConnectedAt），没有就是 null。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { readJsonFile, writeJsonAtomic } from '../store/json-store.mjs';
 
 export const AGENT_STATUS = {
   CONNECTED: 'connected',
@@ -50,6 +49,11 @@ export class RegistryError extends Error {
 const PROFILE_FIELDS = ['displayName', 'strengths', 'weaknesses', 'allowedRoles', 'interfaceNote'];
 const MAX_TEXT = 500;
 const MAX_ROLES = 30;
+/** P2-13：agents.json 结构校验；兼容旧文件无 version 的形态。 */
+const isProfileStoreShape = (data) => (
+  data && typeof data === 'object' && !Array.isArray(data)
+  && data.profiles && typeof data.profiles === 'object' && !Array.isArray(data.profiles)
+) || 'agents.json 必须是对象且 profiles 为对象';
 
 /** profile 持久化：config/agents.json = { version:1, profiles: { [agentId]: {...} } } */
 export class AgentProfileStore {
@@ -61,11 +65,9 @@ export class AgentProfileStore {
 
   #load() {
     try {
-      if (!existsSync(this.path)) return;
-      const raw = JSON.parse(readFileSync(this.path, 'utf8'));
-      if (raw && typeof raw === 'object' && raw.profiles && typeof raw.profiles === 'object') {
-        this.data = { version: 1, profiles: raw.profiles };
-      }
+      const raw = readJsonFile(this.path, { schema: isProfileStoreShape });
+      if (!raw) return;
+      this.data = { version: 1, profiles: raw.profiles };
     } catch {
       // 文件损坏不覆盖：下次保存在此基础上重建，原坏文件由调用方自觉备份
       this.data = { version: 1, profiles: {} };
@@ -106,10 +108,7 @@ export class AgentProfileStore {
   }
 
   #persist() {
-    mkdirSync(dirname(this.path), { recursive: true });
-    const tmp = `${this.path}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
-    renameSync(tmp, this.path);
+    writeJsonAtomic(this.path, this.data, { schema: isProfileStoreShape });
   }
 }
 
