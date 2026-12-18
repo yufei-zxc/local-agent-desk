@@ -1,0 +1,146 @@
+{
+  "at": "2026-12-18T15:23:49.501Z",
+  "panel": {
+    "pid": 14384,
+    "ok": true,
+    "lock": {
+      "busy": false
+    },
+    "startedAt": "2026-12-18T23:00:41+08:00",
+    "sourceNewestFile": "src/notify/channels.mjs",
+    "sourceNewestMtime": "2026-12-18T14:47:20.337Z",
+    "loadedLatestCode": true
+  },
+  "dynamicEnabled": true,
+  "agents": {
+    "doubao": {
+      "status": "connected",
+      "enabled": true
+    },
+    "qwenwork-ui": {
+      "status": "connected",
+      "enabled": true
+    },
+    "workbuddy-ui": {
+      "status": "connected",
+      "enabled": true
+    }
+  },
+  "probes": {
+    "doubao": {
+      "ok": true,
+      "status": "connected",
+      "detail": "豆包可驱动（本地电脑已就绪）",
+      "probedAt": "2026-12-18T15:23:49.439Z"
+    },
+    "qwenwork-ui": {
+      "ok": true,
+      "status": "connected",
+      "detail": "千问办公 可驱动",
+      "probedAt": "2026-12-18T15:23:49.458Z"
+    },
+    "workbuddy-ui": {
+      "ok": true,
+      "status": "connected",
+      "detail": "WorkBuddy 可驱动",
+      "probedAt": "2026-12-18T15:23:49.479Z"
+    }
+  },
+  "cdp": {
+    "doubao": {
+      "port": 9222,
+      "online": true,
+      "targets": [
+        {
+          "type": "page",
+          "title": "工作台2 - 豆包"
+        },
+        {
+          "type": "page",
+          "title": "豆包"
+        },
+        {
+          "type": "page",
+          "title": "doubao://doubao-background"
+        }
+      ]
+    },
+    "workbuddy-ui": {
+      "port": 9223,
+      "online": true,
+      "targets": [
+        {
+          "type": "page",
+          "title": "WorkBuddy"
+        }
+      ]
+    },
+    "qwenwork-ui": {
+      "port": 9225,
+      "online": true,
+      "targets": [
+        {
+          "type": "page",
+          "title": "千问办公"
+        }
+      ]
+    }
+  },
+  "engine": {
+    "running": 0,
+    "queueLength": 0,
+    "activeEngineTasks": []
+  },
+  "activeDynamic": {
+    "requests": [],
+    "formations": [],
+    "subtasks": []
+  },
+  "notify": [
+    {
+      "type": "json",
+      "enabled": true
+    },
+    {
+      "type": "console",
+      "enabled": true
+    },
+    {
+      "type": "wecom-cli",
+      "enabled": true,
+      "cliPathExists": true,
+      "configDirExists": true,
+      "chatIdConfigured": true
+    }
+  ],
+  "teams": [
+    {
+      "id": "basic-default",
+      "name": "基础编队（默认）",
+      "version": 1,
+      "slots": [
+        {
+          "slotId": "s-captain",
+          "roleId": "captain",
+          "memberId": "qwenwork-ui",
+          "isCaptain": true
+        },
+        {
+          "slotId": "s-executor",
+          "roleId": "executor",
+          "memberId": "doubao",
+          "isCaptain": false
+        },
+        {
+          "slotId": "s-reviewer",
+          "roleId": "requirement-reviewer",
+          "memberId": "workbuddy-ui",
+          "isCaptain": false
+        }
+      ]
+    }
+  ],
+  "configSummary": {
+    "v23Enabled": true
+  }
+}

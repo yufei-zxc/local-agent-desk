@@ -1,0 +1,933 @@
+{
+  "generatedAt": "2026-12-18T14:38:48.371Z",
+  "node": "v22.23.2",
+  "platform": "win32",
+  "repo": "C:\\Users\\Lenovo\\.dsh\\agent-collab",
+  "npmTestChainSuites": 54,
+  "v3StandaloneSuites": 3,
+  "totalSuites": 57,
+  "passedSuites": 57,
+  "failedSuites": 0,
+  "totalDurationMs": 103816,
+  "results": [
+    {
+      "id": "npm-01",
+      "group": "npm-test-chain",
+      "cmd": "node tests/mock-e2e.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 4352,
+      "log": "suites/npm-01.log",
+      "pass": 21,
+      "fail": 0,
+      "summary": [
+        "✓ driver 报错 → 任务 failed，其他任务照常",
+        "✓ 探活失败的成员被跳过",
+        "全部通过：21 项"
+      ]
+    },
+    {
+      "id": "npm-02",
+      "group": "npm-test-chain",
+      "cmd": "node tests/p2-routing-approval.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1416,
+      "log": "suites/npm-02.log",
+      "pass": 29,
+      "fail": 0,
+      "summary": [
+        "✓ 探活失败淘汰",
+        "✓ 批准后 resume 执行并通过验收",
+        "全部通过：29 项"
+      ]
+    },
+    {
+      "id": "npm-03",
+      "group": "npm-test-chain",
+      "cmd": "node tests/p3-panel-notify.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 2366,
+      "log": "suites/npm-03.log",
+      "pass": 57,
+      "fail": 0,
+      "summary": [
+        "✓ 降级记录标注 deliveryFailed",
+        "✓ 超时判为失败",
+        "全部通过：57 项"
+      ]
+    },
+    {
+      "id": "npm-04",
+      "group": "npm-test-chain",
+      "cmd": "node tests/workbuddy-driver.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 4353,
+      "log": "suites/npm-04.log",
+      "pass": 68,
+      "fail": 0,
+      "summary": [
+        "✓ 失败仍带 sessionSwitched",
+        "✓ 失败原因说明宽限期内没有产物",
+        "全部通过：68 项"
+      ]
+    },
+    {
+      "id": "npm-05",
+      "group": "npm-test-chain",
+      "cmd": "node tests/workbuddy-cli-driver.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 5650,
+      "log": "suites/npm-05.log",
+      "pass": 87,
+      "fail": 0,
+      "summary": [
+        "✓ 未知句柄 → failed",
+        "✓ 任务仍能验收通过",
+        "全部通过：87 项"
+      ]
+    },
+    {
+      "id": "npm-06",
+      "group": "npm-test-chain",
+      "cmd": "node tests/credentials.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 316,
+      "log": "suites/npm-06.log",
+      "pass": 60,
+      "fail": 0,
+      "summary": [
+        "✓ 正常 token 通过",
+        "✓ 原因为认证失败",
+        "全部通过：60 项"
+      ]
+    },
+    {
+      "id": "npm-07",
+      "group": "npm-test-chain",
+      "cmd": "node tests/config-schema.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 122,
+      "log": "suites/npm-07.log",
+      "pass": 12,
+      "fail": 0,
+      "summary": [
+        "全部通过：12 项"
+      ]
+    },
+    {
+      "id": "npm-08",
+      "group": "npm-test-chain",
+      "cmd": "node tests/ledger-cost.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1708,
+      "log": "suites/npm-08.log",
+      "pass": 14,
+      "fail": 0,
+      "summary": [
+        "✓ 失败事件 desktopMs=0",
+        "✓ 批准后产物缺失仍判不通过（accepted=false）",
+        "全部通过：14 项"
+      ]
+    },
+    {
+      "id": "npm-09",
+      "group": "npm-test-chain",
+      "cmd": "node tests/cli-run.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 2411,
+      "log": "suites/npm-09.log",
+      "pass": 17,
+      "fail": 0,
+      "summary": [
+        "✓ 未知键配置 exit 非 0",
+        "✓ allowBuiltinMock:false 时如实报失败",
+        "全部通过：17 项"
+      ]
+    },
+    {
+      "id": "npm-10",
+      "group": "npm-test-chain",
+      "cmd": "node tests/workbench-s1.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 4328,
+      "log": "suites/npm-10.log",
+      "pass": 49,
+      "fail": 0,
+      "summary": [
+        "✓ 校验失败不建会话目录",
+        "✓ 后台跑完验收通过",
+        "全部通过：49 项"
+      ]
+    },
+    {
+      "id": "npm-11",
+      "group": "npm-test-chain",
+      "cmd": "node tests/router-fairness.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1192,
+      "log": "suites/npm-11.log",
+      "pass": 13,
+      "fail": 0,
+      "summary": [
+        "全部通过：13 项"
+      ]
+    },
+    {
+      "id": "npm-12",
+      "group": "npm-test-chain",
+      "cmd": "node tests/presets.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 139,
+      "log": "suites/npm-12.log",
+      "pass": 55,
+      "fail": 0,
+      "summary": [
+        "✓ 合法团队通过",
+        "✓ 三位置互不相同 通过",
+        "全部通过：55 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-13",
+      "group": "npm-test-chain",
+      "cmd": "node tests/presets-api.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1190,
+      "log": "suites/npm-13.log",
+      "pass": 53,
+      "fail": 0,
+      "summary": [
+        "✓ 放开模拟成员后任务真的通过验收（不是因无人接单而失败）",
+        "全部通过：53 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-14",
+      "group": "npm-test-chain",
+      "cmd": "node tests/agent-tasks.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 640,
+      "log": "suites/npm-14.log",
+      "pass": 44,
+      "fail": 0,
+      "summary": [
+        "全部通过：44 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-15",
+      "group": "npm-test-chain",
+      "cmd": "node tests/workbench-abort.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 197,
+      "log": "suites/npm-15.log",
+      "pass": 39,
+      "fail": 0,
+      "summary": [
+        "✓ 首次 abort 置 failed",
+        "✓ 二次 abort 后 phase 仍为 failed",
+        "全部通过：39 项"
+      ]
+    },
+    {
+      "id": "npm-16",
+      "group": "npm-test-chain",
+      "cmd": "node tests/workbench-async-settle.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 2979,
+      "log": "suites/npm-16.log",
+      "pass": 32,
+      "fail": 0,
+      "summary": [
+        "✓ 成功单不出现 dispatch-run-failed 日志",
+        "✓ phase 未被改写成 failed",
+        "全部通过：32 项"
+      ]
+    },
+    {
+      "id": "npm-17",
+      "group": "npm-test-chain",
+      "cmd": "node tests/workbench-review-fixes.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 6571,
+      "log": "suites/npm-17.log",
+      "pass": 93,
+      "fail": 0,
+      "summary": [
+        "✓ then getter 抛错：记录已终结为 failed",
+        "✓ then getter 抛错：留下 dispatch-run-failed",
+        "全部通过：93 项"
+      ]
+    },
+    {
+      "id": "npm-18",
+      "group": "npm-test-chain",
+      "cmd": "node tests/circuit-breaker.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 644,
+      "log": "suites/npm-18.log",
+      "pass": 64,
+      "fail": 0,
+      "summary": [
+        "✓ 第一单落到 broke-wb 并失败",
+        "✓ 失败后 broke-wb 已熔断",
+        "全部通过：64 项"
+      ]
+    },
+    {
+      "id": "npm-19",
+      "group": "npm-test-chain",
+      "cmd": "node tests/health-credit.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 115,
+      "log": "suites/npm-19.log",
+      "pass": 9,
+      "fail": 0,
+      "summary": [
+        "[3] 探活失败仍然硬淘汰（额度降权不能盖过「连不上」）",
+        "✓ 拒绝原因写的是探活失败",
+        "PASS 全部通过：9 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-20",
+      "group": "npm-test-chain",
+      "cmd": "node tests/report-and-blocked.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 266,
+      "log": "suites/npm-20.log",
+      "pass": 71,
+      "fail": 0,
+      "summary": [
+        "✓ blocked 不混进 failed",
+        "✓ 额度失败仍然熔断（B 没关掉熔断）",
+        "全部通过：71 项"
+      ]
+    },
+    {
+      "id": "npm-21",
+      "group": "npm-test-chain",
+      "cmd": "node tests/panel-api-index.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 3241,
+      "log": "suites/npm-21.log",
+      "pass": 119,
+      "fail": 0,
+      "summary": [
+        "✓ POST /api/formation/dynamic/fail 可达",
+        "全部通过：119 项"
+      ]
+    },
+    {
+      "id": "npm-22",
+      "group": "npm-test-chain",
+      "cmd": "node tests/panel-ops.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 3275,
+      "log": "suites/npm-22.log",
+      "pass": 35,
+      "fail": 0,
+      "summary": [
+        "✓ 取消后门槛回到未通过",
+        "✓ 通过的任务记为已完成",
+        "全部通过：35 项"
+      ]
+    },
+    {
+      "id": "npm-23",
+      "group": "npm-test-chain",
+      "cmd": "node tests/activity.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 8546,
+      "log": "suites/npm-23.log",
+      "pass": 95,
+      "fail": 0,
+      "summary": [
+        "全部通过：95 项"
+      ]
+    },
+    {
+      "id": "npm-24",
+      "group": "npm-test-chain",
+      "cmd": "node tests/auto-review.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 7403,
+      "log": "suites/npm-24.log",
+      "pass": 64,
+      "fail": 0,
+      "summary": [
+        "✓ 执行通过后自动派出审查单",
+        "✓ 续跑后全部通过：自动派出审查单",
+        "全部通过：64 项"
+      ]
+    },
+    {
+      "id": "npm-25",
+      "group": "npm-test-chain",
+      "cmd": "node tests/task-dependencies.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 184,
+      "log": "suites/npm-25.log",
+      "pass": 28,
+      "fail": 0,
+      "summary": [
+        "✓ t1 仍不通过",
+        "✓ continue 让 t2 照跑并通过",
+        "全部通过：28 项"
+      ]
+    },
+    {
+      "id": "npm-26",
+      "group": "npm-test-chain",
+      "cmd": "node tests/conversation-ref.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 134,
+      "log": "suites/npm-26.log",
+      "pass": 24,
+      "fail": 0,
+      "summary": [
+        "PASS 全部通过：24 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-27",
+      "group": "npm-test-chain",
+      "cmd": "node tests/conversation-registry.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 183,
+      "log": "suites/npm-27.log",
+      "pass": 43,
+      "fail": 0,
+      "summary": [
+        "✓ driver 不一致时校验失败",
+        "PASS 全部通过：43 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-28",
+      "group": "npm-test-chain",
+      "cmd": "node tests/parallel-scheduler.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 2346,
+      "log": "suites/npm-28.log",
+      "pass": 18,
+      "fail": 0,
+      "summary": [
+        "✓ 两条都通过",
+        "全部通过：18 项"
+      ]
+    },
+    {
+      "id": "npm-29",
+      "group": "npm-test-chain",
+      "cmd": "node tests/artifact-diff.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1622,
+      "log": "suites/npm-29.log",
+      "pass": 23,
+      "fail": 0,
+      "summary": [
+        "全部通过：23 项"
+      ]
+    },
+    {
+      "id": "npm-30",
+      "group": "npm-test-chain",
+      "cmd": "node tests/artifact-raw.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 164,
+      "log": "suites/npm-30.log",
+      "pass": 43,
+      "fail": 0,
+      "summary": [
+        "PASS 全部通过：43 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-31",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-engine.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 187,
+      "log": "suites/npm-31.log",
+      "pass": 190,
+      "fail": 0,
+      "summary": [
+        "✓ 非法输出记了一次失败",
+        "✓ 失败记录带得动原因",
+        "PASS 全部通过：190 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-32",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-bridge.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 346,
+      "log": "suites/npm-32.log",
+      "pass": 173,
+      "fail": 0,
+      "summary": [
+        "✓ 失败记录带 code",
+        "✓ 合法动作一次通过",
+        "PASS 全部通过：173 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-33",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-conversation-resolve.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 251,
+      "log": "suites/npm-33.log",
+      "pass": 22,
+      "fail": 0,
+      "summary": [
+        "PASS 全部通过：22 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-34",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-quick.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 129,
+      "log": "suites/npm-34.log",
+      "pass": 42,
+      "fail": 0,
+      "summary": [
+        "✓ 不支持快通道 agent_failed",
+        "✓ 无失败",
+        "PASS 全部通过：42 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-35",
+      "group": "npm-test-chain",
+      "cmd": "node tests/quick-driver.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1850,
+      "log": "suites/npm-35.log",
+      "pass": 22,
+      "fail": 0,
+      "summary": [
+        "[6] Doubao：导航后输入框延迟 120ms 挂载 → 轮询等到，快聊成功（修复前必失败）",
+        "[7] Doubao：输入框始终不出现 → 等到超时才判失败，原因明确",
+        "PASS 全部通过：22 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-36",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-prompt.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 128,
+      "log": "suites/npm-36.log",
+      "pass": 38,
+      "fail": 0,
+      "summary": [
+        "PASS 全部通过：38 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-37",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-direct.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 138,
+      "log": "suites/npm-37.log",
+      "pass": 40,
+      "fail": 0,
+      "summary": [
+        "[8] 公开视角：不带 internal、带 passes、prompt 里有「直聊」",
+        "PASS 全部通过：40 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-38",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-manual.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 322,
+      "log": "suites/npm-38.log",
+      "summary": [
+        "PASS 25 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-39",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-manual-seat.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 193,
+      "log": "suites/npm-39.log",
+      "summary": [
+        "PASS 13 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-40",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-panel.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 929,
+      "log": "suites/npm-40.log",
+      "pass": 107,
+      "fail": 0,
+      "summary": [
+        "✓ 直聊字段是 passes",
+        "✓ 直聊配置是 passes",
+        "PASS 全部通过：107 项通过，0 项失败"
+      ]
+    },
+    {
+      "id": "npm-41",
+      "group": "npm-test-chain",
+      "cmd": "node tests/boot-launch-iface.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 9795,
+      "log": "suites/npm-41.log",
+      "summary": [
+        "========== 接口层 3 · 单个动效失败不阻断其它 ==========",
+        "========== 汇总：47/47 通过 =========="
+      ]
+    },
+    {
+      "id": "npm-42",
+      "group": "npm-test-chain",
+      "cmd": "node tests/room-timeout.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 296,
+      "log": "suites/npm-42.log",
+      "summary": [
+        "[7] 编排：连续失败 3 席才中止（偶发失败不该判死整场）",
+        "✓ 连续 3 席失败后抛错中止",
+        "全部通过：27 通过 / 0 失败"
+      ]
+    },
+    {
+      "id": "npm-43",
+      "group": "npm-test-chain",
+      "cmd": "node tests/mcp-stdio.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 541,
+      "log": "suites/npm-43.log",
+      "summary": [
+        "结果：14 通过 / 0 失败"
+      ]
+    },
+    {
+      "id": "npm-44",
+      "group": "npm-test-chain",
+      "cmd": "node tests/formation-registry.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 397,
+      "log": "suites/npm-44.log",
+      "pass": 49,
+      "fail": 0,
+      "summary": [
+        "✓ 探活失败 → error（不是在线）",
+        "全部通过：49 项"
+      ]
+    },
+    {
+      "id": "npm-45",
+      "group": "npm-test-chain",
+      "cmd": "node tests/formation-teams.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 744,
+      "log": "suites/npm-45.log",
+      "pass": 96,
+      "fail": 0,
+      "summary": [
+        "全部通过：96 项"
+      ]
+    },
+    {
+      "id": "npm-46",
+      "group": "npm-test-chain",
+      "cmd": "node tests/formation-engine.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1880,
+      "log": "suites/npm-46.log",
+      "pass": 43,
+      "fail": 0,
+      "summary": [
+        "✓ 成员被禁用 → failed MEMBER_OFFLINE，错误信息写明已禁用",
+        "✓ 不存在的成员 → failed MEMBER_OFFLINE",
+        "全部通过：43 项"
+      ]
+    },
+    {
+      "id": "npm-47",
+      "group": "npm-test-chain",
+      "cmd": "node tests/formation-collab.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1119,
+      "log": "suites/npm-47.log",
+      "pass": 26,
+      "fail": 0,
+      "summary": [
+        "[4] 面板 API：审批 / 忙闲 / 失败通知广播 + roster 带模式",
+        "✓ 成员执行失败 → failed（用于失败通知路径）",
+        "全部通过：26 项"
+      ]
+    },
+    {
+      "id": "npm-48",
+      "group": "npm-test-chain",
+      "cmd": "node tests/formation-workflows.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 3654,
+      "log": "suites/npm-48.log",
+      "pass": 45,
+      "fail": 0,
+      "summary": [
+        "✓ 会议含失败节点仍可进入 awaiting_confirm 并保留失败摘要",
+        "✓ 确认后执行节点全成功 → completed（不再被失败的会议节点覆盖为 failed）",
+        "全部通过：45 项"
+      ]
+    },
+    {
+      "id": "npm-49",
+      "group": "npm-test-chain",
+      "cmd": "node tests/formation-stage6.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1782,
+      "log": "suites/npm-49.log",
+      "pass": 26,
+      "fail": 0,
+      "summary": [
+        "全部通过：26 项"
+      ]
+    },
+    {
+      "id": "npm-50",
+      "group": "npm-test-chain",
+      "cmd": "node tests/v22-security.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 651,
+      "log": "suites/npm-50.log",
+      "summary": [
+        "✓ 正确版本审批通过且写入 bindingDigest",
+        "✓ 父任务第一次执行失败",
+        "通过 29 项，失败 0 项"
+      ]
+    },
+    {
+      "id": "npm-51",
+      "group": "npm-test-chain",
+      "cmd": "node tests/v22-next.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1354,
+      "log": "suites/npm-51.log",
+      "pass": 39,
+      "fail": 0,
+      "summary": [
+        "✓ 无格式检测数据源时 formatValid 保持 null（不冒充通过）",
+        "✓ 机器验收不通过 → contentMatchesGoal=false 落盘，未进入审查 reviewTrusted 保持 null",
+        "=== v22-next: 39 通过, 0 失败 ==="
+      ]
+    },
+    {
+      "id": "npm-52",
+      "group": "npm-test-chain",
+      "cmd": "node tests/v23-dynamic.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 3657,
+      "log": "suites/npm-52.log",
+      "pass": 145,
+      "fail": 0,
+      "summary": [
+        "✓ P4-09 哈希失败进入 NEEDS_ATTENTION 后允许返工生成新子任务",
+        "✓ P4-09 引擎派发失败返回明确错误码，不落假子任务",
+        "=== v23-dynamic: 145 通过, 0 失败 ==="
+      ]
+    },
+    {
+      "id": "npm-53",
+      "group": "npm-test-chain",
+      "cmd": "node tests/v23-panel.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 2443,
+      "log": "suites/npm-53.log",
+      "pass": 49,
+      "fail": 0,
+      "summary": [
+        "[8] P2-3 验收报告落盘失败不静默：返回 reportPath=null + saveError",
+        "✓ P2-3 落盘失败如实返回 reportSaved=false / reportPath=null / saveError，报告正文仍返回",
+        "=== v23-panel: 49 通过, 0 失败 ==="
+      ]
+    },
+    {
+      "id": "npm-54",
+      "group": "npm-test-chain",
+      "cmd": "node tests/feishu-approval.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 400,
+      "log": "suites/npm-54.log",
+      "summary": [
+        "ok 26. sendText 通过 lark-cli im +messages-send 发送并返回 messageId/chatId",
+        "ok 28. 凭据缺失时 sendText 明确失败不崩、不伪造成功",
+        "FEISHU_APPROVAL_RESULT pass=29 fail=0"
+      ]
+    },
+    {
+      "id": "v3-extra-01",
+      "group": "v3-standalone",
+      "cmd": "node tests/task-engine-state.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 607,
+      "log": "suites/v3-extra-01.log",
+      "pass": 34,
+      "fail": 0,
+      "summary": [
+        "✓ 重启后 running 标 failed(ENGINE_RESTARTED)，版本 3，finishedAt 有值",
+        "✓ 恢复追加 history：running→failed@3",
+        "task-engine-state 全部通过：34 项"
+      ]
+    },
+    {
+      "id": "v3-extra-02",
+      "group": "v3-standalone",
+      "cmd": "node tests/task-engine-recovery.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 411,
+      "log": "suites/v3-extra-02.log",
+      "pass": 9,
+      "fail": 0,
+      "summary": [
+        "✓ running 任务仍按 ENGINE_RESTARTED 标 failed，不自动重跑",
+        "task-engine-recovery 全部通过：9 项"
+      ]
+    },
+    {
+      "id": "v3-extra-03",
+      "group": "v3-standalone",
+      "cmd": "node tests/task-engine-reliability.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "durationMs": 1559,
+      "log": "suites/v3-extra-03.log",
+      "pass": 47,
+      "fail": 0,
+      "summary": [
+        "✓ 审计写入失败不阻断任务，但 auditFailures/onError 可观测",
+        "✓ 事件监听器异常不阻断状态机，listenerFailures/onError 可观测",
+        "task-engine-reliability 全部通过：47 项"
+      ]
+    }
+  ]
+}

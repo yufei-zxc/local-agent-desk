@@ -1,0 +1,314 @@
+{
+  "collectedAt": "2026-12-18T14:36:58.800Z",
+  "repo": "C:\\Users\\Lenovo\\.dsh\\agent-collab",
+  "roots": [
+    "config",
+    "sessions/.formation",
+    "logs"
+  ],
+  "fileCount": 50,
+  "totalBytes": 482265,
+  "treeDigest": "9c11ecca9c0488a8e0acf52d216df6965169cc3f8d3e187ad55d25c51f6cfff2",
+  "files": [
+    {
+      "path": "config/ask-helpers.json",
+      "bytes": 835,
+      "mtime": "2026-12-15T00:46:23.425Z",
+      "sha256": "1df3d0225993224293c1d97d99e8e4da8896ff11ad52bff8245b5575e9eff7e6"
+    },
+    {
+      "path": "config/collab.json",
+      "bytes": 6374,
+      "mtime": "2026-12-17T17:26:49.456Z",
+      "sha256": "cdcf554f1cb822be83133bbaf0d20f81d7f81fbbdeb73a276c287186bb8f6bf3"
+    },
+    {
+      "path": "config/collab.json.bak-1207-1250",
+      "bytes": 4939,
+      "mtime": "2026-12-06T16:22:25.225Z",
+      "sha256": "ec054153950a9b34388de05672b30546041332a5d2f4562fac1b2e208dfd1dba"
+    },
+    {
+      "path": "config/collab.json.bak-1207-1308",
+      "bytes": 4938,
+      "mtime": "2026-12-07T04:50:51.298Z",
+      "sha256": "0422864d60b91ba3c412b88c7826ea25f7fefc9ab1dad33b73bb4a51bef3bad6"
+    },
+    {
+      "path": "config/collab.json.bak-1207-1331",
+      "bytes": 4939,
+      "mtime": "2026-12-07T05:08:14.246Z",
+      "sha256": "ec054153950a9b34388de05672b30546041332a5d2f4562fac1b2e208dfd1dba"
+    },
+    {
+      "path": "config/collab.json.bak-1210-1933",
+      "bytes": 4955,
+      "mtime": "2026-12-07T05:30:01.204Z",
+      "sha256": "52dfdb90943f86256ed07353fb4233b6499444eb1581bf66ae076090318361bc"
+    },
+    {
+      "path": "config/collab.json.bak-1217-2031",
+      "bytes": 4997,
+      "mtime": "2026-12-10T11:34:13.298Z",
+      "sha256": "27dcda7aa1c9956f704189d585d520ba2183380845f121611f38d3977fa9c224"
+    },
+    {
+      "path": "config/presets.json",
+      "bytes": 7048,
+      "mtime": "2026-12-07T12:10:07.527Z",
+      "sha256": "a5e430ac682d5a0cd3cb77093a5aab7b9f03f59f1f885d3e54da597883899877"
+    },
+    {
+      "path": "config/presets.json.bak",
+      "bytes": 11164,
+      "mtime": "2026-12-07T10:57:45.772Z",
+      "sha256": "830670b053c51f99093c9058c5a0a6ac50779c3bd6b7497a6ad9c55444ec81b1"
+    },
+    {
+      "path": "config/presets.json.bak-1207-2015",
+      "bytes": 7074,
+      "mtime": "2026-12-07T10:57:51.028Z",
+      "sha256": "ff063f03fa825dca27d80ad9987f4c0fa02a18cb179b3d041ee9c8452ffbc815"
+    },
+    {
+      "path": "config/roles.json",
+      "bytes": 36,
+      "mtime": "2026-12-17T06:17:39.577Z",
+      "sha256": "4ea6443da600fa22d62bccf8adcb61aa9eb5e7893c73add2a290847ae8841d79"
+    },
+    {
+      "path": "config/teams.json",
+      "bytes": 1066,
+      "mtime": "2026-12-17T13:39:42.154Z",
+      "sha256": "7e8621e602377211c072a62f3075c483c0364fd1f5febdd600f8ccec9139505c"
+    },
+    {
+      "path": "config/v23.json",
+      "bytes": 431,
+      "mtime": "2026-12-17T14:56:03.773Z",
+      "sha256": "f05d1f280954f059db8cc9f4246bde0c33d94c158ebe89257e0bba33b91b0761"
+    },
+    {
+      "path": "sessions/.formation/acceptance-report.md",
+      "bytes": 1103,
+      "mtime": "2026-12-17T15:10:43.393Z",
+      "sha256": "f290191680ca5a3859bc517af8351854b7dac3fcfe7c7aac1719a6ab3d7fbee8"
+    },
+    {
+      "path": "sessions/.formation/dynamic/audit.jsonl",
+      "bytes": 11371,
+      "mtime": "2026-12-17T17:41:16.644Z",
+      "sha256": "28c4b82df9024a9daf25d75d58815cccb08527d99fd3394c4e9da8059e0957ad"
+    },
+    {
+      "path": "sessions/.formation/dynamic/formations.json",
+      "bytes": 14723,
+      "mtime": "2026-12-17T15:30:58.148Z",
+      "sha256": "8291cfa5536e8417855fdbcc4c581839e145caf5bed47b401a97129133b3136f"
+    },
+    {
+      "path": "sessions/.formation/dynamic/formations.jsonl",
+      "bytes": 3082,
+      "mtime": "2026-12-17T15:30:58.157Z",
+      "sha256": "a909e19bae621a671288ff3a9ad869b4ddba2915741799cae60b4611990ace06"
+    },
+    {
+      "path": "sessions/.formation/dynamic/help-requests.jsonl",
+      "bytes": 20908,
+      "mtime": "2026-12-17T17:41:16.609Z",
+      "sha256": "0313b3ef15984f31584996153bfb996612f70dfeaba5d785f620247ee54b9d21"
+    },
+    {
+      "path": "sessions/.formation/dynamic/invitations.json",
+      "bytes": 5803,
+      "mtime": "2026-12-17T17:41:42.644Z",
+      "sha256": "96bc28bc05aabaca682f6a8d3738859d01b64ef19d6a24d9ebd798319029eb31"
+    },
+    {
+      "path": "sessions/.formation/dynamic/invitations.jsonl",
+      "bytes": 14468,
+      "mtime": "2026-12-17T17:41:16.600Z",
+      "sha256": "69c6208e3c7ba4fc8166eeb49ce6b374593db86102d8914a265042fe295dfa70"
+    },
+    {
+      "path": "sessions/.formation/dynamic/requests.json",
+      "bytes": 26363,
+      "mtime": "2026-12-17T17:41:42.640Z",
+      "sha256": "bb21a45b1ff24143e361f56d1a263844f0ae7c437d8d3241932159d61432bca5"
+    },
+    {
+      "path": "sessions/.formation/dynamic/subtasks.json",
+      "bytes": 30711,
+      "mtime": "2026-12-17T15:30:42.642Z",
+      "sha256": "b934aeae36ddddc1be56a6821b2f016d919ee65d72852f9f577b3e1a4989974d"
+    },
+    {
+      "path": "sessions/.formation/dynamic/subtasks.jsonl",
+      "bytes": 16364,
+      "mtime": "2026-12-17T15:30:42.650Z",
+      "sha256": "dccfb719f01007204561f854f890c8f79518f105923a96e5567744354f88dee9"
+    },
+    {
+      "path": "sessions/.formation/formation-tasks.jsonl",
+      "bytes": 22670,
+      "mtime": "2026-12-17T15:30:42.569Z",
+      "sha256": "25365c28e287da6704b29e658dd6939ed40cb8d5876ef26125c78a93346e8c8c"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrg9684-a23263.txt",
+      "bytes": 4288,
+      "mtime": "2026-12-17T11:02:35.307Z",
+      "sha256": "479faa76a5219c9d689db8c0cf48b620ebc0e7966393d77a87a1f3aa610bf03c"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrhgx5y-7de8c4.txt",
+      "bytes": 154,
+      "mtime": "2026-12-17T11:36:17.252Z",
+      "sha256": "477157d33aa6aade3b7eecc976ee52393b663682e6584fcc7fd5793b10dc83ad"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrhxrrg-1ca7d2.txt",
+      "bytes": 131,
+      "mtime": "2026-12-17T11:49:23.045Z",
+      "sha256": "f530e1650f71a87c3b8faed34175871b86e23996f617a51f2a58dd3708e16058"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrj9li7-babb0a.txt",
+      "bytes": 365,
+      "mtime": "2026-12-17T12:26:14.710Z",
+      "sha256": "4592880d4fa5a43254ecdab56bb09a82e535e6ccb0ae64716deb98960ffc1f9e"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxroxa46-0c6886.txt",
+      "bytes": 171,
+      "mtime": "2026-12-17T15:04:58.685Z",
+      "sha256": "d54773f574a087c87881cf0c25299795361feb9fb045679446c9511cc5be34ab"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxroxqmk-98f271.txt",
+      "bytes": 527,
+      "mtime": "2026-12-17T15:05:20.636Z",
+      "sha256": "6bce9e69857e6c93150bdd0ed79ce0f1f21d000dbcb5daa335c5bbce7b4af4f0"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrp8ax2-ab264e.txt",
+      "bytes": 452,
+      "mtime": "2026-12-17T15:13:30.933Z",
+      "sha256": "a8299c0501d68d837696386fa57853fd84c1bce270b7295afc5432e1f7610b6d"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrph7wi-f4d699.txt",
+      "bytes": 186,
+      "mtime": "2026-12-17T15:20:37.620Z",
+      "sha256": "b697846431a915964d07ccdfd204d8c0e3cc788ca2a3dea20b47fd55b7c205ae"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrpnnvm-9b57a9.txt",
+      "bytes": 159,
+      "mtime": "2026-12-17T15:25:37.261Z",
+      "sha256": "ec32a68b9e1e5225e4eb10414b9b22e9d52a1f70bc06910959fc5ef1dc31e0e3"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrpr5hn-0be01c.txt",
+      "bytes": 165,
+      "mtime": "2026-12-17T15:28:13.595Z",
+      "sha256": "0a44b63ad85d9eece86b9722ae3ae10b990b6bc45fc051b8290b387feebcb792"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrprwjl-6c2cc7.txt",
+      "bytes": 237,
+      "mtime": "2026-12-17T15:29:01.985Z",
+      "sha256": "84d7df8347ff007f404e8d69da4d348bec8defb6e9fa5f182b698c0daadfead0"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrpsob6-916937.txt",
+      "bytes": 452,
+      "mtime": "2026-12-17T15:29:19.968Z",
+      "sha256": "a8299c0501d68d837696386fa57853fd84c1bce270b7295afc5432e1f7610b6d"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrpt2dk-dc50c6.txt",
+      "bytes": 402,
+      "mtime": "2026-12-17T15:29:38.105Z",
+      "sha256": "bafe5be73fb4ab4a0ad7907dacf7a6764c523e58b5bad8b7b465863933b8920b"
+    },
+    {
+      "path": "sessions/.formation/results/ft-mxrpu30s-63e749.txt",
+      "bytes": 531,
+      "mtime": "2026-12-17T15:30:42.554Z",
+      "sha256": "42ab386506c8b6734155d08be67f22dc8100f31373814d59a66e9c2a47f17ac9"
+    },
+    {
+      "path": "sessions/.formation/tasks.json",
+      "bytes": 94537,
+      "mtime": "2026-12-17T15:30:42.560Z",
+      "sha256": "2095a4a84574e796e390815a67e090f66405079bd56e70a062bb727360bdf8ef"
+    },
+    {
+      "path": "logs/mcp-calls.jsonl",
+      "bytes": 142386,
+      "mtime": "2026-12-18T14:34:17.680Z",
+      "sha256": "f44038e67c6b07f79569f90ce3c4f6c381566d2bf583832072387616a7440c6e"
+    },
+    {
+      "path": "logs/stage6-real-e2e.log",
+      "bytes": 2248,
+      "mtime": "2026-12-17T09:16:33.517Z",
+      "sha256": "dcbcf9404cfe8c1729bc1cf88e4a212259dea70444ebcd7fcf6e7df7b2c44138"
+    },
+    {
+      "path": "logs/stage6-ui-check.log",
+      "bytes": 325,
+      "mtime": "2026-12-17T09:14:55.337Z",
+      "sha256": "48ab7d4e66c5ee607137f576dd2371ee44b6db233917f9d0d7e90f4169fc6992"
+    },
+    {
+      "path": "logs/v23-real-loop-20261217.log",
+      "bytes": 1175,
+      "mtime": "2026-12-17T15:05:21.093Z",
+      "sha256": "eab1b5eed6c737c2a57f401338f3af754f0f54a62d2aaf8f66d8b7e3440ac9d1"
+    },
+    {
+      "path": "logs/v23-real-loop-cont-20261217.log",
+      "bytes": 503,
+      "mtime": "2026-12-17T15:08:36.022Z",
+      "sha256": "2b62e186478ffeb1804b4b08f95d1558fadc25e0587211262c744e33b5479403"
+    },
+    {
+      "path": "logs/v23-real-loop-cont2-20261217.log",
+      "bytes": 554,
+      "mtime": "2026-12-17T15:10:07.777Z",
+      "sha256": "806b7cc05a0ed8f4a5a3ce148ae0c0bd5e8e198537e805add0c6243f78de30b3"
+    },
+    {
+      "path": "logs/v23-real-loop-cont3-20261217.log",
+      "bytes": 922,
+      "mtime": "2026-12-17T15:15:31.794Z",
+      "sha256": "71c643a391e08bd5b1e4f5059a99d216698e4a0b1e967605cd669ef5fc10fe83"
+    },
+    {
+      "path": "logs/v23-real-loop-cont4-20261217.log",
+      "bytes": 370,
+      "mtime": "2026-12-17T15:19:16.813Z",
+      "sha256": "fdf0306c6f9aaa076e8580273a1aff9607f53bd7632687dec24d2a4639ee77a4"
+    },
+    {
+      "path": "logs/v23-real-loop2-20261217.log",
+      "bytes": 1168,
+      "mtime": "2026-12-17T15:22:38.742Z",
+      "sha256": "08e6773256434703de3d07e2a908022512e761b7ffd504afa7321ff3a3d07861"
+    },
+    {
+      "path": "logs/v23-real-loop3-20261217.log",
+      "bytes": 1992,
+      "mtime": "2026-12-17T15:29:38.954Z",
+      "sha256": "b8826721f58a4bc138a27b7045a01b899fd020e3af068c090270bf99882a62e0"
+    },
+    {
+      "path": "logs/wb-stage6-review.log",
+      "bytes": 1503,
+      "mtime": "2026-12-17T08:25:17.472Z",
+      "sha256": "3cc89051f02a17adf5432bb4c62f8ca911dfb11c8a046356b3103f37f29f12bf"
+    }
+  ]
+}

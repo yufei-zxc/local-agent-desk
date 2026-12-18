@@ -1,0 +1,78 @@
+{
+  "comparedAt": "2026-12-18T15:28:01.006Z",
+  "before": {
+    "fileCount": 50,
+    "totalBytes": 482265,
+    "treeDigest": "9c11ecca9c0488a8e0acf52d216df6965169cc3f8d3e187ad55d25c51f6cfff2"
+  },
+  "after": {
+    "fileCount": 54,
+    "totalBytes": 605212,
+    "treeDigest": "ce6de95df899478bfa109535b215ce1369da11b444fec84afe1fafbf1472c75f"
+  },
+  "unchanged": false,
+  "changed": [
+    {
+      "path": "sessions/.formation/dynamic/audit.jsonl",
+      "before": "28c4b82df9024a9daf25d75d58815cccb08527d99fd3394c4e9da8059e0957ad",
+      "after": "9a1f2317d6e2a8724608e84bdfbe5c3f6ce6e49768e2a4e93efa9fce4ece5bc2"
+    },
+    {
+      "path": "sessions/.formation/dynamic/formations.json",
+      "before": "8291cfa5536e8417855fdbcc4c581839e145caf5bed47b401a97129133b3136f",
+      "after": "9730a22d07c7ad92f1c82018a3a4e1422d9e824492ad797f5bb899412a39c6cb"
+    },
+    {
+      "path": "sessions/.formation/dynamic/formations.jsonl",
+      "before": "a909e19bae621a671288ff3a9ad869b4ddba2915741799cae60b4611990ace06",
+      "after": "b8d71c106f112aa45aa8d2c6bfd168c77b85bddb275ad5f7a2af9659bc428f8f"
+    },
+    {
+      "path": "sessions/.formation/dynamic/help-requests.jsonl",
+      "before": "0313b3ef15984f31584996153bfb996612f70dfeaba5d785f620247ee54b9d21",
+      "after": "6881c3c3c592375c3f4cf5f38121b60aafe1f85aef67db1e134b290ecea5c673"
+    },
+    {
+      "path": "sessions/.formation/dynamic/invitations.json",
+      "before": "96bc28bc05aabaca682f6a8d3738859d01b64ef19d6a24d9ebd798319029eb31",
+      "after": "a481857e00af609eda3f57c5620a96c21363f2be9f8cc244734b0d708c762590"
+    },
+    {
+      "path": "sessions/.formation/dynamic/invitations.jsonl",
+      "before": "69c6208e3c7ba4fc8166eeb49ce6b374593db86102d8914a265042fe295dfa70",
+      "after": "a57ecf665600af285fea3d40411d57c9f8a0dcf2e3c66ccc02bc077339019a91"
+    },
+    {
+      "path": "sessions/.formation/dynamic/requests.json",
+      "before": "bb21a45b1ff24143e361f56d1a263844f0ae7c437d8d3241932159d61432bca5",
+      "after": "78c9e30ace4559e899895c899f222506d8b71d61956999a43a939ffc641aeb6b"
+    },
+    {
+      "path": "sessions/.formation/dynamic/subtasks.json",
+      "before": "b934aeae36ddddc1be56a6821b2f016d919ee65d72852f9f577b3e1a4989974d",
+      "after": "2ffc5df0523286bdb9e26e15cc3e4ad3fd3def6dd1e56b9f476a5aff0f8e370c"
+    },
+    {
+      "path": "sessions/.formation/dynamic/subtasks.jsonl",
+      "before": "dccfb719f01007204561f854f890c8f79518f105923a96e5567744354f88dee9",
+      "after": "c46222cd1b340627fd48f0c0565cc227cb072cfde28cdf323c8fa229a9eab52c"
+    },
+    {
+      "path": "sessions/.formation/formation-tasks.jsonl",
+      "before": "25365c28e287da6704b29e658dd6939ed40cb8d5876ef26125c78a93346e8c8c",
+      "after": "f9879298b84074c0f68cbe0939adb843374f3f628db3cbb829eb9c7cd92a12bd"
+    },
+    {
+      "path": "sessions/.formation/tasks.json",
+      "before": "2095a4a84574e796e390815a67e090f66405079bd56e70a062bb727360bdf8ef",
+      "after": "1ed3e387e594da23e7980b56dd4c2c9b71fad893bb8174b1d5cdcd11a78d3159"
+    }
+  ],
+  "added": [
+    "sessions/.formation/results/ft-mxt51tp1-26251f.txt",
+    "sessions/.formation/results/ft-mxt52i3y-d94846.txt",
+    "sessions/.formation/results/ft-mxt535fy-a55541.txt",
+    "sessions/.formation/results/ft-mxt567n9-cccfb8.txt"
+  ],
+  "removed": []
+}

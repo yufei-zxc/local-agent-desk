@@ -72,6 +72,8 @@ export function normalizeTeam(input = {}, prev = null) {
   const slots = input.slots.map((s, i) => normalizeSlot(s, i, used));
   // 队长唯一：多个 isCaptain 只保留第一个，由校验层给出错误（不在此吞掉）
   const status = input.status === TEAM_STATUS.TEMPLATE ? TEAM_STATUS.TEMPLATE : TEAM_STATUS.DRAFT;
+  // P3-07：记录草稿来源（手动 / 智能推荐填入），只是可选元数据，不影响同一 Team 数据模型与存储
+  const origin = input.origin === 'smart' ? 'smart' : input.origin === 'manual' ? 'manual' : (prev?.origin === 'smart' ? 'smart' : 'manual');
   const rules = {
     allowMultiPosition: Boolean(input.rules?.allowMultiPosition),
   };
@@ -80,6 +82,7 @@ export function normalizeTeam(input = {}, prev = null) {
     name,
     description: clampText(input.description ?? prev?.description ?? '', 400),
     status,
+    origin,
     version: prev ? (prev.version ?? 1) + 1 : 1,
     slots,
     rules,
@@ -161,6 +164,7 @@ export class TeamManager {
       name: clampText(name, 60) || `${src.name}（副本）`,
       description: src.description ?? '',
       status: TEAM_STATUS.DRAFT,
+      origin: src.origin === 'smart' ? 'smart' : 'manual',
       slots: clone(src.slots ?? []),
       rules: clone(src.rules ?? {}),
     }, null);

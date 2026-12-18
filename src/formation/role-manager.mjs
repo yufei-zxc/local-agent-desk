@@ -19,6 +19,25 @@ export const PERMISSION_KEYS = [
   'canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto',
 ];
 
+/** 权限字段的显式中文标签与说明（API/UI 共用，避免各页面各写一套英文键含义） */
+export const PERMISSION_LABELS = Object.freeze({
+  canWriteFiles: '可写文件',
+  canRunCommands: '可执行命令',
+  canCallAgents: '可调用成员',
+  canReviewOthers: '可审查他人',
+  canApprove: '可审批',
+  hasVeto: '有否决权',
+});
+
+export const PERMISSION_DESCRIPTIONS = Object.freeze({
+  canWriteFiles: '允许修改/产出文件；与“可审查他人”同时授予会被视为执行+审查混合权限',
+  canRunCommands: '允许执行本地命令；不能通过改自定义职位名称绕过自审限制',
+  canCallAgents: '允许在任务中继续调用其他成员或发起求助',
+  canReviewOthers: '允许审查/验收他人产物；不能与执行权限合在同一个成员身上',
+  canApprove: '允许通过审批闸门',
+  hasVeto: '允许对交付结论行使否决',
+});
+
 export const PRESET_ROLES = [
   {
     id: 'captain', name: '队长', preset: true,
@@ -162,7 +181,8 @@ export function normalizeCustomRole(input = {}) {
   if (!responsibilities) throw new RoleError('「负责什么」必填', { field: 'responsibilities' });
   const whenToUse = clampText(input.whenToUse, 800);
   if (!whenToUse) throw new RoleError('「什么情况下调用」必填', { field: 'whenToUse' });
-  const requiredCapabilities = [...new Set(toStringList(input.requiredCapabilities ?? [], 20, 60))];
+  // 能力键统一小写去重，保证与 Agent Registry / 校验器的能力键口径一致
+  const requiredCapabilities = [...new Set(toStringList(input.requiredCapabilities ?? [], 20, 60).map((x) => x.toLowerCase()))];
   const p = input.permissions && typeof input.permissions === 'object' ? input.permissions : {};
   const permissions = {};
   for (const k of PERMISSION_KEYS) permissions[k] = Boolean(p[k]);

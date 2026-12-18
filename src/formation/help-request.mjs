@@ -6,6 +6,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { makeEventEnvelope } from './event-envelope.mjs';
 
 export const HELP_REASONS = Object.freeze([
   'MISSING_CAPABILITY', 'MISSING_TOOL', 'NEED_REVIEW', 'TASK_COMPLEXITY', 'MEMBER_UNAVAILABLE',
@@ -65,6 +66,17 @@ const strList = (v, maxItems = 20, maxLen = 80) => {
   }
   return out;
 };
+const textList = (v, field, maxItems = 20, maxLen = 200) => {
+  if (v == null) return [];
+  if (!Array.isArray(v)) throw new HelpRequestError(`${field} 必须是字符串数组`, { code: 'BAD_FIELD_TYPE', field });
+  const out = [];
+  for (const item of v) {
+    const s = str(item, maxLen);
+    if (s && !out.includes(s)) out.push(s);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+};
 
 export class HelpRequestError extends Error {
   constructor(message, { status = 400, code = 'help-request-error', field = null, details = null } = {}) {
@@ -88,7 +100,7 @@ export function classifyReason(text = '') {
 }
 
 function detectBypass(input) {
-  const blob = `${input.taskDescription ?? ''}\n${input.expectedOutput ?? ''}`;
+  const blob = `${input.taskDescription ?? ''}\n${input.expectedOutput ?? ''}\n${(input.constraints ?? []).join('\n')}`;
   for (const re of BYPASS_PATTERNS) if (re.test(blob)) return `文本命中权限绕过/凭据读取模式：${re.source}`;
   for (const t of input.requiredTools ?? []) {
     if (BYPASS_TOOLS.has(String(t).trim().toLowerCase())) return `requiredTools 含禁止工具：${t}`;
@@ -96,11 +108,11 @@ function detectBypass(input) {
   return null;
 }
 
-function fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput }) {
+function fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput, constraints = [] }) {
   const norm = (s) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
   const payload = JSON.stringify([
     parentTaskId, requesterId, [...requiredCapabilities].sort(), [...requiredTools].sort(),
-    norm(taskDescription), norm(expectedOutput),
+    norm(taskDescription), norm(expectedOutput), (constraints ?? []).map(norm).sort(),
   ]);
   return createHash('sha256').update(payload).digest('hex');
 }
@@ -139,7 +151,21 @@ export class HelpRequestManager {
     try {
       const dir = dirname(this.auditPath);
       if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), scope: 'help-request', ...event }) + '\n', 'utf8');
+      let parentTaskId = event.parentTaskId ?? null;
+      if (!parentTaskId && event.requestId) {
+        try { parentTaskId = this.requests.get(String(event.requestId))?.parentTaskId ?? null; } catch { /* 记录不存在则留空 */ }
+      }
+      const fields = {
+        scope: 'help-request',
+        ...event,
+        parentTaskId,
+        taskId: parentTaskId ?? event.taskId ?? null,
+        traceId: event.traceId ?? parentTaskId ?? null,
+        actor: event.actor ?? event.by ?? 'system',
+        aggregateType: event.aggregateType ?? 'help_request',
+        aggregateId: event.aggregateId ?? event.requestId ?? null,
+      };
+      appendFileSync(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? 'request.event', fields)) + '\n', 'utf8');
     } catch { /* 审计写失败不影响主流程 */ }
   }
 
@@ -154,13 +180,15 @@ export class HelpRequestManager {
     if (!expectedOutput) throw new HelpRequestError('expectedOutput（预期输出）必填，不接受无明确目标的求助', { code: 'MISSING_EXPECTED_OUTPUT', field: 'expectedOutput' });
     const requiredCapabilities = strList(input.requiredCapabilities, 20, 80);
     const requiredTools = strList(input.requiredTools, 20, 80);
+    const constraints = textList(input.constraints, 'constraints', 20, 200);
+    const idempotencyKey = str(input.idempotencyKey, 200) || null;
     let reason = str(input.reason, 60).toUpperCase();
     if (!reason) reason = classifyReason(`${taskDescription} ${expectedOutput}`);
     if (!HELP_REASONS.includes(reason)) reason = classifyReason(`${taskDescription} ${expectedOutput}`);
     if (reason === 'MISSING_CAPABILITY' && requiredCapabilities.length === 0) {
       throw new HelpRequestError('MISSING_CAPABILITY 求助必须填写 requiredCapabilities', { code: 'MISSING_CAPABILITIES', field: 'requiredCapabilities' });
     }
-    const bypass = detectBypass({ taskDescription, expectedOutput, requiredTools });
+    const bypass = detectBypass({ taskDescription, expectedOutput, requiredTools, constraints });
     if (bypass) throw new HelpRequestError(`拒绝疑似绕过权限或索取凭据的求助：${bypass}`, { code: 'HELP_BYPASS_REJECTED', status: 400, field: 'taskDescription' });
 
     const priority = PRIORITIES.has(String(input.priority ?? '').toLowerCase()) ? String(input.priority).toLowerCase() : 'normal';
@@ -173,8 +201,17 @@ export class HelpRequestManager {
     else deadlineMs = now + this.defaultTimeoutMs;
     if (deadlineMs <= now) throw new HelpRequestError('deadline 已过期，拒绝创建求助', { code: 'DEADLINE_EXPIRED', field: 'deadline' });
 
-    const fingerprint = fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput });
-    // 重复请求检测：同父任务/请求者/能力缺口/目标的未取消请求直接返回已有记录
+    const fingerprint = fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput, constraints });
+    // P4-02：显式幂等键优先；同一幂等键重复提交返回同一请求（不新增尝试次数）
+    if (idempotencyKey) {
+      for (const existing of this.requests.values()) {
+        if (existing.idempotencyKey === idempotencyKey) {
+          this.#audit({ action: 'request.deduplicated', requestId: existing.requestId, parentTaskId, requesterId, idempotencyKey });
+          return { request: clone(existing), deduplicated: true };
+        }
+      }
+    }
+    // 重复请求检测：同父任务/请求者/能力缺口/目标/约束的未取消请求直接返回已有记录
     for (const existing of this.requests.values()) {
       if (existing.fingerprint === fingerprint && ![HELP_STATUS.CANCELLED, HELP_STATUS.EXPIRED].includes(existing.status)) {
         this.#audit({ action: 'request.deduplicated', requestId: existing.requestId, parentTaskId, requesterId });
@@ -196,6 +233,8 @@ export class HelpRequestManager {
       reason,
       requiredCapabilities,
       requiredTools,
+      constraints,
+      idempotencyKey,
       taskDescription,
       expectedOutput,
       priority,

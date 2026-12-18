@@ -1,0 +1,42 @@
+{
+  "config/collab.json": {
+    "bytes": 6374,
+    "sha256": "cdcf554f1cb822be83133bbaf0d20f81d7f81fbbdeb73a276c287186bb8f6bf3"
+  },
+  "config/v23.json": {
+    "bytes": 431,
+    "sha256": "f05d1f280954f059db8cc9f4246bde0c33d94c158ebe89257e0bba33b91b0761"
+  },
+  "config/roles.json": {
+    "bytes": 36,
+    "sha256": "4ea6443da600fa22d62bccf8adcb61aa9eb5e7893c73add2a290847ae8841d79"
+  },
+  "config/teams.json": {
+    "bytes": 1066,
+    "sha256": "7e8621e602377211c072a62f3075c483c0364fd1f5febdd600f8ccec9139505c"
+  },
+  "sessions/.formation/tasks.json": {
+    "bytes": 94537,
+    "sha256": "2095a4a84574e796e390815a67e090f66405079bd56e70a062bb727360bdf8ef"
+  },
+  "sessions/.formation/dynamic/requests.json": {
+    "bytes": 26363,
+    "sha256": "bb21a45b1ff24143e361f56d1a263844f0ae7c437d8d3241932159d61432bca5"
+  },
+  "sessions/.formation/dynamic/invitations.json": {
+    "bytes": 5803,
+    "sha256": "96bc28bc05aabaca682f6a8d3738859d01b64ef19d6a24d9ebd798319029eb31"
+  },
+  "sessions/.formation/dynamic/formations.json": {
+    "bytes": 14723,
+    "sha256": "8291cfa5536e8417855fdbcc4c581839e145caf5bed47b401a97129133b3136f"
+  },
+  "sessions/.formation/dynamic/subtasks.json": {
+    "bytes": 30711,
+    "sha256": "b934aeae36ddddc1be56a6821b2f016d919ee65d72852f9f577b3e1a4989974d"
+  },
+  "logs/mcp-calls.jsonl": {
+    "bytes": 99794,
+    "sha256": "52748f517b6f660b3d9fa9f9bfe32dd4bea3e83c3defd5634bdb6130a1bc36ef"
+  }
+}

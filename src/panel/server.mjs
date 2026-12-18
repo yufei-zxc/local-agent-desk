@@ -21,9 +21,10 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentProfileStore, buildAgentRegistry, RegistryError } from '../formation/agent-registry.mjs';
-import { RoleManager, RoleError } from '../formation/role-manager.mjs';
+import { RoleManager, RoleError, CANONICAL_CAPABILITIES, PERMISSION_KEYS, PERMISSION_LABELS, PERMISSION_DESCRIPTIONS } from '../formation/role-manager.mjs';
 import { TeamManager, TeamError, normalizeTeam } from '../formation/team-manager.mjs';
 import { validateTeam } from '../formation/formation-validator.mjs';
+import { recommendTeamMembers } from '../formation/collaborator-matcher.mjs';
 import { createFormationSnapshot, readFormationSnapshot, readFormationHistory, listFormationSnapshots, SnapshotError } from '../formation/formation-snapshot.mjs';
 import { TaskEngine, EngineError, ENGINE_STATUS } from '../formation/task-engine.mjs';
 import { listCollabModes } from '../formation/collab-modes.mjs';
@@ -106,6 +107,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/formation/teams/clone', body: ['srcId', 'name'], desc: '复制编队为新 id 的草稿副本（version=1）' },
   { method: 'POST', path: '/api/formation/teams/captain', body: ['teamId', 'slotId'], desc: '更换队长：只保留指定职位槽 isCaptain=true，并生成新版本' },
   { method: 'POST', path: '/api/formation/teams/validate', body: ['team', 'teamId', 'mode'], desc: '校验编队/草稿：返回 ok、errors（拦截级）、warnings（离线成员、空槽等提示），不落盘' },
+  { method: 'POST', path: '/api/formation/teams/recommend', body: ['team', 'teamId', 'limit'], desc: 'V3 P3-06 智能配队推荐：复用 collaborator-matcher + validateTeam，按职位槽返回候选排序、匹配理由与淘汰原因；纯只读，不填草稿、不落盘、不自动派发' },
   { method: 'GET', path: '/api/formation/snapshots', query: ['sessionId', 'limit'], desc: '单次任务编队快照：带 sessionId 返回该会话 formation.json 与变更历史；不带则列出所有会话的编队记录' },
   { method: 'POST', path: '/api/formation/snapshots', body: ['sessionId', 'teamId', 'team', 'label', 'reason'], desc: '从模板或给定编队创建单次任务快照（严格校验，失败 422），固化到 sessions/{sessionId}/formation.json；再次创建生成新 revision 并留痕 history' },
   { method: 'GET', path: '/api/formation/engine/roster', query: ['sessionId'], desc: 'V2 任务引擎名册（list_agents 数据源）：成员真实状态/能力/可担任职位 + 职位 + 该会话编队快照（若已生成）' },
@@ -720,7 +722,7 @@ export function createPanelServer(opts) {
    * V2 阶段 3a：真实驱动 dispatcher —— 把引擎任务交给指定成员的 driver.assign/waitForResult。
    * 成员不在 controller.drivers（被禁用/未接入）或 health 不通时，明确报 MEMBER_OFFLINE，不假装排队。
    */
-  async function dispatchEngineTask(task, { signal } = {}) {
+  async function dispatchEngineTask(task, { signal, attemptId, markDelivered, markDeliveryUnknown } = {}) {
     const driver = (controller.drivers ?? []).find((d) => d.id === task.targetMemberId);
     const spec = (driverSpecs ?? []).find((d) => d.id === task.targetMemberId);
     if (!driver) {
@@ -756,12 +758,27 @@ export function createPanelServer(opts) {
       }
     }
     try {
-      const handle = await driver.assign(driverTask);
+      let handle;
+      try {
+        handle = await driver.assign(driverTask);
+      } catch (e) {
+        if (e?.code === 'DELIVERY_UNKNOWN') {
+          try { markDeliveryUnknown?.('ASSIGN_DELIVERY_UNKNOWN'); } catch { /* ignore */ }
+        }
+        throw e;
+      }
+      // P2-08：driver.assign 已返回 handle，记录“已送达”；后续超时/断连可由此判断未知态。
+      try { markDelivered?.(String(handle?.handleId ?? handle?.id ?? 'assigned').slice(0, 120)); } catch { /* ignore */ }
       if (signal?.aborted) { try { await driver.abort(handle); } catch { /* ignore */ } }
       const poll = await waitForResult(driver, handle, {
         timeoutMs: task.timeoutMs, intervalMs: 200,
         onTick: () => { if (signal?.aborted) { try { driver.abort(handle); } catch { /* ignore */ } } },
       });
+      // P2-08：GUI 成员超时后无法确认是否已输入/产生副作用，标记 DELIVERY_UNKNOWN，不自动重发 prompt。
+      if (GUI_KINDS.has(driver.kind) && (poll?.timeout === true || (signal?.aborted && signal?.reason === 'timeout'))) {
+        try { markDeliveryUnknown?.(poll?.timeout === true ? 'GUI_POLL_TIMEOUT' : 'GUI_ENGINE_TIMEOUT'); } catch { /* ignore */ }
+        throw new EngineError('GUI 成员执行超时，无法确认任务是否已送达或产生副作用', { status: 504, code: 'DELIVERY_UNKNOWN' });
+      }
       if (normalizeDriverStatus(poll?.status) !== 'done') {
         throw new EngineError(poll?.message ?? '成员执行失败', { status: 502, code: 'MEMBER_FAILED' });
       }
@@ -794,6 +811,13 @@ export function createPanelServer(opts) {
         } catch { /* 飞书通知失败不影响审批任务创建 */ }
       }
       try { dynamicCollab?.tick().catch(() => {}); } catch { /* 动态协作推进失败不影响任务 */ }
+      if (ev.type === 'task.transition' && ['cancelled', 'failed', 'timeout'].includes(ev.to)) {
+        // P2-09：父任务取消/失败/超时 → 结束挂在它下面的动态协作，级联取消未完结子任务，避免孤儿子任务。
+        try {
+          Promise.resolve(dynamicCollab?.onParentTaskEnded?.(ev.taskId, ev.to, { by: ev.by ?? 'system' }))
+            .catch((error) => log({ at: new Date().toISOString(), action: 'dynamic-parent-cascade-failed', taskId: ev.taskId, status: ev.to, error: error?.message ?? String(error) }));
+        } catch { /* dynamicCollab 尚未初始化时由恢复后的显式操作兜底 */ }
+      }
       if (ev.type === 'task.transition' && ['failed', 'timeout'].includes(ev.to)) {
         try {
           Promise.resolve(controller.notifier?.send?.({
@@ -1317,6 +1341,9 @@ export function createPanelServer(opts) {
         invitationTtlMs: cfg.invitationTtlMs,
         subtaskTimeoutMs: cfg.subtaskTimeoutMs,
         maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask,
+        snapshotProvider: (task) => {
+          try { return task?.sessionId ? readFormationSnapshot(sessionsRoot, task.sessionId) : null; } catch { return null; }
+        },
         transport: async (inv) => {
           log({ at: new Date().toISOString(), action: 'v23-invitation-queued', invitationId: inv.invitationId, inviteeId: inv.inviteeId, requestId: inv.requestId });
           try { hub.broadcast('formation.dynamic', { type: 'invitation', invitationId: inv.invitationId, inviteeId: inv.inviteeId }); } catch { /* ignore */ }
@@ -1604,7 +1631,15 @@ export function createPanelServer(opts) {
       return sendJson(res, 200, { ok: true, id, profile });
     }
     if (req.method === 'GET' && pathname === '/api/formation/roles') {
-      return sendJson(res, 200, { ok: true, roles: roleManager.list(), rolesPath: roleManager.path });
+      return sendJson(res, 200, {
+        ok: true, roles: roleManager.list(), rolesPath: roleManager.path,
+        meta: {
+          capabilities: [...CANONICAL_CAPABILITIES],
+          permissionKeys: [...PERMISSION_KEYS],
+          permissionLabels: { ...PERMISSION_LABELS },
+          permissionDescriptions: { ...PERMISSION_DESCRIPTIONS },
+        },
+      });
     }
     if (req.method === 'POST' && pathname === '/api/formation/roles') {
       const body = await readBody(req);
@@ -1675,6 +1710,17 @@ export function createPanelServer(opts) {
       const validation = validateTeam(target, { ...ctx, mode });
       return sendJson(res, 200, { ok: validation.ok, validation, mode });
     }
+    if (req.method === 'POST' && pathname === '/api/formation/teams/recommend') {
+      const body = await readBody(req);
+      const baseTeam = body.team && typeof body.team === 'object' ? body.team : (body.teamId ? teamManager.get(String(body.teamId).trim()) : null);
+      if (!baseTeam) return sendJson(res, 400, { error: 'team 或 teamId 必填', field: 'team' });
+      const ctx = await formationContext();
+      const recommendation = recommendTeamMembers({
+        team: baseTeam, roles: ctx.roles, agents: ctx.agents,
+        maxPerSlot: Number(body.limit) || 3,
+      });
+      return sendJson(res, 200, { ok: true, recommendation });
+    }
     if (req.method === 'GET' && pathname === '/api/formation/snapshots') {
       const sessionId = String(q.get('sessionId') ?? '').trim();
       if (sessionId) {
@@ -1702,8 +1748,11 @@ export function createPanelServer(opts) {
       if (!validation.ok) {
         return sendJson(res, 422, { ok: false, error: `任务编队校验未通过：${validation.errors.map((e) => e.message).join('；')}`, code: 'formation-invalid', validation });
       }
-      const created = createFormationSnapshot({ sessionsRoot, sessionId, team, roles: ctx.roles, agents: ctx.agents, label: body.label, reason: body.reason ?? 'panel' });
-      log({ at: new Date().toISOString(), action: 'formation-snapshot-created', sessionId, teamId: team.id, revision: created.revision });
+      const created = createFormationSnapshot({
+        sessionsRoot, sessionId, team, roles: ctx.roles, agents: ctx.agents, label: body.label, reason: body.reason ?? 'panel',
+        metadata: { source: body.team ? 'inline-team' : 'team-id', teamStatus: team.status ?? null, teamOrigin: team.origin ?? 'manual', createdBy: String(body.createdBy ?? 'panel').slice(0, 80) },
+      });
+      log({ at: new Date().toISOString(), action: 'formation-snapshot-created', sessionId, teamId: team.id, revision: created.revision, schemaVersion: created.snapshot?.schemaVersion ?? null });
       return sendJson(res, 200, { ok: true, ...created, validation });
     }
 
@@ -1752,7 +1801,7 @@ export function createPanelServer(opts) {
       if (body.waitMs !== undefined) {
         const waitMs = Math.max(0, Math.min(Number(body.waitMs) || 0, 600000));
         await taskEngine.waitFor(r.task.taskId, { timeoutMs: waitMs });
-        return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: taskEngine.get(r.task.taskId), result: taskEngine.getResult(r.task.taskId, { limit: body.limit ?? 4000 }) });
+        return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: taskEngine.get(r.task.taskId), result: { ok: true, ...taskEngine.getResult(r.task.taskId, { limit: body.limit ?? 4000 }) } });
       }
       return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: r.task });
     }
@@ -1889,7 +1938,15 @@ export function createPanelServer(opts) {
       }
       const col = getDynamicCollab();
       await col.tick().catch(() => {});
-      return sendJson(res, 200, { ok: true, enabled: true, configPath: v23ConfigPath, ...col.snapshot({ limit: Math.max(1, Math.min(200, Number(q.get('limit')) || 50)) }) });
+      return sendJson(res, 200, {
+        ok: true, enabled: true, configPath: v23ConfigPath,
+        ...col.snapshot({
+          limit: Math.max(1, Math.min(200, Number(q.get('limit')) || 50)),
+          parentTaskId: q.get('parentTaskId') || null,
+          requestId: q.get('requestId') || null,
+          subtaskId: q.get('subtaskId') || null,
+        }),
+      });
     }
     if (req.method === 'GET' && pathname === '/api/formation/dynamic/settings') {
       const cfg = readV23Config();
@@ -1947,13 +2004,16 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       const col = getDynamicCollab();
       if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: 'subtaskId 必填', code: 'MISSING_SUBTASK_ID' });
-      return sendJson(res, 200, { ok: true, subtask: col.syncSubtask(String(body.subtaskId)) });
+      const subtask = col.syncSubtask(String(body.subtaskId));
+      try { hub.broadcast('formation.dynamic', { type: 'subtask-synced', subtaskId: subtask.subtaskId, parentTaskId: subtask.parentTaskId, status: subtask.status, attemptId: subtask.engineAttemptId ?? null }); } catch { /* ignore */ }
+      return sendJson(res, 200, { ok: true, subtask });
     }
     if (req.method === 'POST' && pathname === '/api/formation/dynamic/verify-subtask') {
       const body = await readBody(req);
       const col = getDynamicCollab();
       if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: 'subtaskId 必填', code: 'MISSING_SUBTASK_ID' });
       const result = col.verifySubtask(String(body.subtaskId), { accepted: body.accepted === true, by: body.by ? String(body.by) : 'local-operator', reason: body.reason ?? null, evidence: body.evidence ?? null });
+      try { hub.broadcast('formation.dynamic', { type: 'subtask-verified', subtaskId: result.subtaskId, parentTaskId: result.parentTaskId, status: result.status, accepted: result.verification?.accepted === true }); } catch { /* ignore */ }
       return sendJson(res, 200, { ok: true, subtask: result });
     }
     if (req.method === 'POST' && pathname === '/api/formation/dynamic/rework-subtask') {

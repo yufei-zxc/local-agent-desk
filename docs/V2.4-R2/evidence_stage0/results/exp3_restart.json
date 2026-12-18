@@ -1,0 +1,412 @@
+{
+  "experiment": "exp3_result_restart_reconcile",
+  "startedAt": "2026-12-18T01:22:55.430Z",
+  "assertions": {
+    "A_askSucceeded": true,
+    "A_artifactExists": true,
+    "A_taskStatusSucceeded": true,
+    "B_resultHashStable": false,
+    "B_artifactHashStable": true,
+    "B_taskRecordUnchanged": true,
+    "B_idempotencySurvivesRestart": true,
+    "C_queuedTaskWasQueuedBeforeCrash": true,
+    "C_runningTaskMarkedFailedWithRestartError": true,
+    "C_queuedTaskStuckWithoutNewTrigger": true,
+    "C_newAskTriggersStuckQueue": true,
+    "productionPanelPidUnchanged": true
+  },
+  "steps": [
+    {
+      "at": "2026-12-18T01:22:56.068Z",
+      "name": "A result returned",
+      "elapsedMs": 483,
+      "isError": false,
+      "ok": true,
+      "taskId": "ft-mxsb0f7p-742a90",
+      "taskStatus": "succeeded",
+      "resultStatus": "succeeded",
+      "hasOutput": true,
+      "outputChars": 259,
+      "resultPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp3-restart-uEK5Jc\\results\\ft-mxsb0f7p-742a90.txt"
+    },
+    {
+      "at": "2026-12-18T01:22:56.070Z",
+      "name": "A closed panel",
+      "pidGone": true
+    },
+    {
+      "at": "2026-12-18T01:22:56.239Z",
+      "name": "B post-restart reconcile",
+      "hashMatch": false,
+      "taskHashEqual": true,
+      "artifactShaEqual": true
+    },
+    {
+      "at": "2026-12-18T01:22:56.254Z",
+      "name": "B idempotency after restart",
+      "isError": false,
+      "ok": true,
+      "deduplicated": true,
+      "taskId": "ft-mxsb0f7p-742a90",
+      "sameTask": true
+    },
+    {
+      "at": "2026-12-18T01:22:56.867Z",
+      "name": "C before crash",
+      "B": {
+        "taskId": "ft-mxsb0fpi-b0f6d3",
+        "status": "running",
+        "attempts": 1,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.266Z",
+        "finishedAt": null
+      },
+      "D": {
+        "taskId": "ft-mxsb0fxn-f04892",
+        "status": "queued",
+        "attempts": 0,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.555Z",
+        "finishedAt": null
+      }
+    },
+    {
+      "at": "2026-12-18T01:22:56.869Z",
+      "name": "C disk right after kill",
+      "B": {
+        "taskId": "ft-mxsb0fpi-b0f6d3",
+        "status": "running",
+        "attempts": 1,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.266Z",
+        "finishedAt": null
+      },
+      "D": {
+        "taskId": "ft-mxsb0fxn-f04892",
+        "status": "queued",
+        "attempts": 0,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.555Z",
+        "finishedAt": null
+      }
+    },
+    {
+      "at": "2026-12-18T01:22:57.194Z",
+      "name": "C after restart (t+0.2s)",
+      "B": {
+        "taskId": "ft-mxsb0fpi-b0f6d3",
+        "status": "failed",
+        "attempts": 1,
+        "error": {
+          "code": "ENGINE_RESTARTED",
+          "message": "工作台重启时该任务正在执行，已标记失败，可重试"
+        },
+        "updatedAt": "2026-12-18T01:22:56.872Z",
+        "finishedAt": "2026-12-18T01:22:56.872Z"
+      },
+      "D": {
+        "taskId": "ft-mxsb0fxn-f04892",
+        "status": "queued",
+        "attempts": 0,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.555Z",
+        "finishedAt": null
+      }
+    },
+    {
+      "at": "2026-12-18T01:22:58.695Z",
+      "name": "C after restart (t+1.7s，未触发新请求)",
+      "B": {
+        "taskId": "ft-mxsb0fpi-b0f6d3",
+        "status": "failed",
+        "attempts": 1,
+        "error": {
+          "code": "ENGINE_RESTARTED",
+          "message": "工作台重启时该任务正在执行，已标记失败，可重试"
+        },
+        "updatedAt": "2026-12-18T01:22:56.872Z",
+        "finishedAt": "2026-12-18T01:22:56.872Z"
+      },
+      "D": {
+        "taskId": "ft-mxsb0fxn-f04892",
+        "status": "queued",
+        "attempts": 0,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.555Z",
+        "finishedAt": null
+      }
+    },
+    {
+      "at": "2026-12-18T01:23:00.550Z",
+      "name": "C after new ask E",
+      "E": {
+        "taskId": "ft-mxsb0hly-80bf80",
+        "status": "succeeded",
+        "attempts": 1,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:59.571Z",
+        "finishedAt": "2026-12-18T01:22:59.571Z"
+      },
+      "D": {
+        "taskId": "ft-mxsb0fxn-f04892",
+        "status": "succeeded",
+        "attempts": 1,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:59.150Z",
+        "finishedAt": "2026-12-18T01:22:59.150Z"
+      },
+      "B": {
+        "taskId": "ft-mxsb0fpi-b0f6d3",
+        "status": "failed",
+        "attempts": 1,
+        "error": {
+          "code": "ENGINE_RESTARTED",
+          "message": "工作台重启时该任务正在执行，已标记失败，可重试"
+        },
+        "updatedAt": "2026-12-18T01:22:56.872Z",
+        "finishedAt": "2026-12-18T01:22:56.872Z"
+      }
+    }
+  ],
+  "limits": [
+    "“服务重启”通过关闭 createPanelServer 实例并新建实例模拟，不是 kill 进程；关闭前冻结了旧实例的 driver 轮询，避免已死进程的内存回调再写盘，效果等价于进程崩溃后的持久化现场。",
+    "仅覆盖 TaskEngine 任务，不涉及 dynamic collab 的 requests/subtasks 对账（本轮未启用动态模块，动态路径留给后续阶段）。",
+    "MockDriver 产物为模拟 Markdown 文件，未涉及真实 Agent 的桌面产物。"
+  ],
+  "isolation": {
+    "tmpRoot": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp3-restart-uEK5Jc",
+    "port": 62044,
+    "productionPortUntouched": true,
+    "driverLatencyMs": 300
+  },
+  "mcpProxy": {
+    "copyOfSourceSha256": "48b220ac2f35c15327dee17638f26fbf1a37a38601850f65ac7b58cd67f31129"
+  },
+  "partA": {
+    "mcpAsk": {
+      "elapsedMs": 483,
+      "isError": false,
+      "ok": true,
+      "taskId": "ft-mxsb0f7p-742a90",
+      "taskStatus": "succeeded",
+      "resultStatus": "succeeded",
+      "hasOutput": true,
+      "outputChars": 259,
+      "resultPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp3-restart-uEK5Jc\\results\\ft-mxsb0f7p-742a90.txt"
+    },
+    "taskInDisk": {
+      "taskId": "ft-mxsb0f7p-742a90",
+      "status": "succeeded",
+      "attempts": 1,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:56.044Z",
+      "finishedAt": "2026-12-18T01:22:56.044Z"
+    },
+    "resultHash": "08d848cb34bed37fc6ee7e348688ffa7e22250476c9eb65db1336f2c6a60ebcf",
+    "outputHash": "8621fc1b330eaee946d990b41edb6fcbfe411c6810cf39948cdb70f9df543bdb",
+    "taskHashPre": "03d8f0373a73ac3adc2f5c2ade104c2db8a5bdb6905901ad25c7ff05527e34b4",
+    "artifactPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp3-restart-uEK5Jc\\sessions\\exp3\\artifacts\\ft-mxsb0f7p-742a90.md",
+    "artifactExists": true,
+    "artifactSha256": "138e3c00406092f979ddfa0201df1156d7766131fa29accba06443cb367c21cf",
+    "resultPathExists": true,
+    "resultFileSha256": "8621fc1b330eaee946d990b41edb6fcbfe411c6810cf39948cdb70f9df543bdb",
+    "resultKeys": [
+      "taskId",
+      "status",
+      "title",
+      "targetMemberId",
+      "attempts",
+      "createdAt",
+      "updatedAt",
+      "finishedAt",
+      "error",
+      "artifacts",
+      "meta",
+      "permissionSnapshot",
+      "quality",
+      "summary",
+      "output",
+      "total",
+      "offset",
+      "truncated",
+      "nextOffset",
+      "resultPath"
+    ]
+  },
+  "resultDiffPreVsPost": [
+    {
+      "path": "ok",
+      "a": "<undefined>",
+      "b": true
+    }
+  ],
+  "partB": {
+    "newPanel": {
+      "url": "http://127.0.0.1:62046",
+      "port": 62046,
+      "startedAt": "2026-12-18T01:22:56.076Z"
+    },
+    "getResult": {
+      "elapsedMs": 39,
+      "isError": false,
+      "ok": true,
+      "status": "succeeded",
+      "hash": "54c8dc68807638544d57f4578bcfa4b01216b4e5548cad98193513c62288d179",
+      "matchesPreRestart": false
+    },
+    "taskInDisk": {
+      "taskId": "ft-mxsb0f7p-742a90",
+      "status": "succeeded",
+      "attempts": 1,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:56.044Z",
+      "finishedAt": "2026-12-18T01:22:56.044Z"
+    },
+    "taskHashPost": "03d8f0373a73ac3adc2f5c2ade104c2db8a5bdb6905901ad25c7ff05527e34b4",
+    "taskHashEqual": true,
+    "artifactExistsAfter": true,
+    "artifactShaEqual": true,
+    "resultFileExistsAfter": true,
+    "resultFileShaEqual": true,
+    "dedupAfterRestart": {
+      "isError": false,
+      "ok": true,
+      "deduplicated": true,
+      "taskId": "ft-mxsb0f7p-742a90",
+      "sameTask": true
+    }
+  },
+  "partC_preCrash": {
+    "B": {
+      "taskId": "ft-mxsb0fpi-b0f6d3",
+      "askStatus": "running"
+    },
+    "D": {
+      "taskId": "ft-mxsb0fxn-f04892",
+      "askStatus": "queued"
+    },
+    "disk": {
+      "B": {
+        "taskId": "ft-mxsb0fpi-b0f6d3",
+        "status": "running",
+        "attempts": 1,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.266Z",
+        "finishedAt": null
+      },
+      "D": {
+        "taskId": "ft-mxsb0fxn-f04892",
+        "status": "queued",
+        "attempts": 0,
+        "error": null,
+        "updatedAt": "2026-12-18T01:22:56.555Z",
+        "finishedAt": null
+      }
+    }
+  },
+  "partC_diskAfterKill": {
+    "B": {
+      "taskId": "ft-mxsb0fpi-b0f6d3",
+      "status": "running",
+      "attempts": 1,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:56.266Z",
+      "finishedAt": null
+    },
+    "D": {
+      "taskId": "ft-mxsb0fxn-f04892",
+      "status": "queued",
+      "attempts": 0,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:56.555Z",
+      "finishedAt": null
+    }
+  },
+  "partC_afterRestart0": {
+    "panel": {
+      "url": "http://127.0.0.1:62048",
+      "port": 62048
+    },
+    "B": {
+      "taskId": "ft-mxsb0fpi-b0f6d3",
+      "status": "failed",
+      "attempts": 1,
+      "error": {
+        "code": "ENGINE_RESTARTED",
+        "message": "工作台重启时该任务正在执行，已标记失败，可重试"
+      },
+      "updatedAt": "2026-12-18T01:22:56.872Z",
+      "finishedAt": "2026-12-18T01:22:56.872Z"
+    },
+    "B_full_error": {
+      "code": "ENGINE_RESTARTED",
+      "message": "工作台重启时该任务正在执行，已标记失败，可重试"
+    },
+    "D": {
+      "taskId": "ft-mxsb0fxn-f04892",
+      "status": "queued",
+      "attempts": 0,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:56.555Z",
+      "finishedAt": null
+    }
+  },
+  "partC_afterRestart15": {
+    "B": {
+      "taskId": "ft-mxsb0fpi-b0f6d3",
+      "status": "failed",
+      "attempts": 1,
+      "error": {
+        "code": "ENGINE_RESTARTED",
+        "message": "工作台重启时该任务正在执行，已标记失败，可重试"
+      },
+      "updatedAt": "2026-12-18T01:22:56.872Z",
+      "finishedAt": "2026-12-18T01:22:56.872Z"
+    },
+    "D": {
+      "taskId": "ft-mxsb0fxn-f04892",
+      "status": "queued",
+      "attempts": 0,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:56.555Z",
+      "finishedAt": null
+    }
+  },
+  "partC_afterNewAsk": {
+    "E": {
+      "taskId": "ft-mxsb0hly-80bf80",
+      "status": "succeeded",
+      "attempts": 1,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:59.571Z",
+      "finishedAt": "2026-12-18T01:22:59.571Z"
+    },
+    "D": {
+      "taskId": "ft-mxsb0fxn-f04892",
+      "status": "succeeded",
+      "attempts": 1,
+      "error": null,
+      "updatedAt": "2026-12-18T01:22:59.150Z",
+      "finishedAt": "2026-12-18T01:22:59.150Z"
+    },
+    "B": {
+      "taskId": "ft-mxsb0fpi-b0f6d3",
+      "status": "failed",
+      "attempts": 1,
+      "error": {
+        "code": "ENGINE_RESTARTED",
+        "message": "工作台重启时该任务正在执行，已标记失败，可重试"
+      },
+      "updatedAt": "2026-12-18T01:22:56.872Z",
+      "finishedAt": "2026-12-18T01:22:56.872Z"
+    }
+  },
+  "finalTaskCount": 4,
+  "productionHealth": {
+    "status": 200,
+    "ok": true,
+    "pid": 30764
+  },
+  "mcpStderr": "",
+  "finishedAt": "2026-12-18T01:23:00.568Z"
+}

@@ -17,6 +17,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { makeEventEnvelope } from './event-envelope.mjs';
 
 export const ENGINE_STATUS = Object.freeze({
   QUEUED: 'queued',
@@ -30,15 +31,46 @@ export const ENGINE_STATUS = Object.freeze({
 
 export const TERMINAL_STATUSES = new Set([ENGINE_STATUS.SUCCEEDED, ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT, ENGINE_STATUS.CANCELLED]);
 
-const TRANSITIONS = {
-  queued: ['running', 'cancelled'],
-  waiting_approval: ['queued', 'cancelled'],
-  running: ['succeeded', 'failed', 'timeout', 'cancelled'],
-  succeeded: [],
-  failed: ['queued'],
-  timeout: ['queued'],
-  cancelled: [],
-};
+/**
+ * 唯一合法状态迁移表（V3.0 P2-02）。
+ * - failed/timeout 是「本次尝试终态」，只有 retry() 能显式迁移到 queued 开始新尝试；
+ * - succeeded/cancelled 为不可逆终态；
+ * - 所有迁移必须走 #transition，不允许外部直接改 task.status。
+ */
+const TRANSITIONS = Object.freeze({
+  queued: Object.freeze(['running', 'cancelled']),
+  waiting_approval: Object.freeze(['queued', 'cancelled']),
+  running: Object.freeze(['succeeded', 'failed', 'timeout', 'cancelled']),
+  succeeded: Object.freeze([]),
+  failed: Object.freeze(['queued']),
+  timeout: Object.freeze(['queued']),
+  cancelled: Object.freeze([]),
+});
+export const TASK_TRANSITIONS = TRANSITIONS;
+
+/** V3.0 P2-08：一次尝试（attempt）的生命周期与送达可见性。 */
+export const ATTEMPT_STATUS = Object.freeze({
+  PREPARING: 'preparing',
+  RUNNING: 'running',
+  RESULT_CONFIRMED: 'result_confirmed',
+  FAILED: 'failed',
+  TIMEOUT: 'timeout',
+  CANCELLED: 'cancelled',
+  DELIVERY_UNKNOWN: 'delivery_unknown',
+});
+export const ATTEMPT_DELIVERY = Object.freeze({
+  PENDING: 'pending',
+  DELIVERED: 'delivered',
+  UNKNOWN: 'unknown',
+});
+const ATTEMPT_TERMINAL = new Set([
+  ATTEMPT_STATUS.RESULT_CONFIRMED, ATTEMPT_STATUS.FAILED, ATTEMPT_STATUS.TIMEOUT,
+  ATTEMPT_STATUS.CANCELLED, ATTEMPT_STATUS.DELIVERY_UNKNOWN,
+]);
+function restoreTaskSnapshot(task, before) {
+  for (const k of Object.keys(task)) delete task[k];
+  Object.assign(task, before);
+}
 
 const RETRYABLE = new Set([ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT]);
 const SUMMARY_CHARS = 500;
@@ -151,14 +183,33 @@ export class TaskEngine {
     this.maxHelpCount = Math.max(1, Number(opts.maxHelpCount) || 5);
     this.approvalTimeoutMs = Math.max(100, Number(opts.approvalTimeoutMs) || 10 * 60 * 1000);
     this.onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : null;
+    this.onError = typeof opts.onError === 'function' ? opts.onError : null;
+    this.health = {
+      persistFailures: 0, auditFailures: 0, listenerFailures: 0,
+      lastPersistError: null, lastAuditError: null, lastListenerError: null,
+    };
+    this.loadError = null;
     /** @type {Map<string, object>} */
     this.tasks = new Map();
     this.queue = [];
     this.running = new Map(); // taskId → { controller, cancel(), abort? }
     this.memberBusy = new Set();
     this.timers = new Set();
+    this.approvalTimers = new Map(); // taskId → Timeout（P2-07 重启恢复）
+    this.closed = false;
     this.#load();
     this.#recover();
+    this.#recoverApprovalTimers();
+    this.#scheduleRecovered();
+  }
+
+  #recordError(area, error, detail = null) {
+    const message = String(error?.message ?? error ?? 'unknown').slice(0, 500);
+    const entry = { ...(detail && typeof detail === 'object' ? detail : {}), area, message, at: nowIso() };
+    if (area === 'persist') { this.health.persistFailures += 1; this.health.lastPersistError = message; }
+    else if (area === 'audit') { this.health.auditFailures += 1; this.health.lastAuditError = message; }
+    else { this.health.listenerFailures += 1; this.health.lastListenerError = message; }
+    try { this.onError?.(entry); } catch { /* 错误回调自身失败不再递归 */ }
   }
 
   /* ---------------- 持久化 ---------------- */
@@ -167,39 +218,117 @@ export class TaskEngine {
       if (!existsSync(this.path)) return;
       const raw = JSON.parse(readFileSync(this.path, 'utf8'));
       for (const t of raw.tasks ?? []) if (t && t.taskId) this.tasks.set(t.taskId, t);
-      this.queue = Array.isArray(raw.queue) ? raw.queue.filter((id) => this.tasks.has(id)) : [];
-    } catch { /* 损坏的存储不阻塞引擎启动，从空开始 */ }
+      // 队列修复：只保留实际 queued 的任务；丢失/遗漏的 queued 任务按 tasks 顺序补回，避免重启后饿死。
+      const queue = [];
+      const seen = new Set();
+      for (const id of Array.isArray(raw.queue) ? raw.queue : []) {
+        const t = this.tasks.get(id);
+        if (t && t.status === ENGINE_STATUS.QUEUED && !seen.has(id)) { queue.push(id); seen.add(id); }
+      }
+      for (const t of this.tasks.values()) {
+        if (t.status === ENGINE_STATUS.QUEUED && !seen.has(t.taskId)) { queue.push(t.taskId); seen.add(t.taskId); }
+      }
+      this.queue = queue;
+    } catch (e) {
+      // P2-11：损坏的存储不阻塞引擎启动，但必须可观测（不静默当成空库）。
+      this.loadError = String(e?.message ?? e).slice(0, 500);
+      this.#recordError('persist', e, { phase: 'load', path: this.path });
+    }
   }
 
   #recover() {
     let changed = false;
     for (const t of this.tasks.values()) {
       if (t.status === ENGINE_STATUS.RUNNING) {
-        t.version = (Number(t.version) || 1) + 1;
-        t.status = ENGINE_STATUS.FAILED;
-        t.finishedAt = nowIso();
-        t.updatedAt = t.finishedAt;
-        t.error = { code: 'ENGINE_RESTARTED', message: '工作台重启时该任务正在执行，已标记失败，可重试' };
-        t.history = t.history ?? [];
-        t.history.push({ at: t.updatedAt, from: ENGINE_STATUS.RUNNING, to: ENGINE_STATUS.FAILED, by: 'engine', note: 'recovered-after-restart', version: t.version });
-        changed = true;
+        try {
+          this.#transition(t, ENGINE_STATUS.FAILED, {
+            by: 'engine',
+            note: 'recovered-after-restart',
+            error: { code: 'ENGINE_RESTARTED', message: '工作台重启时该任务正在执行，已标记失败，可重试' },
+            persist: false,
+          });
+          changed = true;
+        } catch (e) { /* 非法历史数据保持原样，不扩大损坏范围 */
+          this.#recordError('persist', e, { phase: 'recover', taskId: t.taskId });
+        }
       }
     }
     if (changed) this.#persist();
   }
 
+  /** P2-07：重启后恢复审批 TTL——已过期立即取消；未过期按剩余时间重新布防，避免重启后永不超时。 */
+  #recoverApprovalTimers(now = Date.now()) {
+    this.expireApprovals(now);
+    for (const task of this.tasks.values()) {
+      if (task.status === ENGINE_STATUS.WAITING_APPROVAL) this.#scheduleApprovalExpiry(task);
+    }
+  }
+
+  #clearApprovalTimer(taskId) {
+    const timer = this.approvalTimers.get(taskId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.approvalTimers.delete(taskId);
+    this.timers.delete(timer);
+  }
+
+  #scheduleApprovalExpiry(task) {
+    if (!task || task.status !== ENGINE_STATUS.WAITING_APPROVAL) return;
+    this.#clearApprovalTimer(task.taskId);
+    const exp = Date.parse(task.approval?.expiresAt || 0);
+    if (!Number.isFinite(exp)) return;
+    const delay = Math.max(0, exp - Date.now()) + 5;
+    const timer = setTimeout(() => {
+      this.approvalTimers.delete(task.taskId);
+      this.timers.delete(timer);
+      if (this.closed) return;
+      try { this.expireApprovals(); } catch (e) { this.#recordError('transition', e, { phase: 'approval_timeout', taskId: task.taskId }); }
+    }, delay);
+    timer.unref?.();
+    this.timers.add(timer);
+    this.approvalTimers.set(task.taskId, timer);
+  }
+
+  /** 重启恢复后，待构造完成再按 FIFO 调度已有 queued 任务（P2-05）。 */
+  #scheduleRecovered() {
+    if (!this.dispatcher || this.queue.length === 0) return;
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      if (!this.closed) this.#schedule();
+    }, 0);
+    timer.unref?.();
+    this.timers.add(timer);
+  }
+
   #persist() {
-    mkdirSync(this.dir, { recursive: true });
-    const tmp = `${this.path}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify({ version: 1, queue: this.queue, tasks: [...this.tasks.values()] }, null, 2), 'utf8');
-    renameSync(tmp, this.path);
+    try {
+      mkdirSync(this.dir, { recursive: true });
+      const tmp = `${this.path}.tmp-${process.pid}`;
+      writeFileSync(tmp, JSON.stringify({ version: 1, queue: this.queue, tasks: [...this.tasks.values()] }, null, 2), 'utf8');
+      renameSync(tmp, this.path);
+    } catch (e) {
+      this.#recordError('persist', e, { phase: 'write', path: this.path });
+      if (e instanceof EngineError) throw e;
+      throw new EngineError(`任务状态持久化失败：${e?.message ?? e}`, { status: 500, code: 'PERSIST_FAILED' });
+    }
   }
 
   #audit(event) {
     try {
       mkdirSync(dirname(this.auditPath), { recursive: true });
-      appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), ...event }) + '\n', 'utf8');
-    } catch { /* 审计失败不影响主流程 */ }
+      const liveTask = event?.taskId ? this.tasks.get(String(event.taskId)) : null;
+      const fields = {
+        ...event,
+        aggregateType: event?.aggregateType ?? 'task',
+        aggregateId: event?.aggregateId ?? event?.taskId ?? null,
+        traceId: event?.traceId ?? liveTask?.traceId ?? event?.rootTaskId ?? event?.parentTaskId ?? event?.taskId ?? null,
+        attemptId: event?.attemptId ?? liveTask?.currentAttemptId ?? null,
+      };
+      appendFileSync(this.auditPath, JSON.stringify(makeEventEnvelope(event?.action ?? event?.eventType ?? 'event', fields)) + '\n', 'utf8');
+    } catch (e) {
+      // P2-11：审计失败不阻断主流程，但计入 health 并回调 onError，不再静默吞掉。
+      this.#recordError('audit', e, { action: event?.action ?? null, taskId: event?.taskId ?? null });
+    }
   }
 
   /** 生成审批确认码：6 位大写字母数字（去掉易混淆的 0/O/1/I），当前待审批任务内不重复。 */
@@ -322,15 +451,24 @@ export class TaskEngine {
       history: [{ at, from: null, to: initialStatus, by: task_actor(input), version: 1 }],
     };
     task.rootTaskId = rootTaskId ?? task.taskId;
+    // P2-10：动态子任务可显式携带父任务 traceId；普通任务默认以根任务为链路。
+    task.traceId = input.traceId ? String(input.traceId).trim().slice(0, 120) : (parent ? (parent.traceId ?? parent.rootTaskId ?? parent.taskId) : task.taskId);
+    task.currentAttemptId = null;
+    task.attemptRecords = [];
+    task.cancelRequested = false;
     this.tasks.set(task.taskId, task);
     if (initialStatus === ENGINE_STATUS.QUEUED) this.queue.push(task.taskId);
-    if (requiresApproval) {
-      const t = setTimeout(() => { try { this.expireApprovals(); } catch { /* ignore */ } }, approvalTimeout + 5);
-      t.unref?.();
-      this.timers.add(t);
+    if (requiresApproval) this.#scheduleApprovalExpiry(task);
+    try {
+      this.#persist();
+    } catch (e) {
+      // P2-11：关键入队写入失败必须回滚内存，不能留下“看似已创建”的假任务。
+      this.tasks.delete(task.taskId);
+      this.queue = this.queue.filter((id) => id !== task.taskId);
+      this.#clearApprovalTimer(task.taskId);
+      throw e;
     }
-    this.#persist();
-    this.#audit({ action: 'ask', taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, helpDepth, requiresApproval, promptSha256, permissionRoleId: permissionSnapshot?.roleId ?? null, permissionInheritedFrom: permissionSnapshot?.inheritedFromParentTaskId ?? null });
+    this.#audit({ action: 'ask', taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, traceId: task.traceId, helpDepth, requiresApproval, promptSha256, permissionRoleId: permissionSnapshot?.roleId ?? null, permissionInheritedFrom: permissionSnapshot?.inheritedFromParentTaskId ?? null });
     if (initialStatus === ENGINE_STATUS.WAITING_APPROVAL) {
       try {
         this.onEvent?.({
@@ -338,7 +476,9 @@ export class TaskEngine {
           requesterId: task.requesterId, targetMemberId: task.targetMemberId, sessionId: task.sessionId,
           expiresAt: task.approval?.expiresAt ?? null,
         });
-      } catch { /* 审批通知失败不影响任务创建 */ }
+      } catch (e) { /* 审批通知失败不影响任务创建 */
+        this.#recordError('listener', e, { phase: 'onEvent.approval_requested', taskId: task.taskId });
+      }
     }
     if (initialStatus === ENGINE_STATUS.QUEUED) this.#schedule();
     return { task: clone(task), deduplicated: false };
@@ -353,33 +493,142 @@ export class TaskEngine {
     }
   }
 
-  #transition(task, to, { by = 'engine', note = null, error = null, result = undefined } = {}) {
+  #transition(task, to, { by = 'engine', note = null, error = null, result = undefined, allowRetry = false, persist = true } = {}) {
     const from = task.status;
     if (!(TRANSITIONS[from] ?? []).includes(to)) {
       throw new EngineError(`非法状态迁移：${from} → ${to}`, { status: 409, code: 'BAD_TRANSITION' });
     }
+    if (TERMINAL_STATUSES.has(from) && to === ENGINE_STATUS.QUEUED && !allowRetry) {
+      throw new EngineError(`终态任务只能通过 retry 显式重新入队：${from} → ${to}`, { status: 409, code: 'TERMINAL_OVERWRITE_FORBIDDEN' });
+    }
+    // 不变量（P2-04）：失败/超时/取消必须有原因；成功必须有可读取的结果文件引用。
+    let nextError = error;
+    if ([ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT, ENGINE_STATUS.CANCELLED].includes(to)) {
+      if (!nextError || typeof nextError !== 'object' || !nextError.code) {
+        const fallbackCode = to === ENGINE_STATUS.TIMEOUT ? 'TIMEOUT' : to === ENGINE_STATUS.FAILED ? 'FAILED' : 'CANCELLED';
+        nextError = { code: fallbackCode, message: note || `任务进入 ${to} 状态` };
+      }
+    }
+    if (to === ENGINE_STATUS.SUCCEEDED) {
+      if (!result || typeof result !== 'object' || typeof result.resultPath !== 'string' || !result.resultPath || !existsSync(result.resultPath)) {
+        throw new EngineError('success 状态必须带存在的 resultPath 结果文件', { status: 500, code: 'RESULT_REQUIRED', field: 'result' });
+      }
+    }
     const at = nowIso();
+    const before = clone(task);
     const fromVersion = Number(task.version) || 1;
     task.version = fromVersion + 1;
     task.status = to;
     task.updatedAt = at;
     if (to === ENGINE_STATUS.RUNNING) task.startedAt = at;
+    if (to === ENGINE_STATUS.QUEUED) {
+      task.finishedAt = null;
+      task.error = null;
+    }
     if (TERMINAL_STATUSES.has(to)) task.finishedAt = at;
-    if (error !== null) task.error = error;
+    if (nextError !== null && to !== ENGINE_STATUS.QUEUED) task.error = nextError;
     if (result !== undefined) task.result = result;
+    // P2-08：当前 attempt 与任务状态机同步更新（同一持久化写入，避免两套状态表漂移）。
+    const attempt = this.#currentAttempt(task);
+    if (attempt) {
+      attempt.updatedAt = at;
+      if (to === ENGINE_STATUS.RUNNING) {
+        attempt.status = ATTEMPT_STATUS.RUNNING;
+        attempt.dispatchedAt = attempt.dispatchedAt ?? at;
+      } else {
+        attempt.finishedAt = at;
+        if (to === ENGINE_STATUS.SUCCEEDED) {
+          attempt.status = ATTEMPT_STATUS.RESULT_CONFIRMED;
+          attempt.delivery = ATTEMPT_DELIVERY.DELIVERED;
+          attempt.deliveredAt = attempt.deliveredAt ?? at;
+          attempt.resultPath = result?.resultPath ?? null;
+          attempt.errorCode = null;
+        } else if (to === ENGINE_STATUS.FAILED) {
+          const unknown = nextError?.code === 'DELIVERY_UNKNOWN' || attempt.delivery === ATTEMPT_DELIVERY.UNKNOWN;
+          attempt.status = unknown ? ATTEMPT_STATUS.DELIVERY_UNKNOWN : ATTEMPT_STATUS.FAILED;
+          if (unknown) attempt.delivery = ATTEMPT_DELIVERY.UNKNOWN;
+          attempt.errorCode = nextError?.code ?? null;
+        } else if (to === ENGINE_STATUS.TIMEOUT) {
+          attempt.status = ATTEMPT_STATUS.TIMEOUT;
+          // GUI 超时不能确认发送是否已产生副作用，未确认送达按 unknown 记录，绝不自动重发。
+          if (attempt.delivery !== ATTEMPT_DELIVERY.DELIVERED) attempt.delivery = ATTEMPT_DELIVERY.UNKNOWN;
+          attempt.errorCode = nextError?.code ?? 'TIMEOUT';
+        } else if (to === ENGINE_STATUS.CANCELLED) {
+          attempt.status = ATTEMPT_STATUS.CANCELLED;
+          attempt.errorCode = nextError?.code ?? 'CANCELLED';
+        }
+      }
+    }
+    if (from === ENGINE_STATUS.WAITING_APPROVAL) this.#clearApprovalTimer(task.taskId);
     task.history = task.history ?? [];
-    task.history.push({ at, from, to, by, note, version: task.version });
-    this.#persist();
+    task.history.push({ at, from, to, by, note, version: task.version, attemptId: task.currentAttemptId ?? null });
+    if (persist) {
+      try {
+        this.#persist();
+      } catch (e) {
+        // P2-11：持久化失败时回滚内存状态，不把未落盘状态当成功返回。
+        restoreTaskSnapshot(task, before);
+        throw e;
+      }
+    }
     this.#audit({
       action: 'transition', taskId: task.taskId, version: task.version, fromVersion, from, to, by, note,
-      error: error?.code ?? null, requesterId: task.requesterId, targetMemberId: task.targetMemberId,
+      error: nextError?.code ?? error?.code ?? null, requesterId: task.requesterId, targetMemberId: task.targetMemberId,
       sessionId: task.sessionId, parentTaskId: task.parentTaskId ?? null, rootTaskId: task.rootTaskId ?? null,
+      traceId: task.traceId ?? task.rootTaskId ?? task.taskId, attemptId: task.currentAttemptId ?? null,
       helpDepth: task.helpDepth ?? 0, attempts: task.attempts ?? 0, approvalStatus: task.approval?.status ?? null,
     });
     if (this.onEvent) {
-      try { this.onEvent({ type: 'task.transition', taskId: task.taskId, from, to, by, error: error?.code ?? null, targetMemberId: task.targetMemberId, sessionId: task.sessionId, title: task.title }); } catch { /* 事件回调失败不影响状态机 */ }
+      try { this.onEvent({ type: 'task.transition', taskId: task.taskId, from, to, by, error: nextError?.code ?? error?.code ?? null, targetMemberId: task.targetMemberId, sessionId: task.sessionId, title: task.title, traceId: task.traceId ?? task.rootTaskId ?? task.taskId, attemptId: task.currentAttemptId ?? null }); } catch (e) { /* 事件回调失败不影响状态机 */
+        this.#recordError('listener', e, { phase: 'onEvent.transition', taskId: task.taskId });
+      }
     }
     return task;
+  }
+
+  #currentAttempt(task) {
+    if (!task || !Array.isArray(task.attemptRecords) || !task.currentAttemptId) return null;
+    return task.attemptRecords.find((a) => a.attemptId === task.currentAttemptId) ?? null;
+  }
+
+  #findAttempt(task, attemptId) {
+    if (!task || !Array.isArray(task.attemptRecords)) return null;
+    return task.attemptRecords.find((a) => a.attemptId === attemptId) ?? null;
+  }
+
+  /** P2-08：dispatcher 确认已将任务交给成员（driver.assign 已返回 handle）。 */
+  #markAttemptDelivered(taskId, attemptId, detail = null) {
+    const task = this.tasks.get(String(taskId ?? ''));
+    const rec = this.#findAttempt(task, attemptId);
+    if (!rec) return null;
+    const at = nowIso();
+    rec.delivery = ATTEMPT_DELIVERY.DELIVERED;
+    rec.deliveredAt = rec.deliveredAt ?? at;
+    rec.updatedAt = at;
+    if (detail) rec.deliveryDetail = String(detail).slice(0, 200);
+    if (!ATTEMPT_TERMINAL.has(rec.status)) rec.status = ATTEMPT_STATUS.RUNNING;
+    try { this.#persist(); } catch (e) { this.#recordError('persist', e, { phase: 'attempt_delivered', taskId, attemptId }); }
+    this.#audit({ action: 'attempt.delivered', taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.DELIVERED, detail: detail ? String(detail).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
+    return clone(rec);
+  }
+
+  /** P2-08：发送后断连/GUI 超时无法确认是否送达；只记录未知，不改变任务状态、不自动重发。 */
+  #markAttemptDeliveryUnknown(taskId, attemptId, reason = null) {
+    const task = this.tasks.get(String(taskId ?? ''));
+    const rec = this.#findAttempt(task, attemptId);
+    if (!rec) return null;
+    const at = nowIso();
+    rec.delivery = ATTEMPT_DELIVERY.UNKNOWN;
+    rec.deliveryUnknownAt = rec.deliveryUnknownAt ?? at;
+    rec.deliveryUnknownReason = reason ? String(reason).slice(0, 200) : null;
+    rec.updatedAt = at;
+    if (!ATTEMPT_TERMINAL.has(rec.status)) {
+      rec.status = ATTEMPT_STATUS.DELIVERY_UNKNOWN;
+      rec.errorCode = 'DELIVERY_UNKNOWN';
+    }
+    try { this.#persist(); } catch (e) { this.#recordError('persist', e, { phase: 'attempt_delivery_unknown', taskId, attemptId }); }
+    this.#audit({ action: 'attempt.delivery_unknown', taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.UNKNOWN, reason: reason ? String(reason).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
+    return clone(rec);
   }
 
   /* ---------------- 调度 ---------------- */
@@ -402,15 +651,27 @@ export class TaskEngine {
     let cancelReject = null;
     const cancelPromise = new Promise((_, reject) => { cancelReject = reject; });
     cancelPromise.catch(() => {});
-    this.running.set(task.taskId, { controller, cancel: (reason) => cancelReject(new EngineError(reason ?? '任务被取消', { status: 409, code: 'TASK_CANCELLED' })) });
+    const runEntry = { controller, cancel: (reason) => cancelReject(new EngineError(reason ?? '任务被取消', { status: 409, code: 'TASK_CANCELLED' })) };
+    this.running.set(task.taskId, runEntry);
     this.memberBusy.add(task.targetMemberId);
-    task.attempts = (task.attempts ?? 0) + 1;
+    const attemptNumber = (task.attempts ?? 0) + 1;
+    const attemptId = `att-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
+    const attemptAt = nowIso();
+    task.attemptRecords = Array.isArray(task.attemptRecords) ? task.attemptRecords : [];
+    task.attemptRecords.push({
+      attemptId, attempt: attemptNumber, status: ATTEMPT_STATUS.PREPARING, delivery: ATTEMPT_DELIVERY.PENDING,
+      startedAt: attemptAt, updatedAt: attemptAt, dispatchedAt: null, deliveredAt: null, finishedAt: null,
+      errorCode: null, resultPath: null,
+    });
+    task.currentAttemptId = attemptId;
+    task.attempts = attemptNumber;
     task.cancelRequested = false;
     try {
       this.#transition(task, ENGINE_STATUS.RUNNING, { by: 'engine', note: `attempt ${task.attempts}` });
     } catch (e) {
       this.running.delete(task.taskId);
       this.memberBusy.delete(task.targetMemberId);
+      this.#recordError('transition', e, { phase: 'start.running', taskId: task.taskId });
       return;
     }
 
@@ -423,25 +684,43 @@ export class TaskEngine {
     timeoutPromise.catch(() => {});
 
     const snapshot = clone(task);
+    const attemptCtx = {
+      attemptId,
+      markDelivered: (detail = null) => this.#markAttemptDelivered(task.taskId, attemptId, detail),
+      markDeliveryUnknown: (reason = null) => this.#markAttemptDeliveryUnknown(task.taskId, attemptId, reason),
+    };
     try {
       const raw = await Promise.race([
-        Promise.resolve().then(() => this.dispatcher(snapshot, { signal: controller.signal })),
+        Promise.resolve().then(() => this.dispatcher(snapshot, { signal: controller.signal, ...attemptCtx })),
         timeoutPromise,
         cancelPromise,
       ]);
+      // 迟到回调保护（P2-04）：只有当前仍在运行、且 running 槽仍是本次执行的 Promise 才允许落成功结果。
+      if (task.status !== ENGINE_STATUS.RUNNING || this.running.get(task.taskId) !== runEntry) return;
       const normalized = normalizeResult(raw);
-      this.#transition(task, ENGINE_STATUS.SUCCEEDED, { by: 'engine', result: this.#storeResult(task, normalized) });
+      const stored = this.#storeResult(task, normalized);
+      this.#transition(task, ENGINE_STATUS.SUCCEEDED, { by: 'engine', result: stored });
     } catch (err) {
       const code = err?.code ?? 'DISPATCH_ERROR';
       const message = err?.message ?? String(err);
       const current = this.tasks.get(task.taskId);
+      if (!current || current.status !== ENGINE_STATUS.RUNNING || this.running.get(task.taskId) !== runEntry) {
+        return;
+      }
       if (code === 'TASK_CANCELLED' || current.cancelRequested) {
-        try { this.#transition(current, ENGINE_STATUS.CANCELLED, { by: 'engine', note: message, error: { code: 'CANCELLED', message } }); } catch { /* 已终态 */ }
+        try { controller.abort('cancelled'); } catch { /* ignore */ }
+        try { this.#transition(current, ENGINE_STATUS.CANCELLED, { by: 'engine', note: message, error: { code: 'CANCELLED', message } }); } catch (e) { /* 已终态 */
+          this.#recordError('transition', e, { phase: 'start.cancel', taskId: current.taskId });
+        }
       } else if (code === 'TASK_TIMEOUT') {
-        try { controller.abort(); } catch { /* ignore */ }
-        try { this.#transition(current, ENGINE_STATUS.TIMEOUT, { by: 'engine', error: { code: 'TIMEOUT', message } }); } catch { /* 已终态 */ }
+        try { controller.abort('timeout'); } catch { /* ignore */ }
+        try { this.#transition(current, ENGINE_STATUS.TIMEOUT, { by: 'engine', error: { code: 'TIMEOUT', message } }); } catch (e) { /* 已终态 */
+          this.#recordError('transition', e, { phase: 'start.timeout', taskId: current.taskId });
+        }
       } else {
-        try { this.#transition(current, ENGINE_STATUS.FAILED, { by: 'engine', error: { code, message } }); } catch { /* 已终态 */ }
+        try { this.#transition(current, ENGINE_STATUS.FAILED, { by: 'engine', error: { code, message } }); } catch (e) { /* 已终态 */
+          this.#recordError('transition', e, { phase: 'start.failed', taskId: current.taskId });
+        }
       }
     } finally {
       if (timer) { clearTimeout(timer); this.timers.delete(timer); }
@@ -463,6 +742,7 @@ export class TaskEngine {
       resultPath,
       artifacts: normalized.artifacts,
       meta: normalized.meta,
+      attemptId: task.currentAttemptId ?? null,
       storedAt: nowIso(),
     };
   }
@@ -487,12 +767,14 @@ export class TaskEngine {
         } else if (kid.status === ENGINE_STATUS.RUNNING) {
           kid.cancelRequested = true;
           const entry = this.running.get(kid.taskId);
-          try { entry?.controller.abort(); } catch { /* ignore */ }
+          try { entry?.controller.abort('cancelled'); } catch { /* ignore */ }
           try { entry?.cancel('父任务已取消'); } catch { /* ignore */ }
           done.push(kid.taskId);
         }
         done.push(...this.#cancelDescendants(kid.taskId, { by, note }));
-      } catch { /* 单个子任务取消失败不阻塞其余 */ }
+      } catch (e) { /* 单个子任务取消失败不阻塞其余，但记录错误 */
+        this.#recordError('transition', e, { phase: 'cancel_descendant', parentId, childId: kid.taskId });
+      }
     }
     return done;
   }
@@ -521,7 +803,7 @@ export class TaskEngine {
     if (task.status === ENGINE_STATUS.RUNNING) {
       task.cancelRequested = true;
       const entry = this.running.get(task.taskId);
-      try { entry?.controller.abort(); } catch { /* ignore */ }
+      try { entry?.controller.abort('cancelled'); } catch { /* ignore */ }
       try { entry?.cancel('任务被取消'); } catch { /* ignore */ }
       const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || 'parent cancelled' });
       return { task: this.get(task.taskId), changed: true, note: '取消请求已发出', ...(cascaded.length ? { cascaded } : {}) };
@@ -539,11 +821,17 @@ export class TaskEngine {
     if (task.startedAt && task.attempts >= 1 && allowSideEffects !== true) {
       throw new EngineError(`该任务已实际派发过（attempts=${task.attempts}），重试可能重复产生副作用；确认后传 allowSideEffects=true`, { status: 409, code: 'RETRY_SIDE_EFFECT_RISK', field: 'allowSideEffects' });
     }
-    this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? ' (allowSideEffects)' : ''}` });
-    task.error = null;
+    const beforeRetry = clone(task);
+    this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? ' (allowSideEffects)' : ''}`, allowRetry: true, persist: false });
     task.startedAt = null;
-    this.queue.push(task.taskId);
-    this.#persist();
+    if (!this.queue.includes(task.taskId)) this.queue.push(task.taskId);
+    try {
+      this.#persist();
+    } catch (e) {
+      this.queue = this.queue.filter((id) => id !== task.taskId);
+      restoreTaskSnapshot(task, beforeRetry);
+      throw e;
+    }
     this.#audit({ action: 'retry', taskId: task.taskId, version: task.version, by, allowSideEffects: allowSideEffects === true, attempts: task.attempts });
     this.#schedule();
     return { task: this.get(task.taskId) };
@@ -560,7 +848,9 @@ export class TaskEngine {
         try {
           this.#transition(task, ENGINE_STATUS.CANCELLED, { by: 'engine', note: 'approval timeout', error: { code: 'APPROVAL_TIMEOUT', message: '等待人工批准超时，任务已取消' } });
           expired.push(task.taskId);
-        } catch { /* 已被并发处理 */ }
+        } catch (e) { /* 已被并发处理或持久化失败 */
+          this.#recordError('transition', e, { phase: 'expire_approvals', taskId: task.taskId });
+        }
       }
     }
     return expired;
@@ -659,7 +949,7 @@ export class TaskEngine {
       if (t.status === ENGINE_STATUS.QUEUED) m.queued += 1;
       if (t.status === ENGINE_STATUS.WAITING_APPROVAL) m.waitingApproval += 1;
     }
-    return { concurrency: this.concurrency, running: this.running.size, queueLength: this.queue.length, members: Object.values(members), limits: { maxHelpDepth: this.maxHelpDepth, maxHelpCount: this.maxHelpCount } };
+    return { concurrency: this.concurrency, running: this.running.size, queueLength: this.queue.length, members: Object.values(members), limits: { maxHelpDepth: this.maxHelpDepth, maxHelpCount: this.maxHelpCount }, health: { ...this.health, loadError: this.loadError ?? null } };
   }
 
   /** 取结果：摘要 + 分页正文（智谱 P1-5：不让大结果撑爆队长上下文） */
@@ -712,8 +1002,10 @@ export class TaskEngine {
 
   /** 清理所有计时器（测试/关闭用） */
   close() {
+    this.closed = true;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
+    this.approvalTimers.clear();
   }
 }
 

@@ -161,6 +161,8 @@ let mcpProc = null;
   const ask = await call('POST', '/api/formation/engine/ask', { idempotencyKey: 'panel-1', targetMemberId: 'mock-w', prompt: '写一段测试结论', title: '引擎闭环', sessionId: 'task-9', requesterId: 'doubao', waitMs: 4000 });
   ok('POST ask（waitMs）→ 200 且成功', ask.status === 200 && ask.data?.task?.status === 'succeeded', `${ask.status} ${JSON.stringify(ask.data).slice(0, 200)}`);
   ok('结果正文含成员产出 + 产物路径', String(ask.data?.result?.output || '').includes('引擎闭环') && Array.isArray(ask.data?.task?.result?.artifacts));
+  const contractRes = await call('GET', `/api/formation/engine/result?id=${ask.data.task.taskId}`);
+  ok('P2-06：ask(waitMs) 内嵌 result 与 GET result 契约一致且带外层 ok', ask.data?.result?.ok === true && contractRes.data?.ok === true && JSON.stringify(ask.data.result) === JSON.stringify(contractRes.data), JSON.stringify({ askOk: ask.data?.result?.ok, getOk: contractRes.data?.ok }));
   const dup = await call('POST', '/api/formation/engine/ask', { idempotencyKey: 'panel-1', targetMemberId: 'mock-w', prompt: '写一段测试结论', title: '引擎闭环', sessionId: 'task-9', waitMs: 1000 });
   ok('重复幂等键 → deduplicated=true 且同一 taskId', dup.data?.deduplicated === true && dup.data?.task?.taskId === ask.data.task.taskId);
   ok('mock-w 的 assign 调用次数仍为 1（没有重复执行）', controller.drivers[0].calls.assign === 1, `calls=${controller.drivers[0].calls.assign}`);
@@ -184,7 +186,7 @@ let mcpProc = null;
 
 console.log('\n[4] MCP stdio：list_agents / ask_agent / get_result / cancel_task');
 {
-  mcpProc = spawn(process.execPath, [MCP_SERVER], { env: { ...process.env, AGENT_COLLAB_PANEL_URL: panelUrl, AGENT_COLLAB_SESSIONS: join(TMP, 'sessions') }, stdio: ['pipe', 'pipe', 'pipe'] });
+  mcpProc = spawn(process.execPath, [MCP_SERVER], { env: { ...process.env, AGENT_COLLAB_PANEL_URL: panelUrl, AGENT_COLLAB_SESSIONS: join(TMP, 'sessions'), AGENT_COLLAB_MCP_AUDIT_LOG: join(TMP, 'mcp-audit.jsonl') }, stdio: ['pipe', 'pipe', 'pipe'] });
   const rl = createInterface({ input: mcpProc.stdout });
   const pending = new Map();
   rl.on('line', (line) => {
@@ -213,6 +215,8 @@ console.log('\n[4] MCP stdio：list_agents / ask_agent / get_result / cancel_tas
   ok('ask_agent 缺 idempotencyKey → isError', noKey.isError === true);
   const asked = await tool('ask_agent', { idempotencyKey: 'mcp-1', targetMemberId: 'mock-w', prompt: '通过 MCP 发起的求助', title: 'MCP 闭环', sessionId: 'task-mcp', waitMs: 4000 });
   ok('ask_agent（waitMs）→ succeeded', asked.isError === false && asked.data?.task?.status === 'succeeded', asked.text.slice(0, 200));
+  const askedContract = await tool('get_result', { taskId: asked.data.task.taskId });
+  ok('P2-06：MCP ask_agent(waitMs) 内嵌 result 与 get_result 返回一致且带外层 ok', asked.data?.result?.ok === true && askedContract.data?.ok === true && JSON.stringify(asked.data.result) === JSON.stringify(askedContract.data), JSON.stringify({ askOk: asked.data?.result?.ok, getOk: askedContract.data?.ok }));
   const askedDup = await tool('ask_agent', { idempotencyKey: 'mcp-1', targetMemberId: 'mock-w', prompt: '通过 MCP 发起的求助', sessionId: 'task-mcp' });
   ok('ask_agent 重复幂等键 → deduplicated 且同一 taskId', askedDup.data?.deduplicated === true && askedDup.data?.task?.taskId === asked.data?.task?.taskId);
   const got = await tool('get_result', { taskId: asked.data.task.taskId, limit: 50 });
@@ -226,7 +230,7 @@ console.log('\n[4] MCP stdio：list_agents / ask_agent / get_result / cancel_tas
 
 // 面板不可达时 MCP 工具明确报错（不假装成功）
 {
-  mcpProc = spawn(process.execPath, [MCP_SERVER], { env: { ...process.env, AGENT_COLLAB_PANEL_URL: 'http://127.0.0.1:1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  mcpProc = spawn(process.execPath, [MCP_SERVER], { env: { ...process.env, AGENT_COLLAB_PANEL_URL: 'http://127.0.0.1:1', AGENT_COLLAB_MCP_AUDIT_LOG: join(TMP, 'mcp-audit.jsonl') }, stdio: ['pipe', 'pipe', 'pipe'] });
   const rl = createInterface({ input: mcpProc.stdout });
   const pending = new Map();
   rl.on('line', (line) => { try { const m = JSON.parse(line); if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } } catch { /* */ } });

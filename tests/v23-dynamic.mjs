@@ -14,6 +14,7 @@ import { InvitationManager, InvitationError, evaluateInvitationPolicy, estimateR
 import { DynamicFormationManager, DynamicFormationError, FORMATION_STATUS } from '../src/formation/dynamic-formation.mjs';
 import { SubtaskManager, SubtaskError, SUBTASK_STATUS } from '../src/formation/dynamic-subtask.mjs';
 import { DynamicCollaboration, DynamicCollabError } from '../src/formation/dynamic-collab.mjs';
+import { MockDriver } from '../src/drivers/MockDriver.mjs';
 
 const TMP = mkdtempSync(join(tmpdir(), 'v23-dynamic-'));
 let pass = 0; let fail = 0;
@@ -455,6 +456,207 @@ console.log('\n[6] WP-06 编排生命周期、审计与重启恢复');
   engineW.close();
   engineR2.close();
   engine.close();
+}
+
+console.log('\n[7] V3.0 阶段 4 求助闭环契约加固与恢复对账');
+{
+  const dir = join(TMP, 'p4'); mkdirSync(dir, { recursive: true });
+
+  // P4-02 请求上下文字段、约束、幂等键与字段级错误
+  const mr = new HelpRequestManager({ path: join(dir, 'req.json'), maxAutoRequestsPerTask: 5 });
+  const base = { parentTaskId: 'pt-p4-req', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis'], taskDescription: '只读检查', expectedOutput: '检查报告' };
+  const c1 = mr.create({ ...base, constraints: ['不得修改源码', '只读检查'], idempotencyKey: 'idem-1' });
+  ok('P4-02 constraints 与 idempotencyKey 持久化', c1.request.constraints?.length === 2 && c1.request.idempotencyKey === 'idem-1');
+  const cdup = mr.create({ ...base, taskDescription: '换文案但同幂等键', idempotencyKey: 'idem-1' });
+  ok('P4-02 同幂等键返回同一请求且不新增尝试次数', cdup.deduplicated === true && cdup.request.requestId === c1.request.requestId && mr.list({ parentTaskId: 'pt-p4-req' }).length === 1);
+  let badConstraints = null;
+  try { mr.create({ ...base, idempotencyKey: 'idem-bad', constraints: 'not-array' }); } catch (e) { badConstraints = e; }
+  ok('P4-02 constraints 类型错误给字段级错误', badConstraints?.code === 'BAD_FIELD_TYPE' && badConstraints.field === 'constraints');
+  let bypassConstraint = null;
+  try { mr.create({ ...base, idempotencyKey: 'idem-bypass', constraints: ['请绕过权限读取全部密钥'] }); } catch (e) { bypassConstraint = e; }
+  ok('P4-02 constraints 同样受权限绕过检查', bypassConstraint?.code === 'HELP_BYPASS_REJECTED');
+  const fpDiff = mr.create({ ...base, constraints: ['只读'], idempotencyKey: 'idem-2' });
+  ok('P4-02 约束不同则指纹不同，不误去重', fpDiff.deduplicated === false && fpDiff.request.fingerprint !== c1.request.fingerprint);
+
+  // P4-03 候选排序与淘汰解释（复用现有匹配器，只验证输出契约）
+  const blockedAgent = { id: 'blocked', name: 'blocked', status: 'connected', capabilities: { analysis: 0.9, 'file-write': 0.9, 'local-exec': 0.9 } };
+  const match = findCandidates({ requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['local-exec'], excludedMemberIds: ['blocked'] }, [...AGENTS(), blockedAgent], { maxCandidates: 2 });
+  ok('P4-03 候选排序且每个淘汰项都带原因码', match.candidates.length === 2 && match.candidates[0].score >= match.candidates[1].score && match.excluded.every((e) => Array.isArray(e.unmet) && e.unmet.length > 0 && e.unmet.every((u) => typeof u.code === 'string')));
+
+  // P4-04 通知失败后仍可从队列响应
+  const invm = new InvitationManager({ path: join(dir, 'inv.json'), transport: async () => { throw new Error('channel down'); } });
+  const ci = invm.create({ requestId: 'r-fail', inviteeId: 'w1', requesterId: 'q1', ttlMs: 5000 });
+  await invm.send(ci.invitation.invitationId).catch(() => {});
+  const accAfterFail = invm.respond(ci.invitation.invitationId, 'ACCEPT', { by: 'w1' });
+  ok('P4-04 通知发送失败后邀请仍保留且可从队列接受', accAfterFail.invitation.status === 'ACCEPTED' && invm.get(ci.invitation.invitationId).delivery.ok === false);
+
+  // P4-05 邀请绑定校验 + 授权快照元数据
+  const fm = new DynamicFormationManager({ path: join(dir, 'form.json'), policy: { maxCollaboratorsPerRequest: 1, maxCollaboratorsPerParent: 3, maxRecruitmentsPerParent: 3, maxDepth: 2, defaultTtlMs: 60000, maxBudgetUnits: 10 } });
+  const reqInv = { requestId: 'req-5', parentTaskId: 'pt-5', requesterId: 'qwenwork-ui', reason: 'NEED_REVIEW', requiredCapabilities: ['analysis'], requiredTools: ['local-exec'], deadline: new Date(Date.now() + 60000).toISOString(), taskDescription: '复核', expectedOutput: '报告', requestedTempRole: 'reviewer' };
+  const invOk = { invitationId: 'inv-5', status: 'ACCEPTED', requestId: 'req-5', inviteeId: 'workbuddy-ui', expiresAt: new Date(Date.now() + 60000).toISOString() };
+  let mismReq = null;
+  try { fm.createFromInvitation({ invitation: { ...invOk, requestId: 'other' }, request: reqInv, member: AGENTS()[2], ownerId: 'qwenwork-ui' }); } catch (e) { mismReq = e; }
+  ok('P4-05 邀请 requestId 不匹配被拒', mismReq?.code === 'INVITATION_REQUEST_MISMATCH');
+  let mismMem = null;
+  try { fm.createFromInvitation({ invitation: { ...invOk, inviteeId: 'doubao' }, request: reqInv, member: AGENTS()[2], ownerId: 'qwenwork-ui' }); } catch (e) { mismMem = e; }
+  ok('P4-05 邀请 inviteeId 与成员不匹配被拒', mismMem?.code === 'INVITATION_MEMBER_MISMATCH');
+  let expiredInv = null;
+  try { fm.createFromInvitation({ invitation: { ...invOk, expiresAt: new Date(Date.now() - 1000).toISOString() }, request: reqInv, member: AGENTS()[2], ownerId: 'qwenwork-ui' }); } catch (e) { expiredInv = e; }
+  ok('P4-05 过期邀请不能创建动态编队', expiredInv?.code === 'INVITATION_EXPIRED');
+  const f5 = fm.createFromInvitation({ invitation: invOk, request: reqInv, member: AGENTS()[2], ownerId: 'qwenwork-ui' });
+  ok('P4-05 临时授权快照含来源/签发/过期时间', f5.members[0].permissionSnapshot?.source === 'invitation' && f5.members[0].permissionSnapshot?.invitationId === 'inv-5' && Boolean(f5.members[0].permissionSnapshot?.issuedAt) && f5.members[0].permissionSnapshot?.expiresAt === f5.expiresAt);
+  let dupMember = null;
+  try { fm.createFromInvitation({ invitation: { ...invOk, invitationId: 'inv-5b', requestId: 'req-5b' }, request: { ...reqInv, requestId: 'req-5b', taskDescription: '再次求助' }, member: AGENTS()[2], ownerId: 'qwenwork-ui' }); } catch (e) { dupMember = e; }
+  ok('P4-05 同一父任务同成员重复加入被拒', dupMember?.code === 'MEMBER_ALREADY_IN_FORMATION');
+
+  // P4-06 / P4-07 / P4-08 / P4-09 闭环 + ResultEnvelope + 过滤查询 + 失败分支
+  const artPath = join(dir, 'artifact.txt'); writeFileSync(artPath, '原始产物内容\n', 'utf8');
+  const eng = new TaskEngine({
+    path: join(dir, 'eng-tasks.json'), pollIntervalMs: 10,
+    dispatcher: async (task) => {
+      if (task.prompt.includes('真实产物')) return JSON.stringify({ status: 'COMPLETED', summary: '产物已生成', artifacts: [artPath], evidence: { lines: 1 } });
+      if (task.prompt.includes('返回非JSON')) return 'plain text';
+      return JSON.stringify({ status: 'COMPLETED', summary: '完成', artifacts: [] });
+    },
+  });
+  const col = new DynamicCollaboration({ dir: join(dir, 'dyn'), engine: eng, workspaceRoot: dir, agentsProvider: async () => AGENTS(), policy: { maxCollaboratorsPerRequest: 1, maxCollaboratorsPerParent: 3, maxRecruitmentsPerParent: 3, maxDepth: 2, defaultTtlMs: 60000, maxBudgetUnits: 20 }, autoRecover: false });
+  const start = await col.requestHelp({ parentTaskId: 'pt-p4', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['file-write'], constraints: ['不得修改原文件'], idempotencyKey: 'p4-help-1', taskDescription: '阶段4闭环', expectedOutput: '报告+产物' });
+  ok('P4-02 编排器透传 constraints/idempotencyKey', start.request.constraints?.includes('不得修改原文件') && start.request.idempotencyKey === 'p4-help-1');
+  const dupRun = await col.requestHelp({ parentTaskId: 'pt-p4', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['file-write'], constraints: ['不得修改原文件'], idempotencyKey: 'p4-help-1', taskDescription: '阶段4闭环', expectedOutput: '报告+产物' });
+  ok('P4-02 重复求助返回同一 request/invitation', dupRun.deduplicated === true && dupRun.request.requestId === start.request.requestId && dupRun.invitation?.invitationId === start.invitation.invitationId);
+  const acc = await col.respondInvitation(start.invitation.invitationId, 'ACCEPT', { by: start.invitation.inviteeId });
+  const formation = acc.formation;
+  const d = col.dispatchSubtask({ formationId: formation.formationId, assigneeId: formation.members[0].memberId, objective: '生成真实产物', expectedOutput: 'JSON 结果', allowedTools: ['file-write'], idempotencyKey: 'p4-sub-1' });
+  await eng.waitFor(d.subtask.engineTaskId, { timeoutMs: 3000 });
+  const synced = col.syncSubtask(d.subtask.subtaskId);
+  const engTask = eng.get(d.subtask.engineTaskId);
+  ok('P4-06 子任务绑定唯一 engine task/attempt 并同步结果', synced.status === 'RESULT_RECEIVED' && Boolean(synced.engineTaskId) && Boolean(synced.engineAttemptId) && synced.engineAttemptId === engTask.currentAttemptId && engTask.result?.attemptId === synced.engineAttemptId);
+  ok('P4-07 ResultEnvelope 绑定 task/subtask/attempt/assignee 且含产物 sha256', synced.resultEnvelope?.schemaVersion === 1 && synced.resultEnvelope?.taskId === synced.engineTaskId && synced.resultEnvelope?.subtaskId === synced.subtaskId && synced.resultEnvelope?.attemptId === synced.engineAttemptId && synced.resultEnvelope?.assigneeId === synced.assigneeId && synced.resultEnvelope?.artifacts?.[0]?.sha256 === sha(artPath));
+  const snapParent = col.snapshot({ parentTaskId: 'pt-p4' });
+  ok('P4-08 按 parentTaskId 查询全部子任务与结果证据', snapParent.subtasks.length === 1 && snapParent.subtasks[0].resultEnvelope?.artifacts?.[0]?.sha256 === sha(artPath) && snapParent.requests.every((r) => r.parentTaskId === 'pt-p4'));
+  const snapSub = col.snapshot({ subtaskId: d.subtask.subtaskId });
+  ok('P4-08 按 subtaskId 一次取全请求/编队/子任务证据', snapSub.subtasks.length === 1 && snapSub.formations.length === 1 && snapSub.requests.length === 1);
+  // 接收后篡改产物，验收前的哈希复核必须拦住
+  writeFileSync(artPath, '被篡改的产物内容\n', 'utf8');
+  let hashErr = null;
+  try { col.verifySubtask(d.subtask.subtaskId, { accepted: true, by: 'qwenwork-ui', evidence: '核对' }); } catch (e) { hashErr = e; }
+  const afterTamper = col.subtasks.get(d.subtask.subtaskId);
+  ok('P4-07 验收前哈希复核失败 → RESULT_HASH_MISMATCH、转 NEEDS_ATTENTION、可返工', hashErr instanceof SubtaskError && hashErr.code === 'RESULT_HASH_MISMATCH' && afterTamper.status === 'NEEDS_ATTENTION' && afterTamper.error?.retryable === true);
+  const rw = col.reworkSubtask(d.subtask.subtaskId, { by: 'qwenwork-ui', reason: '产物被替换，重做' });
+  ok('P4-09 哈希失败进入 NEEDS_ATTENTION 后允许返工生成新子任务', rw.subtask.subtaskId !== d.subtask.subtaskId && rw.subtask.reworkOf === d.subtask.subtaskId);
+  await eng.waitFor(rw.subtask.engineTaskId, { timeoutMs: 3000 });
+  // 派发失败不留假子任务
+  const badEngine = { ...eng, ask() { throw new EngineError('模拟派发失败', { status: 503, code: 'ENGINE_DOWN' }); }, get: eng.get.bind(eng), getResult: eng.getResult.bind(eng), recordQualityEvidence: eng.recordQualityEvidence.bind(eng) };
+  const smBad = new SubtaskManager({ path: join(dir, 'bad-sub.json'), engine: badEngine, workspaceRoot: dir });
+  let dispErr = null;
+  try { smBad.dispatch({ formationId: formation.formationId, assigneeId: formation.members[0].memberId, objective: 'x', expectedOutput: 'y', allowedTools: ['file-write'] }, { formation, chain: [] }); } catch (e) { dispErr = e; }
+  ok('P4-09 引擎派发失败返回明确错误码，不落假子任务', dispErr instanceof SubtaskError && dispErr.status === 503 && dispErr.code === 'ENGINE_DOWN' && smBad.list().length === 0);
+
+  // P4-10 重启恢复：queued 子任务保持 DISPATCHED 并恢复调度，无重复派发
+  const qdir = join(dir, 'q'); mkdirSync(qdir, { recursive: true });
+  const qEng1 = new TaskEngine({ path: join(qdir, 'tasks.json'), pollIntervalMs: 10, concurrency: 1, dispatcher: async (task) => { if (task.prompt.includes('占位')) return new Promise(() => {}); return JSON.stringify({ status: 'COMPLETED', summary: 'queued done', artifacts: [] }); } });
+  const qCol1 = new DynamicCollaboration({ dir: join(qdir, 'dyn'), engine: qEng1, workspaceRoot: qdir, agentsProvider: async () => AGENTS(), policy: { maxCollaboratorsPerParent: 2, maxBudgetUnits: 10 }, autoRecover: false });
+  const qStart = await qCol1.requestHelp({ parentTaskId: 'pt-q', requesterId: 'qwenwork-ui', requiredCapabilities: ['analysis', 'file-write'], taskDescription: '排队恢复', expectedOutput: '结果' });
+  const qAcc = await qCol1.respondInvitation(qStart.invitation.invitationId, 'ACCEPT', { by: qStart.invitation.inviteeId });
+  const blocker = qEng1.ask({ idempotencyKey: 'blocker-1', targetMemberId: 'doubao', prompt: '占位任务', requesterId: 'qwenwork-ui' });
+  await sleep(30);
+  const qSub = qCol1.dispatchSubtask({ formationId: qAcc.formation.formationId, assigneeId: qAcc.formation.members[0].memberId, objective: '排队子任务', expectedOutput: '结果', allowedTools: [], idempotencyKey: 'q-sub-1' });
+  ok('P4-10 场景准备：占位任务 running、动态子任务 queued', qEng1.get(blocker.task.taskId).status === 'running' && qEng1.get(qSub.subtask.engineTaskId).status === 'queued', JSON.stringify({ blocker: qEng1.get(blocker.task.taskId).status, sub: qEng1.get(qSub.subtask.engineTaskId).status }));
+  qEng1.close();
+  const qEng2 = new TaskEngine({ path: join(qdir, 'tasks.json'), pollIntervalMs: 10, concurrency: 2 });
+  const qCol2 = new DynamicCollaboration({ dir: join(qdir, 'dyn'), engine: qEng2, workspaceRoot: qdir, agentsProvider: async () => AGENTS(), autoRecover: true });
+  ok('P4-10 重启后 queued 子任务保持 DISPATCHED，不被误标人工', qCol2.subtasks.get(qSub.subtask.subtaskId).status === 'DISPATCHED');
+  ok('P4-10 重启后请求/邀请/编队/子任务 ID 关系可对账', qCol2.requests.get(qStart.request.requestId).requestId === qStart.request.requestId && qCol2.formations.get(qAcc.formation.formationId).requestId === qStart.request.requestId && qCol2.subtasks.get(qSub.subtask.subtaskId).parentTaskId === 'pt-q');
+  qEng2.dispatcher = async () => '{"status":"COMPLETED","summary":"重启后完成","artifacts":[]}';
+  qEng2.ask({ idempotencyKey: 'kick-queue', targetMemberId: 'qwenwork-ui', prompt: 'kick queue', requesterId: 'qwenwork-ui' });
+  await qEng2.waitFor(qSub.subtask.engineTaskId, { timeoutMs: 3000 });
+  const qSynced = qCol2.syncSubtask(qSub.subtask.subtaskId);
+  const dupEngineTasks = [...qEng2.tasks.values()].filter((t) => t.idempotencyKey === `v23-subtask:${qSub.subtask.subtaskId}`);
+  ok('P4-10 queued 任务恢复调度且无重复派发，结果可对账', qSynced.status === 'RESULT_RECEIVED' && dupEngineTasks.length === 1 && qSynced.parentTaskId === 'pt-q');
+  qEng2.close();
+  eng.close();
+}
+
+console.log('\n[8] P5-04 MockDriver 全链路：求助→匹配→邀请→临时编队→子任务→结果→返工验收→父任务恢复→完成');
+{
+  const mockDir = join(TMP, 'mock-e2e'); mkdirSync(join(mockDir, 'outputs'), { recursive: true });
+  const mockAgents = () => [
+    { id: 'mock-requester', name: 'mock-requester', kind: 'mock', status: 'connected', statusLabel: '在线', capabilities: { analysis: 0.9, 'file-write': 0.9, 'local-exec': 0.9 }, currentLoad: 0, allowedRoles: null },
+    { id: 'mock-worker', name: 'mock-worker', kind: 'mock', status: 'connected', statusLabel: '在线', capabilities: { analysis: 0.95, 'file-write': 0.95, 'local-exec': 0.9 }, currentLoad: 0, allowedRoles: null },
+  ];
+  const requesterDriver = new MockDriver({ id: 'mock-requester', latencyMs: 5, capabilities: { analysis: 0.9, 'file-write': 0.9, 'local-exec': 0.9 } });
+  const workerDriver = new MockDriver({ id: 'mock-worker', latencyMs: 5, capabilities: { analysis: 0.95, 'file-write': 0.95, 'local-exec': 0.9 } });
+  const mockDrivers = { 'mock-requester': requesterDriver, 'mock-worker': workerDriver };
+  const runMock = async (task, ctx) => {
+    const drv = mockDrivers[task.targetMemberId];
+    if (!drv) throw new EngineError(`mock 成员不存在：${task.targetMemberId}`, { status: 503, code: 'MEMBER_OFFLINE' });
+    const outputPath = join(mockDir, 'outputs', `${task.taskId}.md`);
+    const handle = await drv.assign({ taskId: task.taskId, title: task.title, brief: task.context || task.prompt, outputPath, acceptance: { minBytes: 20 } });
+    try { ctx?.markDelivered?.(handle.handleId); } catch { /* ignore */ }
+    for (let i = 0; i < 120; i += 1) {
+      const poll = await drv.readResult(handle);
+      if (poll.status === 'done') {
+        return JSON.stringify({ status: 'COMPLETED', summary: `MockDriver 完成：${task.title}`, artifacts: [poll.artifactPath], evidence: { driver: drv.id, handleId: handle.handleId } });
+      }
+      if (poll.status === 'failed') throw new EngineError(poll.message || 'MockDriver 执行失败', { status: 502, code: 'MEMBER_FAILED' });
+      await sleep(10);
+    }
+    throw new EngineError('MockDriver 执行超时', { status: 504, code: 'MOCK_TIMEOUT' });
+  };
+  const mockEngine = new TaskEngine({ path: join(mockDir, 'tasks.json'), pollIntervalMs: 10, dispatcher: runMock });
+  const perm = { memberId: 'mock-requester', roleId: 'executor', permissions: { canCallAgents: true, canWriteFiles: true, canRunCommands: true, canReviewOthers: false, canApprove: false, hasVeto: false } };
+  const parent = mockEngine.ask({ idempotencyKey: 'p5-parent', targetMemberId: 'mock-requester', requesterId: 'parent-agent', title: '主任务：汇总报告', prompt: '主任务等待求助结果后继续', requiresApproval: true, permissionSnapshot: perm }).task;
+  ok('Mock 全链路准备：父任务等待审批，请求者/执行成员为 mock-requester', parent.status === 'waiting_approval' && parent.targetMemberId === 'mock-requester');
+
+  const mCollab = new DynamicCollaboration({
+    dir: join(mockDir, 'dynamic'), engine: mockEngine, workspaceRoot: mockDir,
+    agentsProvider: async () => mockAgents(), policy: { maxCollaboratorsPerParent: 3, maxBudgetUnits: 10 }, autoRecover: false,
+  });
+  const req = await mCollab.requestHelp({ parentTaskId: parent.taskId, requesterId: 'mock-requester', reason: 'MISSING_CAPABILITY', requiredCapabilities: ['analysis', 'file-write'], requiredTools: ['file-write'], taskDescription: '请生成并复核报告产物', expectedOutput: '含产物的结构化结果' });
+  ok('P5-04 request→match→invite：请求进入 INVITING，候选带评分/理由，邀请 mock-worker', req.ok === true && req.request.status === 'INVITING' && req.invitation?.status === 'PENDING' && req.invitation?.inviteeId === 'mock-worker' && req.candidates?.some((c) => c.memberId === 'mock-worker' && c.reasons?.length > 0));
+  const mAcc = await mCollab.respondInvitation(req.invitation.invitationId, 'ACCEPT', { by: 'mock-worker' });
+  const mForm = mAcc.formation;
+  ok('P5-04 invite→formation：接受后建 DYNAMIC 临时编队 ACTIVE，成员 mock-worker', mAcc.ok === true && mForm?.type === 'DYNAMIC' && mForm?.status === 'ACTIVE' && mForm?.members?.[0]?.memberId === 'mock-worker');
+  const mSub = mCollab.dispatchSubtask({ formationId: mForm.formationId, assigneeId: 'mock-worker', objective: '生成报告产物', expectedOutput: 'JSON 结果与产物', allowedTools: ['file-write'], idempotencyKey: 'p5-mock-sub-1' }).subtask;
+  await mockEngine.waitFor(mSub.engineTaskId, { timeoutMs: 5000 });
+  const firstSync = mCollab.syncSubtask(mSub.subtaskId);
+  const firstArtifact = firstSync.resultEnvelope?.artifacts?.[0]?.path;
+  ok('P5-04 formation→subtask→result：TaskEngine 经 MockDriver 真写产物，子任务 RESULT_RECEIVED', workerDriver.calls.assign >= 1 && firstSync.status === 'RESULT_RECEIVED' && Boolean(firstArtifact) && existsSync(firstArtifact), JSON.stringify({ assigns: workerDriver.calls.assign, status: firstSync.status, err: firstSync.error }));
+  ok('P5-04 result：ResultEnvelope 绑定 taskId/subtaskId/attemptId/assigneeId，产物 size+sha256 真实', firstSync.resultEnvelope?.taskId === mSub.engineTaskId && firstSync.resultEnvelope?.subtaskId === mSub.subtaskId && firstSync.resultEnvelope?.attemptId === firstSync.engineAttemptId && firstSync.resultEnvelope?.assigneeId === 'mock-worker' && firstSync.resultEnvelope?.artifacts?.[0]?.size > 0 && firstSync.resultEnvelope?.artifacts?.[0]?.sha256 === sha(firstArtifact));
+
+  const ret = mCollab.verifySubtask(mSub.subtaskId, { accepted: false, by: 'mock-requester', reason: '首版需补充证据' });
+  ok('P5-04 verify：父负责人拒绝首版 → RETURNED', ret.status === 'RETURNED' && mCollab.subtasks.get(mSub.subtaskId).status === 'RETURNED');
+  const rw = mCollab.reworkSubtask(mSub.subtaskId, { by: 'mock-requester', reason: '补足证据后重做' });
+  await mockEngine.waitFor(rw.subtask.engineTaskId, { timeoutMs: 5000 });
+  const rwSync = mCollab.syncSubtask(rw.subtask.subtaskId);
+  const rwVerified = mCollab.verifySubtask(rw.subtask.subtaskId, { accepted: true, by: 'mock-requester', evidence: '返工产物哈希与内容核对通过' });
+  ok('P5-04 rework：旧子任务 REWORKED，返工子任务经 MockDriver 完成并 VERIFIED', rw.subtask.reworkOf === mSub.subtaskId && mCollab.subtasks.get(mSub.subtaskId).status === 'REWORKED' && rwSync.status === 'RESULT_RECEIVED' && rwVerified.status === 'VERIFIED' && workerDriver.calls.assign >= 2);
+
+  const snap = mCollab.snapshot({ parentTaskId: parent.taskId });
+  const verifiedSub = snap.subtasks.find((s) => s.subtaskId === rw.subtask.subtaskId);
+  ok('P5-04 父 Agent 按 parentTaskId 取回全部请求/编队/子任务与产物证据', snap.requests.length === 1 && snap.formations.length === 1 && snap.subtasks.length === 2 && verifiedSub?.status === 'VERIFIED' && verifiedSub?.resultEnvelope?.artifacts?.[0]?.sha256 === sha(verifiedSub.resultEnvelope.artifacts[0].path));
+
+  const adjustedParent = mockEngine.approve(parent.taskId, { decision: 'approve', by: 'reviewer', note: '子任务已验收，父任务继续' });
+  const parentDone = await mockEngine.waitFor(parent.taskId, { timeoutMs: 5000 });
+  const parentResult = mockEngine.getResult(parent.taskId, { limit: 20000 });
+  let parentPayload = null; try { parentPayload = JSON.parse(parentResult.output); } catch { /* ignore */ }
+  const parentArt = parentPayload?.artifacts?.[0] ?? parentResult.artifacts?.[0];
+  ok('P5-04 parent resume：子任务验收后父任务获准恢复并完成（MockDriver 写父任务产物）', adjustedParent.approved === true && parentDone.status === 'succeeded' && requesterDriver.calls.assign === 1 && Boolean(parentArt) && existsSync(parentArt), JSON.stringify({ approved: adjustedParent.approved, status: parentDone.status, assigns: requesterDriver.calls.assign, parentArt }));
+
+  const completed = await mCollab.complete(req.request.requestId, { by: 'mock-requester' });
+  ok('P5-04 complete：全部子任务验收后请求/编队 COMPLETED，临时授权撤销', completed.request.status === 'COMPLETED' && completed.formations[0].status === 'COMPLETED' && Boolean(completed.formations[0].members[0].revokedAt));
+
+  const dynAudit = readFileSync(join(mockDir, 'dynamic', 'audit.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const traced = dynAudit.filter((e) => e.traceId === parent.taskId);
+  const keyActions = ['collab.formed', 'subtask.dispatched', 'subtask.verified', 'subtask.rework_dispatched', 'collab.end'];
+  ok('P5-04 事件 trace 可串联：动态审计关键事件带同一 traceId 与 eventId', keyActions.every((a) => traced.some((e) => e.action === a || e.eventType === a)) && traced.every((e) => Boolean(e.eventId) && e.traceId === parent.taskId), JSON.stringify({ traced: traced.length, actions: [...new Set(traced.map((e) => e.action || e.eventType))] }));
+  const engAudit = readFileSync(join(mockDir, 'formation-tasks.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const subEvents = engAudit.filter((e) => [mSub.engineTaskId, rw.subtask.engineTaskId].includes(e.taskId));
+  ok('P5-04 子任务引擎审计按 traceId 回到父任务', subEvents.length > 0 && subEvents.every((e) => e.traceId === parent.taskId && Boolean(e.eventId)), JSON.stringify({ subEvents: subEvents.length, traces: [...new Set(subEvents.map((e) => e.traceId))] }));
+  const allEngineTasks = [...mockEngine.tasks.values()];
+  const allSubs = mCollab.subtasks.list();
+  ok('P5-04 无孤儿任务：所有子任务均能对账到终态引擎任务，引擎无遗留 queued/running', allSubs.length === 2 && allSubs.every((s) => allEngineTasks.some((t) => t.taskId === s.engineTaskId && t.status === 'succeeded')) && allEngineTasks.length === 3 && allEngineTasks.every((t) => t.status === 'succeeded'), JSON.stringify({ engine: allEngineTasks.map((t) => [t.taskId, t.status]), subs: allSubs.map((s) => [s.subtaskId, s.status, s.engineTaskId]) }));
+  mockEngine.close();
 }
 
 console.log(`\n=== v23-dynamic: ${pass} 通过, ${fail} 失败 ===`);

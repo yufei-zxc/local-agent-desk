@@ -1,0 +1,407 @@
+{
+  "experiment": "exp2_unfinished_polling",
+  "startedAt": "2026-12-18T01:21:17.464Z",
+  "polls": [
+    {
+      "n": 1,
+      "tMs": 20,
+      "elapsedMs": 19,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 2,
+      "tMs": 454,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 3,
+      "tMs": 887,
+      "elapsedMs": 19,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 4,
+      "tMs": 1309,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 5,
+      "tMs": 1729,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 6,
+      "tMs": 2153,
+      "elapsedMs": 19,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 7,
+      "tMs": 2587,
+      "elapsedMs": 19,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 8,
+      "tMs": 3010,
+      "elapsedMs": 20,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 9,
+      "tMs": 3430,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 10,
+      "tMs": 3851,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 11,
+      "tMs": 4272,
+      "elapsedMs": 19,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 12,
+      "tMs": 4705,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 13,
+      "tMs": 5124,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 14,
+      "tMs": 5546,
+      "elapsedMs": 19,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 15,
+      "tMs": 5967,
+      "elapsedMs": 18,
+      "isError": false,
+      "ok": true,
+      "status": "running",
+      "attempts": 1,
+      "hasOutput": false,
+      "outputChars": 0,
+      "resultPath": null,
+      "updatedAt": "2026-12-18T01:21:17.656Z",
+      "disk": {
+        "status": "running",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:17.656Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    },
+    {
+      "n": 16,
+      "tMs": 6389,
+      "elapsedMs": 20,
+      "isError": false,
+      "ok": true,
+      "status": "succeeded",
+      "attempts": 1,
+      "hasOutput": true,
+      "outputChars": 265,
+      "resultPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp2-poll-nDbESY\\results\\ft-mxsaybmc-c21607.txt",
+      "updatedAt": "2026-12-18T01:21:23.764Z",
+      "disk": {
+        "status": "succeeded",
+        "attempts": 1,
+        "updatedAt": "2026-12-18T01:21:23.764Z",
+        "createdAt": "2026-12-18T01:21:17.652Z"
+      }
+    }
+  ],
+  "assertions": {
+    "askReturnsImmediately": true,
+    "taskIdExists": true,
+    "reachedTerminalWithinTimeout": true,
+    "attemptsAlwaysOne": true,
+    "queryDoesNotRewriteTask": true,
+    "unfinishedHasNoFinalOutput": true,
+    "finalRepeatsStable": true,
+    "singleTaskOnly": true,
+    "productionPanelPidUnchanged": true
+  },
+  "limits": [
+    "连续查询间隔 400ms、共 40 次上限；未做高并发同时查询（仅单客户端串行）。",
+    "MockDriver 6s 延迟为模拟值，未涉及真实 GUI 成员。"
+  ],
+  "isolation": {
+    "tmpRoot": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp2-poll-nDbESY",
+    "panelUrl": "http://127.0.0.1:61923",
+    "port": 61923,
+    "productionPortUntouched": true,
+    "driverLatencyMs": 6000
+  },
+  "mcpProxy": {
+    "copyOfSourceSha256": "48b220ac2f35c15327dee17638f26fbf1a37a38601850f65ac7b58cd67f31129",
+    "proxyAuditPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp2-poll-nDbESY\\proxy\\logs\\mcp-calls.jsonl"
+  },
+  "ask": {
+    "elapsedMs": 58,
+    "ok": true,
+    "status": "running",
+    "taskId": "ft-mxsaybmc-c21607",
+    "isError": false
+  },
+  "statusSequence": [
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "running",
+    "succeeded"
+  ],
+  "updatedAtSetsByStatus": {
+    "running": [
+      "2026-12-18T01:21:17.656Z"
+    ],
+    "succeeded": [
+      "2026-12-18T01:21:23.764Z"
+    ]
+  },
+  "finalRepeats": [
+    {
+      "isError": false,
+      "hash": "66d012a2023019c9a6cc0c8c0ea83358fa59f30349e68934c8d52d6fc271845f",
+      "ok": true,
+      "status": "succeeded"
+    },
+    {
+      "isError": false,
+      "hash": "66d012a2023019c9a6cc0c8c0ea83358fa59f30349e68934c8d52d6fc271845f",
+      "ok": true,
+      "status": "succeeded"
+    },
+    {
+      "isError": false,
+      "hash": "66d012a2023019c9a6cc0c8c0ea83358fa59f30349e68934c8d52d6fc271845f",
+      "ok": true,
+      "status": "succeeded"
+    }
+  ],
+  "taskCount": 1,
+  "unknownTaskQuery": {
+    "isError": true,
+    "rpcError": null,
+    "data": {
+      "error": "任务不存在：ft-does-not-exist-000000",
+      "code": "TASK_NOT_FOUND",
+      "field": "taskId"
+    },
+    "raw": "{\"error\":\"任务不存在：ft-does-not-exist-000000\",\"code\":\"TASK_NOT_FOUND\",\"field\":\"taskId\"}"
+  },
+  "productionHealth": {
+    "status": 200,
+    "ok": true,
+    "pid": 30764
+  },
+  "mcpStderr": "",
+  "finishedAt": "2026-12-18T01:21:24.123Z"
+}

@@ -1,0 +1,1312 @@
+{
+  "startedAt": "2026-12-18T15:23:49.361Z",
+  "sessionId": "v30-p5-05-real-20261218",
+  "kind": "real-three-agent",
+  "preflight": {
+    "at": "2026-12-18T15:23:49.501Z",
+    "panel": {
+      "pid": 14384,
+      "ok": true,
+      "lock": {
+        "busy": false
+      },
+      "startedAt": "2026-12-18T23:00:41+08:00",
+      "sourceNewestFile": "src/notify/channels.mjs",
+      "sourceNewestMtime": "2026-12-18T14:47:20.337Z",
+      "loadedLatestCode": true
+    },
+    "dynamicEnabled": true,
+    "agents": {
+      "doubao": {
+        "status": "connected",
+        "enabled": true
+      },
+      "qwenwork-ui": {
+        "status": "connected",
+        "enabled": true
+      },
+      "workbuddy-ui": {
+        "status": "connected",
+        "enabled": true
+      }
+    },
+    "probes": {
+      "doubao": {
+        "ok": true,
+        "status": "connected",
+        "detail": "豆包可驱动（本地电脑已就绪）",
+        "probedAt": "2026-12-18T15:23:49.439Z"
+      },
+      "qwenwork-ui": {
+        "ok": true,
+        "status": "connected",
+        "detail": "千问办公 可驱动",
+        "probedAt": "2026-12-18T15:23:49.458Z"
+      },
+      "workbuddy-ui": {
+        "ok": true,
+        "status": "connected",
+        "detail": "WorkBuddy 可驱动",
+        "probedAt": "2026-12-18T15:23:49.479Z"
+      }
+    },
+    "cdp": {
+      "doubao": {
+        "port": 9222,
+        "online": true,
+        "targets": [
+          {
+            "type": "page",
+            "title": "工作台2 - 豆包"
+          },
+          {
+            "type": "page",
+            "title": "豆包"
+          },
+          {
+            "type": "page",
+            "title": "doubao://doubao-background"
+          }
+        ]
+      },
+      "workbuddy-ui": {
+        "port": 9223,
+        "online": true,
+        "targets": [
+          {
+            "type": "page",
+            "title": "WorkBuddy"
+          }
+        ]
+      },
+      "qwenwork-ui": {
+        "port": 9225,
+        "online": true,
+        "targets": [
+          {
+            "type": "page",
+            "title": "千问办公"
+          }
+        ]
+      }
+    },
+    "engine": {
+      "running": 0,
+      "queueLength": 0,
+      "activeEngineTasks": []
+    },
+    "activeDynamic": {
+      "requests": [],
+      "formations": [],
+      "subtasks": []
+    },
+    "notify": [
+      {
+        "type": "json",
+        "enabled": true
+      },
+      {
+        "type": "console",
+        "enabled": true
+      },
+      {
+        "type": "wecom-cli",
+        "enabled": true,
+        "cliPathExists": true,
+        "configDirExists": true,
+        "chatIdConfigured": true
+      }
+    ],
+    "teams": [
+      {
+        "id": "basic-default",
+        "name": "基础编队（默认）",
+        "version": 1,
+        "slots": [
+          {
+            "slotId": "s-captain",
+            "roleId": "captain",
+            "memberId": "qwenwork-ui",
+            "isCaptain": true
+          },
+          {
+            "slotId": "s-executor",
+            "roleId": "executor",
+            "memberId": "doubao",
+            "isCaptain": false
+          },
+          {
+            "slotId": "s-reviewer",
+            "roleId": "requirement-reviewer",
+            "memberId": "workbuddy-ui",
+            "isCaptain": false
+          }
+        ]
+      }
+    ],
+    "configSummary": {
+      "v23Enabled": true
+    }
+  },
+  "steps": {
+    "parentTask": {
+      "taskId": "ft-mxt51tp1-26251f",
+      "status": "succeeded",
+      "target": "qwenwork-ui",
+      "targetRoleId": "captain",
+      "attempts": 1,
+      "currentAttemptId": "att-mxt51tp7-a73f36",
+      "permissionSnapshot": {
+        "memberId": "qwenwork-ui",
+        "roleId": "captain",
+        "permissions": {
+          "canWriteFiles": false,
+          "canRunCommands": false,
+          "canCallAgents": true,
+          "canReviewOthers": false,
+          "canApprove": true,
+          "hasVeto": false
+        }
+      },
+      "artifacts": [
+        {
+          "path": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\v30-p5-05-real-20261218\\artifacts\\ft-mxt51tp1-26251f.md",
+          "exists": true,
+          "size": 179,
+          "sha256": "9c1dbfffd4e6279efc9b7b96a29893748a83217edeca70740c1c32d1185c18b9"
+        }
+      ],
+      "summary": "产物已落盘（179 字节）\n\n---\n\nV3.0 P5-05 真机灰度父任务已由 qwenwork-ui 接收。\n\n## 回报\n结论：已按要求将指定句子原样写入产物文件，未改动其他项目文件。\n遗留：无",
+      "elapsedMs": 24658,
+      "quality": {
+        "quality": {
+          "completed": true,
+          "artifactExists": true,
+          "formatValid": null,
+          "contentMatchesGoal": null,
+          "reviewTrusted": null,
+          "returnedSuccess": true,
+          "evidence": {
+            "status": "succeeded",
+            "artifacts": [
+              {
+                "path": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\v30-p5-05-real-20261218\\artifacts\\ft-mxt51tp1-26251f.md",
+                "exists": true
+              }
+            ],
+            "fullLength": 100,
+            "sources": null,
+            "note": "null 表示未评估（缺少对应机器证据），不代表通过"
+          }
+        },
+        "summary": "产物已落盘（179 字节）\n\n---\n\nV3.0 P5-05 真机灰度父任务已由 qwenwork-ui 接收。\n\n## 回报\n结论：已按要求将指定句子原样写入产物文件，未改动其他项目文件。\n遗留：无",
+        "artifacts": [
+          "<USER_HOME>\\.dsh\\agent-collab\\sessions\\v30-p5-05-real-20261218\\artifacts\\ft-mxt51tp1-26251f.md"
+        ],
+        "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt51tp1-26251f.txt"
+      },
+      "engineTask": {
+        "taskId": "ft-mxt51tp1-26251f",
+        "status": "succeeded",
+        "targetMemberId": "qwenwork-ui",
+        "targetRoleId": "captain",
+        "parentTaskId": null,
+        "traceId": "ft-mxt51tp1-26251f",
+        "helpDepth": 0,
+        "attempts": 1,
+        "currentAttemptId": "att-mxt51tp7-a73f36",
+        "attemptRecords": [
+          {
+            "attemptId": "att-mxt51tp7-a73f36",
+            "status": "result_confirmed",
+            "delivery": "delivered",
+            "startedAt": "2026-12-18T15:23:49.531Z",
+            "finishedAt": "2026-12-18T15:24:19.129Z"
+          }
+        ],
+        "result": {
+          "attemptId": "att-mxt51tp7-a73f36",
+          "artifacts": [
+            "<USER_HOME>\\.dsh\\agent-collab\\sessions\\v30-p5-05-real-20261218\\artifacts\\ft-mxt51tp1-26251f.md"
+          ],
+          "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt51tp1-26251f.txt",
+          "meta": {
+            "driverId": "qwenwork-ui",
+            "elapsedMs": 24658
+          },
+          "storedAt": "2026-12-18T15:24:19.129Z",
+          "resultPathExists": true
+        },
+        "error": null,
+        "history": [
+          "∅→queued@2026-12-18T15:23:49.525Z(local-operator)",
+          "queued→running@2026-12-18T15:23:49.532Z(engine)",
+          "running→succeeded@2026-12-18T15:24:19.129Z(engine)"
+        ]
+      }
+    },
+    "helpRequest1": {
+      "ok": true,
+      "code": "INVITING",
+      "requestId": "hr-mxt52gk2-814bde",
+      "status": "INVITING",
+      "riskLevel": "low",
+      "deadline": "2026-12-18T15:54:19.154Z",
+      "candidates": [
+        {
+          "memberId": "doubao",
+          "score": 0.918,
+          "reasons": [
+            "具备能力 gui-control（显式声明 0.85）",
+            "具备工具能力 file-write（显式声明 0.9）",
+            "在线状态 connected，当前负载 0"
+          ]
+        },
+        {
+          "memberId": "workbuddy-ui",
+          "score": 0.89,
+          "reasons": [
+            "具备能力 gui-control（显式声明 0.8）",
+            "具备工具能力 file-write（显式声明 0.95）",
+            "在线状态 connected，当前负载 0"
+          ]
+        }
+      ],
+      "excluded": [
+        {
+          "memberId": "mock-planner",
+          "codes": [
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "mock-writer",
+          "codes": [
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "workbuddy",
+          "codes": [
+            "MEMBER_DISABLED",
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "qwenwork-ui",
+          "codes": [
+            "EXCLUDED_SELF"
+          ]
+        },
+        {
+          "memberId": "dsh",
+          "codes": [
+            "MEMBER_DISABLED"
+          ]
+        }
+      ],
+      "invitation": {
+        "invitationId": "inv-mxt52gk2-983dbf",
+        "inviteeId": "doubao",
+        "status": "PENDING",
+        "delivery": {
+          "attempted": true,
+          "ok": true,
+          "channel": "panel-invitation-queue+wecom-cli",
+          "detail": "邀请已写入待响应队列并通过 wecom-cli 推送",
+          "error": null,
+          "at": "2026-12-18T15:24:19.311Z"
+        },
+        "expiresAt": "2026-12-18T15:25:19.154Z"
+      }
+    },
+    "accept1": {
+      "requestStatus": "ACTIVE",
+      "invitationStatus": "ACCEPTED",
+      "formationId": "df-mxt52i3i-2d20d2",
+      "type": "DYNAMIC",
+      "status": "ACTIVE",
+      "ownerId": "qwenwork-ui",
+      "members": [
+        {
+          "memberId": "doubao",
+          "tempRole": "executor",
+          "temporaryPermissions": {
+            "canWriteFiles": true,
+            "canRunCommands": false,
+            "canCallAgents": false,
+            "canReviewOthers": false,
+            "canApprove": false,
+            "hasVeto": false
+          },
+          "capabilitiesSnapshot": {
+            "file-write": 0.9,
+            "local-exec": 0.9,
+            "gui-control": 0.85
+          },
+          "permissionSnapshot": {
+            "source": "invitation",
+            "invitationId": "inv-mxt52gk2-983dbf",
+            "requestId": "hr-mxt52gk2-814bde",
+            "parentTaskId": "ft-mxt51tp1-26251f",
+            "issuedAt": "2026-12-18T15:24:21.150Z",
+            "expiresAt": "2026-12-18T15:54:19.154Z",
+            "tempRole": "executor",
+            "permissions": {
+              "canWriteFiles": true,
+              "canRunCommands": false,
+              "canCallAgents": false,
+              "canReviewOthers": false,
+              "canApprove": false,
+              "hasVeto": false
+            }
+          }
+        }
+      ],
+      "budget": {
+        "limit": 20,
+        "used": 0
+      },
+      "expiresAt": "2026-12-18T15:54:19.154Z"
+    },
+    "subtask1Dispatch": {
+      "subtaskId": "ds-mxt52i3x-a63ce8",
+      "engineTaskId": "ft-mxt52i3y-d94846",
+      "deduplicated": false,
+      "budgetAfter": {
+        "limit": 20,
+        "used": 1
+      }
+    },
+    "subtask1Result": {
+      "subtask": {
+        "subtaskId": "ds-mxt52i3x-a63ce8",
+        "status": "RESULT_RECEIVED",
+        "assigneeId": "doubao",
+        "tempRole": "executor",
+        "reworkOf": null,
+        "engineTaskId": "ft-mxt52i3y-d94846",
+        "engineAttemptId": "att-mxt52i40-eb2cd9",
+        "attempts": 1,
+        "deadline": "2026-12-18T15:27:21.165Z",
+        "createdAt": "2026-12-18T15:24:21.165Z",
+        "finishedAt": null,
+        "result": {
+          "status": "COMPLETED",
+          "summary": "动态协作子任务必须返回结构化结果：状态字段让父任务负责人快速判断完成、失败或需返工；摘要用简短文字说明结论与关键发现；产物列表标明交付文件路径，便于直接核验；证据字段记录字数与校验信息，使验收有据可查。（共108字）",
+          "artifacts": [
+            "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt52i3y-d94846.md"
+          ],
+          "evidence": {
+            "wordCount": 108
+          }
+        },
+        "resultEnvelope": {
+          "schemaVersion": 1,
+          "taskId": "ft-mxt52i3y-d94846",
+          "subtaskId": "ds-mxt52i3x-a63ce8",
+          "attemptId": "att-mxt52i40-eb2cd9",
+          "assigneeId": "doubao",
+          "status": "COMPLETED",
+          "summary": "动态协作子任务必须返回结构化结果：状态字段让父任务负责人快速判断完成、失败或需返工；摘要用简短文字说明结论与关键发现；产物列表标明交付文件路径，便于直接核验；证据字段记录字数与校验信息，使验收有据可查。（共108字）",
+          "evidence": {
+            "wordCount": 108
+          },
+          "artifacts": [
+            {
+              "path": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt52i3y-d94846.md",
+              "exists": true,
+              "size": 662,
+              "sha256": "e09a618c6154426c66a66352e92a56f162bed46422620c00af593f1784ce971b",
+              "diskSize": 662,
+              "diskSha256": "e09a618c6154426c66a66352e92a56f162bed46422620c00af593f1784ce971b",
+              "hashMatchesDisk": true
+            }
+          ],
+          "generatedAt": "2026-12-18T15:24:51.369Z",
+          "bindingOk": true
+        },
+        "verification": null,
+        "error": null,
+        "history": [
+          "∅→DISPATCHED@2026-12-18T15:24:21.165Z(system)",
+          "DISPATCHED→RUNNING@2026-12-18T15:24:21.180Z(engine)",
+          "RUNNING→RESULT_RECEIVED@2026-12-18T15:24:50.724Z(engine)",
+          "RESULT_RECEIVED→RESULT_RECEIVED@2026-12-18T15:24:51.376Z(engine)"
+        ]
+      },
+      "quality": {
+        "quality": {
+          "completed": true,
+          "artifactExists": true,
+          "formatValid": true,
+          "contentMatchesGoal": null,
+          "reviewTrusted": null,
+          "returnedSuccess": true,
+          "evidence": {
+            "status": "succeeded",
+            "artifacts": [
+              {
+                "path": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt52i3y-d94846.md",
+                "exists": true
+              }
+            ],
+            "fullLength": 372,
+            "sources": {
+              "formatValid": {
+                "value": true,
+                "by": "system:dynamic",
+                "source": "dynamic-subtask:structured-result-valid",
+                "at": "2026-12-18T15:24:50.718Z"
+              }
+            },
+            "note": "null 表示未评估（缺少对应机器证据），不代表通过"
+          }
+        },
+        "summary": "产物已落盘（662 字节）\n\n---\n\n{\"status\":\"COMPLETED\",\"summary\":\"动态协作子任务必须返回结构化结果：状态字段让父任务负责人快速判断完成、失败或需返工；摘要用简短文字说明结论与关键发现；产物列表标明交付文件路径，便于直接核验；证据字段记录字数与校验信息，使验收有据可查。（共108字）\",\"artifacts\":[\"<USER_HOME>\\\\.dsh\\\\agent-collab\\\\sessions\\\\_formation_engine\\\\artifacts\\\\ft-mxt52i3y-d94846.md\"],\"evidence\":{\"wordCount\":108}}\n\n## 回报\n结论：动态子任务结构化 JSON 结果能让父任务负责人快速判断状态、复核摘要、定位产物并凭证据验收。\n遗留：无",
+        "artifacts": [
+          "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt52i3y-d94846.md"
+        ],
+        "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt52i3y-d94846.txt"
+      },
+      "engineTask": {
+        "taskId": "ft-mxt52i3y-d94846",
+        "status": "succeeded",
+        "targetMemberId": "doubao",
+        "targetRoleId": "dynamic:executor",
+        "parentTaskId": null,
+        "traceId": "ft-mxt51tp1-26251f",
+        "helpDepth": 0,
+        "attempts": 1,
+        "currentAttemptId": "att-mxt52i40-eb2cd9",
+        "attemptRecords": [
+          {
+            "attemptId": "att-mxt52i40-eb2cd9",
+            "status": "result_confirmed",
+            "delivery": "delivered",
+            "startedAt": "2026-12-18T15:24:21.168Z",
+            "finishedAt": "2026-12-18T15:24:50.711Z"
+          }
+        ],
+        "result": {
+          "attemptId": "att-mxt52i40-eb2cd9",
+          "artifacts": [
+            "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt52i3y-d94846.md"
+          ],
+          "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt52i3y-d94846.txt",
+          "meta": {
+            "driverId": "doubao",
+            "elapsedMs": 26399,
+            "formatValid": true,
+            "qualityEvidence": {
+              "formatValid": {
+                "value": true,
+                "by": "system:dynamic",
+                "source": "dynamic-subtask:structured-result-valid",
+                "at": "2026-12-18T15:24:50.718Z"
+              }
+            }
+          },
+          "storedAt": "2026-12-18T15:24:50.711Z",
+          "resultPathExists": true
+        },
+        "error": null,
+        "history": [
+          "∅→queued@2026-12-18T15:24:21.166Z(qwenwork-ui)",
+          "queued→running@2026-12-18T15:24:21.168Z(engine)",
+          "running→succeeded@2026-12-18T15:24:50.711Z(engine)"
+        ]
+      }
+    },
+    "rework": {
+      "returnedStatus": "RETURNED",
+      "oldSubtaskStatusAfterRework": "REWORKED",
+      "newSubtaskId": "ds-mxt535fy-f3513d",
+      "engineTaskId": "ft-mxt535fy-a55541",
+      "reworkOf": "ds-mxt52i3x-a63ce8",
+      "deduplicated": false
+    },
+    "subtask2Result": {
+      "subtask": {
+        "subtaskId": "ds-mxt535fy-f3513d",
+        "status": "RESULT_RECEIVED",
+        "assigneeId": "doubao",
+        "tempRole": "executor",
+        "reworkOf": "ds-mxt52i3x-a63ce8",
+        "engineTaskId": "ft-mxt535fy-a55541",
+        "engineAttemptId": "att-mxt535g0-b4e0b0",
+        "attempts": 1,
+        "deadline": "2026-12-18T15:29:51.406Z",
+        "createdAt": "2026-12-18T15:24:51.406Z",
+        "finishedAt": null,
+        "result": {
+          "status": "COMPLETED",
+          "summary": "动态协作子任务必须返回结构化结果：状态字段让父任务负责人快速判断完成、失败或需返工；摘要用简短文字说明结论与关键发现；产物列表标明交付文件路径，便于直接核验；证据字段记录字数与校验信息，使验收有据可查。（共 110 字）",
+          "artifacts": [
+            "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt535fy-a55541.md"
+          ],
+          "evidence": {
+            "wordCount": 110
+          }
+        },
+        "resultEnvelope": {
+          "schemaVersion": 1,
+          "taskId": "ft-mxt535fy-a55541",
+          "subtaskId": "ds-mxt535fy-f3513d",
+          "attemptId": "att-mxt535g0-b4e0b0",
+          "assigneeId": "doubao",
+          "status": "COMPLETED",
+          "summary": "动态协作子任务必须返回结构化结果：状态字段让父任务负责人快速判断完成、失败或需返工；摘要用简短文字说明结论与关键发现；产物列表标明交付文件路径，便于直接核验；证据字段记录字数与校验信息，使验收有据可查。（共 110 字）",
+          "evidence": {
+            "wordCount": 110
+          },
+          "artifacts": [
+            {
+              "path": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt535fy-a55541.md",
+              "exists": true,
+              "size": 646,
+              "sha256": "df49fc1db3f0e8e8e971dbe69163698706e08d7be7827a6944209405aac782e9",
+              "diskSize": 646,
+              "diskSha256": "df49fc1db3f0e8e8e971dbe69163698706e08d7be7827a6944209405aac782e9",
+              "hashMatchesDisk": true
+            }
+          ],
+          "generatedAt": "2026-12-18T15:27:12.200Z",
+          "bindingOk": true
+        },
+        "verification": null,
+        "error": null,
+        "history": [
+          "∅→DISPATCHED@2026-12-18T15:24:51.406Z(system)",
+          "DISPATCHED→RUNNING@2026-12-18T15:24:51.430Z(engine)",
+          "RUNNING→RESULT_RECEIVED@2026-12-18T15:27:11.085Z(engine)",
+          "RESULT_RECEIVED→RESULT_RECEIVED@2026-12-18T15:27:12.202Z(engine)"
+        ]
+      },
+      "quality": {
+        "quality": {
+          "completed": true,
+          "artifactExists": true,
+          "formatValid": true,
+          "contentMatchesGoal": null,
+          "reviewTrusted": null,
+          "returnedSuccess": true,
+          "evidence": {
+            "status": "succeeded",
+            "artifacts": [
+              {
+                "path": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt535fy-a55541.md",
+                "exists": true
+              }
+            ],
+            "fullLength": 368,
+            "sources": {
+              "formatValid": {
+                "value": true,
+                "by": "system:dynamic",
+                "source": "dynamic-subtask:structured-result-valid",
+                "at": "2026-12-18T15:27:11.077Z"
+              }
+            },
+            "note": "null 表示未评估（缺少对应机器证据），不代表通过"
+          }
+        },
+        "summary": "产物已落盘（646 字节）\n\n---\n\n{\"status\":\"COMPLETED\",\"summary\":\"动态协作子任务必须返回结构化结果：状态字段让父任务负责人快速判断完成、失败或需返工；摘要用简短文字说明结论与关键发现；产物列表标明交付文件路径，便于直接核验；证据字段记录字数与校验信息，使验收有据可查。（共 110 字）\",\"artifacts\":[\"<USER_HOME>\\\\.dsh\\\\agent-collab\\\\sessions\\\\_formation_engine\\\\artifacts\\\\ft-mxt535fy-a55541.md\"],\"evidence\":{\"wordCount\":110}}\n\n## 回报\n结论：结构化 JSON 结果让父任务负责人快速判断状态、复核摘要、定位产物并凭证据验收。\n遗留：无",
+        "artifacts": [
+          "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt535fy-a55541.md"
+        ],
+        "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt535fy-a55541.txt"
+      },
+      "engineTask": {
+        "taskId": "ft-mxt535fy-a55541",
+        "status": "succeeded",
+        "targetMemberId": "doubao",
+        "targetRoleId": "dynamic:executor",
+        "parentTaskId": null,
+        "traceId": "ft-mxt51tp1-26251f",
+        "helpDepth": 0,
+        "attempts": 1,
+        "currentAttemptId": "att-mxt535g0-b4e0b0",
+        "attemptRecords": [
+          {
+            "attemptId": "att-mxt535g0-b4e0b0",
+            "status": "result_confirmed",
+            "delivery": "delivered",
+            "startedAt": "2026-12-18T15:24:51.408Z",
+            "finishedAt": "2026-12-18T15:27:11.072Z"
+          }
+        ],
+        "result": {
+          "attemptId": "att-mxt535g0-b4e0b0",
+          "artifacts": [
+            "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt535fy-a55541.md"
+          ],
+          "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt535fy-a55541.txt",
+          "meta": {
+            "driverId": "doubao",
+            "elapsedMs": 136790,
+            "formatValid": true,
+            "qualityEvidence": {
+              "formatValid": {
+                "value": true,
+                "by": "system:dynamic",
+                "source": "dynamic-subtask:structured-result-valid",
+                "at": "2026-12-18T15:27:11.077Z"
+              }
+            }
+          },
+          "storedAt": "2026-12-18T15:27:11.071Z",
+          "resultPathExists": true
+        },
+        "error": null,
+        "history": [
+          "∅→queued@2026-12-18T15:24:51.406Z(qwenwork-ui)",
+          "queued→running@2026-12-18T15:24:51.408Z(engine)",
+          "running→succeeded@2026-12-18T15:27:11.072Z(engine)"
+        ]
+      }
+    },
+    "verify1": {
+      "verifiedStatus": "VERIFIED",
+      "verification": {
+        "by": "qwenwork-ui",
+        "accepted": true,
+        "reason": null,
+        "evidence": "真机核对：JSON 可解析，summary 为 80-120 字中文说明并标注字数，artifacts 指向真实产物文件且哈希一致，evidence 含 wordCount",
+        "at": "2026-12-18T15:27:12.218Z"
+      },
+      "requestStatus": "COMPLETED",
+      "formations": [
+        {
+          "formationId": "df-mxt52i3i-2d20d2",
+          "status": "COMPLETED",
+          "closeReason": "动态子任务返工后验收通过，协作完成",
+          "closedAt": "2026-12-18T15:27:12.229Z",
+          "members": [
+            {
+              "memberId": "doubao",
+              "revokedAt": "2026-12-18T15:27:12.227Z",
+              "releasedAt": "2026-12-18T15:27:12.227Z",
+              "temporaryPermissions": {
+                "canWriteFiles": false,
+                "canRunCommands": false,
+                "canCallAgents": false,
+                "canReviewOthers": false,
+                "canApprove": false,
+                "hasVeto": false
+              },
+              "snapshotRevokedAt": "2026-12-18T15:27:12.227Z"
+            }
+          ]
+        }
+      ]
+    },
+    "helpRequest2": {
+      "ok": true,
+      "code": "INVITING",
+      "requestId": "hr-mxt56643-4d1040",
+      "status": "INVITING",
+      "riskLevel": "medium",
+      "candidates": [
+        {
+          "memberId": "workbuddy-ui",
+          "score": 0.945,
+          "reasons": [
+            "具备能力 writing（显式声明 0.9）",
+            "在线状态 connected，当前负载 0"
+          ]
+        }
+      ],
+      "excluded": [
+        {
+          "memberId": "mock-planner",
+          "codes": [
+            "BLACKLISTED",
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "mock-writer",
+          "codes": [
+            "BLACKLISTED"
+          ]
+        },
+        {
+          "memberId": "doubao",
+          "codes": [
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "workbuddy",
+          "codes": [
+            "MEMBER_DISABLED",
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "qwenwork-ui",
+          "codes": [
+            "EXCLUDED_SELF",
+            "MISSING_CAPABILITY"
+          ]
+        },
+        {
+          "memberId": "dsh",
+          "codes": [
+            "MEMBER_DISABLED",
+            "MISSING_CAPABILITY"
+          ]
+        }
+      ],
+      "invitation": {
+        "invitationId": "inv-mxt56643-20f5bf",
+        "inviteeId": "workbuddy-ui",
+        "status": "PENDING",
+        "delivery": {
+          "attempted": true,
+          "ok": true,
+          "channel": "panel-invitation-queue+wecom-cli",
+          "detail": "邀请已写入待响应队列并通过 wecom-cli 推送",
+          "error": null,
+          "at": "2026-12-18T15:27:12.281Z"
+        },
+        "expiresAt": "2026-12-18T15:28:12.243Z"
+      }
+    },
+    "accept2": {
+      "requestStatus": "ACTIVE",
+      "invitationStatus": "ACCEPTED",
+      "formationId": "df-mxt567mr-bc071d",
+      "type": "DYNAMIC",
+      "status": "ACTIVE",
+      "members": [
+        {
+          "memberId": "workbuddy-ui",
+          "tempRole": "reviewer",
+          "temporaryPermissions": {
+            "canWriteFiles": false,
+            "canRunCommands": false,
+            "canCallAgents": false,
+            "canReviewOthers": true,
+            "canApprove": false,
+            "hasVeto": false
+          },
+          "permissionSnapshot": {
+            "source": "invitation",
+            "invitationId": "inv-mxt56643-20f5bf",
+            "requestId": "hr-mxt56643-4d1040",
+            "parentTaskId": "ft-mxt51tp1-26251f",
+            "issuedAt": "2026-12-18T15:27:14.212Z",
+            "expiresAt": "2026-12-18T15:57:12.243Z",
+            "tempRole": "reviewer",
+            "permissions": {
+              "canWriteFiles": false,
+              "canRunCommands": false,
+              "canCallAgents": false,
+              "canReviewOthers": true,
+              "canApprove": false,
+              "hasVeto": false
+            }
+          }
+        }
+      ],
+      "budget": {
+        "limit": 20,
+        "used": 0
+      },
+      "expiresAt": "2026-12-18T15:57:12.243Z"
+    },
+    "reviewDispatch": {
+      "subtaskId": "ds-mxt567n8-e61370",
+      "engineTaskId": "ft-mxt567n9-cccfb8",
+      "deduplicated": false,
+      "allowedTools": []
+    },
+    "reviewResult": {
+      "subtask": {
+        "subtaskId": "ds-mxt567n8-e61370",
+        "status": "RESULT_RECEIVED",
+        "assigneeId": "workbuddy-ui",
+        "tempRole": "reviewer",
+        "reworkOf": null,
+        "engineTaskId": "ft-mxt567n9-cccfb8",
+        "engineAttemptId": "att-mxt567nb-b89bb3",
+        "attempts": 1,
+        "deadline": "2026-12-18T15:30:14.228Z",
+        "createdAt": "2026-12-18T15:27:14.228Z",
+        "finishedAt": null,
+        "result": {
+          "status": "COMPLETED",
+          "summary": "同意。被审阅结果可解析为 JSON，status=COMPLETED；summary 共 110 字，处于 80-120 字区间并已标注字数；artifacts 所列路径经核查真实存在；evidence 含 wordCount=110，各项要求均满足。",
+          "artifacts": [],
+          "evidence": {
+            "verdict": "AGREE",
+            "reviewedSubtaskId": "ds-mxt535fy-f3513d"
+          }
+        },
+        "resultEnvelope": {
+          "schemaVersion": 1,
+          "taskId": "ft-mxt567n9-cccfb8",
+          "subtaskId": "ds-mxt567n8-e61370",
+          "attemptId": "att-mxt567nb-b89bb3",
+          "assigneeId": "workbuddy-ui",
+          "status": "COMPLETED",
+          "summary": "同意。被审阅结果可解析为 JSON，status=COMPLETED；summary 共 110 字，处于 80-120 字区间并已标注字数；artifacts 所列路径经核查真实存在；evidence 含 wordCount=110，各项要求均满足。",
+          "evidence": {
+            "verdict": "AGREE",
+            "reviewedSubtaskId": "ds-mxt535fy-f3513d"
+          },
+          "artifacts": [],
+          "generatedAt": "2026-12-18T15:27:42.372Z",
+          "bindingOk": true
+        },
+        "verification": null,
+        "error": null,
+        "history": [
+          "∅→DISPATCHED@2026-12-18T15:27:14.228Z(system)",
+          "DISPATCHED→RUNNING@2026-12-18T15:27:14.245Z(engine)",
+          "RUNNING→RESULT_RECEIVED@2026-12-18T15:27:41.697Z(engine)",
+          "RESULT_RECEIVED→RESULT_RECEIVED@2026-12-18T15:27:42.375Z(engine)"
+        ]
+      },
+      "quality": {
+        "quality": {
+          "completed": true,
+          "artifactExists": true,
+          "formatValid": true,
+          "contentMatchesGoal": null,
+          "reviewTrusted": null,
+          "returnedSuccess": true,
+          "evidence": {
+            "status": "succeeded",
+            "artifacts": [
+              {
+                "path": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt567n9-cccfb8.md",
+                "exists": true
+              }
+            ],
+            "fullLength": 314,
+            "sources": {
+              "formatValid": {
+                "value": true,
+                "by": "system:dynamic",
+                "source": "dynamic-subtask:structured-result-valid",
+                "at": "2026-12-18T15:27:41.692Z"
+              }
+            },
+            "note": "null 表示未评估（缺少对应机器证据），不代表通过"
+          }
+        },
+        "summary": "产物已落盘（463 字节）\n\n---\n\n{\"status\":\"COMPLETED\",\"summary\":\"同意。被审阅结果可解析为 JSON，status=COMPLETED；summary 共 110 字，处于 80-120 字区间并已标注字数；artifacts 所列路径经核查真实存在；evidence 含 wordCount=110，各项要求均满足。\",\"artifacts\":[],\"evidence\":{\"verdict\":\"AGREE\",\"reviewedSubtaskId\":\"ds-mxt535fy-f3513d\"}}\n\n## 回报\n结论：复核通过，被审阅结果字段完整、数据一致，判定为 AGREE。\n遗留：无",
+        "artifacts": [
+          "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt567n9-cccfb8.md"
+        ],
+        "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt567n9-cccfb8.txt"
+      },
+      "engineTask": {
+        "taskId": "ft-mxt567n9-cccfb8",
+        "status": "succeeded",
+        "targetMemberId": "workbuddy-ui",
+        "targetRoleId": "dynamic:reviewer",
+        "parentTaskId": null,
+        "traceId": "ft-mxt51tp1-26251f",
+        "helpDepth": 0,
+        "attempts": 1,
+        "currentAttemptId": "att-mxt567nb-b89bb3",
+        "attemptRecords": [
+          {
+            "attemptId": "att-mxt567nb-b89bb3",
+            "status": "result_confirmed",
+            "delivery": "delivered",
+            "startedAt": "2026-12-18T15:27:14.231Z",
+            "finishedAt": "2026-12-18T15:27:41.688Z"
+          }
+        ],
+        "result": {
+          "attemptId": "att-mxt567nb-b89bb3",
+          "artifacts": [
+            "<USER_HOME>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt567n9-cccfb8.md"
+          ],
+          "resultPath": "<USER_HOME>\\.dsh\\agent-collab\\sessions\\.formation\\results\\ft-mxt567n9-cccfb8.txt",
+          "meta": {
+            "driverId": "workbuddy-ui",
+            "elapsedMs": 23133,
+            "formatValid": true,
+            "qualityEvidence": {
+              "formatValid": {
+                "value": true,
+                "by": "system:dynamic",
+                "source": "dynamic-subtask:structured-result-valid",
+                "at": "2026-12-18T15:27:41.692Z"
+              }
+            }
+          },
+          "storedAt": "2026-12-18T15:27:41.688Z",
+          "resultPathExists": true
+        },
+        "error": null,
+        "history": [
+          "∅→queued@2026-12-18T15:27:14.229Z(qwenwork-ui)",
+          "queued→running@2026-12-18T15:27:14.231Z(engine)",
+          "running→succeeded@2026-12-18T15:27:41.688Z(engine)"
+        ]
+      }
+    },
+    "verify2": {
+      "verifiedStatus": "VERIFIED",
+      "verification": {
+        "by": "qwenwork-ui",
+        "accepted": true,
+        "reason": null,
+        "evidence": "真机核对：复核结论 JSON 可解析且 verdict 字段存在",
+        "at": "2026-12-18T15:27:42.389Z"
+      },
+      "requestStatus": "COMPLETED",
+      "formations": [
+        {
+          "formationId": "df-mxt567mr-bc071d",
+          "status": "COMPLETED",
+          "closeReason": "独立复核完成并验收通过，协作结束",
+          "closedAt": "2026-12-18T15:27:42.400Z",
+          "members": [
+            {
+              "memberId": "workbuddy-ui",
+              "revokedAt": "2026-12-18T15:27:42.398Z",
+              "releasedAt": "2026-12-18T15:27:42.398Z",
+              "temporaryPermissions": {
+                "canWriteFiles": false,
+                "canRunCommands": false,
+                "canCallAgents": false,
+                "canReviewOthers": false,
+                "canApprove": false,
+                "hasVeto": false
+              },
+              "snapshotRevokedAt": "2026-12-18T15:27:42.398Z"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "closure": {
+    "requests": [
+      {
+        "requestId": "hr-mxt56643-4d1040",
+        "status": "COMPLETED",
+        "requesterId": "qwenwork-ui",
+        "parentTaskId": "ft-mxt51tp1-26251f"
+      },
+      {
+        "requestId": "hr-mxt52gk2-814bde",
+        "status": "COMPLETED",
+        "requesterId": "qwenwork-ui",
+        "parentTaskId": "ft-mxt51tp1-26251f"
+      }
+    ],
+    "formations": [
+      {
+        "formationId": "df-mxt567mr-bc071d",
+        "type": "DYNAMIC",
+        "status": "COMPLETED",
+        "memberIds": [
+          "workbuddy-ui"
+        ],
+        "budget": {
+          "limit": 20,
+          "used": 1
+        },
+        "expiresAt": "2026-12-18T15:57:12.243Z"
+      },
+      {
+        "formationId": "df-mxt52i3i-2d20d2",
+        "type": "DYNAMIC",
+        "status": "COMPLETED",
+        "memberIds": [
+          "doubao"
+        ],
+        "budget": {
+          "limit": 20,
+          "used": 2
+        },
+        "expiresAt": "2026-12-18T15:54:19.154Z"
+      }
+    ],
+    "subtasks": [
+      {
+        "subtaskId": "ds-mxt567n8-e61370",
+        "status": "VERIFIED",
+        "assigneeId": "workbuddy-ui",
+        "engineTaskId": "ft-mxt567n9-cccfb8",
+        "reworkOf": null
+      },
+      {
+        "subtaskId": "ds-mxt535fy-f3513d",
+        "status": "VERIFIED",
+        "assigneeId": "doubao",
+        "engineTaskId": "ft-mxt535fy-a55541",
+        "reworkOf": "ds-mxt52i3x-a63ce8"
+      },
+      {
+        "subtaskId": "ds-mxt52i3x-a63ce8",
+        "status": "REWORKED",
+        "assigneeId": "doubao",
+        "engineTaskId": "ft-mxt52i3y-d94846",
+        "reworkOf": null
+      }
+    ],
+    "audit": [
+      {
+        "file": "sessions/.formation/dynamic/audit.jsonl",
+        "count": 12,
+        "actions": {
+          "invitation.sent": 2,
+          "collab.formed": 2,
+          "subtask.dispatched": 2,
+          "subtask.verified": 3,
+          "subtask.rework_dispatched": 1,
+          "collab.end": 2
+        },
+        "envelopeOk": 12,
+        "traceLinked": 12,
+        "sample": [
+          {
+            "at": "2026-12-18T15:27:42.395Z",
+            "action": "subtask.verified",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56tdn-9c93b3c6",
+            "aggregateType": "dynamic_subtask",
+            "aggregateId": "ds-mxt567n8-e61370"
+          },
+          {
+            "at": "2026-12-18T15:27:42.405Z",
+            "action": "collab.end",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56tdx-d9dcdfa2",
+            "aggregateType": "help_request",
+            "aggregateId": "hr-mxt56643-4d1040"
+          }
+        ]
+      },
+      {
+        "file": "sessions/.formation/dynamic/subtasks.jsonl",
+        "count": 26,
+        "actions": {
+          "subtask.dispatch": 3,
+          "subtask.transition": 13,
+          "subtask.result": 6,
+          "subtask.verify": 3,
+          "subtask.rework": 1
+        },
+        "envelopeOk": 26,
+        "traceLinked": 26,
+        "sample": [
+          {
+            "at": "2026-12-18T15:27:42.391Z",
+            "action": "subtask.verify",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56tdj-77544329",
+            "aggregateType": "dynamic_subtask",
+            "aggregateId": "ds-mxt567n8-e61370"
+          },
+          {
+            "at": "2026-12-18T15:27:42.394Z",
+            "action": "subtask.transition",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56tdm-8596a789",
+            "aggregateType": "dynamic_subtask",
+            "aggregateId": "ds-mxt567n8-e61370"
+          }
+        ]
+      },
+      {
+        "file": "sessions/.formation/dynamic/invitations.jsonl",
+        "count": 6,
+        "actions": {
+          "invite.create": 2,
+          "invite.send": 2,
+          "invite.respond": 2
+        },
+        "envelopeOk": 6,
+        "traceLinked": 6,
+        "sample": [
+          {
+            "at": "2026-12-18T15:27:14.181Z",
+            "action": "invite.send",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt567lx-27df7b00",
+            "aggregateType": "invitation",
+            "aggregateId": "inv-mxt56643-20f5bf"
+          },
+          {
+            "at": "2026-12-18T15:27:14.191Z",
+            "action": "invite.respond",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt567m8-50de9a1a",
+            "aggregateType": "invitation",
+            "aggregateId": "inv-mxt56643-20f5bf"
+          }
+        ]
+      },
+      {
+        "file": "sessions/.formation/dynamic/formations.jsonl",
+        "count": 6,
+        "actions": {
+          "formation.create": 2,
+          "formation.revoke": 2,
+          "formation.transition": 2
+        },
+        "envelopeOk": 6,
+        "traceLinked": 6,
+        "sample": [
+          {
+            "at": "2026-12-18T15:27:42.399Z",
+            "action": "formation.revoke",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56tdr-b067ba19",
+            "aggregateType": "dynamic_formation",
+            "aggregateId": "df-mxt567mr-bc071d"
+          },
+          {
+            "at": "2026-12-18T15:27:42.401Z",
+            "action": "formation.transition",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56tdt-a7f61e74",
+            "aggregateType": "dynamic_formation",
+            "aggregateId": "df-mxt567mr-bc071d"
+          }
+        ]
+      },
+      {
+        "file": "sessions/.formation/dynamic/help-requests.jsonl",
+        "count": 12,
+        "actions": {
+          "request.create": 2,
+          "request.transition": 10
+        },
+        "envelopeOk": 12,
+        "traceLinked": 12,
+        "sample": [
+          {
+            "at": "2026-12-18T15:27:14.217Z",
+            "action": "request.transition",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt567mx-fec9e87b",
+            "aggregateType": "help_request",
+            "aggregateId": "hr-mxt56643-4d1040"
+          },
+          {
+            "at": "2026-12-18T15:27:42.403Z",
+            "action": "request.transition",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56tdv-e73ac6c6",
+            "aggregateType": "help_request",
+            "aggregateId": "hr-mxt56643-4d1040"
+          }
+        ]
+      },
+      {
+        "file": "sessions/.formation/formation-tasks.jsonl",
+        "count": 19,
+        "actions": {
+          "ask": 4,
+          "transition": 8,
+          "attempt.delivered": 4,
+          "quality.evidence": 3
+        },
+        "envelopeOk": 19,
+        "traceLinked": 19,
+        "sample": [
+          {
+            "at": "2026-12-18T15:27:41.691Z",
+            "action": "transition",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56su3-d33f9580",
+            "aggregateType": "task",
+            "aggregateId": "ft-mxt567n9-cccfb8"
+          },
+          {
+            "at": "2026-12-18T15:27:41.694Z",
+            "action": "quality.evidence",
+            "traceId": "ft-mxt51tp1-26251f",
+            "eventId": "evt-mxt56su6-4f925bd4",
+            "aggregateType": "task",
+            "aggregateId": "ft-mxt567n9-cccfb8"
+          }
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "两个求助请求均 COMPLETED",
+        "ok": true,
+        "detail": "hr-mxt56643-4d1040:COMPLETED, hr-mxt52gk2-814bde:COMPLETED"
+      },
+      {
+        "name": "两个动态编队均 COMPLETED 且临时授权已撤销",
+        "ok": true,
+        "detail": "df-mxt567mr-bc071d:COMPLETED, df-mxt52i3i-2d20d2:COMPLETED"
+      },
+      {
+        "name": "子任务终态：sub1=REWORKED / sub2=VERIFIED / review=VERIFIED",
+        "ok": true,
+        "detail": "REWORKED, VERIFIED, VERIFIED"
+      },
+      {
+        "name": "无在途/孤儿动态子任务",
+        "ok": true,
+        "detail": "ds-mxt567n8-e61370:VERIFIED, ds-mxt535fy-f3513d:VERIFIED, ds-mxt52i3x-a63ce8:REWORKED"
+      },
+      {
+        "name": "sub2 ResultEnvelope 归属绑定 + 产物哈希与磁盘一致",
+        "ok": true,
+        "detail": "taskId=ft-mxt535fy-a55541 attemptId=att-mxt535g0-b4e0b0 artifacts=1"
+      },
+      {
+        "name": "review ResultEnvelope 归属绑定",
+        "ok": true,
+        "detail": "taskId=ft-mxt567n9-cccfb8 attemptId=att-mxt567nb-b89bb3"
+      },
+      {
+        "name": "4 个引擎任务（父+3 子）均 succeeded 且带 attempt 记录",
+        "ok": true,
+        "detail": "ft-mxt51tp1-26251f:succeeded:att-mxt51tp7-a73f36 | ft-mxt52i3y-d94846:succeeded:att-mxt52i40-eb2cd9 | ft-mxt535fy-a55541:succeeded:att-mxt535g0-b4e0b0 | ft-mxt567n9-cccfb8:succeeded:att-mxt567nb-b89bb3"
+      },
+      {
+        "name": "子任务引擎任务 traceId 串联到父任务",
+        "ok": true,
+        "detail": "ft-mxt52i3y-d94846:trace=ft-mxt51tp1-26251f | ft-mxt535fy-a55541:trace=ft-mxt51tp1-26251f | ft-mxt567n9-cccfb8:trace=ft-mxt51tp1-26251f"
+      },
+      {
+        "name": "审计事件带事件信封且可按 traceId 串联",
+        "ok": true,
+        "detail": "sessions/.formation/dynamic/audit.jsonl:12(trace=12,env=12) | sessions/.formation/dynamic/subtasks.jsonl:26(trace=26,env=26) | sessions/.formation/dynamic/invitations.jsonl:6(trace=6,env=6) | sessions/.formation/dynamic/formations.jsonl:6(trace=6,env=6) | sessions/.formation/dynamic/help-requests.jsonl:12(trace=12,env=12) | sessions/.formation/formation-tasks.jsonl:19(trace=19,env=19)"
+      },
+      {
+        "name": "邀请真实推送 delivery 已记录",
+        "ok": true,
+        "detail": "inv1={\"attempted\":true,\"ok\":true,\"channel\":\"panel-invitation-queue+wecom-cli\",\"detail\":\"邀请已写入待响应队列并通过 wecom-cli 推送\",\"error\":null,\"at\":\"2026-12-18T15:24:19.311Z\"} inv2={\"attempted\":true,\"ok\":true,\"channel\":\"panel-invitation-queue+wecom-cli\",\"detail\":\"邀请已写入待响应队列并通过 wecom-cli 推送\",\"error\":null,\"at\":\"2026-12-18T15:27:12.281Z\"}"
+      },
+      {
+        "name": "固定编队未变（仅 basic-default v1）",
+        "ok": true,
+        "detail": "basic-default@v1"
+      },
+      {
+        "name": "引擎无在途任务残留",
+        "ok": true,
+        "detail": "running=0 queue=0 active=0"
+      }
+    ],
+    "allPassed": true,
+    "engineStatsAfter": {
+      "running": 0,
+      "queueLength": 0,
+      "activeEngineTasks": []
+    },
+    "teamsUnchanged": true
+  },
+  "errors": [],
+  "updatedAt": "2026-12-18T15:27:42.435Z",
+  "finishedAt": "2026-12-18T15:27:42.435Z"
+}

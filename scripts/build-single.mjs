@@ -33,8 +33,37 @@ try {
   esbuild = require(join(p, 'lib', 'main.js'));
 }
 
+function sanitizeEmbeddedConfig(raw) {
+  const stats = { disabledChannels: 0, removedFields: 0, redactedPaths: 0 };
+  const PERSONAL_KEYS = new Set(['chatId', 'chat_id', 'cliPath', 'configDir', 'approverOpenIds', 'mentionOnApproval', 'userId', 'openId']);
+  const PATH_RE = /[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"]+/i;
+  const EXTERNAL_CHANNELS = new Set(['wecom', 'feishu', 'wecom-cli']);
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') {
+      const out = {};
+      for (const [k, val] of Object.entries(v)) {
+        if (PERSONAL_KEYS.has(k)) { stats.removedFields += 1; continue; }
+        if (k === 'enabled' && EXTERNAL_CHANNELS.has(v.type) && val === true) {
+          out.enabled = false;
+          stats.disabledChannels += 1;
+          continue;
+        }
+        out[k] = walk(val);
+      }
+      return out;
+    }
+    if (typeof v === 'string' && PATH_RE.test(v)) { stats.redactedPaths += 1; return '[本机路径已脱敏]'; }
+    return v;
+  };
+  const cleaned = walk(JSON.parse(raw));
+  return { json: JSON.stringify(cleaned, null, 2), stats };
+}
+
+const rawConfig = readFileSync(join(ROOT, 'config', 'collab.json'), 'utf8');
+const embeddedConfig = sanitizeEmbeddedConfig(rawConfig);
 const assets = {
-  'config/collab.json': readFileSync(join(ROOT, 'config', 'collab.json'), 'utf8'),
+  'config/collab.json': embeddedConfig.json,
   'doubao-selectors.json': readFileSync(join(ROOT, 'src', 'drivers', 'doubao-selectors.json'), 'utf8'),
   'workbuddy-selectors.json': readFileSync(join(ROOT, 'src', 'drivers', 'workbuddy-selectors.json'), 'utf8'),
   'qwenwork-selectors.json': readFileSync(join(ROOT, 'src', 'drivers', 'qwenwork-selectors.json'), 'utf8'),
@@ -68,3 +97,4 @@ await esbuild.build({
 const buf = readFileSync(outfile);
 console.log(`产出：${outfile}`);
 console.log(`体积：${(buf.length / 1024).toFixed(1)} KB｜sha256 ${createHash('sha256').update(buf).digest('hex').slice(0, 16)}`);
+console.log(`内嵌配置脱敏：禁用外部通知通道 ${embeddedConfig.stats.disabledChannels} 个｜移除个人字段 ${embeddedConfig.stats.removedFields} 项｜替换本机路径 ${embeddedConfig.stats.redactedPaths} 处`);

@@ -173,7 +173,7 @@ console.log('\n[4] WP-08 异常矩阵（HTTP）：无候选/权限门禁/策略�
 
 console.log('\n[5] WP-08 MCP 工具桥接 + 面板断开时如实报错');
 async function mcpTalk(panelUrl, calls) {
-  const child = spawn(process.execPath, ['src/mcp/mcp-server.mjs'], { cwd: process.cwd(), env: { ...process.env, AGENT_COLLAB_PANEL_URL: panelUrl }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['src/mcp/mcp-server.mjs'], { cwd: process.cwd(), env: { ...process.env, AGENT_COLLAB_PANEL_URL: panelUrl, AGENT_COLLAB_MCP_AUDIT_LOG: join(TMP, 'mcp-audit.jsonl') }, stdio: ['pipe', 'pipe', 'pipe'] });
   const rl = createInterface({ input: child.stdout });
   const pending = new Map();
   rl.on('line', (line) => { try { const msg = JSON.parse(line); if (msg.id != null && pending.has(msg.id)) { const r = pending.get(msg.id); pending.delete(msg.id); r(msg); } } catch { /* ignore */ } });
@@ -190,17 +190,23 @@ async function mcpTalk(panelUrl, calls) {
   } finally { try { child.kill(); } catch { /* ignore */ } }
 }
 {
-  const [list, statusCall, helpCall] = await mcpTalk(url, [
+  const [list, statusCall, helpCall, helpDupCall, filteredCall] = await mcpTalk(url, [
     { method: 'tools/list' },
     { method: 'tools/call', params: { name: 'dynamic_status', arguments: { limit: 10 } } },
-    { method: 'tools/call', params: { name: 'request_help', arguments: { parentTaskId: 'p-mcp', requesterId: 'a2', requiredCapabilities: ['file-write'], taskDescription: 'MCP 发起求助', expectedOutput: '结果' } } },
+    { method: 'tools/call', params: { name: 'request_help', arguments: { parentTaskId: 'p-mcp', requesterId: 'a2', requiredCapabilities: ['file-write'], taskDescription: 'MCP 发起求助', expectedOutput: '结果', constraints: ['只读检查'], idempotencyKey: 'mcp-help-1' } } },
+    { method: 'tools/call', params: { name: 'request_help', arguments: { parentTaskId: 'p-mcp', requesterId: 'a2', requiredCapabilities: ['file-write'], taskDescription: '重复 MCP 求助', expectedOutput: '结果', idempotencyKey: 'mcp-help-1' } } },
+    { method: 'tools/call', params: { name: 'dynamic_status', arguments: { parentTaskId: 'p-mcp', limit: 10 } } },
   ]);
   const tools = (list.result?.tools ?? []).map((t) => t.name);
   ok('MCP tools/list 含 V2.3 全部动态协作工具', ['request_help', 'dynamic_status', 'respond_invitation', 'dispatch_dynamic_subtask', 'verify_dynamic_subtask', 'cancel_dynamic_collab'].every((n) => tools.includes(n)), tools.join(','));
   const sd = JSON.parse(statusCall.result?.content?.[0]?.text ?? '{}');
   ok('MCP dynamic_status 透出真实 enabled/requests', statusCall.result?.isError === false && sd.enabled === true && Array.isArray(sd.requests));
   const sh = JSON.parse(helpCall.result?.content?.[0]?.text ?? '{}');
-  ok('MCP request_help 经面板真实创建求助请求', helpCall.result?.isError === false && sh.ok === true && Boolean(sh.request?.requestId) && sh.request?.status === 'INVITING');
+  ok('MCP request_help 经面板真实创建求助请求并透传 constraints/idempotencyKey', helpCall.result?.isError === false && sh.ok === true && Boolean(sh.request?.requestId) && sh.request?.status === 'INVITING' && sh.request?.constraints?.includes('只读检查') && sh.request?.idempotencyKey === 'mcp-help-1');
+  const shDup = JSON.parse(helpDupCall.result?.content?.[0]?.text ?? '{}');
+  ok('MCP request_help 重复幂等键返回同一请求', helpDupCall.result?.isError === false && shDup.deduplicated === true && shDup.request?.requestId === sh.request?.requestId);
+  const sf = JSON.parse(filteredCall.result?.content?.[0]?.text ?? '{}');
+  ok('MCP dynamic_status 支持 parentTaskId 过滤子任务汇总', filteredCall.result?.isError === false && sf.filters?.parentTaskId === 'p-mcp' && sf.requests?.length === 1 && sf.requests[0]?.parentTaskId === 'p-mcp');
   const [down] = await mcpTalk('http://127.0.0.1:1', [{ method: 'tools/call', params: { name: 'dynamic_status', arguments: {} } }]);
   const dd = JSON.parse(down.result?.content?.[0]?.text ?? '{}');
   ok('MCP 面板断开时返回可读错误（PANEL_UNREACHABLE），不伪造在线数据', down.result?.isError === true && dd.error === 'PANEL_UNREACHABLE');

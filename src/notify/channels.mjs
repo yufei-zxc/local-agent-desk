@@ -124,7 +124,7 @@ export class Notifier {
     const childEnv = {
       PATH: [join(winRoot, 'System32'), winRoot, join(winRoot, 'System32', 'Wbem')].join(';'),
       SYSTEMROOT: winRoot,
-      USERPROFILE: process.env.USERPROFILE || 'C:\\Users\\Lenovo',
+      USERPROFILE: process.env.USERPROFILE || 'C:\\Users\\Default',
       TEMP: process.env.TEMP || process.env.TMP || 'C:\\Windows\\Temp',
       TMP: process.env.TMP || process.env.TEMP || 'C:\\Windows\\Temp',
     };

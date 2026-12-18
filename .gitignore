@@ -34,3 +34,19 @@ scripts/_stage*.mjs
 
 # 本地基线/联调备份（不入库）
 backups/
+
+# V3.0 P0-03：浏览器用户数据与敏感凭据，禁止进入版本库/交付包
+chrome-*/
+_foreign/
+**/User Data/
+**/Local State
+**/Cookies
+**/Cookies-journal
+**/Login Data
+**/Login Data For Account
+**/Web Data
+*.sqlite
+*.sqlite3
+*.pem
+*.p12
+*.pfx

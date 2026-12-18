@@ -1,0 +1,23 @@
+{
+  "comparedAt": "2026-12-18T14:35:44.377Z",
+  "before": {
+    "fileCount": 50,
+    "totalBytes": 473060,
+    "treeDigest": "7d3f5125f0b15d232846e2de681fd26c30c0ac99186e1f9d57ce572bf02acb72"
+  },
+  "after": {
+    "fileCount": 50,
+    "totalBytes": 482265,
+    "treeDigest": "9c11ecca9c0488a8e0acf52d216df6965169cc3f8d3e187ad55d25c51f6cfff2"
+  },
+  "unchanged": false,
+  "changed": [
+    {
+      "path": "logs/mcp-calls.jsonl",
+      "before": "1a266b6520695dfa1127fcd3d1b7d2eb98d43a37dd5a1caf1b89e3ec2fc1c8f7",
+      "after": "f44038e67c6b07f79569f90ce3c4f6c381566d2bf583832072387616a7440c6e"
+    }
+  ],
+  "added": [],
+  "removed": []
+}

@@ -3,6 +3,8 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,7 +16,7 @@ function check(name, ok, detail = '') {
   else { fail++; console.log(`  ✗ ${name} ${detail}`); }
 }
 
-const child = spawn(process.execPath, [serverPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, [serverPath], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENT_COLLAB_MCP_AUDIT_LOG: path.join(mkdtempSync(path.join(tmpdir(), 'mcp-stdio-')), 'mcp-audit.jsonl') } });
 const rl = createInterface({ input: child.stdout });
 const pending = new Map();
 let nextId = 1;

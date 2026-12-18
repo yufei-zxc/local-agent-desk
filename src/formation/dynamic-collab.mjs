@@ -11,6 +11,7 @@ import { findCandidates } from './collaborator-matcher.mjs';
 import { InvitationManager, InvitationError, evaluateInvitationPolicy, estimateRiskLevel, INVITATION_STATUS } from './invitation-manager.mjs';
 import { DynamicFormationManager, DynamicFormationError, FORMATION_STATUS } from './dynamic-formation.mjs';
 import { SubtaskManager, SubtaskError, SUBTASK_STATUS } from './dynamic-subtask.mjs';
+import { makeEventEnvelope } from './event-envelope.mjs';
 
 export class DynamicCollabError extends Error {
   constructor(message, { status = 400, code = 'dynamic-collab-error', field = null, details = null } = {}) {
@@ -46,6 +47,8 @@ export class DynamicCollaboration {
     this.policy = opts.policy ?? {};
     this.transport = opts.transport ?? null;
     this.revokeHook = opts.revokeHook ?? null;
+    // P3-07：父任务快照解析器（可选，返回 formation.json 快照）；动态编队只保存不可变引用
+    this.snapshotProvider = typeof opts.snapshotProvider === 'function' ? opts.snapshotProvider : null;
 
     this.requests = new HelpRequestManager({ path: join(this.dir, 'requests.json'), auditPath: join(this.dir, 'help-requests.jsonl'), maxAutoRequestsPerTask: opts.maxAutoRequestsPerTask ?? 2, defaultTimeoutMs: opts.defaultRequestTimeoutMs ?? 10 * 60 * 1000 });
     this.invitations = new InvitationManager({ path: join(this.dir, 'invitations.json'), auditPath: join(this.dir, 'invitations.jsonl'), defaultTtlMs: opts.invitationTtlMs ?? 60 * 1000, allowParallel: opts.allowParallelInvites === true, maxParallelPerRequest: opts.maxParallelInvites ?? 1, transport: this.transport });
@@ -56,10 +59,73 @@ export class DynamicCollaboration {
 
   setTransport(fn) { this.transport = fn; this.invitations.setTransport(fn); }
 
+  #traceForEvent(event = {}) {
+    try {
+      if (event.parentTaskId) return event.parentTaskId;
+      if (event.taskId) return event.taskId;
+      if (event.requestId) return this.requests.get(event.requestId)?.parentTaskId ?? null;
+      if (event.subtaskId) return this.subtasks.get(event.subtaskId)?.parentTaskId ?? null;
+      if (event.oldSubtaskId) return this.subtasks.get(event.oldSubtaskId)?.parentTaskId ?? null;
+      if (event.newSubtaskId) return this.subtasks.get(event.newSubtaskId)?.parentTaskId ?? null;
+      if (event.formationId) return this.formations.get(event.formationId)?.parentTaskId ?? null;
+      if (event.invitationId) {
+        const inv = this.invitations.get(event.invitationId);
+        return inv?.traceId ?? null;
+      }
+    } catch { /* 关联记录不存在时退回事件自带字段 */ }
+    return null;
+  }
+
+  #aggregateForEvent(event = {}) {
+    if (event.subtaskId) return { aggregateType: 'dynamic_subtask', aggregateId: event.subtaskId };
+    if (event.newSubtaskId) return { aggregateType: 'dynamic_subtask', aggregateId: event.newSubtaskId };
+    if (event.formationId) return { aggregateType: 'dynamic_formation', aggregateId: event.formationId };
+    if (event.requestId) return { aggregateType: 'help_request', aggregateId: event.requestId };
+    if (event.invitationId) return { aggregateType: 'invitation', aggregateId: event.invitationId };
+    return { aggregateType: 'dynamic_collab', aggregateId: null };
+  }
+
   #audit(event) {
     try {
-      appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), scope: 'dynamic-collab', ...event }) + '\n', 'utf8');
-    } catch { /* ignore */ }
+      const parentTaskId = this.#traceForEvent(event);
+      const traceId = event.traceId ?? parentTaskId ?? null;
+      const agg = this.#aggregateForEvent(event);
+      const fields = {
+        scope: 'dynamic-collab',
+        ...event,
+        parentTaskId: event.parentTaskId ?? parentTaskId,
+        taskId: event.taskId ?? parentTaskId ?? null,
+        traceId,
+        actor: event.actor ?? event.by ?? 'system',
+        aggregateType: event.aggregateType ?? agg.aggregateType,
+        aggregateId: event.aggregateId ?? agg.aggregateId,
+      };
+      appendFileSync(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? 'dynamic.event', fields)) + '\n', 'utf8');
+    } catch { /* 审计失败不影响主流程，由调用方健康检查观测 */ }
+  }
+
+  /**
+   * P2-09：父任务进入非成功终态（取消/失败/超时）时，级联结束挂在它下面的动态协作；
+   * 取消邀请与未完结子任务（含其引擎任务），撤销临时权限，避免孤儿子任务。
+   */
+  async onParentTaskEnded(parentTaskId, status, { by = 'system' } = {}) {
+    const st = String(status ?? '');
+    if (!['cancelled', 'failed', 'timeout'].includes(st)) return { cancelled: [] };
+    const matched = this.requests.list({ active: true }).filter((r) => String(r.parentTaskId) === String(parentTaskId));
+    const cancelled = [];
+    for (const r of matched) {
+      try {
+        const out = await this.cancel(r.requestId, { by, reason: `parent task ${st}`, inFlight: 'cancel' });
+        cancelled.push(r.requestId);
+        this.#audit({ action: 'collab.parent_ended_cancel', requestId: r.requestId, parentTaskId: r.parentTaskId, parentStatus: st, by });
+        if (out?.pending) {
+          this.#audit({ action: 'collab.parent_ended_pending_cancel', requestId: r.requestId, parentTaskId: r.parentTaskId, parentStatus: st, by });
+        }
+      } catch (e) {
+        this.#audit({ action: 'collab.parent_ended_cancel_failed', requestId: r.requestId, parentTaskId: r.parentTaskId, parentStatus: st, by, error: e?.message ?? String(e) });
+      }
+    }
+    return { cancelled };
   }
 
   /** 服务重启恢复：不假装继续在途子任务；挂起项标 NEEDS_ATTENTION，请求/邀请/编队保留 */
@@ -79,6 +145,25 @@ export class DynamicCollaboration {
   #tryTask(taskId) {
     if (!taskId) return null;
     try { return this.engine.get(String(taskId)); } catch { return null; }
+  }
+
+  /** 解析父任务所属会话的 formation snapshot，生成可写入动态编队的不可变引用 */
+  #parentSnapshotRef(parent) {
+    if (!parent || !this.snapshotProvider) return null;
+    try {
+      const snap = this.snapshotProvider(parent);
+      if (!snap || !snap.snapshotId) return null;
+      return {
+        sessionId: parent.sessionId ?? null,
+        snapshotId: snap.snapshotId,
+        revision: snap.revision ?? null,
+        schemaVersion: snap.schemaVersion ?? 1,
+        formationId: snap.formationId ?? null,
+        formationName: snap.formationName ?? null,
+        formationVersion: snap.formationVersion ?? null,
+        createdAt: snap.createdAt ?? null,
+      };
+    } catch { return null; }
   }
 
   #chainFor(request) {
@@ -118,6 +203,7 @@ export class DynamicCollaboration {
       requestId: request.requestId,
       inviteeId: next.memberId,
       requesterId: request.requesterId,
+      traceId: request.parentTaskId ?? request.requestId,
       expiresAt: new Date(expiresAtMs).toISOString(),
       policy: { riskLevel: request.riskLevel ?? estimateRiskLevel(request), ...this.invitationPolicy },
       riskLevel: request.riskLevel ?? estimateRiskLevel(request),
@@ -193,10 +279,11 @@ export class DynamicCollaboration {
     }
     const parent = this.#tryTask(request.parentTaskId);
     const depth = parent ? (Number(parent.helpDepth) || 0) + 1 : 1;
-    const formation = this.formations.createFromInvitation({ invitation, request, member, ownerId: request.requesterId, depth, tempRole: request.requestedTempRole, now: Date.now() });
+    const parentSnapshotRef = this.#parentSnapshotRef(parent);
+    const formation = this.formations.createFromInvitation({ invitation, request, member, ownerId: request.requesterId, depth, tempRole: request.requestedTempRole, now: Date.now(), parentSnapshotRef });
     this.requests.patch(request.requestId, { formationId: formation.formationId });
     this.requests.transition(request.requestId, HELP_STATUS.ACTIVE, { by: opts.by ?? 'system', note: `dynamic formation ${formation.formationId} active` });
-    this.#audit({ action: 'collab.formed', requestId: request.requestId, invitationId: invitation.invitationId, formationId: formation.formationId, memberId: member.id, depth });
+    this.#audit({ action: 'collab.formed', requestId: request.requestId, invitationId: invitation.invitationId, formationId: formation.formationId, memberId: member.id, depth, parentSnapshotId: formation.parentSnapshotRef?.snapshotId ?? null });
     return formation;
   }
 
@@ -493,15 +580,43 @@ export class DynamicCollaboration {
     return summary;
   }
 
-  /** 给界面/HTTP 的只读快照（全部来自真实持久化状态） */
-  snapshot({ limit = 50 } = {}) {
+  /** 给界面/HTTP 的只读快照（全部来自真实持久化状态；支持按 parentTaskId/requestId/subtaskId 过滤，供父 Agent 汇总） */
+  snapshot({ limit = 50, parentTaskId = null, requestId = null, subtaskId = null } = {}) {
+    const pid = parentTaskId ? String(parentTaskId) : null;
+    const rid = requestId ? String(requestId) : null;
+    const sid = subtaskId ? String(subtaskId) : null;
+    let requests = this.requests.list({ limit: 10000, parentTaskId: pid || undefined });
+    if (rid) requests = requests.filter((r) => r.requestId === rid);
+    const requestIds = new Set(requests.map((r) => r.requestId));
+    let formations = this.formations.list({ parentTaskId: pid || undefined, requestId: rid || undefined });
+    const formationIds = new Set(formations.map((f) => f.formationId));
+    let invitations = this.invitations.list().filter((i) => {
+      if (rid) return i.requestId === rid;
+      return !pid || requestIds.has(i.requestId);
+    });
+    let subtasks = this.subtasks.list().filter((s) => {
+      if (pid && s.parentTaskId !== pid) return false;
+      if (rid && !formationIds.has(s.formationId)) return false;
+      if (sid && s.subtaskId !== sid) return false;
+      return true;
+    });
+    if (sid) {
+      // 单子任务查询连带返回其所属编队/请求，便于证据链一次取全
+      const hit = subtasks[0];
+      if (hit) {
+        formations = formations.filter((f) => f.formationId === hit.formationId);
+        requests = requests.filter((r) => r.requestId === formations[0]?.requestId);
+        invitations = invitations.filter((i) => formations.some((f) => f.requestId === i.requestId));
+      }
+    }
     return {
       policy: clone(this.invitationPolicy),
       formationPolicy: clone(this.formations.policy),
-      requests: this.requests.list({ limit }),
-      invitations: this.invitations.list().slice(0, limit),
-      formations: this.formations.list().slice(0, limit),
-      subtasks: this.subtasks.list().slice(0, limit),
+      filters: { parentTaskId: pid, requestId: rid, subtaskId: sid },
+      requests: requests.slice(0, limit),
+      invitations: invitations.slice(0, limit),
+      formations: formations.slice(0, limit),
+      subtasks: subtasks.slice(0, limit),
       updatedAt: nowIso(),
     };
   }

@@ -1,0 +1,44 @@
+{
+  "scannedAt": "2026-12-18T15:45:46.261Z",
+  "bundlePath": "C:\\Users\\Lenovo\\.dsh\\agent-collab\\agent-collab.single.mjs",
+  "bytes": 1616778,
+  "sha256": "9a335bceec33de35c25fd96d2165152d0345baf014814bc180ff32acb64c571b",
+  "assetsInBundle": {
+    "formation-center 自由搭配拖拽上阵": true,
+    "formation-center 智能推荐（推荐面板函数）": true,
+    "formation-center 智能开关": true,
+    "dynamic-subtask ResultEnvelope 哈希校验": true,
+    "dynamic-collab 返工审计动作": true,
+    "dynamic-collab 按父任务查询": true,
+    "MCP request_help 工具": true
+  },
+  "allExpectedAssetMarkersPresent": true,
+  "configPersonalFieldChecks": [
+    {
+      "field": "notify.channels[4].chatId",
+      "valueLength": 32,
+      "presentInBundle": false
+    }
+  ],
+  "personalFieldHits": [],
+  "envChecks": [
+    {
+      "env": "WECOM_WEBHOOK_URL",
+      "set": false,
+      "presentInBundle": false
+    },
+    {
+      "env": "CODEBUDDY_TOKEN",
+      "set": false,
+      "presentInBundle": false
+    },
+    {
+      "env": "FEISHU_APP_SECRET",
+      "set": false,
+      "presentInBundle": false
+    }
+  ],
+  "localPathHits": 0,
+  "sensitiveValueFindings": [],
+  "note": "本脚本只输出字段名与命中计数，不输出任何敏感字段值；config/collab.json 会按现有 build-single.mjs 逻辑内嵌进单文件。"
+}

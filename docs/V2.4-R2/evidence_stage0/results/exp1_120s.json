@@ -1,0 +1,266 @@
+{
+  "experiment": "exp1_wait_timeout",
+  "waitSec": 120,
+  "waitMs": 120000,
+  "startedAt": "2026-12-18T01:21:00.279Z",
+  "steps": [
+    {
+      "at": "2026-12-18T01:21:00.310Z",
+      "env": {
+        "url": "http://127.0.0.1:61909",
+        "latencyMs": 123000
+      }
+    },
+    {
+      "at": "2026-12-18T01:21:00.427Z",
+      "mcp init": {
+        "server": {
+          "name": "agent-collab-workspace",
+          "version": "0.2.0"
+        },
+        "tools": [
+          "hello_workspace",
+          "list_agents",
+          "ask_agent",
+          "get_result",
+          "cancel_task",
+          "request_help",
+          "dynamic_status",
+          "respond_invitation",
+          "dispatch_dynamic_subtask",
+          "verify_dynamic_subtask",
+          "cancel_dynamic_collab"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-18T01:23:00.513Z",
+      "ask_agent(waitMs)": {
+        "wallMs": 120086,
+        "elapsedMs": 120086,
+        "isError": false,
+        "ok": true,
+        "status": "running",
+        "taskId": "ft-mxsaxycv-af9a6d",
+        "hasResult": true
+      }
+    },
+    {
+      "at": "2026-12-18T01:23:00.541Z",
+      "same-key retry": {
+        "elapsedMs": 28,
+        "ok": true,
+        "deduplicated": true,
+        "taskId": "ft-mxsaxycv-af9a6d"
+      }
+    },
+    {
+      "at": "2026-12-18T01:23:03.704Z",
+      "final poll": {
+        "polls": 7,
+        "lastStatus": "succeeded",
+        "dataKeys": [
+          "ok",
+          "taskId",
+          "status",
+          "title",
+          "targetMemberId",
+          "attempts",
+          "createdAt",
+          "updatedAt",
+          "finishedAt",
+          "error",
+          "artifacts",
+          "meta",
+          "permissionSnapshot",
+          "quality",
+          "summary",
+          "output",
+          "total",
+          "offset",
+          "truncated",
+          "nextOffset",
+          "resultPath"
+        ]
+      }
+    }
+  ],
+  "assertions": {
+    "mcpInitializeOk": true,
+    "toolCount": 11,
+    "hasAskAgentAndGetResult": true,
+    "askOk": true,
+    "returnedNearWaitBoundary": true,
+    "taskNotFinishedAtBoundary": true,
+    "mcpCallErrorSignal": null,
+    "retryDeduplicatedSameTask": true,
+    "taskEventuallySucceeded": true,
+    "singleTaskOnly": true,
+    "mcpAliveAfter": true,
+    "productionPanelPidUnchanged": true
+  },
+  "limits": [
+    "仅在隔离面板+隔离 MCP stdio 客户端实测；豆包客户端连接器自身的超时阈值本次未接入真机客户端，不在本实验结论内（E4 待真机确认）。",
+    "MockDriver 模拟耗时，不涉及真实 GUI 事件循环/打字耗时差异。"
+  ],
+  "isolation": {
+    "tmpRoot": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt",
+    "panelUrl": "http://127.0.0.1:61909",
+    "port": 61909,
+    "productionPortUntouched": true,
+    "driverLatencyMs": 123000
+  },
+  "mcpProxy": {
+    "copyOfSourceSha256": "48b220ac2f35c15327dee17638f26fbf1a37a38601850f65ac7b58cd67f31129",
+    "proxyPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt\\proxy\\src\\mcp\\mcp-server.mjs",
+    "auditPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt\\proxy\\logs\\mcp-calls.jsonl"
+  },
+  "ask": {
+    "wallMs": 120086,
+    "elapsedMs": 120086,
+    "isError": false,
+    "rpcError": null,
+    "ok": true,
+    "deduplicated": false,
+    "taskId": "ft-mxsaxycv-af9a6d",
+    "taskStatusAtReturn": "running",
+    "hasResultField": true,
+    "resultSummaryAtIndex": {
+      "status": "running",
+      "hasText": false
+    }
+  },
+  "retry": {
+    "elapsedMs": 28,
+    "ok": true,
+    "deduplicated": true,
+    "taskId": "ft-mxsaxycv-af9a6d",
+    "sameTaskId": true
+  },
+  "polls": [
+    {
+      "t": 120126,
+      "elapsedMs": 12,
+      "isError": false,
+      "status": "running",
+      "ok": true
+    },
+    {
+      "t": 120644,
+      "elapsedMs": 5,
+      "isError": false,
+      "status": "running",
+      "ok": true
+    },
+    {
+      "t": 121173,
+      "elapsedMs": 19,
+      "isError": false,
+      "status": "running",
+      "ok": true
+    },
+    {
+      "t": 121701,
+      "elapsedMs": 19,
+      "isError": false,
+      "status": "running",
+      "ok": true
+    },
+    {
+      "t": 122234,
+      "elapsedMs": 18,
+      "isError": false,
+      "status": "running",
+      "ok": true
+    },
+    {
+      "t": 122755,
+      "elapsedMs": 18,
+      "isError": false,
+      "status": "running",
+      "ok": true
+    },
+    {
+      "t": 123277,
+      "elapsedMs": 21,
+      "isError": false,
+      "status": "succeeded",
+      "ok": true
+    }
+  ],
+  "final": {
+    "status": "succeeded",
+    "isError": false,
+    "data": {
+      "ok": true,
+      "taskId": "ft-mxsaxycv-af9a6d",
+      "status": "succeeded",
+      "title": "隔离实验1-120s等待",
+      "targetMemberId": "mock-a",
+      "attempts": 1,
+      "createdAt": "2026-12-18T01:21:00.463Z",
+      "updatedAt": "2026-12-18T01:23:03.561Z",
+      "finishedAt": "2026-12-18T01:23:03.561Z",
+      "error": null,
+      "artifacts": [
+        "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt\\sessions\\exp1\\artifacts\\ft-mxsaxycv-af9a6d.md"
+      ],
+      "meta": {
+        "driverId": "mock-a",
+        "elapsedMs": 123084
+      },
+      "permissionSnapshot": {
+        "capturedAt": "2026-12-18T01:21:00.462Z",
+        "memberId": "mock-a",
+        "memberName": "mock-a",
+        "roleId": null,
+        "roleName": null,
+        "capabilities": {
+          "file-write": 0.9,
+          "analysis": 0.8
+        },
+        "allowedRoles": null,
+        "permissions": null,
+        "inheritedFromParentTaskId": null,
+        "parentRoleId": null
+      },
+      "quality": {
+        "completed": true,
+        "artifactExists": true,
+        "formatValid": null,
+        "contentMatchesGoal": null,
+        "reviewTrusted": null,
+        "returnedSuccess": true,
+        "evidence": {
+          "status": "succeeded",
+          "artifacts": [
+            {
+              "path": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt\\sessions\\exp1\\artifacts\\ft-mxsaxycv-af9a6d.md",
+              "exists": true
+            }
+          ],
+          "fullLength": 276,
+          "sources": null,
+          "note": "null 表示未评估（缺少对应机器证据），不代表通过"
+        }
+      },
+      "summary": "已生成 C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt\\sessions\\exp1\\artifacts\\ft-mxsaxycv-af9a6d.md\n\n---\n\n# 隔离实验1-120s等待\n\n> 隔离实验：验证 ask_agent 的 waitMs 等待超时行为，不涉及生产任务。\n\n> ⚠️ 本文件由 MockDriver 生成，仅用于验证「派单 → 执行 → 验收」链路，不含真实分析内容。\n\n\n生成者：MockDriver\n时间：2026-12-18T01:23:03.558Z",
+      "output": "已生成 C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt\\sessions\\exp1\\artifacts\\ft-mxsaxycv-af9a6d.md\n\n---\n\n# 隔离实验1-120s等待\n\n> 隔离实验：验证 ask_agent 的 waitMs 等待超时行为，不涉及生产任务。\n\n> ⚠️ 本文件由 MockDriver 生成，仅用于验证「派单 → 执行 → 验收」链路，不含真实分析内容。\n\n\n生成者：MockDriver\n时间：2026-12-18T01:23:03.558Z",
+      "total": 276,
+      "offset": 0,
+      "truncated": false,
+      "nextOffset": null,
+      "resultPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\v24r2-exp1-w120-6yKbIt\\results\\ft-mxsaxycv-af9a6d.txt"
+    }
+  },
+  "taskCount": 1,
+  "proxyAuditExists": true,
+  "proxyAuditLines": 18,
+  "mcpStderr": "",
+  "productionHealth": {
+    "status": 200,
+    "ok": true,
+    "pid": 30764
+  },
+  "finishedAt": "2026-12-18T01:23:03.725Z"
+}

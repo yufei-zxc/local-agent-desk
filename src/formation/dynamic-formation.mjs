@@ -7,6 +7,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { makeEventEnvelope } from './event-envelope.mjs';
 
 export const FORMATION_STATUS = Object.freeze({
   ACTIVE: 'ACTIVE',
@@ -92,7 +93,19 @@ export class DynamicFormationManager {
     try {
       const dir = dirname(this.auditPath);
       if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), scope: 'dynamic-formation', ...event }) + '\n', 'utf8');
+      const f = event.formationId ? this.formations.get(String(event.formationId)) : null;
+      const parentTaskId = event.parentTaskId ?? f?.parentTaskId ?? null;
+      const fields = {
+        scope: 'dynamic-formation',
+        ...event,
+        parentTaskId,
+        taskId: parentTaskId ?? event.taskId ?? null,
+        traceId: event.traceId ?? parentTaskId ?? null,
+        actor: event.actor ?? event.by ?? 'system',
+        aggregateType: event.aggregateType ?? 'dynamic_formation',
+        aggregateId: event.aggregateId ?? event.formationId ?? null,
+      };
+      appendFileSync(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? 'formation.event', fields)) + '\n', 'utf8');
     } catch { /* ignore */ }
   }
 
@@ -116,12 +129,25 @@ export class DynamicFormationManager {
   }
 
   /** 成员快照只读自调用方传入的 Registry 视图，不改写任何成员/职位/固定编队文件 */
-  createFromInvitation({ invitation, request, member, ownerId, policyOverrides = {}, tempRole = null, depth = 0, now = Date.now() }) {
+  createFromInvitation({ invitation, request, member, ownerId, policyOverrides = {}, tempRole = null, depth = 0, now = Date.now(), parentSnapshotRef = null }) {
     if (!invitation || invitation.status !== 'ACCEPTED') {
       throw new DynamicFormationError('只有已接受的邀请才能创建动态编队成员关系', { status: 409, code: 'INVITATION_NOT_ACCEPTED', field: 'invitation' });
     }
     if (!request?.requestId) throw new DynamicFormationError('request 必填', { code: 'MISSING_REQUEST', field: 'request' });
     if (!member?.id) throw new DynamicFormationError('member 必填', { code: 'MISSING_MEMBER', field: 'member' });
+    // P4-05：邀请必须属于当前请求与当前成员，且未过期（旧测试的合成邀请缺字段时保持兼容）
+    if (invitation.requestId && String(invitation.requestId) !== String(request.requestId)) {
+      throw new DynamicFormationError('邀请与求助请求不匹配，拒绝创建动态编队', { status: 409, code: 'INVITATION_REQUEST_MISMATCH', field: 'invitation' });
+    }
+    if (invitation.inviteeId && String(invitation.inviteeId) !== String(member.id)) {
+      throw new DynamicFormationError('邀请对象与成员不匹配，拒绝创建动态编队', { status: 409, code: 'INVITATION_MEMBER_MISMATCH', field: 'invitation' });
+    }
+    if (invitation.expiresAt) {
+      const invExp = Date.parse(invitation.expiresAt);
+      if (Number.isFinite(invExp) && now >= invExp) {
+        throw new DynamicFormationError('邀请已过期，不能创建动态编队', { status: 409, code: 'INVITATION_EXPIRED', field: 'invitation' });
+      }
+    }
     const policy = { ...this.policy, ...policyOverrides };
     const parentTaskId = String(request.parentTaskId);
     const allActive = [...this.formations.values()].filter((f) => !TERMINAL.has(f.status));
@@ -157,6 +183,18 @@ export class DynamicFormationManager {
     const formationId = `df-${now.toString(36)}-${randomUUID().slice(0, 6)}`;
     const resolvedTempRole = str(tempRole || request.requestedTempRole || 'collaborator', 80);
     const tempPermissions = buildTempPermissions({ tempRole: resolvedTempRole, request, policy });
+    const expiresAtIso = new Date(expiresAtMs).toISOString();
+    // P4-05：临时授权快照写清来源、签发时间与过期时间，便于审计与恢复时校验
+    const permissionSnapshot = deepFreeze(clone({
+      source: 'invitation',
+      invitationId: invitation.invitationId ?? null,
+      requestId: request.requestId,
+      parentTaskId,
+      issuedAt: at,
+      expiresAt: expiresAtIso,
+      tempRole: resolvedTempRole,
+      permissions: tempPermissions,
+    }));
     const capabilities = member.capabilities && typeof member.capabilities === 'object' ? { ...member.capabilities } : {};
     const policySnapshot = deepFreeze(clone({
       ...policy,
@@ -173,6 +211,19 @@ export class DynamicFormationManager {
       memberId: String(member.id), name: member.name ?? String(member.id), kind: member.kind ?? null,
       capabilities, statusAtJoin: member.status ?? null,
     }));
+    // P3-07：引用父任务的 formation snapshot（只存不可变引用，不复制/不写回父任务快照与长期模板）
+    const parentSnapshot = parentSnapshotRef && typeof parentSnapshotRef === 'object' && parentSnapshotRef.snapshotId
+      ? deepFreeze(clone({
+          sessionId: parentSnapshotRef.sessionId ?? null,
+          snapshotId: String(parentSnapshotRef.snapshotId),
+          revision: Number(parentSnapshotRef.revision) || null,
+          schemaVersion: Number(parentSnapshotRef.schemaVersion) || null,
+          formationId: parentSnapshotRef.formationId ?? null,
+          formationName: parentSnapshotRef.formationName ?? null,
+          formationVersion: parentSnapshotRef.formationVersion ?? null,
+          createdAt: parentSnapshotRef.createdAt ?? null,
+        }))
+      : null;
     const formation = {
       formationId,
       parentTaskId,
@@ -188,6 +239,7 @@ export class DynamicFormationManager {
         invitationId: invitation.invitationId,
         joinedAt: at,
         temporaryPermissions: tempPermissions,
+        permissionSnapshot,
         capabilitiesSnapshot: clone(capabilities),
         snapshot: memberSnapshot,
         revokedAt: null,
@@ -199,9 +251,10 @@ export class DynamicFormationManager {
         taskDescription: request.taskDescription, expectedOutput: request.expectedOutput,
         requiredCapabilities: request.requiredCapabilities ?? [], requiredTools: request.requiredTools ?? [],
       }),
+      parentSnapshotRef: parentSnapshot,
       createdAt: at,
       updatedAt: at,
-      expiresAt: new Date(expiresAtMs).toISOString(),
+      expiresAt: expiresAtIso,
       pausedAt: null,
       closedAt: null,
       closeReason: null,
@@ -210,7 +263,7 @@ export class DynamicFormationManager {
     };
     this.formations.set(formationId, formation);
     this.#persist();
-    this.#audit({ action: 'formation.create', formationId, parentTaskId, requestId: request.requestId, ownerId: formation.ownerId, memberId: formation.members[0].memberId, tempRole: resolvedTempRole, depth: effDepth });
+    this.#audit({ action: 'formation.create', formationId, parentTaskId, requestId: request.requestId, ownerId: formation.ownerId, memberId: formation.members[0].memberId, tempRole: resolvedTempRole, depth: effDepth, parentSnapshotId: parentSnapshot?.snapshotId ?? null });
     return clone(formation);
   }
 
@@ -256,6 +309,7 @@ export class DynamicFormationManager {
         m.revokedAt = at;
         m.releasedAt = at;
         m.temporaryPermissions = { canWriteFiles: false, canRunCommands: false, canCallAgents: false, canReviewOthers: false, canApprove: false, hasVeto: false };
+        if (m.permissionSnapshot) m.permissionSnapshot = deepFreeze(clone({ ...m.permissionSnapshot, revokedAt: at }));
         results.push({ memberId: m.memberId, tempRole: m.tempRole, ok: true, revokedAt: at });
       } catch (e) {
         okAll = false;

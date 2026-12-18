@@ -5,9 +5,10 @@
  * - 结构化结果校验 + 父任务负责人验证（不得只凭 COMPLETED 视为可信）
  * - 退回返工、失败、超时、人工接管
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { makeEventEnvelope } from './event-envelope.mjs';
 
 export const SUBTASK_STATUS = Object.freeze({
   DISPATCHED: 'DISPATCHED',
@@ -23,6 +24,12 @@ export const SUBTASK_STATUS = Object.freeze({
 });
 const TERMINAL = new Set([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.REWORKED]);
 const IN_FLIGHT = new Set([SUBTASK_STATUS.DISPATCHED, SUBTASK_STATUS.RUNNING]);
+// P4-09：失败分支的可重试规则（可重试 = 允许 rework 新建子任务；取消等不可重试）
+const RETRYABLE_ERROR_CODES = new Set([
+  'SUBTASK_TIMEOUT', 'MEMBER_REPORTED_FAILED', 'MEMBER_NEED_REWORK', 'RESULT_NOT_STRUCTURED', 'RESULT_BAD_STATUS',
+  'RESULT_MISSING_SUMMARY', 'RESULT_INCOMPLETE', 'RESULT_ARTIFACT_UNREADABLE', 'RESULT_HASH_MISMATCH', 'RESULT_BLOCKED',
+  'RESULT_OWNERSHIP_MISMATCH', 'RESULT_ENVELOPE_MISSING', 'ENGINE_TASK_MISSING', 'NEEDS_ATTENTION', 'MANUAL_TAKEOVER',
+]);
 
 export class SubtaskError extends Error {
   constructor(message, { status = 400, code = 'subtask-error', field = null, details = null } = {}) {
@@ -141,6 +148,63 @@ function checkArtifactsExist(artifacts, workspaceRoot) {
   return missing;
 }
 
+function resolveArtifactPath(artifact, workspaceRoot) {
+  return isAbsolute(artifact) ? artifact : join(workspaceRoot, artifact);
+}
+
+/** P4-07：计算产物证据（路径 + 大小 + sha256），失败时返回缺失/不可读证据而不是编造哈希 */
+export function collectArtifactEvidence(artifacts, workspaceRoot) {
+  const evidence = [];
+  const failures = [];
+  for (const artifact of artifacts ?? []) {
+    const resolvedPath = resolveArtifactPath(artifact, workspaceRoot);
+    try {
+      if (!existsSync(resolvedPath)) { failures.push({ path: artifact, code: 'RESULT_INCOMPLETE', message: `产物不存在：${artifact}` }); continue; }
+      const st = statSync(resolvedPath);
+      if (!st.isFile()) { failures.push({ path: artifact, code: 'RESULT_ARTIFACT_UNREADABLE', message: `产物不是普通文件：${artifact}` }); continue; }
+      const sha256 = createHash('sha256').update(readFileSync(resolvedPath)).digest('hex');
+      evidence.push({ path: artifact, resolvedPath, size: st.size, sha256 });
+    } catch (e) {
+      failures.push({ path: artifact, code: 'RESULT_ARTIFACT_UNREADABLE', message: `产物不可读：${artifact}（${e?.message ?? e}）` });
+    }
+  }
+  return { ok: failures.length === 0, artifacts: evidence, failures };
+}
+
+/** 重新核对 ResultEnvelope 的归属与产物哈希，防止接收后被替换或串到别的子任务 */
+export function verifyResultEnvelope(envelope, expected, workspaceRoot) {
+  if (!envelope || typeof envelope !== 'object') {
+    return { ok: false, error: { code: 'RESULT_ENVELOPE_MISSING', message: '缺少 ResultEnvelope，需人工处理' } };
+  }
+  const bindings = [['taskId', expected.taskId], ['subtaskId', expected.subtaskId], ['assigneeId', expected.assigneeId]];
+  for (const [key, want] of bindings) {
+    if (want != null && envelope[key] !== want) {
+      return { ok: false, error: { code: 'RESULT_OWNERSHIP_MISMATCH', message: `结果归属校验失败：${key} 期望 ${want}，实际 ${envelope[key] ?? '(空)'}`, field: key } };
+    }
+  }
+  if (expected.attemptId != null && envelope.attemptId !== expected.attemptId) {
+    return { ok: false, error: { code: 'RESULT_OWNERSHIP_MISMATCH', message: `结果归属校验失败：attemptId 期望 ${expected.attemptId}，实际 ${envelope.attemptId ?? '(空)'}`, field: 'attemptId' } };
+  }
+  const artifacts = Array.isArray(envelope.artifacts) ? envelope.artifacts : [];
+  for (const a of artifacts) {
+    const resolvedPath = resolveArtifactPath(String(a.path ?? ''), workspaceRoot);
+    if (!a.path || !existsSync(resolvedPath)) {
+      return { ok: false, error: { code: 'RESULT_INCOMPLETE', message: `产物缺失：${a.path ?? '(空)'}`, missing: [a.path] } };
+    }
+    try {
+      const st = statSync(resolvedPath);
+      if (!st.isFile()) return { ok: false, error: { code: 'RESULT_ARTIFACT_UNREADABLE', message: `产物不是普通文件：${a.path}` } };
+      const actual = createHash('sha256').update(readFileSync(resolvedPath)).digest('hex');
+      if (actual !== a.sha256) {
+        return { ok: false, error: { code: 'RESULT_HASH_MISMATCH', message: `产物哈希不一致：${a.path}`, path: a.path, expected: a.sha256, actual } };
+      }
+    } catch (e) {
+      return { ok: false, error: { code: 'RESULT_ARTIFACT_UNREADABLE', message: `产物不可读：${a.path}（${e?.message ?? e}）` } };
+    }
+  }
+  return { ok: true };
+}
+
 export class SubtaskManager {
   constructor(opts = {}) {
     if (!opts.path) throw new Error('SubtaskManager 需要 path');
@@ -177,7 +241,21 @@ export class SubtaskManager {
     try {
       const dir = dirname(this.auditPath);
       if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), scope: 'dynamic-subtask', ...event }) + '\n', 'utf8');
+      const sid = event.subtaskId ?? event.newSubtaskId ?? event.oldSubtaskId ?? null;
+      const s = sid ? this.subtasks.get(String(sid)) : null;
+      const oldSub = event.oldSubtaskId ? this.subtasks.get(String(event.oldSubtaskId)) : null;
+      const parentTaskId = event.parentTaskId ?? s?.parentTaskId ?? oldSub?.parentTaskId ?? null;
+      const fields = {
+        scope: 'dynamic-subtask',
+        ...event,
+        parentTaskId,
+        taskId: event.taskId ?? parentTaskId ?? null,
+        traceId: event.traceId ?? parentTaskId ?? null,
+        actor: event.actor ?? event.by ?? 'system',
+        aggregateType: event.aggregateType ?? 'dynamic_subtask',
+        aggregateId: event.aggregateId ?? sid ?? event.formationId ?? null,
+      };
+      appendFileSync(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? 'subtask.event', fields)) + '\n', 'utf8');
     } catch { /* ignore */ }
   }
 
@@ -318,6 +396,7 @@ export class SubtaskManager {
         title: `动态子任务：${objective.slice(0, 60)}`,
         prompt,
         context: JSON.stringify(minimalContext),
+        traceId: formation.parentTaskId,
         timeoutMs,
         permissionSnapshot,
       });
@@ -325,6 +404,7 @@ export class SubtaskManager {
       throw new SubtaskError(`子任务派发失败：${e?.message ?? e}`, { status: e?.status ?? 502, code: e?.code ?? 'SUBTASK_DISPATCH_FAILED', field: 'subtask' });
     }
     const engineTaskId = res.task?.taskId ?? null;
+    const engineAttemptId = res.task?.currentAttemptId ?? null;
     const subtask = {
       subtaskId,
       parentTaskId: formation.parentTaskId,
@@ -339,6 +419,7 @@ export class SubtaskManager {
       status: SUBTASK_STATUS.DISPATCHED,
       idempotencyKey,
       engineTaskId,
+      engineAttemptId,
       attempts: 1,
       reworkOf: input.reworkOf ?? null,
       createdAt: atIso,
@@ -348,6 +429,7 @@ export class SubtaskManager {
       deadline: new Date(deadlineMs).toISOString(),
       resultRef: null,
       result: null,
+      resultEnvelope: null,
       verification: null,
       error: null,
       history: [{ at: atIso, from: null, to: SUBTASK_STATUS.DISPATCHED, by: 'system', note: `engineTaskId=${engineTaskId}` }],
@@ -365,7 +447,9 @@ export class SubtaskManager {
     s.updatedAt = at;
     if (IN_FLIGHT.has(to) && !s.startedAt) s.startedAt = at;
     if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.REWORKED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(to)) s.finishedAt = at;
-    if (error !== undefined) s.error = error;
+    if (error !== undefined) s.error = error && typeof error === 'object' && error.code && error.retryable === undefined
+      ? { ...error, retryable: RETRYABLE_ERROR_CODES.has(String(error.code)) }
+      : error;
     s.history = s.history ?? [];
     s.history.push({ at, from, to, by: str(by, 120), note: note ? str(note, 300) : null });
     this.#persist();
@@ -384,6 +468,15 @@ export class SubtaskManager {
     if (!task) {
       if (IN_FLIGHT.has(s.status)) this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: 'system', note: 'engine task missing after restart', error: { code: 'ENGINE_TASK_MISSING', message: '服务重启后找不到对应引擎任务，需人工处理' } });
       return clone(s);
+    }
+    if (task.taskId !== s.engineTaskId) {
+      return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: 'system', note: 'engine task ownership mismatch', error: { code: 'RESULT_OWNERSHIP_MISMATCH', message: `引擎任务归属不匹配：期望 ${s.engineTaskId}，实际 ${task.taskId}` } });
+    }
+    const latestAttemptId = task.result?.attemptId ?? task.currentAttemptId ?? s.engineAttemptId ?? null;
+    if (latestAttemptId && latestAttemptId !== s.engineAttemptId) {
+      s.engineAttemptId = latestAttemptId;
+      s.updatedAt = nowIso();
+      this.#persist();
     }
     if (task.status === 'queued' || task.status === 'waiting_approval') {
       if (s.status !== SUBTASK_STATUS.DISPATCHED) this.#transition(s, SUBTASK_STATUS.DISPATCHED, { by: 'engine', note: `engine=${task.status}` });
@@ -412,15 +505,38 @@ export class SubtaskManager {
       }
       this.#recordFormatEvidence(s.engineTaskId, true);
       const artifacts = parsed.parsed.artifacts ?? [];
-      const missing = checkArtifactsExist(artifacts, this.workspaceRoot);
-      if (missing.length) {
-        return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: 'system', note: 'artifact missing', error: { code: 'RESULT_INCOMPLETE', message: `产物不存在：${missing.join(', ')}`, missing } });
+      const evidence = collectArtifactEvidence(artifacts, this.workspaceRoot);
+      if (!evidence.ok) {
+        const first = evidence.failures[0] ?? { code: 'RESULT_INCOMPLETE', message: '产物缺失' };
+        return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, {
+          by: 'system', note: 'artifact missing or unreadable',
+          error: { code: first.code, message: first.message, missing: evidence.failures.filter((f) => f.code === 'RESULT_INCOMPLETE').map((f) => f.path), failures: evidence.failures },
+        });
       }
+      const attemptId = task.result?.attemptId ?? task.currentAttemptId ?? s.engineAttemptId ?? null;
+      if (attemptId && attemptId !== s.engineAttemptId) {
+        s.engineAttemptId = attemptId;
+        s.updatedAt = nowIso();
+      }
+      const resultEnvelope = {
+        schemaVersion: 1,
+        taskId: s.engineTaskId,
+        subtaskId: s.subtaskId,
+        attemptId,
+        assigneeId: s.assigneeId,
+        status: parsed.parsed.status,
+        summary: parsed.parsed.summary,
+        structuredResult: clone(parsed.parsed),
+        artifacts: evidence.artifacts,
+        evidence: parsed.parsed.evidence != null ? clone(parsed.parsed.evidence) : null,
+        generatedAt: nowIso(),
+      };
       s.result = parsed.parsed;
-      s.resultRef = JSON.stringify({ engineTaskId: s.engineTaskId, summary: parsed.parsed.summary.slice(0, 300), artifacts: parsed.parsed.artifacts });
+      s.resultEnvelope = resultEnvelope;
+      s.resultRef = JSON.stringify({ engineTaskId: s.engineTaskId, attemptId, summary: parsed.parsed.summary.slice(0, 300), artifacts: evidence.artifacts });
       s.updatedAt = nowIso();
       this.#persist();
-      this.#audit({ action: 'subtask.result', subtaskId: s.subtaskId, formationId: s.formationId, engineTaskId: s.engineTaskId, resultStatus: parsed.parsed.status, artifacts: parsed.parsed.artifacts });
+      this.#audit({ action: 'subtask.result', subtaskId: s.subtaskId, formationId: s.formationId, engineTaskId: s.engineTaskId, attemptId, resultStatus: parsed.parsed.status, artifacts: evidence.artifacts });
       if (parsed.parsed.status === 'FAILED') {
         return this.#transition(s, SUBTASK_STATUS.FAILED, { by: 'member', note: 'member reported FAILED', error: { code: 'MEMBER_REPORTED_FAILED', message: parsed.parsed.summary } });
       }
@@ -441,6 +557,15 @@ export class SubtaskManager {
     if (verifier === s.assigneeId) throw new SubtaskError('子任务执行者不能验证自己的结果', { status: 403, code: 'SELF_VERIFY_FORBIDDEN', field: 'by' });
     if (s.status !== SUBTASK_STATUS.RESULT_RECEIVED) {
       throw new SubtaskError(`只有 RESULT_RECEIVED 状态可验证（当前 ${s.status}）`, { status: 409, code: 'SUBTASK_NOT_VERIFIABLE', field: 'subtaskId' });
+    }
+    // P4-07：验收前再次机器校验结果归属与产物哈希；失败进入 NEEDS_ATTENTION，不能放行成 VERIFIED
+    const integrity = verifyResultEnvelope(s.resultEnvelope, {
+      taskId: s.engineTaskId, subtaskId: s.subtaskId, attemptId: s.engineAttemptId, assigneeId: s.assigneeId,
+    }, this.workspaceRoot);
+    if (!integrity.ok) {
+      const err = integrity.error;
+      this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: 'system', note: 'result envelope integrity failed', error: err });
+      throw new SubtaskError(err.message, { status: 409, code: err.code, field: err.field ?? 'resultEnvelope', details: err });
     }
     const at = nowIso();
     s.verification = { by: verifier, accepted: Boolean(accepted), reason: reason ? str(reason, 300) : null, evidence: evidence != null ? clone(evidence) : null, at };
@@ -506,6 +631,8 @@ export class SubtaskManager {
       if (!IN_FLIGHT.has(s.status)) continue;
       if (inFlight === 'wait') { affected.push({ subtaskId: s.subtaskId, action: 'wait' }); continue; }
       if (s.engineTaskId) { try { this.engine.cancel(s.engineTaskId, { by, note: reason }); } catch { /* 可能已终态 */ } }
+      // P2-09：立即把在途子任务落入终态 CANCELLED，不等下一次 tick，避免父任务取消后仍留活动子任务。
+      this.#transition(s, SUBTASK_STATUS.CANCELLED, { by, note: reason, error: { code: 'CANCELLED', message: reason } });
       affected.push({ subtaskId: s.subtaskId, action: 'cancel' });
     }
     return affected;
@@ -543,9 +670,16 @@ export class SubtaskManager {
   markInterruptedNeedsAttention({ by = 'system' } = {}) {
     const marked = [];
     for (const s of this.subtasks.values()) {
-      if (IN_FLIGHT.has(s.status)) {
-        marked.push(this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by, note: 'service restart recovery: in-flight subtask needs attention', error: { code: 'NEEDS_ATTENTION', message: '服务重启时子任务仍在途，无法确认结果，已标记人工处理' } }));
+      if (!IN_FLIGHT.has(s.status)) continue;
+      let task = null;
+      try { task = s.engineTaskId ? this.engine.get(s.engineTaskId) : null; } catch { task = null; }
+      // P4-10：queued / waiting_approval 的引擎任务仍会被 TaskEngine 恢复调度，子任务保持 DISPATCHED，不误标人工
+      if (task && ['queued', 'waiting_approval'].includes(task.status)) continue;
+      // 已成功的引擎任务直接补同步结果，避免把可对账的成功结果标成人工
+      if (task && task.status === 'succeeded') {
+        try { marked.push(this.syncFromEngine(s.subtaskId)); continue; } catch { /* 落到人工处理 */ }
       }
+      marked.push(this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by, note: 'service restart recovery: in-flight subtask needs attention', error: { code: 'NEEDS_ATTENTION', message: '服务重启时子任务仍在途，无法确认结果，已标记人工处理' } }));
     }
     return marked;
   }

@@ -79,7 +79,31 @@
   .sec-gap { margin-top: 16px; }
   .snap-card { cursor: pointer; }
   .snap-card:hover { border-color: var(--accent); }
-</style>
+
+   { cursor: grab; user-select: none; color: var(--muted); font-size: 14px; padding: 0 3px; }
+  .drag-handle:active { cursor: grabbing; }
+  .slot-card.dragover { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(88,166,255,.35) inset; }
+  .slot-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .slot-order { display: inline-flex; gap: 2px; }
+  .slot-perms { margin-top: 6px; }
+  .perm-chip { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(63,185,80,.12); border: 1px solid rgba(63,185,80,.3); color: var(--ok); }
+  .perm-chip.off { background: transparent; border-color: var(--line); color: var(--muted); }
+  .perm-warn { color: var(--warn); font-size: 12px; margin-top: 6px; }
+  .recommend-box { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px 14px; }
+  .rec-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .rec-slot { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
+  .rec-slot:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+  .rec-cand { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 6px; background: var(--panel2); }
+  .rec-reasons { margin: 4px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; }
+  .rec-excluded { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px; width: 100%; }
+  .perm-opt { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); font-size: 12px; }
+  .perm-opt small { display: block; color: var(--muted); margin-top: 2px; font-size: 11px; line-height: 1.35; }
+  .cap-picks { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+  .cap-pick { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 1px 8px; font-size: 11px; }
+  .cap-pick.on { color: var(--text); border-color: var(--accent); }
+
+  </style>
 </head>
 <body>
 <header class="topbar">
@@ -114,12 +138,21 @@
         <h2 id="editor-title" style="margin:0">编辑编队</h2>
         <span id="editor-version" class="badge"></span>
         <span id="editor-status" class="badge"></span>
+        <span id="editor-origin" class="badge accent hidden">智能草稿</span>
+        <span id="editor-dirty" class="badge warn hidden">● 有未保存修改</span>
       </div>
       <div class="row sec-gap">
         <div class="grow"><label class="fld">编队名称</label><input type="text" id="ed-name" placeholder="例如：开发队 / 调研队" oninput="onTeamMeta()"></div>
         <div class="grow" style="flex:2 1 320px"><label class="fld">说明（可选）</label><input type="text" id="ed-desc" placeholder="这个编队适合什么任务" oninput="onTeamMeta()"></div>
         <label class="small muted" style="margin-top:18px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="ed-multi" onchange="onTeamMeta()"> 允许同一成员兼任多个职位槽</label>
       </div>
+
+      <div class="row sec-gap" id="smart-toolbar">
+        <label class="small muted" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="ed-smart" checked onchange="setSmartEnabled(this.checked)"> 启用智能配队推荐</label>
+        <button class="btn" id="btn-recommend" onclick="requestRecommendations()">✨ 生成配队推荐</button>
+        <span id="recommend-hint" class="muted small">只生成候选与理由；接受后才填入草稿，不自动覆盖、不自动派发</span>
+      </div>
+      <div id="editor-recommend" class="recommend-box hidden"></div>
 
       <div class="editor-grid">
         <aside class="col-box">
@@ -186,10 +219,11 @@
       <label class="fld">什么时候用（必填）</label><textarea id="rf-when"></textarea>
       <label class="fld">什么时候不用</label><textarea id="rf-notwhen"></textarea>
       <div class="row">
-        <div class="grow"><label class="fld">必需能力（逗号分隔，如 analysis, file-read）</label><input type="text" id="rf-caps"></div>
+        <div class="grow"><label class="fld">必需能力（可点下方规范能力，或逗号分隔自定义 tag）</label><input type="text" id="rf-caps" placeholder="analysis, file-read"><div id="rf-cap-picks" class="cap-picks"></div></div>
         <div class="grow"><label class="fld">禁止行为（逗号分隔）</label><input type="text" id="rf-forbid"></div>
       </div>
-      <div class="row sec-gap" id="rf-perms"></div>
+      <div class="sec-gap" id="rf-perms"></div>
+      <div id="rf-perm-hint" class="small muted" style="margin-top:6px"></div>
       <div class="row sec-gap">
         <button class="btn primary" onclick="saveRole()">保存职位</button>
         <button class="btn" onclick="document.getElementById('role-form').classList.add('hidden')">取消</button>
@@ -283,11 +317,43 @@
 <script>
 const S = {
   roles: [], agents: [], teams: [], snapshots: [],
+  rolesMeta: {
+    capabilities: ['analysis', 'planning', 'file-read', 'file-write', 'local-exec', 'code-review', 'testing', 'document-writing'],
+    permissionKeys: ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto'],
+    permissionLabels: {
+      canWriteFiles: '可写文件', canRunCommands: '可执行命令', canCallAgents: '可调用成员',
+      canReviewOthers: '可审查他人', canApprove: '可审批', hasVeto: '有否决权',
+    },
+    permissionDescriptions: {
+      canWriteFiles: '允许修改/产出文件', canRunCommands: '允许执行本地命令', canCallAgents: '允许继续调用成员或发起求助',
+      canReviewOthers: '允许审查/验收他人产物', canApprove: '允许通过审批闸门', hasVeto: '允许否决交付结论',
+    },
+  },
   view: 'center',
   editing: null,       // 当前编辑的编队副本
   selectedSlotId: null,
   editingRoleId: null,
+  dirty: false,           // 未保存标记（切换视图必须保留）
+  smartEnabled: true,     // 智能推荐独立开关，关闭后手动配队完全可用
+  recommendation: null,
+  recommendBusy: false,
 };
+
+const PERM_KEYS = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto'];
+const CAP_OPTIONS = ['analysis', 'planning', 'file-read', 'file-write', 'local-exec', 'code-review', 'testing', 'document-writing'];
+function permKeys() { return (S.rolesMeta && S.rolesMeta.permissionKeys) || PERM_KEYS; }
+function permLabel(k) { return (S.rolesMeta && S.rolesMeta.permissionLabels && S.rolesMeta.permissionLabels[k]) || k; }
+function permDesc(k) { return (S.rolesMeta && S.rolesMeta.permissionDescriptions && S.rolesMeta.permissionDescriptions[k]) || ''; }
+function capOptions() { return (S.rolesMeta && S.rolesMeta.capabilities) || CAP_OPTIONS; }
+function applyRolesMeta(meta) {
+  if (!meta || typeof meta !== 'object') return;
+  S.rolesMeta = {
+    capabilities: Array.isArray(meta.capabilities) ? meta.capabilities : CAP_OPTIONS,
+    permissionKeys: Array.isArray(meta.permissionKeys) ? meta.permissionKeys : PERM_KEYS,
+    permissionLabels: { ...(S.rolesMeta.permissionLabels || {}), ...(meta.permissionLabels || {}) },
+    permissionDescriptions: { ...(S.rolesMeta.permissionDescriptions || {}), ...(meta.permissionDescriptions || {}) },
+  };
+}
 
 function esc(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -342,6 +408,7 @@ async function loadCore() {
     ]);
     S.agents = ag.agents || [];
     S.roles = rl.roles || [];
+    applyRolesMeta(rl.meta);
     S.teams = tm.teams || [];
     document.getElementById('health').textContent = '成员 ' + S.agents.length + ' · 职位 ' + S.roles.length + ' · 编队 ' + S.teams.length + ' · 探活 ' + (ag.probedAt || '').slice(11, 19);
   } catch (e) {
@@ -383,6 +450,7 @@ function renderTeamList() {
     return `<div class="card">
       <div class="row"><strong>${esc(t.name)}</strong>
         <span class="badge ${t.status === 'template' ? 'accent' : ''}">${t.status === 'template' ? '长期模板' : '草稿'}</span>
+        ${t.origin === 'smart' ? '<span class="badge accent" title="由智能推荐填入的可编辑草稿，仍走同一 Team 模型与保存 API">智能草稿</span>' : ''}
         <span class="badge">v${esc(t.version)}</span></div>
       <div class="muted small" style="margin:6px 0">${esc(t.description || '（无说明）')}</div>
       <div class="chips">${slots || '<span class="muted small">暂无职位槽</span>'}</div>
@@ -401,14 +469,42 @@ function agentStatusShort(a) {
 }
 
 /* ---------------- 编辑器 ---------------- */
+function markDirty() {
+  if (!S.editing) return;
+  S.dirty = true;
+  renderEditorHeader();
+}
+function renderEditorHeader() {
+  const e = S.editing;
+  if (!e) return;
+  document.getElementById('editor-title').textContent = e._isNew ? '新建编队' : ('编辑编队：' + (e.name || e.id));
+  document.getElementById('editor-version').textContent = e._isNew ? '未保存' : 'v' + e.version;
+  const st = document.getElementById('editor-status');
+  st.textContent = e.status === 'template' ? '长期模板' : '草稿';
+  st.className = 'badge ' + (e.status === 'template' ? 'accent' : '');
+  const originEl = document.getElementById('editor-origin');
+  const smartOrigin = e.origin === 'smart';
+  originEl.classList.toggle('hidden', !smartOrigin);
+  originEl.title = '由智能推荐填入的可编辑草稿（仍走同一保存 API）';
+  const dirtyEl = document.getElementById('editor-dirty');
+  dirtyEl.classList.toggle('hidden', !S.dirty);
+  dirtyEl.setAttribute('aria-hidden', String(!S.dirty));
+}
+function invalidateRecommendations() {
+  if (!S.recommendation) return;
+  S.recommendation = null;
+  renderRecommendations();
+}
 function newTeam() {
   S.editing = {
-    id: '', name: '', description: '', status: 'draft', version: 0,
+    id: '', name: '', description: '', status: 'draft', origin: 'manual', version: 0,
     rules: { allowMultiPosition: false },
     slots: [{ slotId: 'slot-captain', roleId: 'captain', memberId: null, isCaptain: true, title: null }],
   };
   S.selectedSlotId = 'slot-captain';
   S.editing._isNew = true;
+  S.dirty = true;
+  S.recommendation = null;
   enterEditor();
 }
 function openEditor(id) {
@@ -416,27 +512,43 @@ function openEditor(id) {
   if (!t) { toast('编队不存在：' + id, true); return; }
   S.editing = JSON.parse(JSON.stringify(t));
   S.editing._isNew = false;
+  if (!S.editing.origin) S.editing.origin = 'manual';
   S.selectedSlotId = (t.slots && t.slots[0] && t.slots[0].slotId) || null;
+  S.dirty = false;
+  S.recommendation = null;
   enterEditor();
 }
 function enterEditor() {
   document.getElementById('center-list').classList.add('hidden');
   document.getElementById('center-editor').classList.remove('hidden');
   document.querySelector('.actions-bar').style.display = 'flex';
+  const vbox = document.getElementById('editor-validation');
+  if (vbox) vbox.innerHTML = ''; // 切换/新建编队时清掉上一条编队的校验结果，避免误导
   renderEditor();
 }
 function backToList() {
   S.editing = null;
+  S.dirty = false;
+  S.recommendation = null;
   document.getElementById('center-editor').classList.add('hidden');
   document.getElementById('center-list').classList.remove('hidden');
   document.querySelector('.actions-bar').style.display = 'none';
   renderTeamList();
 }
+function syncTeamMeta() {
+  if (!S.editing) return;
+  const nameEl = document.getElementById('ed-name');
+  const descEl = document.getElementById('ed-desc');
+  const multiEl = document.getElementById('ed-multi');
+  if (nameEl) S.editing.name = nameEl.value;
+  if (descEl) S.editing.description = descEl.value;
+  if (multiEl) S.editing.rules = { allowMultiPosition: multiEl.checked };
+}
 function onTeamMeta() {
   if (!S.editing) return;
-  S.editing.name = document.getElementById('ed-name').value;
-  S.editing.description = document.getElementById('ed-desc').value;
-  S.editing.rules = { allowMultiPosition: document.getElementById('ed-multi').checked };
+  syncTeamMeta();
+  markDirty();
+  renderEditorHeader();
 }
 function renderEditor() {
   if (!S.editing) return;
@@ -444,14 +556,12 @@ function renderEditor() {
   document.getElementById('ed-name').value = e.name || '';
   document.getElementById('ed-desc').value = e.description || '';
   document.getElementById('ed-multi').checked = Boolean(e.rules && e.rules.allowMultiPosition);
-  document.getElementById('editor-title').textContent = e._isNew ? '新建编队' : ('编辑编队：' + (e.name || e.id));
-  document.getElementById('editor-version').textContent = e._isNew ? '未保存' : 'v' + e.version;
-  const st = document.getElementById('editor-status');
-  st.textContent = e.status === 'template' ? '长期模板' : '草稿';
-  st.className = 'badge ' + (e.status === 'template' ? 'accent' : '');
+  renderEditorHeader();
+  renderSmartToolbar();
   renderEditorMembers();
   renderEditorSlots();
   renderRoleDetail();
+  renderRecommendations();
 }
 function renderEditorMembers() {
   const q = (document.getElementById('member-search').value || '').trim().toLowerCase();
@@ -478,11 +588,30 @@ function dragMember(ev, memberId) {
   ev.dataTransfer.setData('text/plain', 'member:' + memberId);
   ev.dataTransfer.effectAllowed = 'copy';
 }
+function dragSlot(ev, slotId) {
+  ev.stopPropagation();
+  ev.dataTransfer.setData('text/plain', 'slot:' + slotId);
+  ev.dataTransfer.effectAllowed = 'move';
+}
+function slotPermSummaryHtml(role) {
+  if (!role) return '';
+  const perms = role.permissions || {};
+  const granted = permKeys().filter((k) => perms[k]);
+  if (!granted.length) return '<div class="chips slot-perms"><span class="perm-chip off">无特殊权限</span></div>';
+  const html = granted.map((k) => {
+    const risky = k === 'canReviewOthers' && !role.preset && (perms.canWriteFiles || perms.canRunCommands);
+    return `<span class="chip perm-chip${risky ? ' warn' : ''}" title="${esc(permDesc(k))}">${esc(permLabel(k))}</span>`;
+  }).join('');
+  return `<div class="chips slot-perms">${html}</div>`;
+}
 function renderEditorSlots() {
   const e = S.editing;
   const box = document.getElementById('editor-slots');
+  const addSelect = document.getElementById('add-role-select');
+  const prevAdd = addSelect ? addSelect.value : '';
   const roleOptions = (selected) => S.roles.map((r) => `<option value="${esc(r.id)}" ${r.id === selected ? 'selected' : ''}>${esc(r.name)}${r.preset ? '' : '（自定义）'}</option>`).join('');
-  box.innerHTML = (e.slots || []).map((s) => {
+  const slotCount = (e.slots || []).length;
+  box.innerHTML = (e.slots || []).map((s, idx) => {
     const agent = s.memberId ? agentById(s.memberId) : null;
     const role = roleById(s.roleId);
     const memberOptions = '<option value="">— 空槽（待定） —</option>' + S.agents.map((a) => {
@@ -492,14 +621,19 @@ function renderEditorSlots() {
     const offlineWarn = agent && agent.status !== 'connected' && agent.status !== 'available' && agent.status !== 'busy'
       ? `<span class="badge err">离线：${esc(agent.healthDetail || agent.statusLabel || agent.status)}</span>` : '';
     return `<div class="slot-card ${S.selectedSlotId === s.slotId ? 'selected' : ''} ${s.isCaptain ? 'captain' : ''}"
-        id="slot-${esc(s.slotId)}" onclick="selectSlot('${esc(s.slotId)}')"
+        id="slot-${esc(s.slotId)}" tabindex="0" onclick="selectSlot('${esc(s.slotId)}')" onkeydown="slotKeydown(event,'${esc(s.slotId)}')"
         ondragover="slotDragOver(event,'${esc(s.slotId)}')" ondragleave="slotDragLeave(event,'${esc(s.slotId)}')" ondrop="slotDrop(event,'${esc(s.slotId)}')">
       <div class="slot-head">
+        <span class="drag-handle" draggable="true" title="拖拽排序：拖到槽位上/下半区即插到它前面/后面" onclick="event.stopPropagation()" ondragstart="dragSlot(event,'${esc(s.slotId)}')">⠿</span>
         <span class="badge ${s.isCaptain ? 'warn' : ''}">${s.isCaptain ? '★ 队长' : '职位槽'}</span>
         <select style="max-width:190px" onclick="event.stopPropagation()" onchange="changeSlotRole('${esc(s.slotId)}', this.value)">${roleOptions(s.roleId)}</select>
         ${agent ? `<span class="badge ${statusBadgeClass(agent.status)}">${esc(agent.name)}</span>` : '<span class="badge">未指派</span>'}
         ${offlineWarn}
         <span class="grow"></span>
+        <span class="slot-order">
+          <button class="btn small" title="上移（Alt+↑）" aria-label="上移职位槽" onclick="event.stopPropagation(); moveSlot('${esc(s.slotId)}', -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
+          <button class="btn small" title="下移（Alt+↓）" aria-label="下移职位槽" onclick="event.stopPropagation(); moveSlot('${esc(s.slotId)}', 1)" ${idx === slotCount - 1 ? 'disabled' : ''}>↓</button>
+        </span>
         <button class="btn small" onclick="event.stopPropagation(); makeCaptain('${esc(s.slotId)}')" ${s.isCaptain ? 'disabled' : ''}>设为队长</button>
         <button class="btn small danger" onclick="event.stopPropagation(); removeSlot('${esc(s.slotId)}')">移除</button>
       </div>
@@ -509,9 +643,13 @@ function renderEditorSlots() {
         <div><label class="fld">自定义称呼（可选）</label>
           <input type="text" value="${esc(s.title || '')}" placeholder="${esc(role ? role.name : '')}" oninput="setSlotTitle('${esc(s.slotId)}', this.value)"></div>
       </div>
+      ${slotPermSummaryHtml(role)}
     </div>`;
   }).join('') || '<div class="muted small">还没有职位槽，从下方选择职位后点「添加职位槽」。</div>';
-  document.getElementById('add-role-select').innerHTML = S.roles.map((r) => `<option value="${esc(r.id)}">${esc(r.id === 'captain' ? '队长' : '')}${esc(r.name)}（${esc(r.id)}）</option>`).join('');
+  if (addSelect) {
+    addSelect.innerHTML = S.roles.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}（${esc(r.id)}）</option>`).join('');
+    if (prevAdd && S.roles.some((r) => r.id === prevAdd)) addSelect.value = prevAdd;
+  }
 }
 function selectSlot(slotId) {
   S.selectedSlotId = slotId;
@@ -522,33 +660,75 @@ function slotById(slotId) { return (S.editing?.slots || []).find((s) => s.slotId
 function changeSlotRole(slotId, roleId) {
   const s = slotById(slotId); if (!s) return;
   s.roleId = roleId;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function setSlotMember(slotId, memberId) {
   const s = slotById(slotId); if (!s) return;
   s.memberId = memberId || null;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function setSlotTitle(slotId, title) {
   const s = slotById(slotId); if (!s) return;
   s.title = title || null;
+  markDirty();
+}
+function moveSlot(slotId, delta) {
+  if (!S.editing) return;
+  const slots = S.editing.slots || [];
+  const from = slots.findIndex((s) => s.slotId === slotId);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= slots.length) return;
+  const [moved] = slots.splice(from, 1);
+  slots.splice(to, 0, moved);
+  markDirty(); invalidateRecommendations();
+  renderEditorSlots(); renderRoleDetail();
+  requestAnimationFrame(() => { const el = document.getElementById('slot-' + slotId); if (el) el.focus(); });
+}
+function moveSlotBefore(draggedSlotId, targetSlotId, insertAfter = false) {
+  if (!S.editing || draggedSlotId === targetSlotId) return;
+  const slots = S.editing.slots || [];
+  const from = slots.findIndex((s) => s.slotId === draggedSlotId);
+  if (from < 0) return;
+  const [moved] = slots.splice(from, 1);
+  let targetIdx = slots.findIndex((s) => s.slotId === targetSlotId);
+  if (targetIdx < 0) { slots.splice(from, 0, moved); return; }
+  if (insertAfter) targetIdx += 1;
+  slots.splice(targetIdx, 0, moved);
+  markDirty(); invalidateRecommendations();
+  renderEditorSlots(); renderRoleDetail();
+}
+function slotKeydown(ev, slotId) {
+  if (!ev.altKey) return;
+  if (ev.key === 'ArrowUp') { ev.preventDefault(); moveSlot(slotId, -1); }
+  else if (ev.key === 'ArrowDown') { ev.preventDefault(); moveSlot(slotId, 1); }
 }
 function makeCaptain(slotId) {
   if (!S.editing) return;
+  const wasDirty = S.dirty;
   for (const s of S.editing.slots) s.isCaptain = (s.slotId === slotId);
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
-  if (!S.editing._isNew && S.editing.id) {
+  // 已有已保存编队且当前无未保存改动时保持旧行为：立即调 captain 路由生成新版本；
+  // 若当前已有未保存改动，则只改本地草稿，避免覆盖其他未保存输入（保存时一起落盘）。
+  if (!S.editing._isNew && S.editing.id && !wasDirty) {
     api('POST', '/api/formation/teams/captain', { teamId: S.editing.id, slotId }).then((r) => {
       S.editing = JSON.parse(JSON.stringify(r.team)); S.editing._isNew = false;
+      if (!S.editing.origin) S.editing.origin = 'manual';
+      S.dirty = false;
       return loadCore();
     }).then(() => { toast('队长已更换并生成新版本'); renderEditor(); })
       .catch((e) => toast('更换队长失败：' + e.message, true));
+  } else if (!S.editing._isNew && S.editing.id) {
+    toast('已设为队长（随当前草稿一起保存）');
   }
 }
 function removeSlot(slotId) {
   if (!S.editing) return;
   S.editing.slots = S.editing.slots.filter((s) => s.slotId !== slotId);
   if (S.selectedSlotId === slotId) S.selectedSlotId = (S.editing.slots[0] && S.editing.slots[0].slotId) || null;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function addSlot() {
@@ -560,6 +740,7 @@ function addSlot() {
   const slotId = 'slot-' + n;
   S.editing.slots.push({ slotId, roleId, memberId: null, isCaptain: false, title: null });
   S.selectedSlotId = slotId;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function slotDragOver(ev, slotId) {
@@ -576,6 +757,18 @@ function slotDrop(ev, slotId) {
   const el = document.getElementById('slot-' + slotId);
   if (el) el.classList.remove('dragover');
   const data = ev.dataTransfer.getData('text/plain') || '';
+  if (data.startsWith('slot:')) {
+    const draggedSlotId = data.slice(5);
+    // 按落点位于目标槽中线之上/之下决定插到前面还是后面，保证可以拖到末尾
+    let insertAfter = false;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      insertAfter = Number.isFinite(ev.clientY) && ev.clientY > rect.top + rect.height / 2;
+    }
+    moveSlotBefore(draggedSlotId, slotId, insertAfter);
+    toast(`已调整职位槽顺序（插到目标${insertAfter ? '之后' : '之前'}，未保存）`);
+    return;
+  }
   if (!data.startsWith('member:')) return;
   const memberId = data.slice(7);
   if (!agentById(memberId)) { toast('未知成员：' + memberId, true); return; }
@@ -589,8 +782,9 @@ function renderRoleDetail() {
   const role = roleById(slot.roleId);
   if (!role) { box.innerHTML = '<div class="muted small">未知职位：' + esc(slot.roleId) + '</div>'; return; }
   const perms = role.permissions || {};
-  const permNames = { canWriteFiles: '可写文件', canRunCommands: '可执行命令', canCallAgents: '可调用成员', canReviewOthers: '可审查他人', canApprove: '可审批', hasVeto: '有否决权' };
-  const permHtml = Object.entries(permNames).map(([k, label]) => `<span class="badge ${perms[k] ? 'ok' : ''}">${perms[k] ? '✓' : '✗'} ${label}</span>`).join(' ');
+  const permHtml = permKeys().map((k) => `<span class="badge ${perms[k] ? 'ok' : ''}" title="${esc(permDesc(k))}">${perms[k] ? '✓' : '✗'} ${esc(permLabel(k))}</span>`).join(' ');
+  const permWarn = !role.preset && isRoleReviewer(role) && isRoleExecutor(role)
+    ? `<div class="perm-warn" data-code="ROLE_PERMISSION_CONFLICT">⚠ 该自定义职位同时具备执行与审查权限，分派到编队时会被校验拦截（ROLE_PERMISSION_CONFLICT，防止改名称绕过自审）；请拆分为执行、审查两个职位。</div>` : '';
   const agent = slot.memberId ? agentById(slot.memberId) : null;
   // 与 formation-validator 的 CAPABILITY_SYNONYMS 保持一致：同义能力可满足职位必需能力
   const CAP_SYNONYMS = { 'file-read': ['file-write'], 'analysis': ['planning', 'doc-gen'], 'document-writing': ['doc-gen', 'writing'] };
@@ -604,7 +798,7 @@ function renderRoleDetail() {
     <h3 style="margin-top:10px">什么时候用</h3><div class="small">${esc(role.whenToUse || '（无）')}</div>
     <h3 style="margin-top:10px">什么时候不用</h3><div class="small">${esc(role.whenNotToUse || '（无）')}</div>
     <h3 style="margin-top:10px">必需能力</h3><div class="chips">${(role.requiredCapabilities || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('') || '<span class="muted small">无</span>'}</div>
-    <h3 style="margin-top:10px">权限</h3><div class="chips">${permHtml}</div>
+    <h3 style="margin-top:10px">权限（显式权限位）</h3><div class="chips">${permHtml}</div>${permWarn}
     <h3 style="margin-top:10px">禁止行为</h3><ul class="kv-list">${(role.forbiddenActions || []).map((x) => `<li>${esc(x)}</li>`).join('') || '<li>无</li>'}</ul>
     <div class="sec-gap">
       <h3>当前槽位：${esc(slot.title || role.name)}${slot.isCaptain ? '（队长）' : ''}</h3>
@@ -623,16 +817,33 @@ function setSlotOverride(key, value) {
   if (!slot.roleOverrides) slot.roleOverrides = {};
   if (value && value.trim()) slot.roleOverrides[key] = value.trim(); else delete slot.roleOverrides[key];
   if (!Object.keys(slot.roleOverrides).length) delete slot.roleOverrides;
+  markDirty();
+}
+/** 与 formation-validator.isReviewerRole / isExecutorRole 的语义口径一致，仅用于角色表单/详情提示（最终以服务端校验为准） */
+function isRoleReviewer(role) {
+  if (!role) return false;
+  if (['code-reviewer', 'reviewer', 'final-auditor', 'tester'].includes(role.id)) return true;
+  if (['executor', 'co-executor', 'writer', 'researcher'].includes(role.id)) return false;
+  return Boolean(role.permissions && role.permissions.canReviewOthers);
+}
+function isRoleExecutor(role) {
+  if (!role) return false;
+  if (['executor', 'co-executor', 'writer', 'researcher'].includes(role.id)) return true;
+  if (['code-reviewer', 'reviewer', 'final-auditor', 'tester'].includes(role.id)) return false;
+  const p = role.permissions || {};
+  if (p.canWriteFiles) return true;
+  return Boolean(p.canRunCommands && !p.canReviewOthers);
 }
 
 /* 编辑器动作 */
 function collectTeamPayload(statusOverride) {
-  onTeamMeta();
+  syncTeamMeta();
   const e = S.editing;
   const out = {
     name: e.name,
     description: e.description,
     status: statusOverride || e.status,
+    origin: e.origin === 'smart' ? 'smart' : 'manual',
     rules: { allowMultiPosition: Boolean(e.rules && e.rules.allowMultiPosition) },
     slots: (e.slots || []).map((s) => {
       const o = { slotId: s.slotId, roleId: s.roleId, memberId: s.memberId || null, isCaptain: Boolean(s.isCaptain), title: s.title || null };
@@ -664,6 +875,8 @@ async function saveTeam(status) {
     const r = await api('POST', '/api/formation/teams', payload);
     S.editing = JSON.parse(JSON.stringify(r.team));
     S.editing._isNew = false;
+    if (!S.editing.origin) S.editing.origin = 'manual';
+    S.dirty = false;
     S.selectedSlotId = S.selectedSlotId || S.editing.slots[0]?.slotId || null;
     renderValidation(r.validation);
     await loadCore();
@@ -730,6 +943,124 @@ function useTeamForTask(teamId) {
   });
 }
 
+/* ---------------- 智能配队推荐（P3-06：只读候选，人工确认后才填入同一草稿） ---------------- */
+function setSmartEnabled(enabled) {
+  S.smartEnabled = Boolean(enabled);
+  if (!S.smartEnabled) S.recommendation = null;
+  renderSmartToolbar();
+  renderRecommendations();
+}
+function renderSmartToolbar() {
+  const btn = document.getElementById('btn-recommend');
+  const hint = document.getElementById('recommend-hint');
+  const chk = document.getElementById('ed-smart');
+  if (!btn) return;
+  if (chk) chk.checked = S.smartEnabled;
+  btn.classList.toggle('hidden', !S.smartEnabled);
+  btn.disabled = !S.smartEnabled || S.recommendBusy || !S.editing;
+  btn.textContent = S.recommendBusy ? '推荐计算中…' : '✨ 生成配队推荐';
+  if (hint) hint.textContent = S.smartEnabled
+    ? '只生成候选与理由；接受后才填入草稿，不自动覆盖、不自动派发'
+    : '智能推荐已关闭；手动配队、校验、保存不受影响';
+}
+async function requestRecommendations() {
+  if (!S.editing || !S.smartEnabled || S.recommendBusy) return;
+  S.recommendBusy = true; renderSmartToolbar();
+  try {
+    const payload = collectTeamPayload('draft'); // 只同步输入，不触发保存/派发
+    const r = await api('POST', '/api/formation/teams/recommend', { team: payload, limit: 3 });
+    if (!S.smartEnabled) return;
+    S.recommendation = r.recommendation || null;
+    renderRecommendations();
+    toast(S.recommendation && S.recommendation.ok ? '已生成推荐；草稿尚未修改' : '暂无可推荐的候选人');
+  } catch (e) {
+    toast('生成推荐失败：' + e.message, true);
+  } finally {
+    S.recommendBusy = false;
+    renderSmartToolbar();
+  }
+}
+function dismissRecommendations() {
+  S.recommendation = null;
+  renderRecommendations();
+  toast('已关闭推荐；草稿未改动');
+}
+function renderRecommendations() {
+  const box = document.getElementById('editor-recommend');
+  if (!box) return;
+  const rec = S.recommendation;
+  if (!S.editing || !S.smartEnabled || !rec) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  const emptySlots = (rec.slots || []).filter((sr) => {
+    const s = slotById(sr.slotId);
+    return s && !s.memberId && sr.candidates && sr.candidates.length;
+  });
+  const header = `<div class="rec-head"><strong>智能配队推荐</strong><span class="badge">只读候选</span><span class="muted small">按能力/在线状态/职位范围打分，并逐人通过团队校验；不会自动填入或派发</span><span class="grow"></span>${emptySlots.length ? `<button class="btn small primary" onclick="acceptEmptyRecommendations()">填入 ${emptySlots.length} 个空槽推荐</button>` : ''}<button class="btn small" onclick="dismissRecommendations()">拒绝并关闭</button></div>`;
+  const slotsHtml = (rec.slots || []).map((sr) => {
+    const slot = slotById(sr.slotId);
+    if (!slot) return '';
+    const cur = slot.memberId ? (agentById(slot.memberId)?.name || slot.memberId) : '空槽';
+    const title = slot.title ? `（${esc(slot.title)}）` : '';
+    const cands = (sr.candidates || []).map((c, i) => {
+      const isCurrent = slot.memberId === c.memberId;
+      const action = isCurrent
+        ? '<span class="badge ok">当前成员</span>'
+        : slot.memberId
+          ? `<button class="btn small" onclick="acceptRecommendation('${esc(sr.slotId)}','${esc(c.memberId)}', true)">替换当前成员（${esc(cur)} → ${esc(c.name)}）</button>`
+          : `<button class="btn small primary" onclick="acceptRecommendation('${esc(sr.slotId)}','${esc(c.memberId)}')">填入该槽</button>`;
+      const reasons = (c.reasons || []).map((x) => `<li>${esc(x)}</li>`).join('');
+      return `<div class="rec-cand"><div class="row"><span class="badge">#${i + 1}</span><strong>${esc(c.name || c.memberId)}</strong><span class="muted small">${esc(c.memberId)} · 评分 ${Number(c.score || 0).toFixed(2)}</span><span class="grow"></span>${action}</div><ul class="rec-reasons">${reasons}</ul></div>`;
+    }).join('') || '<div class="muted small">没有通过硬条件与团队校验的候选。</div>';
+    const excluded = (sr.excluded || []).slice(0, 4).map((ex) => `<div class="rec-excluded">未入选：${esc(ex.name || ex.memberId || '—')} —— ${esc((ex.reasons || []).join('；'))}</div>`).join('');
+    return `<div class="rec-slot"><div class="row"><strong>${esc(sr.roleName || sr.roleId)}</strong><span class="badge ${slot.memberId ? 'ok' : ''}">当前：${esc(cur)}</span><span class="muted small">槽位 ${esc(sr.slotId)}${title}${sr.requiredCapabilities && sr.requiredCapabilities.length ? ' · 必需：' + sr.requiredCapabilities.map(esc).join('/') : ''}</span></div>${cands}${excluded ? `<div style="margin-top:6px">${excluded}</div>` : ''}</div>`;
+  }).join('');
+  box.innerHTML = header + slotsHtml;
+}
+function acceptRecommendation(slotId, memberId, isReplace = false) {
+  if (!S.editing) return;
+  const slot = slotById(slotId); if (!slot) return;
+  const agent = agentById(memberId); if (!agent) { toast('未知成员：' + memberId, true); return; }
+  const prev = slot.memberId ? (agentById(slot.memberId)?.name || slot.memberId) : null;
+  slot.memberId = memberId;
+  S.editing.origin = 'smart';
+  markDirty(); // 保留推荐面板，方便继续逐槽调整；不自动派发
+  renderEditorSlots(); renderRoleDetail(); renderRecommendations();
+  toast(isReplace && prev
+    ? `已按你的选择将「${slot.title || (roleById(slot.roleId)?.name || slotId)}」从 ${prev} 替换为 ${agent.name}（仅草稿，未派发）`
+    : `已将 ${agent.name} 填入草稿（仅草稿，未派发）`);
+}
+async function acceptEmptyRecommendations() {
+  const rec = S.recommendation;
+  if (!S.editing || !S.smartEnabled || !rec) return;
+  let filled = 0; let skipped = 0;
+  for (const sr of rec.slots || []) {
+    const slot = slotById(sr.slotId);
+    if (!slot || slot.memberId || !sr.candidates || !sr.candidates.length) continue;
+    let chosen = null;
+    for (const c of sr.candidates) {
+      const draft = collectTeamPayload('draft');
+      const ds = draft.slots.find((x) => x.slotId === sr.slotId);
+      if (!ds) continue;
+      ds.memberId = c.memberId;
+      try {
+        const v = await api('POST', '/api/formation/teams/validate', { team: draft, mode: 'draft' });
+        if (v.ok) { chosen = c; break; }
+      } catch (e) { /* 该候选填入后冲突则尝试下一位 */ }
+    }
+    if (chosen) {
+      const target = S.editing.slots.find((x) => x.slotId === sr.slotId);
+      target.memberId = chosen.memberId;
+      S.editing.origin = 'smart';
+      filled += 1;
+    } else skipped += 1;
+  }
+  if (filled) {
+    markDirty();
+    renderEditorSlots(); renderRoleDetail(); renderRecommendations();
+  }
+  toast(filled ? `已填入 ${filled} 个空槽推荐（仅草稿，未派发）` : (skipped ? '候选与现有草稿冲突，未填入任何空槽' : '当前没有可填入的空槽'), !filled && skipped > 0);
+}
+
 /* ---------------- 成员仓库 ---------------- */
 async function loadMembers(force) {
   try {
@@ -789,27 +1120,58 @@ async function loadRoles() {
   try {
     const rl = await api('GET', '/api/formation/roles');
     S.roles = rl.roles || [];
+    applyRolesMeta(rl.meta);
     renderRoles();
   } catch (e) { toast('加载职位失败：' + e.message, true); }
 }
 function renderRoles() {
   const box = document.getElementById('roles-cards');
-  const permNames = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto'];
   box.innerHTML = S.roles.map((r) => {
-    const granted = permNames.filter((k) => r.permissions && r.permissions[k]);
+    const granted = permKeys().filter((k) => r.permissions && r.permissions[k]);
+    const risky = !r.preset && isRoleReviewer(r) && isRoleExecutor(r);
     return `<div class="card">
-      <div class="row"><strong>${esc(r.name)}</strong><span class="badge ${r.preset ? 'accent' : ''}">${r.preset ? '系统预设' : '自定义'}</span><span class="grow"></span><span class="muted small">${esc(r.id)}</span></div>
+      <div class="row"><strong>${esc(r.name)}</strong><span class="badge ${r.preset ? 'accent' : ''}">${r.preset ? '系统预设' : '自定义'}</span>${risky ? '<span class="badge err">执行+审查冲突</span>' : ''}<span class="grow"></span><span class="muted small">${esc(r.id)}</span></div>
       <div class="muted small" style="margin:6px 0">${esc(r.description || '')}</div>
       <div class="small"><b>职责：</b>${esc(r.responsibilities || '')}</div>
       <div class="small" style="margin-top:4px"><b>何时用：</b>${esc(r.whenToUse || '')}</div>
       <div class="chips">${(r.requiredCapabilities || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>
-      <div class="chips">${granted.map((k) => `<span class="chip">${esc(k)}</span>`).join('') || '<span class="muted small">无特殊权限</span>'}</div>
+      <div class="chips">${granted.map((k) => `<span class="chip" title="${esc(permDesc(k))}">${esc(permLabel(k))}</span>`).join('') || '<span class="muted small">无特殊权限</span>'}</div>
       <div class="row" style="margin-top:8px">
         <button class="btn small" onclick="editRole('${esc(r.id)}')">${r.preset ? '查看' : '编辑'}</button>
         ${r.preset ? '' : `<button class="btn small danger" onclick="deleteRole('${esc(r.id)}')">删除</button>`}
       </div>
     </div>`;
   }).join('');
+}
+function rolePermFormHtml(role, disabled) {
+  const perms = role && role.permissions ? role.permissions : {};
+  return `<div class="perm-grid">${permKeys().map((k) => `<label class="perm-opt" title="${esc(permDesc(k))}"><input type="checkbox" data-perm="${esc(k)}" ${perms[k] ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="updateRolePermHint()"><span><b>${esc(permLabel(k))}</b> <span class="muted">${esc(k)}</span><small>${esc(permDesc(k))}</small></span></label>`).join('')}</div>`;
+}
+function renderRoleCapPicks() {
+  const input = document.getElementById('rf-caps');
+  const box = document.getElementById('rf-cap-picks');
+  if (!input || !box) return;
+  const active = new Set(input.value.split(/[,，]/).map((x) => x.trim().toLowerCase()).filter(Boolean));
+  box.innerHTML = capOptions().map((c) => `<button type="button" class="cap-pick ${active.has(c) ? 'on' : ''}" title="点击添加/移除规范能力 ${esc(c)}" onclick="toggleRoleCap('${esc(c)}')">${esc(c)}</button>`).join('');
+}
+function toggleRoleCap(cap) {
+  const input = document.getElementById('rf-caps');
+  if (!input) return;
+  const list = input.value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  const idx = list.findIndex((x) => x.toLowerCase() === cap.toLowerCase());
+  if (idx >= 0) list.splice(idx, 1); else list.push(cap);
+  input.value = list.join(', ');
+  renderRoleCapPicks();
+}
+function updateRolePermHint() {
+  const perms = {};
+  document.querySelectorAll('#rf-perms input[data-perm]').forEach((el) => { perms[el.dataset.perm] = el.checked; });
+  const hint = document.getElementById('rf-perm-hint');
+  if (!hint) return;
+  const conflict = (perms.canWriteFiles || (perms.canRunCommands && !perms.canReviewOthers)) && perms.canReviewOthers;
+  hint.innerHTML = conflict
+    ? '<span class="perm-warn" data-code="ROLE_PERMISSION_CONFLICT">⚠ 同时勾选“可写文件/可执行命令”与“可审查他人”：该自定义职位分派到编队时会被统一校验拦截（ROLE_PERMISSION_CONFLICT），不能靠改名绕过自审约束；建议拆成执行、审查两个职位。</span>'
+    : '权限会随自定义职位定义保存；分派时由编队校验器按统一规则判断（预设与自定义职位同一套规则）。';
 }
 function newRole() {
   S.editingRoleId = null;
@@ -818,8 +1180,9 @@ function newRole() {
   document.getElementById('role-form-title').textContent = '新建自定义职位';
   document.getElementById('rf-id').value = ''; document.getElementById('rf-id').disabled = false;
   for (const id of ['rf-name', 'rf-desc', 'rf-resp', 'rf-when', 'rf-notwhen', 'rf-caps', 'rf-forbid']) document.getElementById(id).value = '';
-  document.getElementById('rf-perms').innerHTML = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto']
-    .map((k) => `<label class="small muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-perm="${k}"> ${k}</label>`).join('');
+  document.getElementById('rf-perms').innerHTML = rolePermFormHtml({ permissions: {} }, false);
+  renderRoleCapPicks();
+  updateRolePermHint();
 }
 function editRole(id) {
   const r = roleById(id); if (!r) return;
@@ -836,8 +1199,9 @@ function editRole(id) {
   document.getElementById('rf-notwhen').value = r.whenNotToUse || '';
   document.getElementById('rf-caps').value = (r.requiredCapabilities || []).join(', ');
   document.getElementById('rf-forbid').value = (r.forbiddenActions || []).join(', ');
-  document.getElementById('rf-perms').innerHTML = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto']
-    .map((k) => `<label class="small muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-perm="${k}" ${r.permissions && r.permissions[k] ? 'checked' : ''} ${r.preset ? 'disabled' : ''}> ${k}</label>`).join('');
+  document.getElementById('rf-perms').innerHTML = rolePermFormHtml(r, Boolean(r.preset));
+  renderRoleCapPicks();
+  updateRolePermHint();
 }
 async function saveRole() {
   const id = document.getElementById('rf-id').value.trim();
@@ -1026,11 +1390,16 @@ function renderDynAll() {
   if (!d.formations.length) formBox.innerHTML = '<div class="card muted">暂无临时动态编队。邀请被接受（或策略自动接受）后才会创建。</div>';
   else formBox.innerHTML = `<div class="grid-cards">${d.formations.map((f) => {
     const subs = subsOf(f.formationId);
+    const ref = f.parentSnapshotRef;
+    const snapRefHtml = ref && ref.snapshotId
+      ? `父任务快照：${esc(ref.formationName || ref.formationId || '编队')} rev${esc(ref.revision ?? '?')} · ${esc(ref.snapshotId)}`
+      : '父任务快照：未生成/未引用（仍为独立临时编队）';
     return `<div class="card">
       <div class="row"><strong>${esc(f.formationId)}</strong>${dynBadge(f.status)}<span class="badge accent">DYNAMIC</span><span class="grow"></span><span class="muted small">深度 ${esc(f.depth)}</span></div>
       <div class="small muted" style="margin-top:5px">父任务 ${esc(f.parentTaskId)} · 邀请接受后创建 · 截止 ${esc((f.expiresAt || '').replace('T', ' ').slice(0, 19))}</div>
+      <div class="small muted" style="margin-top:4px">${snapRefHtml}</div>
       ${(f.members || []).map((m) => `<div class="small" style="margin-top:6px"><b>${esc(m.memberId)}</b> · 临时角色 ${esc(m.tempRole)} · 加入 ${esc((m.joinedAt || '').replace('T', ' ').slice(0, 19))}${m.revokedAt ? ' · <span style="color:var(--ok)">授权已撤销 ' + esc((m.revokedAt || '').slice(11, 19)) + '</span>' : ''}
-        <div class="chips">${Object.entries(m.temporaryPermissions || {}).map(([k, v]) => `<span class="chip">${esc(k)} ${v ? '✓' : '✗'}</span>`).join('')}</div></div>`).join('')}
+        <div class="chips">${Object.entries(m.temporaryPermissions || {}).map(([k, v]) => `<span class="chip">${esc(permLabel(k))} ${v ? '✓' : '✗'}</span>`).join('')}</div></div>`).join('')}
       <div class="small muted" style="margin-top:6px">预算 ${esc(f.budget?.used ?? 0)}/${esc(f.budget?.limit ?? 0)} · 子任务 ${subs.length} 个${f.closeReason ? ' · 结束原因 ' + esc(f.closeReason) : ''}</div>
     </div>`;
   }).join('')}</div>`;

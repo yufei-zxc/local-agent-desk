@@ -44,13 +44,28 @@ export function agentCapabilityLevel(agent, capability) {
   return level;
 }
 
+/**
+ * 执行/审查角色语义判定（P3-04）：
+ * - 预设角色保持既有 ID 语义（tester 虽有 canRunCommands，但属于审查类，不算执行类）；
+ * - 自定义角色不能靠改名隐藏危险权限：具备 canWriteFiles 的自定义职位一律视为执行类；
+ *   仅 canRunCommands 且不审查他人的自定义职位也视为执行类；canReviewOthers 一律视为审查类。
+ * - 因此自定义职位同时授予 canWriteFiles + canReviewOthers 会同时落入执行与审查两类，校验器会拦截。
+ */
 export function isReviewerRole(role) {
   if (!role) return false;
-  return REVIEWER_ROLE_IDS.includes(role.id) || Boolean(role.permissions?.canReviewOthers && !EXECUTOR_ROLE_IDS.includes(role.id));
+  const id = String(role.id ?? '');
+  if (REVIEWER_ROLE_IDS.includes(id)) return true;
+  if (EXECUTOR_ROLE_IDS.includes(id)) return false;
+  return Boolean(role.permissions?.canReviewOthers);
 }
 export function isExecutorRole(role) {
   if (!role) return false;
-  return EXECUTOR_ROLE_IDS.includes(role.id);
+  const id = String(role.id ?? '');
+  if (EXECUTOR_ROLE_IDS.includes(id)) return true;
+  if (REVIEWER_ROLE_IDS.includes(id)) return false;
+  const p = role.permissions ?? {};
+  if (p.canWriteFiles) return true;
+  return Boolean(p.canRunCommands && !p.canReviewOthers);
 }
 
 /**
@@ -101,6 +116,9 @@ export function validateTeam(team, ctx = {}) {
     const role = roleMap.get(slot?.roleId) ?? null;
     if (!role) {
       pushErr('UNKNOWN_ROLE', `职位槽 ${sid ?? idx} 指向不存在的职位：${slot?.roleId ?? '(空)'}`, { slotId: sid, roleId: slot?.roleId ?? null });
+    } else if (!role.preset && isExecutorRole(role) && isReviewerRole(role)) {
+      // 自定义职位同时带执行与审查权限：不靠自定义名称/ID 绕过自审硬约束
+      pushErr('ROLE_PERMISSION_CONFLICT', `自定义职位「${role.name || role.id}」同时具备执行权限与审查权限，不能再靠改名绕过自审限制；请拆成执行、审查两个职位`, { slotId: sid, roleId: role.id });
     }
     if (slot?.isCaptain) {
       captainCount += 1;
@@ -149,12 +167,13 @@ export function validateTeam(team, ctx = {}) {
         pushErr('DUPLICATE_MEMBER', `成员 ${name} 同时占据多个职位槽（未开启多职位模式）：${list.map((x) => x.roleId).join('、')}`, { memberId, slots: list.map((x) => x.slotId) });
       }
     }
-    // 自己审查自己：同一成员同时有执行类和审查类职位
+    // 自己审查自己：同一成员同时有执行类和审查类职位（必须是不同槽位；单个混合权限自定义职位由 ROLE_PERMISSION_CONFLICT 拦截）
     const exec = list.filter((x) => isExecutorRole(x.role));
     const rev = list.filter((x) => isReviewerRole(x.role));
-    if (exec.length && rev.length) {
+    const crossReview = exec.some((e) => rev.some((r) => r.slotId !== e.slotId));
+    if (crossReview) {
       const name = agentMap.get(memberId)?.name || memberId;
-      pushErr('SELF_REVIEW', `成员 ${name} 同时担任执行位（${exec.map((x) => x.role?.name || x.roleId).join('、')}）与审查位（${rev.map((x) => x.role?.name || x.roleId).join('、')}），会自己审查自己完成的工作`, { memberId, slots: [...exec, ...rev].map((x) => x.slotId) });
+      pushErr('SELF_REVIEW', `成员 ${name} 同时担任执行位（${exec.map((x) => x.role?.name || x.roleId).join('、')}）与审查位（${rev.map((x) => x.role?.name || x.roleId).join('、')}），会自己审查自己完成的工作`, { memberId, slots: [...new Set([...exec, ...rev].map((x) => x.slotId))] });
     }
   }
 

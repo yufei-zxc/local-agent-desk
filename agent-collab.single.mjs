@@ -2994,7 +2994,7 @@ ${envelope.text}
         const childEnv = {
           PATH: [join4(winRoot, "System32"), winRoot, join4(winRoot, "System32", "Wbem")].join(";"),
           SYSTEMROOT: winRoot,
-          USERPROFILE: process.env.USERPROFILE || "C:\\Users\\Lenovo",
+          USERPROFILE: process.env.USERPROFILE || "C:\\Users\\Default",
           TEMP: process.env.TEMP || process.env.TMP || "C:\\Windows\\Temp",
           TMP: process.env.TMP || process.env.TEMP || "C:\\Windows\\Temp"
         };
@@ -5077,7 +5077,7 @@ function normalizeCustomRole(input = {}) {
   if (!responsibilities) throw new RoleError("\u300C\u8D1F\u8D23\u4EC0\u4E48\u300D\u5FC5\u586B", { field: "responsibilities" });
   const whenToUse = clampText(input.whenToUse, 800);
   if (!whenToUse) throw new RoleError("\u300C\u4EC0\u4E48\u60C5\u51B5\u4E0B\u8C03\u7528\u300D\u5FC5\u586B", { field: "whenToUse" });
-  const requiredCapabilities = [...new Set(toStringList(input.requiredCapabilities ?? [], 20, 60))];
+  const requiredCapabilities = [...new Set(toStringList(input.requiredCapabilities ?? [], 20, 60).map((x) => x.toLowerCase()))];
   const p = input.permissions && typeof input.permissions === "object" ? input.permissions : {};
   const permissions = {};
   for (const k of PERMISSION_KEYS) permissions[k] = Boolean(p[k]);
@@ -5095,9 +5095,19 @@ function normalizeCustomRole(input = {}) {
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
 }
-var PERMISSION_KEYS, PRESET_ROLES, ID_PATTERN, PRESET_IDS, RoleError, clampText, toStringList, RoleManager;
+var CANONICAL_CAPABILITIES, PERMISSION_KEYS, PERMISSION_LABELS, PERMISSION_DESCRIPTIONS, PRESET_ROLES, ID_PATTERN, PRESET_IDS, RoleError, clampText, toStringList, RoleManager;
 var init_role_manager = __esm({
   "src/formation/role-manager.mjs"() {
+    CANONICAL_CAPABILITIES = [
+      "analysis",
+      "planning",
+      "file-read",
+      "file-write",
+      "local-exec",
+      "code-review",
+      "testing",
+      "document-writing"
+    ];
     PERMISSION_KEYS = [
       "canWriteFiles",
       "canRunCommands",
@@ -5106,6 +5116,22 @@ var init_role_manager = __esm({
       "canApprove",
       "hasVeto"
     ];
+    PERMISSION_LABELS = Object.freeze({
+      canWriteFiles: "\u53EF\u5199\u6587\u4EF6",
+      canRunCommands: "\u53EF\u6267\u884C\u547D\u4EE4",
+      canCallAgents: "\u53EF\u8C03\u7528\u6210\u5458",
+      canReviewOthers: "\u53EF\u5BA1\u67E5\u4ED6\u4EBA",
+      canApprove: "\u53EF\u5BA1\u6279",
+      hasVeto: "\u6709\u5426\u51B3\u6743"
+    });
+    PERMISSION_DESCRIPTIONS = Object.freeze({
+      canWriteFiles: "\u5141\u8BB8\u4FEE\u6539/\u4EA7\u51FA\u6587\u4EF6\uFF1B\u4E0E\u201C\u53EF\u5BA1\u67E5\u4ED6\u4EBA\u201D\u540C\u65F6\u6388\u4E88\u4F1A\u88AB\u89C6\u4E3A\u6267\u884C+\u5BA1\u67E5\u6DF7\u5408\u6743\u9650",
+      canRunCommands: "\u5141\u8BB8\u6267\u884C\u672C\u5730\u547D\u4EE4\uFF1B\u4E0D\u80FD\u901A\u8FC7\u6539\u81EA\u5B9A\u4E49\u804C\u4F4D\u540D\u79F0\u7ED5\u8FC7\u81EA\u5BA1\u9650\u5236",
+      canCallAgents: "\u5141\u8BB8\u5728\u4EFB\u52A1\u4E2D\u7EE7\u7EED\u8C03\u7528\u5176\u4ED6\u6210\u5458\u6216\u53D1\u8D77\u6C42\u52A9",
+      canReviewOthers: "\u5141\u8BB8\u5BA1\u67E5/\u9A8C\u6536\u4ED6\u4EBA\u4EA7\u7269\uFF1B\u4E0D\u80FD\u4E0E\u6267\u884C\u6743\u9650\u5408\u5728\u540C\u4E00\u4E2A\u6210\u5458\u8EAB\u4E0A",
+      canApprove: "\u5141\u8BB8\u901A\u8FC7\u5BA1\u6279\u95F8\u95E8",
+      hasVeto: "\u5141\u8BB8\u5BF9\u4EA4\u4ED8\u7ED3\u8BBA\u884C\u4F7F\u5426\u51B3"
+    });
     PRESET_ROLES = [
       {
         id: "captain",
@@ -5319,11 +5345,19 @@ function agentCapabilityLevel(agent, capability) {
 }
 function isReviewerRole(role) {
   if (!role) return false;
-  return REVIEWER_ROLE_IDS.includes(role.id) || Boolean(role.permissions?.canReviewOthers && !EXECUTOR_ROLE_IDS.includes(role.id));
+  const id = String(role.id ?? "");
+  if (REVIEWER_ROLE_IDS.includes(id)) return true;
+  if (EXECUTOR_ROLE_IDS.includes(id)) return false;
+  return Boolean(role.permissions?.canReviewOthers);
 }
 function isExecutorRole(role) {
   if (!role) return false;
-  return EXECUTOR_ROLE_IDS.includes(role.id);
+  const id = String(role.id ?? "");
+  if (EXECUTOR_ROLE_IDS.includes(id)) return true;
+  if (REVIEWER_ROLE_IDS.includes(id)) return false;
+  const p = role.permissions ?? {};
+  if (p.canWriteFiles) return true;
+  return Boolean(p.canRunCommands && !p.canReviewOthers);
 }
 function validateTeam(team, ctx = {}) {
   const mode = ctx.mode ?? (team?.status === TEAM_STATUS.TEMPLATE ? "template" : "draft");
@@ -5364,6 +5398,8 @@ function validateTeam(team, ctx = {}) {
     const role = roleMap.get(slot?.roleId) ?? null;
     if (!role) {
       pushErr("UNKNOWN_ROLE", `\u804C\u4F4D\u69FD ${sid ?? idx} \u6307\u5411\u4E0D\u5B58\u5728\u7684\u804C\u4F4D\uFF1A${slot?.roleId ?? "(\u7A7A)"}`, { slotId: sid, roleId: slot?.roleId ?? null });
+    } else if (!role.preset && isExecutorRole(role) && isReviewerRole(role)) {
+      pushErr("ROLE_PERMISSION_CONFLICT", `\u81EA\u5B9A\u4E49\u804C\u4F4D\u300C${role.name || role.id}\u300D\u540C\u65F6\u5177\u5907\u6267\u884C\u6743\u9650\u4E0E\u5BA1\u67E5\u6743\u9650\uFF0C\u4E0D\u80FD\u518D\u9760\u6539\u540D\u7ED5\u8FC7\u81EA\u5BA1\u9650\u5236\uFF1B\u8BF7\u62C6\u6210\u6267\u884C\u3001\u5BA1\u67E5\u4E24\u4E2A\u804C\u4F4D`, { slotId: sid, roleId: role.id });
     }
     if (slot?.isCaptain) {
       captainCount += 1;
@@ -5407,9 +5443,10 @@ function validateTeam(team, ctx = {}) {
     }
     const exec = list2.filter((x) => isExecutorRole(x.role));
     const rev = list2.filter((x) => isReviewerRole(x.role));
-    if (exec.length && rev.length) {
+    const crossReview = exec.some((e) => rev.some((r) => r.slotId !== e.slotId));
+    if (crossReview) {
       const name = agentMap.get(memberId)?.name || memberId;
-      pushErr("SELF_REVIEW", `\u6210\u5458 ${name} \u540C\u65F6\u62C5\u4EFB\u6267\u884C\u4F4D\uFF08${exec.map((x) => x.role?.name || x.roleId).join("\u3001")}\uFF09\u4E0E\u5BA1\u67E5\u4F4D\uFF08${rev.map((x) => x.role?.name || x.roleId).join("\u3001")}\uFF09\uFF0C\u4F1A\u81EA\u5DF1\u5BA1\u67E5\u81EA\u5DF1\u5B8C\u6210\u7684\u5DE5\u4F5C`, { memberId, slots: [...exec, ...rev].map((x) => x.slotId) });
+      pushErr("SELF_REVIEW", `\u6210\u5458 ${name} \u540C\u65F6\u62C5\u4EFB\u6267\u884C\u4F4D\uFF08${exec.map((x) => x.role?.name || x.roleId).join("\u3001")}\uFF09\u4E0E\u5BA1\u67E5\u4F4D\uFF08${rev.map((x) => x.role?.name || x.roleId).join("\u3001")}\uFF09\uFF0C\u4F1A\u81EA\u5DF1\u5BA1\u67E5\u81EA\u5DF1\u5B8C\u6210\u7684\u5DE5\u4F5C`, { memberId, slots: [...new Set([...exec, ...rev].map((x) => x.slotId))] });
     }
   }
   if (captainCount > 1) pushErr("MULTIPLE_CAPTAIN", `\u53EA\u80FD\u6709\u4E00\u4E2A\u961F\u957F\u69FD\uFF08\u5F53\u524D ${captainCount} \u4E2A\uFF09`);
@@ -5482,6 +5519,7 @@ function normalizeTeam(input = {}, prev = null) {
   const used = /* @__PURE__ */ new Set();
   const slots = input.slots.map((s, i) => normalizeSlot(s, i, used));
   const status = input.status === TEAM_STATUS.TEMPLATE ? TEAM_STATUS.TEMPLATE : TEAM_STATUS.DRAFT;
+  const origin = input.origin === "smart" ? "smart" : input.origin === "manual" ? "manual" : prev?.origin === "smart" ? "smart" : "manual";
   const rules = {
     allowMultiPosition: Boolean(input.rules?.allowMultiPosition)
   };
@@ -5490,6 +5528,7 @@ function normalizeTeam(input = {}, prev = null) {
     name,
     description: clampText2(input.description ?? prev?.description ?? "", 400),
     status,
+    origin,
     version: prev ? (prev.version ?? 1) + 1 : 1,
     slots,
     rules,
@@ -5580,6 +5619,7 @@ var init_team_manager = __esm({
           name: clampText2(name, 60) || `${src.name}\uFF08\u526F\u672C\uFF09`,
           description: src.description ?? "",
           status: TEAM_STATUS.DRAFT,
+          origin: src.origin === "smart" ? "smart" : "manual",
           slots: clone(src.slots ?? []),
           rules: clone(src.rules ?? {})
         }, null);
@@ -5631,6 +5671,210 @@ var init_team_manager = __esm({
   }
 });
 
+// src/formation/collaborator-matcher.mjs
+function describeCapabilityMatch(agent, cap) {
+  const caps = agent?.capabilities ?? {};
+  const explicit = typeof caps[cap] === "number" ? caps[cap] : 0;
+  if (explicit > 0) return { cap, level: explicit, via: "explicit" };
+  for (const src of CAPABILITY_SYNONYMS[cap] ?? []) {
+    const lv = typeof caps[src] === "number" ? caps[src] : 0;
+    if (lv > 0) return { cap, level: lv, via: "equivalent", from: src };
+  }
+  return { cap, level: 0, via: "missing" };
+}
+function describeToolMatch(agent, tool) {
+  const caps = agent?.capabilities ?? {};
+  const lv = typeof caps[tool] === "number" ? caps[tool] : 0;
+  return { tool, level: lv, ok: lv > 0 };
+}
+function findCandidates(req, agents = [], opts = {}) {
+  const requesterId = String(req.requesterId ?? "");
+  const requiredCapabilities = Array.isArray(req.requiredCapabilities) ? req.requiredCapabilities : [];
+  const requiredTools = Array.isArray(req.requiredTools) ? req.requiredTools : [];
+  const excludeRequester = opts.excludeRequester !== false;
+  const exclude = new Set([...opts.excludeMemberIds ?? [], ...req.excludedMemberIds ?? []].map(String));
+  if (excludeRequester && requesterId) exclude.add(requesterId);
+  const maxCandidates = Math.max(1, Number(opts.maxCandidates) || 5);
+  const updatedAt = opts.updatedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+  const candidates = [];
+  const excluded = [];
+  for (const agent of Array.isArray(agents) ? agents : []) {
+    if (!agent?.id) continue;
+    const id = String(agent.id);
+    const unmet = [];
+    const isRequester = excludeRequester && requesterId && id === requesterId;
+    if (isRequester) unmet.push({ code: MATCH_RULE_CODES.SELF, detail: "\u8BF7\u6C42\u8005\u672C\u4EBA\u4E0D\u53C2\u4E0E\u5019\u9009" });
+    if (exclude.has(id) && !isRequester) unmet.push({ code: MATCH_RULE_CODES.BLACKLISTED, detail: "\u5728\u6392\u9664\u540D\u5355/\u8BF7\u6C42\u94FE\u4E2D" });
+    if (agent.enabled === false || agent.status === "disabled") unmet.push({ code: MATCH_RULE_CODES.DISABLED, detail: "\u6210\u5458\u5DF2\u7981\u7528" });
+    else if (!USABLE.has(String(agent.status ?? ""))) unmet.push({ code: MATCH_RULE_CODES.OFFLINE, detail: `\u72B6\u6001\u4E0D\u53EF\u7528\uFF1A${agent.status ?? "unknown"}` });
+    if (req.requiredRoleId && Array.isArray(agent.allowedRoles) && !(opts.emptyAllowedRolesMeansNoRestriction && agent.allowedRoles.length === 0) && !agent.allowedRoles.includes(req.requiredRoleId)) {
+      unmet.push({ code: MATCH_RULE_CODES.ROLE_NOT_ALLOWED, detail: `\u804C\u4F4D ${req.requiredRoleId} \u672A\u88AB\u5141\u8BB8` });
+    }
+    const matchedCaps = [];
+    for (const cap of requiredCapabilities) {
+      const m = describeCapabilityMatch(agent, cap);
+      if (m.level > 0) matchedCaps.push(m);
+      else unmet.push({ code: MATCH_RULE_CODES.MISSING_CAPABILITY, capability: cap, detail: `\u7F3A\u5C11\u5FC5\u9700\u80FD\u529B\uFF1A${cap}` });
+    }
+    const matchedTools = [];
+    for (const tool of requiredTools) {
+      const t = describeToolMatch(agent, tool);
+      if (t.ok) matchedTools.push(t);
+      else unmet.push({ code: MATCH_RULE_CODES.MISSING_TOOL, tool, detail: `\u7F3A\u5C11\u5DE5\u5177\u6743\u9650/\u80FD\u529B\uFF1A${tool}` });
+    }
+    if (unmet.length) {
+      excluded.push({
+        memberId: id,
+        name: agent.name ?? id,
+        status: agent.status ?? null,
+        unmet,
+        reasons: unmet.map((u) => u.detail)
+      });
+      continue;
+    }
+    const capScore = matchedCaps.length ? matchedCaps.reduce((s, m) => s + Math.min(1, m.level), 0) / matchedCaps.length : 0;
+    const load = Math.max(0, Number(agent.currentLoad) || 0);
+    const availability = agent.status === "connected" || agent.status === "available" ? 1 : 0.4;
+    const loadScore = 1 / (1 + load);
+    const score = Math.round((0.55 * capScore + 0.3 * availability + 0.15 * loadScore) * 1e3) / 1e3;
+    const reasons = [
+      ...matchedCaps.map((m) => m.via === "explicit" ? `\u5177\u5907\u80FD\u529B ${m.cap}\uFF08\u663E\u5F0F\u58F0\u660E ${m.level}\uFF09` : `\u5177\u5907\u80FD\u529B ${m.cap}\uFF08\u540C\u4E49\u80FD\u529B ${m.from}=${m.level}\uFF0C\u7B49\u4EF7\u53E3\u5F84\uFF09`),
+      ...matchedTools.map((t) => `\u5177\u5907\u5DE5\u5177\u80FD\u529B ${t.tool}\uFF08\u663E\u5F0F\u58F0\u660E ${t.level}\uFF09`),
+      `\u5728\u7EBF\u72B6\u6001 ${agent.status}\uFF0C\u5F53\u524D\u8D1F\u8F7D ${load}`
+    ];
+    candidates.push({
+      memberId: id,
+      name: agent.name ?? id,
+      kind: agent.kind ?? null,
+      status: agent.status ?? null,
+      statusLabel: agent.statusLabel ?? null,
+      score,
+      currentLoad: load,
+      matchedCapabilities: matchedCaps,
+      matchedTools,
+      reasons,
+      updatedAt
+    });
+  }
+  candidates.sort((a, b) => b.score - a.score || String(a.memberId).localeCompare(String(b.memberId)));
+  return {
+    ok: candidates.length > 0,
+    code: candidates.length > 0 ? "OK" : "NO_CANDIDATE",
+    candidates: candidates.slice(0, maxCandidates),
+    excluded,
+    updatedAt
+  };
+}
+function recommendTeamMembers({ team, roles = [], agents = [], maxPerSlot = 3, updatedAt } = {}) {
+  const roleList = Array.isArray(roles) ? roles : [];
+  const roleMap = new Map(roleList.map((r) => [r.id, r]));
+  const agentList = Array.isArray(agents) ? agents : [];
+  const slots = Array.isArray(team?.slots) ? team.slots : [];
+  const limit = Math.max(1, Math.min(Number(maxPerSlot) || 3, 20));
+  const at = updatedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+  const slotResults = [];
+  for (const slot of slots) {
+    const role = roleMap.get(slot?.roleId) ?? null;
+    const base = {
+      slotId: slot?.slotId ?? null,
+      roleId: slot?.roleId ?? null,
+      roleName: role?.name ?? slot?.roleId ?? null,
+      currentMemberId: slot?.memberId ?? null
+    };
+    if (!role) {
+      const detail = `\u672A\u77E5\u804C\u4F4D\uFF1A${slot?.roleId ?? "(\u7A7A)"}`;
+      slotResults.push({
+        ...base,
+        requiredCapabilities: [],
+        requiredTools: [],
+        candidates: [],
+        excluded: [{ memberId: null, name: null, status: null, unmet: [{ code: TEAM_RECOMMEND_CODES.UNKNOWN_ROLE, detail }], reasons: [detail] }]
+      });
+      continue;
+    }
+    const requiredCapabilities = Array.isArray(role.requiredCapabilities) ? [...role.requiredCapabilities] : [];
+    const requiredTools = [];
+    if (role.permissions?.canWriteFiles) requiredTools.push("file-write");
+    if (role.permissions?.canRunCommands) requiredTools.push("local-exec");
+    const req = { requiredRoleId: role.id, requiredCapabilities, requiredTools };
+    const matched = findCandidates(req, agentList, {
+      excludeRequester: false,
+      emptyAllowedRolesMeansNoRestriction: true,
+      // 与 validateTeam 口径一致：allowedRoles 为空数组=未限制
+      maxCandidates: Math.max(1, agentList.length),
+      updatedAt: at
+    });
+    const candidates = [];
+    const teamExcluded = [];
+    for (const cand of matched.candidates) {
+      const draftTeam = {
+        ...team,
+        slots: slots.map((s) => s.slotId === slot.slotId ? { ...s, memberId: cand.memberId } : s)
+      };
+      const validation = validateTeam(draftTeam, { roles: roleList, agents: agentList, mode: "draft" });
+      const relevantErrors = validation.errors.filter((e) => e.slotId === slot.slotId || e.memberId === cand.memberId);
+      if (relevantErrors.length) {
+        const reasons = relevantErrors.map((e) => e.message);
+        teamExcluded.push({
+          memberId: cand.memberId,
+          name: cand.name,
+          status: cand.status,
+          unmet: relevantErrors.map((e) => ({ code: e.code, detail: e.message })),
+          reasons
+        });
+        continue;
+      }
+      const relevantWarnings = validation.warnings.filter((w) => w.slotId === slot.slotId || w.memberId === cand.memberId);
+      candidates.push({
+        ...cand,
+        validation: { ok: true, warnings: relevantWarnings.map((w) => ({ code: w.code, message: w.message })) },
+        reasons: [
+          ...cand.reasons,
+          ...relevantWarnings.map((w) => `\u63D0\u793A\uFF1A${w.message}`),
+          ...relevantWarnings.length ? [] : ["\u56E2\u961F\u6821\u9A8C\u901A\u8FC7\uFF1A\u65E0\u786C\u51B2\u7A81"]
+        ]
+      });
+    }
+    slotResults.push({
+      ...base,
+      requiredCapabilities,
+      requiredTools,
+      candidates: candidates.slice(0, limit),
+      excluded: [...matched.excluded, ...teamExcluded]
+    });
+  }
+  const ok = slotResults.some((s) => s.candidates.length > 0);
+  return {
+    ok,
+    code: ok ? TEAM_RECOMMEND_CODES.OK : TEAM_RECOMMEND_CODES.NO_CANDIDATE,
+    teamId: team?.id ?? null,
+    slots: slotResults,
+    updatedAt: at
+  };
+}
+var MATCH_RULE_CODES, USABLE, TEAM_RECOMMEND_CODES;
+var init_collaborator_matcher = __esm({
+  "src/formation/collaborator-matcher.mjs"() {
+    init_formation_validator();
+    MATCH_RULE_CODES = Object.freeze({
+      SELF: "EXCLUDED_SELF",
+      OFFLINE: "STATUS_UNAVAILABLE",
+      DISABLED: "MEMBER_DISABLED",
+      BLACKLISTED: "BLACKLISTED",
+      ROLE_NOT_ALLOWED: "ROLE_NOT_ALLOWED",
+      MISSING_CAPABILITY: "MISSING_CAPABILITY",
+      MISSING_TOOL: "MISSING_TOOL_PERMISSION"
+    });
+    USABLE = /* @__PURE__ */ new Set(["connected", "busy", "available"]);
+    TEAM_RECOMMEND_CODES = Object.freeze({
+      OK: "OK",
+      NO_CANDIDATE: "NO_CANDIDATE",
+      UNKNOWN_ROLE: "UNKNOWN_ROLE",
+      VALIDATION_CONFLICT: "TEAM_VALIDATION_CONFLICT"
+    });
+  }
+});
+
 // src/formation/formation-snapshot.mjs
 import { existsSync as existsSync12, mkdirSync as mkdirSync10, readFileSync as readFileSync10, readdirSync, renameSync as renameSync6, writeFileSync as writeFileSync9 } from "node:fs";
 import { join as join8, resolve as resolve2, sep } from "node:path";
@@ -5656,7 +5900,7 @@ function readJson2(file, fallback) {
     return fallback;
   }
 }
-function buildFormationSnapshot({ team, roles = [], agents = [], label = "", reason = "created", revision = 1, previous = null }) {
+function buildFormationSnapshot({ team, roles = [], agents = [], label = "", reason = "created", revision = 1, previous = null, metadata = {} }) {
   const roleMap = new Map((roles ?? []).map((r) => [r.id, r]));
   const agentMap = new Map((agents ?? []).map((a) => [a.id, a]));
   const slots = (team?.slots ?? []).map((slot) => {
@@ -5699,8 +5943,16 @@ function buildFormationSnapshot({ team, roles = [], agents = [], label = "", rea
   const captainSlot = slots.find((s) => s.isCaptain) ?? null;
   const permissionsByRole = {};
   for (const s of slots) if (!permissionsByRole[s.roleId]) permissionsByRole[s.roleId] = clone2(s.role.permissions ?? {});
+  const metaIn = metadata && typeof metadata === "object" ? metadata : {};
   return {
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     snapshotId: `fmt-${Date.now().toString(36)}${randomUUID6().slice(0, 4)}`,
+    metadata: {
+      source: String(metaIn.source ?? "team").trim().slice(0, 40) || "team",
+      teamStatus: team?.status ?? null,
+      teamOrigin: team?.origin === "smart" ? "smart" : "manual",
+      createdBy: String(metaIn.createdBy ?? "panel").trim().slice(0, 80) || "panel"
+    },
     formationId: team?.id ?? null,
     formationName: team?.name ?? null,
     formationVersion: team?.version ?? null,
@@ -5715,7 +5967,7 @@ function buildFormationSnapshot({ team, roles = [], agents = [], label = "", rea
     collaborationRules: clone2(team?.rules ?? { allowMultiPosition: false })
   };
 }
-function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents, label = "", reason = "created" }) {
+function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents, label = "", reason = "created", metadata = {} }) {
   const dir = sessionDirOf(sessionsRoot, sessionId);
   const file = join8(dir, "formation.json");
   const historyFile = join8(dir, "formation-history.json");
@@ -5735,9 +5987,9 @@ function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents,
       snapshot: existing
     });
   }
-  const snapshot = buildFormationSnapshot({ team, roles, agents, label, reason, revision, previous: existing });
+  const snapshot = buildFormationSnapshot({ team, roles, agents, label, reason, revision, previous: existing, metadata });
   writeJsonAtomic(file, snapshot);
-  list2.push({ at: snapshot.createdAt, action: "created", revision, snapshotId: snapshot.snapshotId, formationId: snapshot.formationId, formationVersion: snapshot.formationVersion, label: snapshot.label, reason: snapshot.reason });
+  list2.push({ at: snapshot.createdAt, action: "created", revision, snapshotId: snapshot.snapshotId, schemaVersion: snapshot.schemaVersion, formationId: snapshot.formationId, formationVersion: snapshot.formationVersion, label: snapshot.label, reason: snapshot.reason });
   while (list2.length > MAX_HISTORY) list2.shift();
   writeJsonAtomic(historyFile, list2);
   return { snapshot, revision, history: list2 };
@@ -5761,10 +6013,12 @@ function listFormationSnapshots(sessionsRoot, limit = 60) {
     if (snap && snap.snapshotId) {
       out.push({
         sessionId: name,
+        schemaVersion: snap.schemaVersion ?? 1,
         snapshotId: snap.snapshotId,
         formationId: snap.formationId ?? null,
         formationName: snap.formationName ?? null,
         formationVersion: snap.formationVersion ?? null,
+        origin: snap.metadata?.teamOrigin ?? "manual",
         revision: snap.revision ?? 1,
         label: snap.label ?? null,
         createdAt: snap.createdAt ?? null,
@@ -5776,7 +6030,7 @@ function listFormationSnapshots(sessionsRoot, limit = 60) {
   out.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")));
   return out.slice(0, Math.max(1, Math.min(Number(limit) || 60, 200)));
 }
-var SESSION_ID_PATTERN, SnapshotError, clone2, MAX_HISTORY;
+var SESSION_ID_PATTERN, SnapshotError, clone2, MAX_HISTORY, SNAPSHOT_SCHEMA_VERSION;
 var init_formation_snapshot = __esm({
   "src/formation/formation-snapshot.mjs"() {
     SESSION_ID_PATTERN = /^[\p{L}\p{N}_-]{1,80}$/u;
@@ -5790,13 +6044,66 @@ var init_formation_snapshot = __esm({
     };
     clone2 = (v) => JSON.parse(JSON.stringify(v));
     MAX_HISTORY = 50;
+    SNAPSHOT_SCHEMA_VERSION = 2;
+  }
+});
+
+// src/formation/event-envelope.mjs
+import { randomUUID as randomUUID7 } from "node:crypto";
+function makeEventEnvelope(eventType, fields = {}) {
+  const timestamp = fields.timestamp ?? fields.at ?? (/* @__PURE__ */ new Date()).toISOString();
+  const taskId = fields.taskId ?? fields.parentTaskId ?? null;
+  const traceId = fields.traceId ?? fields.parentTaskId ?? fields.rootTaskId ?? taskId ?? null;
+  let aggregateType = fields.aggregateType ?? null;
+  let aggregateId = fields.aggregateId ?? null;
+  if (!aggregateType || !aggregateId) {
+    if (fields.taskId) {
+      aggregateType = aggregateType ?? "task";
+      aggregateId = aggregateId ?? fields.taskId;
+    } else if (fields.subtaskId) {
+      aggregateType = aggregateType ?? "dynamic_subtask";
+      aggregateId = aggregateId ?? fields.subtaskId;
+    } else if (fields.formationId) {
+      aggregateType = aggregateType ?? "dynamic_formation";
+      aggregateId = aggregateId ?? fields.formationId;
+    } else if (fields.requestId) {
+      aggregateType = aggregateType ?? "help_request";
+      aggregateId = aggregateId ?? fields.requestId;
+    } else if (fields.invitationId) {
+      aggregateType = aggregateType ?? "invitation";
+      aggregateId = aggregateId ?? fields.invitationId;
+    }
+  }
+  return {
+    ...fields,
+    eventId: fields.eventId ?? `evt-${Date.now().toString(36)}-${randomUUID7().slice(0, 8)}`,
+    traceId,
+    taskId,
+    attemptId: fields.attemptId ?? null,
+    aggregateType,
+    aggregateId,
+    eventType: eventType ?? fields.eventType ?? fields.action ?? "event",
+    actor: fields.actor ?? fields.by ?? fields.requesterId ?? "system",
+    timestamp,
+    payloadVersion: fields.payloadVersion ?? EVENT_PAYLOAD_VERSION,
+    at: fields.at ?? timestamp
+  };
+}
+var EVENT_PAYLOAD_VERSION;
+var init_event_envelope = __esm({
+  "src/formation/event-envelope.mjs"() {
+    EVENT_PAYLOAD_VERSION = 1;
   }
 });
 
 // src/formation/task-engine.mjs
 import { appendFileSync as appendFileSync3, existsSync as existsSync13, mkdirSync as mkdirSync11, readFileSync as readFileSync11, renameSync as renameSync7, writeFileSync as writeFileSync10 } from "node:fs";
 import { dirname as dirname10, join as join9 } from "node:path";
-import { randomUUID as randomUUID7, randomBytes, createHash as createHash3 } from "node:crypto";
+import { randomUUID as randomUUID8, randomBytes, createHash as createHash3 } from "node:crypto";
+function restoreTaskSnapshot(task, before) {
+  for (const k of Object.keys(task)) delete task[k];
+  Object.assign(task, before);
+}
 function normalizePermissionSnapshot(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const permissions = raw.permissions && typeof raw.permissions === "object" && !Array.isArray(raw.permissions) ? Object.fromEntries(PERMISSION_FLAGS.filter((k) => k in raw.permissions).map((k) => [k, Boolean(raw.permissions[k])])) : null;
@@ -5888,9 +6195,10 @@ function normalizeResult(raw) {
   if (!output) output = "\uFF08\u6210\u5458\u672A\u8FD4\u56DE\u6B63\u6587\uFF09";
   return { output, artifacts, meta, summary };
 }
-var ENGINE_STATUS, TERMINAL_STATUSES, TRANSITIONS, RETRYABLE, SUMMARY_CHARS, PERMISSION_FLAGS, EngineError, clone3, nowIso, asText, TaskEngine;
+var ENGINE_STATUS, TERMINAL_STATUSES, TRANSITIONS, ATTEMPT_STATUS, ATTEMPT_DELIVERY, ATTEMPT_TERMINAL, RETRYABLE, SUMMARY_CHARS, PERMISSION_FLAGS, EngineError, clone3, nowIso, asText, TaskEngine;
 var init_task_engine = __esm({
   "src/formation/task-engine.mjs"() {
+    init_event_envelope();
     ENGINE_STATUS = Object.freeze({
       QUEUED: "queued",
       WAITING_APPROVAL: "waiting_approval",
@@ -5901,15 +6209,36 @@ var init_task_engine = __esm({
       CANCELLED: "cancelled"
     });
     TERMINAL_STATUSES = /* @__PURE__ */ new Set([ENGINE_STATUS.SUCCEEDED, ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT, ENGINE_STATUS.CANCELLED]);
-    TRANSITIONS = {
-      queued: ["running", "cancelled"],
-      waiting_approval: ["queued", "cancelled"],
-      running: ["succeeded", "failed", "timeout", "cancelled"],
-      succeeded: [],
-      failed: ["queued"],
-      timeout: ["queued"],
-      cancelled: []
-    };
+    TRANSITIONS = Object.freeze({
+      queued: Object.freeze(["running", "cancelled"]),
+      waiting_approval: Object.freeze(["queued", "cancelled"]),
+      running: Object.freeze(["succeeded", "failed", "timeout", "cancelled"]),
+      succeeded: Object.freeze([]),
+      failed: Object.freeze(["queued"]),
+      timeout: Object.freeze(["queued"]),
+      cancelled: Object.freeze([])
+    });
+    ATTEMPT_STATUS = Object.freeze({
+      PREPARING: "preparing",
+      RUNNING: "running",
+      RESULT_CONFIRMED: "result_confirmed",
+      FAILED: "failed",
+      TIMEOUT: "timeout",
+      CANCELLED: "cancelled",
+      DELIVERY_UNKNOWN: "delivery_unknown"
+    });
+    ATTEMPT_DELIVERY = Object.freeze({
+      PENDING: "pending",
+      DELIVERED: "delivered",
+      UNKNOWN: "unknown"
+    });
+    ATTEMPT_TERMINAL = /* @__PURE__ */ new Set([
+      ATTEMPT_STATUS.RESULT_CONFIRMED,
+      ATTEMPT_STATUS.FAILED,
+      ATTEMPT_STATUS.TIMEOUT,
+      ATTEMPT_STATUS.CANCELLED,
+      ATTEMPT_STATUS.DELIVERY_UNKNOWN
+    ]);
     RETRYABLE = /* @__PURE__ */ new Set([ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT]);
     SUMMARY_CHARS = 500;
     PERMISSION_FLAGS = ["canWriteFiles", "canRunCommands", "canCallAgents", "canReviewOthers", "canApprove", "hasVeto"];
@@ -5941,13 +6270,45 @@ var init_task_engine = __esm({
         this.maxHelpCount = Math.max(1, Number(opts.maxHelpCount) || 5);
         this.approvalTimeoutMs = Math.max(100, Number(opts.approvalTimeoutMs) || 10 * 60 * 1e3);
         this.onEvent = typeof opts.onEvent === "function" ? opts.onEvent : null;
+        this.onError = typeof opts.onError === "function" ? opts.onError : null;
+        this.health = {
+          persistFailures: 0,
+          auditFailures: 0,
+          listenerFailures: 0,
+          lastPersistError: null,
+          lastAuditError: null,
+          lastListenerError: null
+        };
+        this.loadError = null;
         this.tasks = /* @__PURE__ */ new Map();
         this.queue = [];
         this.running = /* @__PURE__ */ new Map();
         this.memberBusy = /* @__PURE__ */ new Set();
         this.timers = /* @__PURE__ */ new Set();
+        this.approvalTimers = /* @__PURE__ */ new Map();
+        this.closed = false;
         this.#load();
         this.#recover();
+        this.#recoverApprovalTimers();
+        this.#scheduleRecovered();
+      }
+      #recordError(area, error, detail = null) {
+        const message = String(error?.message ?? error ?? "unknown").slice(0, 500);
+        const entry = { ...detail && typeof detail === "object" ? detail : {}, area, message, at: nowIso() };
+        if (area === "persist") {
+          this.health.persistFailures += 1;
+          this.health.lastPersistError = message;
+        } else if (area === "audit") {
+          this.health.auditFailures += 1;
+          this.health.lastAuditError = message;
+        } else {
+          this.health.listenerFailures += 1;
+          this.health.lastListenerError = message;
+        }
+        try {
+          this.onError?.(entry);
+        } catch {
+        }
       }
       /* ---------------- 持久化 ---------------- */
       #load() {
@@ -5955,37 +6316,116 @@ var init_task_engine = __esm({
           if (!existsSync13(this.path)) return;
           const raw = JSON.parse(readFileSync11(this.path, "utf8"));
           for (const t of raw.tasks ?? []) if (t && t.taskId) this.tasks.set(t.taskId, t);
-          this.queue = Array.isArray(raw.queue) ? raw.queue.filter((id) => this.tasks.has(id)) : [];
-        } catch {
+          const queue = [];
+          const seen = /* @__PURE__ */ new Set();
+          for (const id of Array.isArray(raw.queue) ? raw.queue : []) {
+            const t = this.tasks.get(id);
+            if (t && t.status === ENGINE_STATUS.QUEUED && !seen.has(id)) {
+              queue.push(id);
+              seen.add(id);
+            }
+          }
+          for (const t of this.tasks.values()) {
+            if (t.status === ENGINE_STATUS.QUEUED && !seen.has(t.taskId)) {
+              queue.push(t.taskId);
+              seen.add(t.taskId);
+            }
+          }
+          this.queue = queue;
+        } catch (e) {
+          this.loadError = String(e?.message ?? e).slice(0, 500);
+          this.#recordError("persist", e, { phase: "load", path: this.path });
         }
       }
       #recover() {
         let changed = false;
         for (const t of this.tasks.values()) {
           if (t.status === ENGINE_STATUS.RUNNING) {
-            t.version = (Number(t.version) || 1) + 1;
-            t.status = ENGINE_STATUS.FAILED;
-            t.finishedAt = nowIso();
-            t.updatedAt = t.finishedAt;
-            t.error = { code: "ENGINE_RESTARTED", message: "\u5DE5\u4F5C\u53F0\u91CD\u542F\u65F6\u8BE5\u4EFB\u52A1\u6B63\u5728\u6267\u884C\uFF0C\u5DF2\u6807\u8BB0\u5931\u8D25\uFF0C\u53EF\u91CD\u8BD5" };
-            t.history = t.history ?? [];
-            t.history.push({ at: t.updatedAt, from: ENGINE_STATUS.RUNNING, to: ENGINE_STATUS.FAILED, by: "engine", note: "recovered-after-restart", version: t.version });
-            changed = true;
+            try {
+              this.#transition(t, ENGINE_STATUS.FAILED, {
+                by: "engine",
+                note: "recovered-after-restart",
+                error: { code: "ENGINE_RESTARTED", message: "\u5DE5\u4F5C\u53F0\u91CD\u542F\u65F6\u8BE5\u4EFB\u52A1\u6B63\u5728\u6267\u884C\uFF0C\u5DF2\u6807\u8BB0\u5931\u8D25\uFF0C\u53EF\u91CD\u8BD5" },
+                persist: false
+              });
+              changed = true;
+            } catch (e) {
+              this.#recordError("persist", e, { phase: "recover", taskId: t.taskId });
+            }
           }
         }
         if (changed) this.#persist();
       }
+      /** P2-07：重启后恢复审批 TTL——已过期立即取消；未过期按剩余时间重新布防，避免重启后永不超时。 */
+      #recoverApprovalTimers(now2 = Date.now()) {
+        this.expireApprovals(now2);
+        for (const task of this.tasks.values()) {
+          if (task.status === ENGINE_STATUS.WAITING_APPROVAL) this.#scheduleApprovalExpiry(task);
+        }
+      }
+      #clearApprovalTimer(taskId) {
+        const timer = this.approvalTimers.get(taskId);
+        if (!timer) return;
+        clearTimeout(timer);
+        this.approvalTimers.delete(taskId);
+        this.timers.delete(timer);
+      }
+      #scheduleApprovalExpiry(task) {
+        if (!task || task.status !== ENGINE_STATUS.WAITING_APPROVAL) return;
+        this.#clearApprovalTimer(task.taskId);
+        const exp = Date.parse(task.approval?.expiresAt || 0);
+        if (!Number.isFinite(exp)) return;
+        const delay = Math.max(0, exp - Date.now()) + 5;
+        const timer = setTimeout(() => {
+          this.approvalTimers.delete(task.taskId);
+          this.timers.delete(timer);
+          if (this.closed) return;
+          try {
+            this.expireApprovals();
+          } catch (e) {
+            this.#recordError("transition", e, { phase: "approval_timeout", taskId: task.taskId });
+          }
+        }, delay);
+        timer.unref?.();
+        this.timers.add(timer);
+        this.approvalTimers.set(task.taskId, timer);
+      }
+      /** 重启恢复后，待构造完成再按 FIFO 调度已有 queued 任务（P2-05）。 */
+      #scheduleRecovered() {
+        if (!this.dispatcher || this.queue.length === 0) return;
+        const timer = setTimeout(() => {
+          this.timers.delete(timer);
+          if (!this.closed) this.#schedule();
+        }, 0);
+        timer.unref?.();
+        this.timers.add(timer);
+      }
       #persist() {
-        mkdirSync11(this.dir, { recursive: true });
-        const tmp = `${this.path}.tmp-${process.pid}`;
-        writeFileSync10(tmp, JSON.stringify({ version: 1, queue: this.queue, tasks: [...this.tasks.values()] }, null, 2), "utf8");
-        renameSync7(tmp, this.path);
+        try {
+          mkdirSync11(this.dir, { recursive: true });
+          const tmp = `${this.path}.tmp-${process.pid}`;
+          writeFileSync10(tmp, JSON.stringify({ version: 1, queue: this.queue, tasks: [...this.tasks.values()] }, null, 2), "utf8");
+          renameSync7(tmp, this.path);
+        } catch (e) {
+          this.#recordError("persist", e, { phase: "write", path: this.path });
+          if (e instanceof EngineError) throw e;
+          throw new EngineError(`\u4EFB\u52A1\u72B6\u6001\u6301\u4E45\u5316\u5931\u8D25\uFF1A${e?.message ?? e}`, { status: 500, code: "PERSIST_FAILED" });
+        }
       }
       #audit(event) {
         try {
           mkdirSync11(dirname10(this.auditPath), { recursive: true });
-          appendFileSync3(this.auditPath, JSON.stringify({ at: nowIso(), ...event }) + "\n", "utf8");
-        } catch {
+          const liveTask = event?.taskId ? this.tasks.get(String(event.taskId)) : null;
+          const fields = {
+            ...event,
+            aggregateType: event?.aggregateType ?? "task",
+            aggregateId: event?.aggregateId ?? event?.taskId ?? null,
+            traceId: event?.traceId ?? liveTask?.traceId ?? event?.rootTaskId ?? event?.parentTaskId ?? event?.taskId ?? null,
+            attemptId: event?.attemptId ?? liveTask?.currentAttemptId ?? null
+          };
+          appendFileSync3(this.auditPath, JSON.stringify(makeEventEnvelope(event?.action ?? event?.eventType ?? "event", fields)) + "\n", "utf8");
+        } catch (e) {
+          this.#recordError("audit", e, { action: event?.action ?? null, taskId: event?.taskId ?? null });
         }
       }
       /** 生成审批确认码：6 位大写字母数字（去掉易混淆的 0/O/1/I），当前待审批任务内不重复。 */
@@ -6066,7 +6506,7 @@ var init_task_engine = __esm({
         const approvalTimeout = Number(input.approvalTimeoutMs) > 0 ? Number(input.approvalTimeoutMs) : this.approvalTimeoutMs;
         const at = nowIso();
         const initialStatus = requiresApproval ? ENGINE_STATUS.WAITING_APPROVAL : ENGINE_STATUS.QUEUED;
-        const taskId = `ft-${Date.now().toString(36)}-${randomUUID7().slice(0, 6)}`;
+        const taskId = `ft-${Date.now().toString(36)}-${randomUUID8().slice(0, 6)}`;
         const promptSha256 = createHash3("sha256").update(`${prompt.slice(0, 2e4)}
 ${targetMemberId}`).digest("hex");
         const approvalNonce = requiresApproval ? this.#newApprovalNonce() : null;
@@ -6101,20 +6541,22 @@ ${targetMemberId}`).digest("hex");
           history: [{ at, from: null, to: initialStatus, by: task_actor(input), version: 1 }]
         };
         task.rootTaskId = rootTaskId ?? task.taskId;
+        task.traceId = input.traceId ? String(input.traceId).trim().slice(0, 120) : parent ? parent.traceId ?? parent.rootTaskId ?? parent.taskId : task.taskId;
+        task.currentAttemptId = null;
+        task.attemptRecords = [];
+        task.cancelRequested = false;
         this.tasks.set(task.taskId, task);
         if (initialStatus === ENGINE_STATUS.QUEUED) this.queue.push(task.taskId);
-        if (requiresApproval) {
-          const t = setTimeout(() => {
-            try {
-              this.expireApprovals();
-            } catch {
-            }
-          }, approvalTimeout + 5);
-          t.unref?.();
-          this.timers.add(t);
+        if (requiresApproval) this.#scheduleApprovalExpiry(task);
+        try {
+          this.#persist();
+        } catch (e) {
+          this.tasks.delete(task.taskId);
+          this.queue = this.queue.filter((id) => id !== task.taskId);
+          this.#clearApprovalTimer(task.taskId);
+          throw e;
         }
-        this.#persist();
-        this.#audit({ action: "ask", taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, helpDepth, requiresApproval, promptSha256, permissionRoleId: permissionSnapshot?.roleId ?? null, permissionInheritedFrom: permissionSnapshot?.inheritedFromParentTaskId ?? null });
+        this.#audit({ action: "ask", taskId: task.taskId, version: task.version, idempotencyKey, requesterId: task.requesterId, targetMemberId, sessionId: task.sessionId, status: task.status, parentTaskId, rootTaskId: task.rootTaskId, traceId: task.traceId, helpDepth, requiresApproval, promptSha256, permissionRoleId: permissionSnapshot?.roleId ?? null, permissionInheritedFrom: permissionSnapshot?.inheritedFromParentTaskId ?? null });
         if (initialStatus === ENGINE_STATUS.WAITING_APPROVAL) {
           try {
             this.onEvent?.({
@@ -6126,7 +6568,8 @@ ${targetMemberId}`).digest("hex");
               sessionId: task.sessionId,
               expiresAt: task.approval?.expiresAt ?? null
             });
-          } catch {
+          } catch (e) {
+            this.#recordError("listener", e, { phase: "onEvent.approval_requested", taskId: task.taskId });
           }
         }
         if (initialStatus === ENGINE_STATUS.QUEUED) this.#schedule();
@@ -6140,23 +6583,80 @@ ${targetMemberId}`).digest("hex");
           throw new EngineError(`\u4EFB\u52A1\u7248\u672C\u51B2\u7A81\uFF1A\u671F\u671B ${expectedVersion}\uFF0C\u5F53\u524D ${cur}`, { status: 409, code: "VERSION_CONFLICT", field: "expectedVersion" });
         }
       }
-      #transition(task, to, { by = "engine", note = null, error = null, result = void 0 } = {}) {
+      #transition(task, to, { by = "engine", note = null, error = null, result = void 0, allowRetry = false, persist = true } = {}) {
         const from = task.status;
         if (!(TRANSITIONS[from] ?? []).includes(to)) {
           throw new EngineError(`\u975E\u6CD5\u72B6\u6001\u8FC1\u79FB\uFF1A${from} \u2192 ${to}`, { status: 409, code: "BAD_TRANSITION" });
         }
+        if (TERMINAL_STATUSES.has(from) && to === ENGINE_STATUS.QUEUED && !allowRetry) {
+          throw new EngineError(`\u7EC8\u6001\u4EFB\u52A1\u53EA\u80FD\u901A\u8FC7 retry \u663E\u5F0F\u91CD\u65B0\u5165\u961F\uFF1A${from} \u2192 ${to}`, { status: 409, code: "TERMINAL_OVERWRITE_FORBIDDEN" });
+        }
+        let nextError = error;
+        if ([ENGINE_STATUS.FAILED, ENGINE_STATUS.TIMEOUT, ENGINE_STATUS.CANCELLED].includes(to)) {
+          if (!nextError || typeof nextError !== "object" || !nextError.code) {
+            const fallbackCode = to === ENGINE_STATUS.TIMEOUT ? "TIMEOUT" : to === ENGINE_STATUS.FAILED ? "FAILED" : "CANCELLED";
+            nextError = { code: fallbackCode, message: note || `\u4EFB\u52A1\u8FDB\u5165 ${to} \u72B6\u6001` };
+          }
+        }
+        if (to === ENGINE_STATUS.SUCCEEDED) {
+          if (!result || typeof result !== "object" || typeof result.resultPath !== "string" || !result.resultPath || !existsSync13(result.resultPath)) {
+            throw new EngineError("success \u72B6\u6001\u5FC5\u987B\u5E26\u5B58\u5728\u7684 resultPath \u7ED3\u679C\u6587\u4EF6", { status: 500, code: "RESULT_REQUIRED", field: "result" });
+          }
+        }
         const at = nowIso();
+        const before = clone3(task);
         const fromVersion = Number(task.version) || 1;
         task.version = fromVersion + 1;
         task.status = to;
         task.updatedAt = at;
         if (to === ENGINE_STATUS.RUNNING) task.startedAt = at;
+        if (to === ENGINE_STATUS.QUEUED) {
+          task.finishedAt = null;
+          task.error = null;
+        }
         if (TERMINAL_STATUSES.has(to)) task.finishedAt = at;
-        if (error !== null) task.error = error;
+        if (nextError !== null && to !== ENGINE_STATUS.QUEUED) task.error = nextError;
         if (result !== void 0) task.result = result;
+        const attempt = this.#currentAttempt(task);
+        if (attempt) {
+          attempt.updatedAt = at;
+          if (to === ENGINE_STATUS.RUNNING) {
+            attempt.status = ATTEMPT_STATUS.RUNNING;
+            attempt.dispatchedAt = attempt.dispatchedAt ?? at;
+          } else {
+            attempt.finishedAt = at;
+            if (to === ENGINE_STATUS.SUCCEEDED) {
+              attempt.status = ATTEMPT_STATUS.RESULT_CONFIRMED;
+              attempt.delivery = ATTEMPT_DELIVERY.DELIVERED;
+              attempt.deliveredAt = attempt.deliveredAt ?? at;
+              attempt.resultPath = result?.resultPath ?? null;
+              attempt.errorCode = null;
+            } else if (to === ENGINE_STATUS.FAILED) {
+              const unknown = nextError?.code === "DELIVERY_UNKNOWN" || attempt.delivery === ATTEMPT_DELIVERY.UNKNOWN;
+              attempt.status = unknown ? ATTEMPT_STATUS.DELIVERY_UNKNOWN : ATTEMPT_STATUS.FAILED;
+              if (unknown) attempt.delivery = ATTEMPT_DELIVERY.UNKNOWN;
+              attempt.errorCode = nextError?.code ?? null;
+            } else if (to === ENGINE_STATUS.TIMEOUT) {
+              attempt.status = ATTEMPT_STATUS.TIMEOUT;
+              if (attempt.delivery !== ATTEMPT_DELIVERY.DELIVERED) attempt.delivery = ATTEMPT_DELIVERY.UNKNOWN;
+              attempt.errorCode = nextError?.code ?? "TIMEOUT";
+            } else if (to === ENGINE_STATUS.CANCELLED) {
+              attempt.status = ATTEMPT_STATUS.CANCELLED;
+              attempt.errorCode = nextError?.code ?? "CANCELLED";
+            }
+          }
+        }
+        if (from === ENGINE_STATUS.WAITING_APPROVAL) this.#clearApprovalTimer(task.taskId);
         task.history = task.history ?? [];
-        task.history.push({ at, from, to, by, note, version: task.version });
-        this.#persist();
+        task.history.push({ at, from, to, by, note, version: task.version, attemptId: task.currentAttemptId ?? null });
+        if (persist) {
+          try {
+            this.#persist();
+          } catch (e) {
+            restoreTaskSnapshot(task, before);
+            throw e;
+          }
+        }
         this.#audit({
           action: "transition",
           taskId: task.taskId,
@@ -6166,23 +6666,75 @@ ${targetMemberId}`).digest("hex");
           to,
           by,
           note,
-          error: error?.code ?? null,
+          error: nextError?.code ?? error?.code ?? null,
           requesterId: task.requesterId,
           targetMemberId: task.targetMemberId,
           sessionId: task.sessionId,
           parentTaskId: task.parentTaskId ?? null,
           rootTaskId: task.rootTaskId ?? null,
+          traceId: task.traceId ?? task.rootTaskId ?? task.taskId,
+          attemptId: task.currentAttemptId ?? null,
           helpDepth: task.helpDepth ?? 0,
           attempts: task.attempts ?? 0,
           approvalStatus: task.approval?.status ?? null
         });
         if (this.onEvent) {
           try {
-            this.onEvent({ type: "task.transition", taskId: task.taskId, from, to, by, error: error?.code ?? null, targetMemberId: task.targetMemberId, sessionId: task.sessionId, title: task.title });
-          } catch {
+            this.onEvent({ type: "task.transition", taskId: task.taskId, from, to, by, error: nextError?.code ?? error?.code ?? null, targetMemberId: task.targetMemberId, sessionId: task.sessionId, title: task.title, traceId: task.traceId ?? task.rootTaskId ?? task.taskId, attemptId: task.currentAttemptId ?? null });
+          } catch (e) {
+            this.#recordError("listener", e, { phase: "onEvent.transition", taskId: task.taskId });
           }
         }
         return task;
+      }
+      #currentAttempt(task) {
+        if (!task || !Array.isArray(task.attemptRecords) || !task.currentAttemptId) return null;
+        return task.attemptRecords.find((a) => a.attemptId === task.currentAttemptId) ?? null;
+      }
+      #findAttempt(task, attemptId) {
+        if (!task || !Array.isArray(task.attemptRecords)) return null;
+        return task.attemptRecords.find((a) => a.attemptId === attemptId) ?? null;
+      }
+      /** P2-08：dispatcher 确认已将任务交给成员（driver.assign 已返回 handle）。 */
+      #markAttemptDelivered(taskId, attemptId, detail = null) {
+        const task = this.tasks.get(String(taskId ?? ""));
+        const rec = this.#findAttempt(task, attemptId);
+        if (!rec) return null;
+        const at = nowIso();
+        rec.delivery = ATTEMPT_DELIVERY.DELIVERED;
+        rec.deliveredAt = rec.deliveredAt ?? at;
+        rec.updatedAt = at;
+        if (detail) rec.deliveryDetail = String(detail).slice(0, 200);
+        if (!ATTEMPT_TERMINAL.has(rec.status)) rec.status = ATTEMPT_STATUS.RUNNING;
+        try {
+          this.#persist();
+        } catch (e) {
+          this.#recordError("persist", e, { phase: "attempt_delivered", taskId, attemptId });
+        }
+        this.#audit({ action: "attempt.delivered", taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.DELIVERED, detail: detail ? String(detail).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
+        return clone3(rec);
+      }
+      /** P2-08：发送后断连/GUI 超时无法确认是否送达；只记录未知，不改变任务状态、不自动重发。 */
+      #markAttemptDeliveryUnknown(taskId, attemptId, reason = null) {
+        const task = this.tasks.get(String(taskId ?? ""));
+        const rec = this.#findAttempt(task, attemptId);
+        if (!rec) return null;
+        const at = nowIso();
+        rec.delivery = ATTEMPT_DELIVERY.UNKNOWN;
+        rec.deliveryUnknownAt = rec.deliveryUnknownAt ?? at;
+        rec.deliveryUnknownReason = reason ? String(reason).slice(0, 200) : null;
+        rec.updatedAt = at;
+        if (!ATTEMPT_TERMINAL.has(rec.status)) {
+          rec.status = ATTEMPT_STATUS.DELIVERY_UNKNOWN;
+          rec.errorCode = "DELIVERY_UNKNOWN";
+        }
+        try {
+          this.#persist();
+        } catch (e) {
+          this.#recordError("persist", e, { phase: "attempt_delivery_unknown", taskId, attemptId });
+        }
+        this.#audit({ action: "attempt.delivery_unknown", taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.UNKNOWN, reason: reason ? String(reason).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
+        return clone3(rec);
       }
       /* ---------------- 调度 ---------------- */
       #schedule() {
@@ -6206,15 +6758,35 @@ ${targetMemberId}`).digest("hex");
         });
         cancelPromise.catch(() => {
         });
-        this.running.set(task.taskId, { controller, cancel: (reason) => cancelReject(new EngineError(reason ?? "\u4EFB\u52A1\u88AB\u53D6\u6D88", { status: 409, code: "TASK_CANCELLED" })) });
+        const runEntry = { controller, cancel: (reason) => cancelReject(new EngineError(reason ?? "\u4EFB\u52A1\u88AB\u53D6\u6D88", { status: 409, code: "TASK_CANCELLED" })) };
+        this.running.set(task.taskId, runEntry);
         this.memberBusy.add(task.targetMemberId);
-        task.attempts = (task.attempts ?? 0) + 1;
+        const attemptNumber = (task.attempts ?? 0) + 1;
+        const attemptId = `att-${Date.now().toString(36)}-${randomUUID8().slice(0, 6)}`;
+        const attemptAt = nowIso();
+        task.attemptRecords = Array.isArray(task.attemptRecords) ? task.attemptRecords : [];
+        task.attemptRecords.push({
+          attemptId,
+          attempt: attemptNumber,
+          status: ATTEMPT_STATUS.PREPARING,
+          delivery: ATTEMPT_DELIVERY.PENDING,
+          startedAt: attemptAt,
+          updatedAt: attemptAt,
+          dispatchedAt: null,
+          deliveredAt: null,
+          finishedAt: null,
+          errorCode: null,
+          resultPath: null
+        });
+        task.currentAttemptId = attemptId;
+        task.attempts = attemptNumber;
         task.cancelRequested = false;
         try {
           this.#transition(task, ENGINE_STATUS.RUNNING, { by: "engine", note: `attempt ${task.attempts}` });
         } catch (e) {
           this.running.delete(task.taskId);
           this.memberBusy.delete(task.targetMemberId);
+          this.#recordError("transition", e, { phase: "start.running", taskId: task.taskId });
           return;
         }
         let timer = null;
@@ -6226,36 +6798,53 @@ ${targetMemberId}`).digest("hex");
         timeoutPromise.catch(() => {
         });
         const snapshot = clone3(task);
+        const attemptCtx = {
+          attemptId,
+          markDelivered: (detail = null) => this.#markAttemptDelivered(task.taskId, attemptId, detail),
+          markDeliveryUnknown: (reason = null) => this.#markAttemptDeliveryUnknown(task.taskId, attemptId, reason)
+        };
         try {
           const raw = await Promise.race([
-            Promise.resolve().then(() => this.dispatcher(snapshot, { signal: controller.signal })),
+            Promise.resolve().then(() => this.dispatcher(snapshot, { signal: controller.signal, ...attemptCtx })),
             timeoutPromise,
             cancelPromise
           ]);
+          if (task.status !== ENGINE_STATUS.RUNNING || this.running.get(task.taskId) !== runEntry) return;
           const normalized = normalizeResult(raw);
-          this.#transition(task, ENGINE_STATUS.SUCCEEDED, { by: "engine", result: this.#storeResult(task, normalized) });
+          const stored = this.#storeResult(task, normalized);
+          this.#transition(task, ENGINE_STATUS.SUCCEEDED, { by: "engine", result: stored });
         } catch (err) {
           const code = err?.code ?? "DISPATCH_ERROR";
           const message = err?.message ?? String(err);
           const current = this.tasks.get(task.taskId);
+          if (!current || current.status !== ENGINE_STATUS.RUNNING || this.running.get(task.taskId) !== runEntry) {
+            return;
+          }
           if (code === "TASK_CANCELLED" || current.cancelRequested) {
             try {
-              this.#transition(current, ENGINE_STATUS.CANCELLED, { by: "engine", note: message, error: { code: "CANCELLED", message } });
+              controller.abort("cancelled");
             } catch {
+            }
+            try {
+              this.#transition(current, ENGINE_STATUS.CANCELLED, { by: "engine", note: message, error: { code: "CANCELLED", message } });
+            } catch (e) {
+              this.#recordError("transition", e, { phase: "start.cancel", taskId: current.taskId });
             }
           } else if (code === "TASK_TIMEOUT") {
             try {
-              controller.abort();
+              controller.abort("timeout");
             } catch {
             }
             try {
               this.#transition(current, ENGINE_STATUS.TIMEOUT, { by: "engine", error: { code: "TIMEOUT", message } });
-            } catch {
+            } catch (e) {
+              this.#recordError("transition", e, { phase: "start.timeout", taskId: current.taskId });
             }
           } else {
             try {
               this.#transition(current, ENGINE_STATUS.FAILED, { by: "engine", error: { code, message } });
-            } catch {
+            } catch (e) {
+              this.#recordError("transition", e, { phase: "start.failed", taskId: current.taskId });
             }
           }
         } finally {
@@ -6280,6 +6869,7 @@ ${targetMemberId}`).digest("hex");
           resultPath,
           artifacts: normalized.artifacts,
           meta: normalized.meta,
+          attemptId: task.currentAttemptId ?? null,
           storedAt: nowIso()
         };
       }
@@ -6304,7 +6894,7 @@ ${targetMemberId}`).digest("hex");
               kid.cancelRequested = true;
               const entry = this.running.get(kid.taskId);
               try {
-                entry?.controller.abort();
+                entry?.controller.abort("cancelled");
               } catch {
               }
               try {
@@ -6314,7 +6904,8 @@ ${targetMemberId}`).digest("hex");
               done.push(kid.taskId);
             }
             done.push(...this.#cancelDescendants(kid.taskId, { by, note }));
-          } catch {
+          } catch (e) {
+            this.#recordError("transition", e, { phase: "cancel_descendant", parentId, childId: kid.taskId });
           }
         }
         return done;
@@ -6344,7 +6935,7 @@ ${targetMemberId}`).digest("hex");
           task.cancelRequested = true;
           const entry = this.running.get(task.taskId);
           try {
-            entry?.controller.abort();
+            entry?.controller.abort("cancelled");
           } catch {
           }
           try {
@@ -6365,11 +6956,17 @@ ${targetMemberId}`).digest("hex");
         if (task.startedAt && task.attempts >= 1 && allowSideEffects !== true) {
           throw new EngineError(`\u8BE5\u4EFB\u52A1\u5DF2\u5B9E\u9645\u6D3E\u53D1\u8FC7\uFF08attempts=${task.attempts}\uFF09\uFF0C\u91CD\u8BD5\u53EF\u80FD\u91CD\u590D\u4EA7\u751F\u526F\u4F5C\u7528\uFF1B\u786E\u8BA4\u540E\u4F20 allowSideEffects=true`, { status: 409, code: "RETRY_SIDE_EFFECT_RISK", field: "allowSideEffects" });
         }
-        this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? " (allowSideEffects)" : ""}` });
-        task.error = null;
+        const beforeRetry = clone3(task);
+        this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? " (allowSideEffects)" : ""}`, allowRetry: true, persist: false });
         task.startedAt = null;
-        this.queue.push(task.taskId);
-        this.#persist();
+        if (!this.queue.includes(task.taskId)) this.queue.push(task.taskId);
+        try {
+          this.#persist();
+        } catch (e) {
+          this.queue = this.queue.filter((id) => id !== task.taskId);
+          restoreTaskSnapshot(task, beforeRetry);
+          throw e;
+        }
         this.#audit({ action: "retry", taskId: task.taskId, version: task.version, by, allowSideEffects: allowSideEffects === true, attempts: task.attempts });
         this.#schedule();
         return { task: this.get(task.taskId) };
@@ -6385,7 +6982,8 @@ ${targetMemberId}`).digest("hex");
             try {
               this.#transition(task, ENGINE_STATUS.CANCELLED, { by: "engine", note: "approval timeout", error: { code: "APPROVAL_TIMEOUT", message: "\u7B49\u5F85\u4EBA\u5DE5\u6279\u51C6\u8D85\u65F6\uFF0C\u4EFB\u52A1\u5DF2\u53D6\u6D88" } });
               expired.push(task.taskId);
-            } catch {
+            } catch (e) {
+              this.#recordError("transition", e, { phase: "expire_approvals", taskId: task.taskId });
             }
           }
         }
@@ -6483,7 +7081,7 @@ ${targetMemberId}`).digest("hex");
           if (t.status === ENGINE_STATUS.QUEUED) m.queued += 1;
           if (t.status === ENGINE_STATUS.WAITING_APPROVAL) m.waitingApproval += 1;
         }
-        return { concurrency: this.concurrency, running: this.running.size, queueLength: this.queue.length, members: Object.values(members), limits: { maxHelpDepth: this.maxHelpDepth, maxHelpCount: this.maxHelpCount } };
+        return { concurrency: this.concurrency, running: this.running.size, queueLength: this.queue.length, members: Object.values(members), limits: { maxHelpDepth: this.maxHelpDepth, maxHelpCount: this.maxHelpCount }, health: { ...this.health, loadError: this.loadError ?? null } };
       }
       /** 取结果：摘要 + 分页正文（智谱 P1-5：不让大结果撑爆队长上下文） */
       getResult(taskId, { offset = 0, limit = 4e3 } = {}) {
@@ -6546,8 +7144,10 @@ ${targetMemberId}`).digest("hex");
       }
       /** 清理所有计时器（测试/关闭用） */
       close() {
+        this.closed = true;
         for (const timer of this.timers) clearTimeout(timer);
         this.timers.clear();
+        this.approvalTimers.clear();
       }
     };
   }
@@ -7128,7 +7728,7 @@ var init_stage6 = __esm({
 // src/formation/workflow-manager.mjs
 import { existsSync as existsSync15, mkdirSync as mkdirSync12, readFileSync as readFileSync13, renameSync as renameSync8, writeFileSync as writeFileSync11 } from "node:fs";
 import { dirname as dirname12 } from "node:path";
-import { randomUUID as randomUUID8 } from "node:crypto";
+import { randomUUID as randomUUID9 } from "node:crypto";
 function parseVerdict(text3) {
   const lines = String(text3 ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lastLine = lines[lines.length - 1] ?? "";
@@ -7203,7 +7803,7 @@ var init_workflow_manager = __esm({
         const config = input.config && typeof input.config === "object" ? clone4(input.config) : {};
         const at = nowIso2();
         const wf = {
-          workflowId: `wf-${Date.now().toString(36)}-${randomUUID8().slice(0, 6)}`,
+          workflowId: `wf-${Date.now().toString(36)}-${randomUUID9().slice(0, 6)}`,
           version: 1,
           mode,
           sessionId: input.sessionId ? String(input.sessionId).slice(0, 80) : null,
@@ -7721,7 +8321,7 @@ ${wf.lastFeedback || "\uFF08\u65E0\u53CD\u9988\uFF09"}
 // src/formation/help-request.mjs
 import { appendFileSync as appendFileSync4, existsSync as existsSync16, mkdirSync as mkdirSync13, readFileSync as readFileSync14, renameSync as renameSync9, writeFileSync as writeFileSync12 } from "node:fs";
 import { dirname as dirname13 } from "node:path";
-import { randomUUID as randomUUID9, createHash as createHash5 } from "node:crypto";
+import { randomUUID as randomUUID10, createHash as createHash5 } from "node:crypto";
 function classifyReason(text3 = "") {
   const t = String(text3 ?? "");
   if (/审查|复核|评审|验收|review|check/i.test(t)) return "NEED_REVIEW";
@@ -7732,14 +8332,15 @@ function classifyReason(text3 = "") {
 }
 function detectBypass(input) {
   const blob = `${input.taskDescription ?? ""}
-${input.expectedOutput ?? ""}`;
+${input.expectedOutput ?? ""}
+${(input.constraints ?? []).join("\n")}`;
   for (const re of BYPASS_PATTERNS) if (re.test(blob)) return `\u6587\u672C\u547D\u4E2D\u6743\u9650\u7ED5\u8FC7/\u51ED\u636E\u8BFB\u53D6\u6A21\u5F0F\uFF1A${re.source}`;
   for (const t of input.requiredTools ?? []) {
     if (BYPASS_TOOLS.has(String(t).trim().toLowerCase())) return `requiredTools \u542B\u7981\u6B62\u5DE5\u5177\uFF1A${t}`;
   }
   return null;
 }
-function fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput }) {
+function fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput, constraints = [] }) {
   const norm2 = (s) => String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   const payload = JSON.stringify([
     parentTaskId,
@@ -7747,13 +8348,15 @@ function fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requir
     [...requiredCapabilities].sort(),
     [...requiredTools].sort(),
     norm2(taskDescription),
-    norm2(expectedOutput)
+    norm2(expectedOutput),
+    (constraints ?? []).map(norm2).sort()
   ]);
   return createHash5("sha256").update(payload).digest("hex");
 }
-var HELP_REASONS, HELP_STATUS, HELP_TERMINAL, HELP_TRANSITIONS, PRIORITIES, BYPASS_PATTERNS, BYPASS_TOOLS, nowIso3, clone5, str, strList, HelpRequestError, HelpRequestManager;
+var HELP_REASONS, HELP_STATUS, HELP_TERMINAL, HELP_TRANSITIONS, PRIORITIES, BYPASS_PATTERNS, BYPASS_TOOLS, nowIso3, clone5, str, strList, textList, HelpRequestError, HelpRequestManager;
 var init_help_request = __esm({
   "src/formation/help-request.mjs"() {
+    init_event_envelope();
     HELP_REASONS = Object.freeze([
       "MISSING_CAPABILITY",
       "MISSING_TOOL",
@@ -7814,6 +8417,17 @@ var init_help_request = __esm({
       }
       return out;
     };
+    textList = (v, field, maxItems = 20, maxLen = 200) => {
+      if (v == null) return [];
+      if (!Array.isArray(v)) throw new HelpRequestError(`${field} \u5FC5\u987B\u662F\u5B57\u7B26\u4E32\u6570\u7EC4`, { code: "BAD_FIELD_TYPE", field });
+      const out = [];
+      for (const item of v) {
+        const s = str(item, maxLen);
+        if (s && !out.includes(s)) out.push(s);
+        if (out.length >= maxItems) break;
+      }
+      return out;
+    };
     HelpRequestError = class extends Error {
       constructor(message, { status = 400, code = "help-request-error", field = null, details = null } = {}) {
         super(message);
@@ -7855,7 +8469,24 @@ var init_help_request = __esm({
         try {
           const dir = dirname13(this.auditPath);
           if (!existsSync16(dir)) mkdirSync13(dir, { recursive: true });
-          appendFileSync4(this.auditPath, JSON.stringify({ at: nowIso3(), scope: "help-request", ...event }) + "\n", "utf8");
+          let parentTaskId = event.parentTaskId ?? null;
+          if (!parentTaskId && event.requestId) {
+            try {
+              parentTaskId = this.requests.get(String(event.requestId))?.parentTaskId ?? null;
+            } catch {
+            }
+          }
+          const fields = {
+            scope: "help-request",
+            ...event,
+            parentTaskId,
+            taskId: parentTaskId ?? event.taskId ?? null,
+            traceId: event.traceId ?? parentTaskId ?? null,
+            actor: event.actor ?? event.by ?? "system",
+            aggregateType: event.aggregateType ?? "help_request",
+            aggregateId: event.aggregateId ?? event.requestId ?? null
+          };
+          appendFileSync4(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? "request.event", fields)) + "\n", "utf8");
         } catch {
         }
       }
@@ -7870,13 +8501,15 @@ var init_help_request = __esm({
         if (!expectedOutput) throw new HelpRequestError("expectedOutput\uFF08\u9884\u671F\u8F93\u51FA\uFF09\u5FC5\u586B\uFF0C\u4E0D\u63A5\u53D7\u65E0\u660E\u786E\u76EE\u6807\u7684\u6C42\u52A9", { code: "MISSING_EXPECTED_OUTPUT", field: "expectedOutput" });
         const requiredCapabilities = strList(input.requiredCapabilities, 20, 80);
         const requiredTools = strList(input.requiredTools, 20, 80);
+        const constraints = textList(input.constraints, "constraints", 20, 200);
+        const idempotencyKey = str(input.idempotencyKey, 200) || null;
         let reason = str(input.reason, 60).toUpperCase();
         if (!reason) reason = classifyReason(`${taskDescription} ${expectedOutput}`);
         if (!HELP_REASONS.includes(reason)) reason = classifyReason(`${taskDescription} ${expectedOutput}`);
         if (reason === "MISSING_CAPABILITY" && requiredCapabilities.length === 0) {
           throw new HelpRequestError("MISSING_CAPABILITY \u6C42\u52A9\u5FC5\u987B\u586B\u5199 requiredCapabilities", { code: "MISSING_CAPABILITIES", field: "requiredCapabilities" });
         }
-        const bypass = detectBypass({ taskDescription, expectedOutput, requiredTools });
+        const bypass = detectBypass({ taskDescription, expectedOutput, requiredTools, constraints });
         if (bypass) throw new HelpRequestError(`\u62D2\u7EDD\u7591\u4F3C\u7ED5\u8FC7\u6743\u9650\u6216\u7D22\u53D6\u51ED\u636E\u7684\u6C42\u52A9\uFF1A${bypass}`, { code: "HELP_BYPASS_REJECTED", status: 400, field: "taskDescription" });
         const priority = PRIORITIES.has(String(input.priority ?? "").toLowerCase()) ? String(input.priority).toLowerCase() : "normal";
         let deadlineMs = null;
@@ -7887,7 +8520,15 @@ var init_help_request = __esm({
         } else if (Number(input.timeoutMs) > 0) deadlineMs = now2 + Number(input.timeoutMs);
         else deadlineMs = now2 + this.defaultTimeoutMs;
         if (deadlineMs <= now2) throw new HelpRequestError("deadline \u5DF2\u8FC7\u671F\uFF0C\u62D2\u7EDD\u521B\u5EFA\u6C42\u52A9", { code: "DEADLINE_EXPIRED", field: "deadline" });
-        const fingerprint2 = fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput });
+        const fingerprint2 = fingerprintOf({ parentTaskId, requesterId, requiredCapabilities, requiredTools, taskDescription, expectedOutput, constraints });
+        if (idempotencyKey) {
+          for (const existing of this.requests.values()) {
+            if (existing.idempotencyKey === idempotencyKey) {
+              this.#audit({ action: "request.deduplicated", requestId: existing.requestId, parentTaskId, requesterId, idempotencyKey });
+              return { request: clone5(existing), deduplicated: true };
+            }
+          }
+        }
         for (const existing of this.requests.values()) {
           if (existing.fingerprint === fingerprint2 && ![HELP_STATUS.CANCELLED, HELP_STATUS.EXPIRED].includes(existing.status)) {
             this.#audit({ action: "request.deduplicated", requestId: existing.requestId, parentTaskId, requesterId });
@@ -7899,7 +8540,7 @@ var init_help_request = __esm({
           throw new HelpRequestError(`\u540C\u4E00\u7236\u4EFB\u52A1\u6C42\u52A9\u6B21\u6570\u5DF2\u8FBE\u4E0A\u9650 ${this.maxAutoRequestsPerTask}`, { status: 429, code: "HELP_LIMIT_EXCEEDED", field: "parentTaskId", details: { used, max: this.maxAutoRequestsPerTask } });
         }
         const at = nowIso3();
-        const requestId = `hr-${now2.toString(36)}-${randomUUID9().slice(0, 6)}`;
+        const requestId = `hr-${now2.toString(36)}-${randomUUID10().slice(0, 6)}`;
         const status = input.status && HELP_STATUS[String(input.status).toUpperCase()] ? String(input.status).toUpperCase() : HELP_STATUS.REQUESTED;
         const request = {
           requestId,
@@ -7908,6 +8549,8 @@ var init_help_request = __esm({
           reason,
           requiredCapabilities,
           requiredTools,
+          constraints,
+          idempotencyKey,
           taskDescription,
           expectedOutput,
           priority,
@@ -8025,119 +8668,10 @@ var init_help_request = __esm({
   }
 });
 
-// src/formation/collaborator-matcher.mjs
-function describeCapabilityMatch(agent, cap) {
-  const caps = agent?.capabilities ?? {};
-  const explicit = typeof caps[cap] === "number" ? caps[cap] : 0;
-  if (explicit > 0) return { cap, level: explicit, via: "explicit" };
-  for (const src of CAPABILITY_SYNONYMS[cap] ?? []) {
-    const lv = typeof caps[src] === "number" ? caps[src] : 0;
-    if (lv > 0) return { cap, level: lv, via: "equivalent", from: src };
-  }
-  return { cap, level: 0, via: "missing" };
-}
-function describeToolMatch(agent, tool) {
-  const caps = agent?.capabilities ?? {};
-  const lv = typeof caps[tool] === "number" ? caps[tool] : 0;
-  return { tool, level: lv, ok: lv > 0 };
-}
-function findCandidates(req, agents = [], opts = {}) {
-  const requesterId = String(req.requesterId ?? "");
-  const requiredCapabilities = Array.isArray(req.requiredCapabilities) ? req.requiredCapabilities : [];
-  const requiredTools = Array.isArray(req.requiredTools) ? req.requiredTools : [];
-  const exclude = new Set([...opts.excludeMemberIds ?? [], ...req.excludedMemberIds ?? []].map(String));
-  exclude.add(requesterId);
-  const maxCandidates = Math.max(1, Number(opts.maxCandidates) || 5);
-  const updatedAt = opts.updatedAt ?? (/* @__PURE__ */ new Date()).toISOString();
-  const candidates = [];
-  const excluded = [];
-  for (const agent of Array.isArray(agents) ? agents : []) {
-    if (!agent?.id) continue;
-    const id = String(agent.id);
-    const unmet = [];
-    if (id === requesterId) unmet.push({ code: MATCH_RULE_CODES.SELF, detail: "\u8BF7\u6C42\u8005\u672C\u4EBA\u4E0D\u53C2\u4E0E\u5019\u9009" });
-    if (exclude.has(id) && id !== requesterId) unmet.push({ code: MATCH_RULE_CODES.BLACKLISTED, detail: "\u5728\u6392\u9664\u540D\u5355/\u8BF7\u6C42\u94FE\u4E2D" });
-    if (agent.enabled === false || agent.status === "disabled") unmet.push({ code: MATCH_RULE_CODES.DISABLED, detail: "\u6210\u5458\u5DF2\u7981\u7528" });
-    else if (!USABLE.has(String(agent.status ?? ""))) unmet.push({ code: MATCH_RULE_CODES.OFFLINE, detail: `\u72B6\u6001\u4E0D\u53EF\u7528\uFF1A${agent.status ?? "unknown"}` });
-    if (req.requiredRoleId && Array.isArray(agent.allowedRoles) && !agent.allowedRoles.includes(req.requiredRoleId)) {
-      unmet.push({ code: MATCH_RULE_CODES.ROLE_NOT_ALLOWED, detail: `\u804C\u4F4D ${req.requiredRoleId} \u672A\u88AB\u5141\u8BB8` });
-    }
-    const matchedCaps = [];
-    for (const cap of requiredCapabilities) {
-      const m = describeCapabilityMatch(agent, cap);
-      if (m.level > 0) matchedCaps.push(m);
-      else unmet.push({ code: MATCH_RULE_CODES.MISSING_CAPABILITY, capability: cap, detail: `\u7F3A\u5C11\u5FC5\u9700\u80FD\u529B\uFF1A${cap}` });
-    }
-    const matchedTools = [];
-    for (const tool of requiredTools) {
-      const t = describeToolMatch(agent, tool);
-      if (t.ok) matchedTools.push(t);
-      else unmet.push({ code: MATCH_RULE_CODES.MISSING_TOOL, tool, detail: `\u7F3A\u5C11\u5DE5\u5177\u6743\u9650/\u80FD\u529B\uFF1A${tool}` });
-    }
-    if (unmet.length) {
-      excluded.push({
-        memberId: id,
-        name: agent.name ?? id,
-        status: agent.status ?? null,
-        unmet,
-        reasons: unmet.map((u) => u.detail)
-      });
-      continue;
-    }
-    const capScore = matchedCaps.length ? matchedCaps.reduce((s, m) => s + Math.min(1, m.level), 0) / matchedCaps.length : 0;
-    const load = Math.max(0, Number(agent.currentLoad) || 0);
-    const availability = agent.status === "connected" || agent.status === "available" ? 1 : 0.4;
-    const loadScore = 1 / (1 + load);
-    const score = Math.round((0.55 * capScore + 0.3 * availability + 0.15 * loadScore) * 1e3) / 1e3;
-    const reasons = [
-      ...matchedCaps.map((m) => m.via === "explicit" ? `\u5177\u5907\u80FD\u529B ${m.cap}\uFF08\u663E\u5F0F\u58F0\u660E ${m.level}\uFF09` : `\u5177\u5907\u80FD\u529B ${m.cap}\uFF08\u540C\u4E49\u80FD\u529B ${m.from}=${m.level}\uFF0C\u7B49\u4EF7\u53E3\u5F84\uFF09`),
-      ...matchedTools.map((t) => `\u5177\u5907\u5DE5\u5177\u80FD\u529B ${t.tool}\uFF08\u663E\u5F0F\u58F0\u660E ${t.level}\uFF09`),
-      `\u5728\u7EBF\u72B6\u6001 ${agent.status}\uFF0C\u5F53\u524D\u8D1F\u8F7D ${load}`
-    ];
-    candidates.push({
-      memberId: id,
-      name: agent.name ?? id,
-      kind: agent.kind ?? null,
-      status: agent.status ?? null,
-      statusLabel: agent.statusLabel ?? null,
-      score,
-      currentLoad: load,
-      matchedCapabilities: matchedCaps,
-      matchedTools,
-      reasons,
-      updatedAt
-    });
-  }
-  candidates.sort((a, b) => b.score - a.score || String(a.memberId).localeCompare(String(b.memberId)));
-  return {
-    ok: candidates.length > 0,
-    code: candidates.length > 0 ? "OK" : "NO_CANDIDATE",
-    candidates: candidates.slice(0, maxCandidates),
-    excluded,
-    updatedAt
-  };
-}
-var MATCH_RULE_CODES, USABLE;
-var init_collaborator_matcher = __esm({
-  "src/formation/collaborator-matcher.mjs"() {
-    init_formation_validator();
-    MATCH_RULE_CODES = Object.freeze({
-      SELF: "EXCLUDED_SELF",
-      OFFLINE: "STATUS_UNAVAILABLE",
-      DISABLED: "MEMBER_DISABLED",
-      BLACKLISTED: "BLACKLISTED",
-      ROLE_NOT_ALLOWED: "ROLE_NOT_ALLOWED",
-      MISSING_CAPABILITY: "MISSING_CAPABILITY",
-      MISSING_TOOL: "MISSING_TOOL_PERMISSION"
-    });
-    USABLE = /* @__PURE__ */ new Set(["connected", "busy", "available"]);
-  }
-});
-
 // src/formation/invitation-manager.mjs
 import { appendFileSync as appendFileSync5, existsSync as existsSync17, mkdirSync as mkdirSync14, readFileSync as readFileSync15, renameSync as renameSync10, writeFileSync as writeFileSync13 } from "node:fs";
 import { dirname as dirname14 } from "node:path";
-import { randomUUID as randomUUID10, createHash as createHash6 } from "node:crypto";
+import { randomUUID as randomUUID11, createHash as createHash6 } from "node:crypto";
 function evaluateInvitationPolicy({ riskLevel = "low", policy = {} } = {}) {
   const forbiddenLevels = Array.isArray(policy.forbiddenRiskLevels) ? policy.forbiddenRiskLevels : [];
   if (policy.forbidden === true || forbiddenLevels.includes(riskLevel)) return { action: "forbid", reason: "\u7B56\u7565\u7981\u6B62\u8BE5\u98CE\u9669\u7B49\u7EA7\u7684\u534F\u4F5C" };
@@ -8156,6 +8690,7 @@ function estimateRiskLevel(req = {}) {
 var INVITATION_STATUS, TERMINAL, InvitationError, clone6, nowIso4, str2, InvitationManager;
 var init_invitation_manager = __esm({
   "src/formation/invitation-manager.mjs"() {
+    init_event_envelope();
     INVITATION_STATUS = Object.freeze({
       PENDING: "PENDING",
       ACCEPTED: "ACCEPTED",
@@ -8208,7 +8743,18 @@ var init_invitation_manager = __esm({
         try {
           const dir = dirname14(this.auditPath);
           if (!existsSync17(dir)) mkdirSync14(dir, { recursive: true });
-          appendFileSync5(this.auditPath, JSON.stringify({ at: nowIso4(), scope: "invitation", ...event }) + "\n", "utf8");
+          const inv = event.invitationId ? this.invitations.get(String(event.invitationId)) : null;
+          const traceId = event.traceId ?? inv?.traceId ?? null;
+          const fields = {
+            scope: "invitation",
+            ...event,
+            taskId: event.taskId ?? traceId ?? null,
+            traceId,
+            actor: event.actor ?? event.by ?? "system",
+            aggregateType: event.aggregateType ?? "invitation",
+            aggregateId: event.aggregateId ?? event.invitationId ?? event.requestId ?? null
+          };
+          appendFileSync5(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? "invitation.event", fields)) + "\n", "utf8");
         } catch {
         }
       }
@@ -8256,7 +8802,7 @@ var init_invitation_manager = __esm({
         } else if (Number(input.ttlMs) > 0) expiresAtMs = now2 + Math.max(100, Math.min(Number(input.ttlMs), 24 * 3600 * 1e3));
         if (expiresAtMs <= now2) throw new InvitationError("\u9080\u8BF7\u8FC7\u671F\u65F6\u95F4\u5FC5\u987B\u665A\u4E8E\u5F53\u524D\u65F6\u95F4", { code: "BAD_EXPIRES_AT", field: "expiresAt" });
         const at = nowIso4();
-        const invitationId = `inv-${now2.toString(36)}-${randomUUID10().slice(0, 6)}`;
+        const invitationId = `inv-${now2.toString(36)}-${randomUUID11().slice(0, 6)}`;
         const invitation = {
           invitationId,
           requestId,
@@ -8270,6 +8816,7 @@ var init_invitation_manager = __esm({
           responseReason: null,
           respondedBy: null,
           idempotencyKey,
+          traceId: str2(input.traceId, 120) || null,
           delivery: { attempted: false, ok: null, channel: null, at: null, detail: null, error: null },
           policy: input.policy ? clone6(input.policy) : null,
           riskLevel: input.riskLevel ?? null,
@@ -8381,7 +8928,7 @@ var init_invitation_manager = __esm({
 // src/formation/dynamic-formation.mjs
 import { appendFileSync as appendFileSync6, existsSync as existsSync18, mkdirSync as mkdirSync15, readFileSync as readFileSync16, renameSync as renameSync11, writeFileSync as writeFileSync14 } from "node:fs";
 import { dirname as dirname15 } from "node:path";
-import { randomUUID as randomUUID11 } from "node:crypto";
+import { randomUUID as randomUUID12 } from "node:crypto";
 function buildTempPermissions({ tempRole = "collaborator", request = {}, policy = {} } = {}) {
   const role = String(tempRole || "collaborator").toLowerCase();
   const tools = Array.isArray(request.requiredTools) ? request.requiredTools.map((x) => String(x).toLowerCase()) : [];
@@ -8405,6 +8952,7 @@ function buildTempPermissions({ tempRole = "collaborator", request = {}, policy 
 var FORMATION_STATUS, TERMINAL2, DEFAULT_DYNAMIC_POLICY, DynamicFormationError, clone7, deepFreeze, nowIso5, str3, DynamicFormationManager;
 var init_dynamic_formation = __esm({
   "src/formation/dynamic-formation.mjs"() {
+    init_event_envelope();
     FORMATION_STATUS = Object.freeze({
       ACTIVE: "ACTIVE",
       PAUSED: "PAUSED",
@@ -8471,7 +9019,19 @@ var init_dynamic_formation = __esm({
         try {
           const dir = dirname15(this.auditPath);
           if (!existsSync18(dir)) mkdirSync15(dir, { recursive: true });
-          appendFileSync6(this.auditPath, JSON.stringify({ at: nowIso5(), scope: "dynamic-formation", ...event }) + "\n", "utf8");
+          const f = event.formationId ? this.formations.get(String(event.formationId)) : null;
+          const parentTaskId = event.parentTaskId ?? f?.parentTaskId ?? null;
+          const fields = {
+            scope: "dynamic-formation",
+            ...event,
+            parentTaskId,
+            taskId: parentTaskId ?? event.taskId ?? null,
+            traceId: event.traceId ?? parentTaskId ?? null,
+            actor: event.actor ?? event.by ?? "system",
+            aggregateType: event.aggregateType ?? "dynamic_formation",
+            aggregateId: event.aggregateId ?? event.formationId ?? null
+          };
+          appendFileSync6(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? "formation.event", fields)) + "\n", "utf8");
         } catch {
         }
       }
@@ -8493,12 +9053,24 @@ var init_dynamic_formation = __esm({
         return out;
       }
       /** 成员快照只读自调用方传入的 Registry 视图，不改写任何成员/职位/固定编队文件 */
-      createFromInvitation({ invitation, request, member, ownerId, policyOverrides = {}, tempRole = null, depth = 0, now: now2 = Date.now() }) {
+      createFromInvitation({ invitation, request, member, ownerId, policyOverrides = {}, tempRole = null, depth = 0, now: now2 = Date.now(), parentSnapshotRef = null }) {
         if (!invitation || invitation.status !== "ACCEPTED") {
           throw new DynamicFormationError("\u53EA\u6709\u5DF2\u63A5\u53D7\u7684\u9080\u8BF7\u624D\u80FD\u521B\u5EFA\u52A8\u6001\u7F16\u961F\u6210\u5458\u5173\u7CFB", { status: 409, code: "INVITATION_NOT_ACCEPTED", field: "invitation" });
         }
         if (!request?.requestId) throw new DynamicFormationError("request \u5FC5\u586B", { code: "MISSING_REQUEST", field: "request" });
         if (!member?.id) throw new DynamicFormationError("member \u5FC5\u586B", { code: "MISSING_MEMBER", field: "member" });
+        if (invitation.requestId && String(invitation.requestId) !== String(request.requestId)) {
+          throw new DynamicFormationError("\u9080\u8BF7\u4E0E\u6C42\u52A9\u8BF7\u6C42\u4E0D\u5339\u914D\uFF0C\u62D2\u7EDD\u521B\u5EFA\u52A8\u6001\u7F16\u961F", { status: 409, code: "INVITATION_REQUEST_MISMATCH", field: "invitation" });
+        }
+        if (invitation.inviteeId && String(invitation.inviteeId) !== String(member.id)) {
+          throw new DynamicFormationError("\u9080\u8BF7\u5BF9\u8C61\u4E0E\u6210\u5458\u4E0D\u5339\u914D\uFF0C\u62D2\u7EDD\u521B\u5EFA\u52A8\u6001\u7F16\u961F", { status: 409, code: "INVITATION_MEMBER_MISMATCH", field: "invitation" });
+        }
+        if (invitation.expiresAt) {
+          const invExp = Date.parse(invitation.expiresAt);
+          if (Number.isFinite(invExp) && now2 >= invExp) {
+            throw new DynamicFormationError("\u9080\u8BF7\u5DF2\u8FC7\u671F\uFF0C\u4E0D\u80FD\u521B\u5EFA\u52A8\u6001\u7F16\u961F", { status: 409, code: "INVITATION_EXPIRED", field: "invitation" });
+          }
+        }
         const policy = { ...this.policy, ...policyOverrides };
         const parentTaskId = String(request.parentTaskId);
         const allActive = [...this.formations.values()].filter((f) => !TERMINAL2.has(f.status));
@@ -8527,9 +9099,20 @@ var init_dynamic_formation = __esm({
         const expiresAtMs = Number.isFinite(deadline) ? Math.min(deadline, now2 + ttl) : now2 + ttl;
         if (expiresAtMs <= now2) throw new DynamicFormationError("\u7236\u4EFB\u52A1/\u534F\u4F5C\u671F\u9650\u5DF2\u8FC7\u671F\uFF0C\u4E0D\u80FD\u521B\u5EFA\u52A8\u6001\u7F16\u961F", { status: 409, code: "COLLAB_EXPIRED", field: "deadline" });
         const at = nowIso5();
-        const formationId = `df-${now2.toString(36)}-${randomUUID11().slice(0, 6)}`;
+        const formationId = `df-${now2.toString(36)}-${randomUUID12().slice(0, 6)}`;
         const resolvedTempRole = str3(tempRole || request.requestedTempRole || "collaborator", 80);
         const tempPermissions = buildTempPermissions({ tempRole: resolvedTempRole, request, policy });
+        const expiresAtIso = new Date(expiresAtMs).toISOString();
+        const permissionSnapshot = deepFreeze(clone7({
+          source: "invitation",
+          invitationId: invitation.invitationId ?? null,
+          requestId: request.requestId,
+          parentTaskId,
+          issuedAt: at,
+          expiresAt: expiresAtIso,
+          tempRole: resolvedTempRole,
+          permissions: tempPermissions
+        }));
         const capabilities = member.capabilities && typeof member.capabilities === "object" ? { ...member.capabilities } : {};
         const policySnapshot = deepFreeze(clone7({
           ...policy,
@@ -8549,6 +9132,16 @@ var init_dynamic_formation = __esm({
           capabilities,
           statusAtJoin: member.status ?? null
         }));
+        const parentSnapshot = parentSnapshotRef && typeof parentSnapshotRef === "object" && parentSnapshotRef.snapshotId ? deepFreeze(clone7({
+          sessionId: parentSnapshotRef.sessionId ?? null,
+          snapshotId: String(parentSnapshotRef.snapshotId),
+          revision: Number(parentSnapshotRef.revision) || null,
+          schemaVersion: Number(parentSnapshotRef.schemaVersion) || null,
+          formationId: parentSnapshotRef.formationId ?? null,
+          formationName: parentSnapshotRef.formationName ?? null,
+          formationVersion: parentSnapshotRef.formationVersion ?? null,
+          createdAt: parentSnapshotRef.createdAt ?? null
+        })) : null;
         const formation = {
           formationId,
           parentTaskId,
@@ -8564,6 +9157,7 @@ var init_dynamic_formation = __esm({
             invitationId: invitation.invitationId,
             joinedAt: at,
             temporaryPermissions: tempPermissions,
+            permissionSnapshot,
             capabilitiesSnapshot: clone7(capabilities),
             snapshot: memberSnapshot,
             revokedAt: null,
@@ -8577,9 +9171,10 @@ var init_dynamic_formation = __esm({
             requiredCapabilities: request.requiredCapabilities ?? [],
             requiredTools: request.requiredTools ?? []
           }),
+          parentSnapshotRef: parentSnapshot,
           createdAt: at,
           updatedAt: at,
-          expiresAt: new Date(expiresAtMs).toISOString(),
+          expiresAt: expiresAtIso,
           pausedAt: null,
           closedAt: null,
           closeReason: null,
@@ -8588,7 +9183,7 @@ var init_dynamic_formation = __esm({
         };
         this.formations.set(formationId, formation);
         this.#persist();
-        this.#audit({ action: "formation.create", formationId, parentTaskId, requestId: request.requestId, ownerId: formation.ownerId, memberId: formation.members[0].memberId, tempRole: resolvedTempRole, depth: effDepth });
+        this.#audit({ action: "formation.create", formationId, parentTaskId, requestId: request.requestId, ownerId: formation.ownerId, memberId: formation.members[0].memberId, tempRole: resolvedTempRole, depth: effDepth, parentSnapshotId: parentSnapshot?.snapshotId ?? null });
         return clone7(formation);
       }
       transition(formationId, to, { by = "system", note = null, closeReason = void 0 } = {}) {
@@ -8641,6 +9236,7 @@ var init_dynamic_formation = __esm({
             m.revokedAt = at;
             m.releasedAt = at;
             m.temporaryPermissions = { canWriteFiles: false, canRunCommands: false, canCallAgents: false, canReviewOthers: false, canApprove: false, hasVeto: false };
+            if (m.permissionSnapshot) m.permissionSnapshot = deepFreeze(clone7({ ...m.permissionSnapshot, revokedAt: at }));
             results.push({ memberId: m.memberId, tempRole: m.tempRole, ok: true, revokedAt: at });
           } catch (e) {
             okAll = false;
@@ -8694,9 +9290,9 @@ var init_dynamic_formation = __esm({
 });
 
 // src/formation/dynamic-subtask.mjs
-import { appendFileSync as appendFileSync7, existsSync as existsSync19, mkdirSync as mkdirSync16, readFileSync as readFileSync17, renameSync as renameSync12, writeFileSync as writeFileSync15 } from "node:fs";
+import { appendFileSync as appendFileSync7, existsSync as existsSync19, mkdirSync as mkdirSync16, readFileSync as readFileSync17, renameSync as renameSync12, statSync as statSync6, writeFileSync as writeFileSync15 } from "node:fs";
 import { dirname as dirname16, isAbsolute as isAbsolute3, join as join11 } from "node:path";
-import { randomUUID as randomUUID12, createHash as createHash7 } from "node:crypto";
+import { randomUUID as randomUUID13, createHash as createHash7 } from "node:crypto";
 function extractJsonObject(text3) {
   let body = String(text3 ?? "");
   const reportIdx = body.lastIndexOf("## \u56DE\u62A5");
@@ -8781,17 +9377,68 @@ function normalizeStructuredResult(task, engineResult) {
     }
   };
 }
-function checkArtifactsExist(artifacts, workspaceRoot) {
-  const missing = [];
-  for (const a of artifacts ?? []) {
-    const p = isAbsolute3(a) ? a : join11(workspaceRoot, a);
-    if (!existsSync19(p)) missing.push(a);
-  }
-  return missing;
+function resolveArtifactPath(artifact, workspaceRoot) {
+  return isAbsolute3(artifact) ? artifact : join11(workspaceRoot, artifact);
 }
-var SUBTASK_STATUS, TERMINAL3, IN_FLIGHT, SubtaskError, clone8, nowIso6, str4, list, TOOL_PERMISSION_MAP, SubtaskManager;
+function collectArtifactEvidence(artifacts, workspaceRoot) {
+  const evidence = [];
+  const failures = [];
+  for (const artifact of artifacts ?? []) {
+    const resolvedPath = resolveArtifactPath(artifact, workspaceRoot);
+    try {
+      if (!existsSync19(resolvedPath)) {
+        failures.push({ path: artifact, code: "RESULT_INCOMPLETE", message: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${artifact}` });
+        continue;
+      }
+      const st = statSync6(resolvedPath);
+      if (!st.isFile()) {
+        failures.push({ path: artifact, code: "RESULT_ARTIFACT_UNREADABLE", message: `\u4EA7\u7269\u4E0D\u662F\u666E\u901A\u6587\u4EF6\uFF1A${artifact}` });
+        continue;
+      }
+      const sha256 = createHash7("sha256").update(readFileSync17(resolvedPath)).digest("hex");
+      evidence.push({ path: artifact, resolvedPath, size: st.size, sha256 });
+    } catch (e) {
+      failures.push({ path: artifact, code: "RESULT_ARTIFACT_UNREADABLE", message: `\u4EA7\u7269\u4E0D\u53EF\u8BFB\uFF1A${artifact}\uFF08${e?.message ?? e}\uFF09` });
+    }
+  }
+  return { ok: failures.length === 0, artifacts: evidence, failures };
+}
+function verifyResultEnvelope(envelope, expected, workspaceRoot) {
+  if (!envelope || typeof envelope !== "object") {
+    return { ok: false, error: { code: "RESULT_ENVELOPE_MISSING", message: "\u7F3A\u5C11 ResultEnvelope\uFF0C\u9700\u4EBA\u5DE5\u5904\u7406" } };
+  }
+  const bindings = [["taskId", expected.taskId], ["subtaskId", expected.subtaskId], ["assigneeId", expected.assigneeId]];
+  for (const [key, want] of bindings) {
+    if (want != null && envelope[key] !== want) {
+      return { ok: false, error: { code: "RESULT_OWNERSHIP_MISMATCH", message: `\u7ED3\u679C\u5F52\u5C5E\u6821\u9A8C\u5931\u8D25\uFF1A${key} \u671F\u671B ${want}\uFF0C\u5B9E\u9645 ${envelope[key] ?? "(\u7A7A)"}`, field: key } };
+    }
+  }
+  if (expected.attemptId != null && envelope.attemptId !== expected.attemptId) {
+    return { ok: false, error: { code: "RESULT_OWNERSHIP_MISMATCH", message: `\u7ED3\u679C\u5F52\u5C5E\u6821\u9A8C\u5931\u8D25\uFF1AattemptId \u671F\u671B ${expected.attemptId}\uFF0C\u5B9E\u9645 ${envelope.attemptId ?? "(\u7A7A)"}`, field: "attemptId" } };
+  }
+  const artifacts = Array.isArray(envelope.artifacts) ? envelope.artifacts : [];
+  for (const a of artifacts) {
+    const resolvedPath = resolveArtifactPath(String(a.path ?? ""), workspaceRoot);
+    if (!a.path || !existsSync19(resolvedPath)) {
+      return { ok: false, error: { code: "RESULT_INCOMPLETE", message: `\u4EA7\u7269\u7F3A\u5931\uFF1A${a.path ?? "(\u7A7A)"}`, missing: [a.path] } };
+    }
+    try {
+      const st = statSync6(resolvedPath);
+      if (!st.isFile()) return { ok: false, error: { code: "RESULT_ARTIFACT_UNREADABLE", message: `\u4EA7\u7269\u4E0D\u662F\u666E\u901A\u6587\u4EF6\uFF1A${a.path}` } };
+      const actual = createHash7("sha256").update(readFileSync17(resolvedPath)).digest("hex");
+      if (actual !== a.sha256) {
+        return { ok: false, error: { code: "RESULT_HASH_MISMATCH", message: `\u4EA7\u7269\u54C8\u5E0C\u4E0D\u4E00\u81F4\uFF1A${a.path}`, path: a.path, expected: a.sha256, actual } };
+      }
+    } catch (e) {
+      return { ok: false, error: { code: "RESULT_ARTIFACT_UNREADABLE", message: `\u4EA7\u7269\u4E0D\u53EF\u8BFB\uFF1A${a.path}\uFF08${e?.message ?? e}\uFF09` } };
+    }
+  }
+  return { ok: true };
+}
+var SUBTASK_STATUS, TERMINAL3, IN_FLIGHT, RETRYABLE_ERROR_CODES, SubtaskError, clone8, nowIso6, str4, list, TOOL_PERMISSION_MAP, SubtaskManager;
 var init_dynamic_subtask = __esm({
   "src/formation/dynamic-subtask.mjs"() {
+    init_event_envelope();
     SUBTASK_STATUS = Object.freeze({
       DISPATCHED: "DISPATCHED",
       RUNNING: "RUNNING",
@@ -8806,6 +9453,23 @@ var init_dynamic_subtask = __esm({
     });
     TERMINAL3 = /* @__PURE__ */ new Set([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.REWORKED]);
     IN_FLIGHT = /* @__PURE__ */ new Set([SUBTASK_STATUS.DISPATCHED, SUBTASK_STATUS.RUNNING]);
+    RETRYABLE_ERROR_CODES = /* @__PURE__ */ new Set([
+      "SUBTASK_TIMEOUT",
+      "MEMBER_REPORTED_FAILED",
+      "MEMBER_NEED_REWORK",
+      "RESULT_NOT_STRUCTURED",
+      "RESULT_BAD_STATUS",
+      "RESULT_MISSING_SUMMARY",
+      "RESULT_INCOMPLETE",
+      "RESULT_ARTIFACT_UNREADABLE",
+      "RESULT_HASH_MISMATCH",
+      "RESULT_BLOCKED",
+      "RESULT_OWNERSHIP_MISMATCH",
+      "RESULT_ENVELOPE_MISSING",
+      "ENGINE_TASK_MISSING",
+      "NEEDS_ATTENTION",
+      "MANUAL_TAKEOVER"
+    ]);
     SubtaskError = class extends Error {
       constructor(message, { status = 400, code = "subtask-error", field = null, details = null } = {}) {
         super(message);
@@ -8861,7 +9525,21 @@ var init_dynamic_subtask = __esm({
         try {
           const dir = dirname16(this.auditPath);
           if (!existsSync19(dir)) mkdirSync16(dir, { recursive: true });
-          appendFileSync7(this.auditPath, JSON.stringify({ at: nowIso6(), scope: "dynamic-subtask", ...event }) + "\n", "utf8");
+          const sid = event.subtaskId ?? event.newSubtaskId ?? event.oldSubtaskId ?? null;
+          const s = sid ? this.subtasks.get(String(sid)) : null;
+          const oldSub = event.oldSubtaskId ? this.subtasks.get(String(event.oldSubtaskId)) : null;
+          const parentTaskId = event.parentTaskId ?? s?.parentTaskId ?? oldSub?.parentTaskId ?? null;
+          const fields = {
+            scope: "dynamic-subtask",
+            ...event,
+            parentTaskId,
+            taskId: event.taskId ?? parentTaskId ?? null,
+            traceId: event.traceId ?? parentTaskId ?? null,
+            actor: event.actor ?? event.by ?? "system",
+            aggregateType: event.aggregateType ?? "dynamic_subtask",
+            aggregateId: event.aggregateId ?? sid ?? event.formationId ?? null
+          };
+          appendFileSync7(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? "subtask.event", fields)) + "\n", "utf8");
         } catch {
         }
       }
@@ -8961,7 +9639,7 @@ var init_dynamic_subtask = __esm({
           resultSchema: { status: "COMPLETED | FAILED | NEED_REWORK", summary: "\u975E\u7A7A\u6458\u8981\uFF08\u4EFB\u52A1\u8981\u6C42\u7684\u6B63\u6587/\u7ED3\u8BBA\u5199\u5728\u8FD9\u91CC\uFF09", artifacts: ["\u5B9E\u9645\u4EA7\u7269\u6587\u4EF6\u7EDD\u5BF9\u8DEF\u5F84\uFF08\u6CA1\u6709\u5219\u7A7A\u6570\u7EC4\uFF09"], evidence: "\u53EF\u9009\u8BC1\u636E" },
           instruction: "\u53EA\u5B8C\u6210\u4E0A\u8FF0\u5B50\u4EFB\u52A1\uFF0C\u4E0D\u8981\u8BFB\u53D6\u672A\u63D0\u4F9B\u7684\u4E0A\u4E0B\u6587\u6216\u51ED\u636E\uFF1B\u4EA7\u7269\u6587\u4EF6\u7684\u5185\u5BB9\u5FC5\u987B\u6309 resultSchema \u8FD4\u56DE\u4E00\u4E2A JSON \u5BF9\u8C61\uFF08summary \u4E2D\u5199\u7ED3\u8BBA/\u6B63\u6587\uFF0Cartifacts \u586B\u5B9E\u9645\u4EA7\u7269\u8DEF\u5F84\uFF09\uFF0C\u4E0D\u8981\u53EA\u5199\u8BF4\u660E\u6587\u3002"
         };
-        const subtaskId = `ds-${now2.toString(36)}-${randomUUID12().slice(0, 6)}`;
+        const subtaskId = `ds-${now2.toString(36)}-${randomUUID13().slice(0, 6)}`;
         minimalContext.subtaskId = subtaskId;
         const prompt = [
           `\u3010V2.3 \u52A8\u6001\u5B50\u4EFB\u52A1\u3011${objective}`,
@@ -8997,6 +9675,7 @@ var init_dynamic_subtask = __esm({
             title: `\u52A8\u6001\u5B50\u4EFB\u52A1\uFF1A${objective.slice(0, 60)}`,
             prompt,
             context: JSON.stringify(minimalContext),
+            traceId: formation.parentTaskId,
             timeoutMs,
             permissionSnapshot
           });
@@ -9004,6 +9683,7 @@ var init_dynamic_subtask = __esm({
           throw new SubtaskError(`\u5B50\u4EFB\u52A1\u6D3E\u53D1\u5931\u8D25\uFF1A${e?.message ?? e}`, { status: e?.status ?? 502, code: e?.code ?? "SUBTASK_DISPATCH_FAILED", field: "subtask" });
         }
         const engineTaskId = res.task?.taskId ?? null;
+        const engineAttemptId = res.task?.currentAttemptId ?? null;
         const subtask = {
           subtaskId,
           parentTaskId: formation.parentTaskId,
@@ -9018,6 +9698,7 @@ var init_dynamic_subtask = __esm({
           status: SUBTASK_STATUS.DISPATCHED,
           idempotencyKey,
           engineTaskId,
+          engineAttemptId,
           attempts: 1,
           reworkOf: input.reworkOf ?? null,
           createdAt: atIso,
@@ -9027,6 +9708,7 @@ var init_dynamic_subtask = __esm({
           deadline: new Date(deadlineMs).toISOString(),
           resultRef: null,
           result: null,
+          resultEnvelope: null,
           verification: null,
           error: null,
           history: [{ at: atIso, from: null, to: SUBTASK_STATUS.DISPATCHED, by: "system", note: `engineTaskId=${engineTaskId}` }]
@@ -9043,7 +9725,7 @@ var init_dynamic_subtask = __esm({
         s.updatedAt = at;
         if (IN_FLIGHT.has(to) && !s.startedAt) s.startedAt = at;
         if ([SUBTASK_STATUS.VERIFIED, SUBTASK_STATUS.CANCELLED, SUBTASK_STATUS.FAILED, SUBTASK_STATUS.TIMEOUT, SUBTASK_STATUS.RETURNED, SUBTASK_STATUS.REWORKED, SUBTASK_STATUS.NEEDS_ATTENTION].includes(to)) s.finishedAt = at;
-        if (error !== void 0) s.error = error;
+        if (error !== void 0) s.error = error && typeof error === "object" && error.code && error.retryable === void 0 ? { ...error, retryable: RETRYABLE_ERROR_CODES.has(String(error.code)) } : error;
         s.history = s.history ?? [];
         s.history.push({ at, from, to, by: str4(by, 120), note: note ? str4(note, 300) : null });
         this.#persist();
@@ -9065,6 +9747,15 @@ var init_dynamic_subtask = __esm({
         if (!task) {
           if (IN_FLIGHT.has(s.status)) this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "engine task missing after restart", error: { code: "ENGINE_TASK_MISSING", message: "\u670D\u52A1\u91CD\u542F\u540E\u627E\u4E0D\u5230\u5BF9\u5E94\u5F15\u64CE\u4EFB\u52A1\uFF0C\u9700\u4EBA\u5DE5\u5904\u7406" } });
           return clone8(s);
+        }
+        if (task.taskId !== s.engineTaskId) {
+          return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "engine task ownership mismatch", error: { code: "RESULT_OWNERSHIP_MISMATCH", message: `\u5F15\u64CE\u4EFB\u52A1\u5F52\u5C5E\u4E0D\u5339\u914D\uFF1A\u671F\u671B ${s.engineTaskId}\uFF0C\u5B9E\u9645 ${task.taskId}` } });
+        }
+        const latestAttemptId = task.result?.attemptId ?? task.currentAttemptId ?? s.engineAttemptId ?? null;
+        if (latestAttemptId && latestAttemptId !== s.engineAttemptId) {
+          s.engineAttemptId = latestAttemptId;
+          s.updatedAt = nowIso6();
+          this.#persist();
         }
         if (task.status === "queued" || task.status === "waiting_approval") {
           if (s.status !== SUBTASK_STATUS.DISPATCHED) this.#transition(s, SUBTASK_STATUS.DISPATCHED, { by: "engine", note: `engine=${task.status}` });
@@ -9097,15 +9788,39 @@ var init_dynamic_subtask = __esm({
           }
           this.#recordFormatEvidence(s.engineTaskId, true);
           const artifacts = parsed.parsed.artifacts ?? [];
-          const missing = checkArtifactsExist(artifacts, this.workspaceRoot);
-          if (missing.length) {
-            return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "artifact missing", error: { code: "RESULT_INCOMPLETE", message: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${missing.join(", ")}`, missing } });
+          const evidence = collectArtifactEvidence(artifacts, this.workspaceRoot);
+          if (!evidence.ok) {
+            const first = evidence.failures[0] ?? { code: "RESULT_INCOMPLETE", message: "\u4EA7\u7269\u7F3A\u5931" };
+            return this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, {
+              by: "system",
+              note: "artifact missing or unreadable",
+              error: { code: first.code, message: first.message, missing: evidence.failures.filter((f) => f.code === "RESULT_INCOMPLETE").map((f) => f.path), failures: evidence.failures }
+            });
           }
+          const attemptId = task.result?.attemptId ?? task.currentAttemptId ?? s.engineAttemptId ?? null;
+          if (attemptId && attemptId !== s.engineAttemptId) {
+            s.engineAttemptId = attemptId;
+            s.updatedAt = nowIso6();
+          }
+          const resultEnvelope = {
+            schemaVersion: 1,
+            taskId: s.engineTaskId,
+            subtaskId: s.subtaskId,
+            attemptId,
+            assigneeId: s.assigneeId,
+            status: parsed.parsed.status,
+            summary: parsed.parsed.summary,
+            structuredResult: clone8(parsed.parsed),
+            artifacts: evidence.artifacts,
+            evidence: parsed.parsed.evidence != null ? clone8(parsed.parsed.evidence) : null,
+            generatedAt: nowIso6()
+          };
           s.result = parsed.parsed;
-          s.resultRef = JSON.stringify({ engineTaskId: s.engineTaskId, summary: parsed.parsed.summary.slice(0, 300), artifacts: parsed.parsed.artifacts });
+          s.resultEnvelope = resultEnvelope;
+          s.resultRef = JSON.stringify({ engineTaskId: s.engineTaskId, attemptId, summary: parsed.parsed.summary.slice(0, 300), artifacts: evidence.artifacts });
           s.updatedAt = nowIso6();
           this.#persist();
-          this.#audit({ action: "subtask.result", subtaskId: s.subtaskId, formationId: s.formationId, engineTaskId: s.engineTaskId, resultStatus: parsed.parsed.status, artifacts: parsed.parsed.artifacts });
+          this.#audit({ action: "subtask.result", subtaskId: s.subtaskId, formationId: s.formationId, engineTaskId: s.engineTaskId, attemptId, resultStatus: parsed.parsed.status, artifacts: evidence.artifacts });
           if (parsed.parsed.status === "FAILED") {
             return this.#transition(s, SUBTASK_STATUS.FAILED, { by: "member", note: "member reported FAILED", error: { code: "MEMBER_REPORTED_FAILED", message: parsed.parsed.summary } });
           }
@@ -9125,6 +9840,17 @@ var init_dynamic_subtask = __esm({
         if (verifier === s.assigneeId) throw new SubtaskError("\u5B50\u4EFB\u52A1\u6267\u884C\u8005\u4E0D\u80FD\u9A8C\u8BC1\u81EA\u5DF1\u7684\u7ED3\u679C", { status: 403, code: "SELF_VERIFY_FORBIDDEN", field: "by" });
         if (s.status !== SUBTASK_STATUS.RESULT_RECEIVED) {
           throw new SubtaskError(`\u53EA\u6709 RESULT_RECEIVED \u72B6\u6001\u53EF\u9A8C\u8BC1\uFF08\u5F53\u524D ${s.status}\uFF09`, { status: 409, code: "SUBTASK_NOT_VERIFIABLE", field: "subtaskId" });
+        }
+        const integrity = verifyResultEnvelope(s.resultEnvelope, {
+          taskId: s.engineTaskId,
+          subtaskId: s.subtaskId,
+          attemptId: s.engineAttemptId,
+          assigneeId: s.assigneeId
+        }, this.workspaceRoot);
+        if (!integrity.ok) {
+          const err = integrity.error;
+          this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by: "system", note: "result envelope integrity failed", error: err });
+          throw new SubtaskError(err.message, { status: 409, code: err.code, field: err.field ?? "resultEnvelope", details: err });
         }
         const at = nowIso6();
         s.verification = { by: verifier, accepted: Boolean(accepted), reason: reason ? str4(reason, 300) : null, evidence: evidence != null ? clone8(evidence) : null, at };
@@ -9191,6 +9917,7 @@ var init_dynamic_subtask = __esm({
             } catch {
             }
           }
+          this.#transition(s, SUBTASK_STATUS.CANCELLED, { by, note: reason, error: { code: "CANCELLED", message: reason } });
           affected.push({ subtaskId: s.subtaskId, action: "cancel" });
         }
         return affected;
@@ -9233,9 +9960,22 @@ var init_dynamic_subtask = __esm({
       markInterruptedNeedsAttention({ by = "system" } = {}) {
         const marked = [];
         for (const s of this.subtasks.values()) {
-          if (IN_FLIGHT.has(s.status)) {
-            marked.push(this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by, note: "service restart recovery: in-flight subtask needs attention", error: { code: "NEEDS_ATTENTION", message: "\u670D\u52A1\u91CD\u542F\u65F6\u5B50\u4EFB\u52A1\u4ECD\u5728\u9014\uFF0C\u65E0\u6CD5\u786E\u8BA4\u7ED3\u679C\uFF0C\u5DF2\u6807\u8BB0\u4EBA\u5DE5\u5904\u7406" } }));
+          if (!IN_FLIGHT.has(s.status)) continue;
+          let task = null;
+          try {
+            task = s.engineTaskId ? this.engine.get(s.engineTaskId) : null;
+          } catch {
+            task = null;
           }
+          if (task && ["queued", "waiting_approval"].includes(task.status)) continue;
+          if (task && task.status === "succeeded") {
+            try {
+              marked.push(this.syncFromEngine(s.subtaskId));
+              continue;
+            } catch {
+            }
+          }
+          marked.push(this.#transition(s, SUBTASK_STATUS.NEEDS_ATTENTION, { by, note: "service restart recovery: in-flight subtask needs attention", error: { code: "NEEDS_ATTENTION", message: "\u670D\u52A1\u91CD\u542F\u65F6\u5B50\u4EFB\u52A1\u4ECD\u5728\u9014\uFF0C\u65E0\u6CD5\u786E\u8BA4\u7ED3\u679C\uFF0C\u5DF2\u6807\u8BB0\u4EBA\u5DE5\u5904\u7406" } }));
         }
         return marked;
       }
@@ -9254,6 +9994,7 @@ var init_dynamic_collab = __esm({
     init_invitation_manager();
     init_dynamic_formation();
     init_dynamic_subtask();
+    init_event_envelope();
     DynamicCollabError = class extends Error {
       constructor(message, { status = 400, code = "dynamic-collab-error", field = null, details = null } = {}) {
         super(message);
@@ -9286,6 +10027,7 @@ var init_dynamic_collab = __esm({
         this.policy = opts.policy ?? {};
         this.transport = opts.transport ?? null;
         this.revokeHook = opts.revokeHook ?? null;
+        this.snapshotProvider = typeof opts.snapshotProvider === "function" ? opts.snapshotProvider : null;
         this.requests = new HelpRequestManager({ path: join12(this.dir, "requests.json"), auditPath: join12(this.dir, "help-requests.jsonl"), maxAutoRequestsPerTask: opts.maxAutoRequestsPerTask ?? 2, defaultTimeoutMs: opts.defaultRequestTimeoutMs ?? 10 * 60 * 1e3 });
         this.invitations = new InvitationManager({ path: join12(this.dir, "invitations.json"), auditPath: join12(this.dir, "invitations.jsonl"), defaultTtlMs: opts.invitationTtlMs ?? 60 * 1e3, allowParallel: opts.allowParallelInvites === true, maxParallelPerRequest: opts.maxParallelInvites ?? 1, transport: this.transport });
         this.formations = new DynamicFormationManager({ path: join12(this.dir, "formations.json"), auditPath: join12(this.dir, "formations.jsonl"), policy: opts.policy ?? {} });
@@ -9296,11 +10038,72 @@ var init_dynamic_collab = __esm({
         this.transport = fn;
         this.invitations.setTransport(fn);
       }
-      #audit(event) {
+      #traceForEvent(event = {}) {
         try {
-          appendFileSync8(this.auditPath, JSON.stringify({ at: nowIso7(), scope: "dynamic-collab", ...event }) + "\n", "utf8");
+          if (event.parentTaskId) return event.parentTaskId;
+          if (event.taskId) return event.taskId;
+          if (event.requestId) return this.requests.get(event.requestId)?.parentTaskId ?? null;
+          if (event.subtaskId) return this.subtasks.get(event.subtaskId)?.parentTaskId ?? null;
+          if (event.oldSubtaskId) return this.subtasks.get(event.oldSubtaskId)?.parentTaskId ?? null;
+          if (event.newSubtaskId) return this.subtasks.get(event.newSubtaskId)?.parentTaskId ?? null;
+          if (event.formationId) return this.formations.get(event.formationId)?.parentTaskId ?? null;
+          if (event.invitationId) {
+            const inv = this.invitations.get(event.invitationId);
+            return inv?.traceId ?? null;
+          }
         } catch {
         }
+        return null;
+      }
+      #aggregateForEvent(event = {}) {
+        if (event.subtaskId) return { aggregateType: "dynamic_subtask", aggregateId: event.subtaskId };
+        if (event.newSubtaskId) return { aggregateType: "dynamic_subtask", aggregateId: event.newSubtaskId };
+        if (event.formationId) return { aggregateType: "dynamic_formation", aggregateId: event.formationId };
+        if (event.requestId) return { aggregateType: "help_request", aggregateId: event.requestId };
+        if (event.invitationId) return { aggregateType: "invitation", aggregateId: event.invitationId };
+        return { aggregateType: "dynamic_collab", aggregateId: null };
+      }
+      #audit(event) {
+        try {
+          const parentTaskId = this.#traceForEvent(event);
+          const traceId = event.traceId ?? parentTaskId ?? null;
+          const agg = this.#aggregateForEvent(event);
+          const fields = {
+            scope: "dynamic-collab",
+            ...event,
+            parentTaskId: event.parentTaskId ?? parentTaskId,
+            taskId: event.taskId ?? parentTaskId ?? null,
+            traceId,
+            actor: event.actor ?? event.by ?? "system",
+            aggregateType: event.aggregateType ?? agg.aggregateType,
+            aggregateId: event.aggregateId ?? agg.aggregateId
+          };
+          appendFileSync8(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? "dynamic.event", fields)) + "\n", "utf8");
+        } catch {
+        }
+      }
+      /**
+       * P2-09：父任务进入非成功终态（取消/失败/超时）时，级联结束挂在它下面的动态协作；
+       * 取消邀请与未完结子任务（含其引擎任务），撤销临时权限，避免孤儿子任务。
+       */
+      async onParentTaskEnded(parentTaskId, status, { by = "system" } = {}) {
+        const st = String(status ?? "");
+        if (!["cancelled", "failed", "timeout"].includes(st)) return { cancelled: [] };
+        const matched = this.requests.list({ active: true }).filter((r) => String(r.parentTaskId) === String(parentTaskId));
+        const cancelled = [];
+        for (const r of matched) {
+          try {
+            const out = await this.cancel(r.requestId, { by, reason: `parent task ${st}`, inFlight: "cancel" });
+            cancelled.push(r.requestId);
+            this.#audit({ action: "collab.parent_ended_cancel", requestId: r.requestId, parentTaskId: r.parentTaskId, parentStatus: st, by });
+            if (out?.pending) {
+              this.#audit({ action: "collab.parent_ended_pending_cancel", requestId: r.requestId, parentTaskId: r.parentTaskId, parentStatus: st, by });
+            }
+          } catch (e) {
+            this.#audit({ action: "collab.parent_ended_cancel_failed", requestId: r.requestId, parentTaskId: r.parentTaskId, parentStatus: st, by, error: e?.message ?? String(e) });
+          }
+        }
+        return { cancelled };
       }
       /** 服务重启恢复：不假装继续在途子任务；挂起项标 NEEDS_ATTENTION，请求/邀请/编队保留 */
       recover() {
@@ -9321,6 +10124,26 @@ var init_dynamic_collab = __esm({
         if (!taskId) return null;
         try {
           return this.engine.get(String(taskId));
+        } catch {
+          return null;
+        }
+      }
+      /** 解析父任务所属会话的 formation snapshot，生成可写入动态编队的不可变引用 */
+      #parentSnapshotRef(parent) {
+        if (!parent || !this.snapshotProvider) return null;
+        try {
+          const snap = this.snapshotProvider(parent);
+          if (!snap || !snap.snapshotId) return null;
+          return {
+            sessionId: parent.sessionId ?? null,
+            snapshotId: snap.snapshotId,
+            revision: snap.revision ?? null,
+            schemaVersion: snap.schemaVersion ?? 1,
+            formationId: snap.formationId ?? null,
+            formationName: snap.formationName ?? null,
+            formationVersion: snap.formationVersion ?? null,
+            createdAt: snap.createdAt ?? null
+          };
         } catch {
           return null;
         }
@@ -9359,6 +10182,7 @@ var init_dynamic_collab = __esm({
           requestId: request.requestId,
           inviteeId: next.memberId,
           requesterId: request.requesterId,
+          traceId: request.parentTaskId ?? request.requestId,
           expiresAt: new Date(expiresAtMs).toISOString(),
           policy: { riskLevel: request.riskLevel ?? estimateRiskLevel(request), ...this.invitationPolicy },
           riskLevel: request.riskLevel ?? estimateRiskLevel(request),
@@ -9434,10 +10258,11 @@ var init_dynamic_collab = __esm({
         }
         const parent = this.#tryTask(request.parentTaskId);
         const depth = parent ? (Number(parent.helpDepth) || 0) + 1 : 1;
-        const formation = this.formations.createFromInvitation({ invitation, request, member, ownerId: request.requesterId, depth, tempRole: request.requestedTempRole, now: Date.now() });
+        const parentSnapshotRef = this.#parentSnapshotRef(parent);
+        const formation = this.formations.createFromInvitation({ invitation, request, member, ownerId: request.requesterId, depth, tempRole: request.requestedTempRole, now: Date.now(), parentSnapshotRef });
         this.requests.patch(request.requestId, { formationId: formation.formationId });
         this.requests.transition(request.requestId, HELP_STATUS.ACTIVE, { by: opts.by ?? "system", note: `dynamic formation ${formation.formationId} active` });
-        this.#audit({ action: "collab.formed", requestId: request.requestId, invitationId: invitation.invitationId, formationId: formation.formationId, memberId: member.id, depth });
+        this.#audit({ action: "collab.formed", requestId: request.requestId, invitationId: invitation.invitationId, formationId: formation.formationId, memberId: member.id, depth, parentSnapshotId: formation.parentSnapshotRef?.snapshotId ?? null });
         return formation;
       }
       /** 邀请响应：ACCEPT → 建临时编队；REJECT/EXPIRED → 切下一候选人，无候选则结束 */
@@ -9753,15 +10578,42 @@ var init_dynamic_collab = __esm({
         }
         return summary;
       }
-      /** 给界面/HTTP 的只读快照（全部来自真实持久化状态） */
-      snapshot({ limit = 50 } = {}) {
+      /** 给界面/HTTP 的只读快照（全部来自真实持久化状态；支持按 parentTaskId/requestId/subtaskId 过滤，供父 Agent 汇总） */
+      snapshot({ limit = 50, parentTaskId = null, requestId = null, subtaskId = null } = {}) {
+        const pid = parentTaskId ? String(parentTaskId) : null;
+        const rid = requestId ? String(requestId) : null;
+        const sid = subtaskId ? String(subtaskId) : null;
+        let requests = this.requests.list({ limit: 1e4, parentTaskId: pid || void 0 });
+        if (rid) requests = requests.filter((r) => r.requestId === rid);
+        const requestIds = new Set(requests.map((r) => r.requestId));
+        let formations = this.formations.list({ parentTaskId: pid || void 0, requestId: rid || void 0 });
+        const formationIds = new Set(formations.map((f) => f.formationId));
+        let invitations = this.invitations.list().filter((i) => {
+          if (rid) return i.requestId === rid;
+          return !pid || requestIds.has(i.requestId);
+        });
+        let subtasks = this.subtasks.list().filter((s) => {
+          if (pid && s.parentTaskId !== pid) return false;
+          if (rid && !formationIds.has(s.formationId)) return false;
+          if (sid && s.subtaskId !== sid) return false;
+          return true;
+        });
+        if (sid) {
+          const hit = subtasks[0];
+          if (hit) {
+            formations = formations.filter((f) => f.formationId === hit.formationId);
+            requests = requests.filter((r) => r.requestId === formations[0]?.requestId);
+            invitations = invitations.filter((i) => formations.some((f) => f.requestId === i.requestId));
+          }
+        }
         return {
           policy: clone9(this.invitationPolicy),
           formationPolicy: clone9(this.formations.policy),
-          requests: this.requests.list({ limit }),
-          invitations: this.invitations.list().slice(0, limit),
-          formations: this.formations.list().slice(0, limit),
-          subtasks: this.subtasks.list().slice(0, limit),
+          filters: { parentTaskId: pid, requestId: rid, subtaskId: sid },
+          requests: requests.slice(0, limit),
+          invitations: invitations.slice(0, limit),
+          formations: formations.slice(0, limit),
+          subtasks: subtasks.slice(0, limit),
           updatedAt: nowIso7()
         };
       }
@@ -9771,13 +10623,13 @@ var init_dynamic_collab = __esm({
 
 // src/formation/acceptance-sandbox.mjs
 import { createHash as createHash8 } from "node:crypto";
-import { copyFileSync, existsSync as existsSync21, lstatSync, mkdirSync as mkdirSync18, readdirSync as readdirSync2, readFileSync as readFileSync19, statSync as statSync6, writeFileSync as writeFileSync16 } from "node:fs";
+import { copyFileSync, existsSync as existsSync21, lstatSync, mkdirSync as mkdirSync18, readdirSync as readdirSync2, readFileSync as readFileSync19, statSync as statSync7, writeFileSync as writeFileSync16 } from "node:fs";
 import { join as join13, relative, resolve as resolve4, sep as sep3 } from "node:path";
 function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, exclude = [] } = {}) {
   if (!sourceRoot) throw new AcceptanceSnapshotError("\u7F3A\u5C11 sourceRoot");
   if (!acceptanceRoot) throw new AcceptanceSnapshotError("\u7F3A\u5C11 acceptanceRoot");
   const src = resolve4(String(sourceRoot));
-  if (!existsSync21(src) || !statSync6(src).isDirectory()) throw new AcceptanceSnapshotError(`\u5F85\u9A8C\u6536\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${src}`);
+  if (!existsSync21(src) || !statSync7(src).isDirectory()) throw new AcceptanceSnapshotError(`\u5F85\u9A8C\u6536\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${src}`);
   const accRoot = resolve4(String(acceptanceRoot));
   const id = safeId(runId ?? `acc-${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`);
   const snapshotRoot = join13(accRoot, id);
@@ -9851,7 +10703,7 @@ var init_acceptance_sandbox = __esm({
 });
 
 // src/panel/activity.mjs
-import { appendFileSync as appendFileSync9, existsSync as existsSync22, readFileSync as readFileSync20, readdirSync as readdirSync3, statSync as statSync7 } from "node:fs";
+import { appendFileSync as appendFileSync9, existsSync as existsSync22, readFileSync as readFileSync20, readdirSync as readdirSync3, statSync as statSync8 } from "node:fs";
 import { createHash as createHash9 } from "node:crypto";
 import { execFile as execFile2 } from "node:child_process";
 import { join as join14, relative as relative2, resolve as resolve5 } from "node:path";
@@ -9919,7 +10771,7 @@ function countLines(buf) {
   return buf[buf.length - 1] === 10 ? lines : lines + 1;
 }
 function readSmall(abs, budget) {
-  const st = statSync7(abs, { throwIfNoEntry: false });
+  const st = statSync8(abs, { throwIfNoEntry: false });
   if (!st || !st.isFile()) return null;
   if (st.size > MAX_HASH_BYTES || budget.left <= 0) {
     return { hash: `size:${st.size}`, lines: null };
@@ -10075,7 +10927,7 @@ async function takeSnapshot(scope) {
   const { workspace } = scope;
   let st = null;
   try {
-    st = statSync7(workspace, { throwIfNoEntry: false });
+    st = statSync8(workspace, { throwIfNoEntry: false });
   } catch {
     st = null;
   }
@@ -10371,7 +11223,7 @@ var init_activity = __esm({
 });
 
 // src/panel/workbench.mjs
-import { existsSync as existsSync23, mkdirSync as mkdirSync19, readFileSync as readFileSync21, readdirSync as readdirSync4, realpathSync as realpathSync2, renameSync as renameSync13, rmSync, rmdirSync, statSync as statSync8, writeFileSync as writeFileSync17 } from "node:fs";
+import { existsSync as existsSync23, mkdirSync as mkdirSync19, readFileSync as readFileSync21, readdirSync as readdirSync4, realpathSync as realpathSync2, renameSync as renameSync13, rmSync, rmdirSync, statSync as statSync9, writeFileSync as writeFileSync17 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename as basename3, dirname as dirname17, extname, isAbsolute as isAbsolute4, join as join15, relative as relative3, resolve as resolve6, sep as sep4 } from "node:path";
 import { execFile as execFile3 } from "node:child_process";
@@ -10694,7 +11546,7 @@ function readArtifactFile(sessionDir, taskId) {
   if (!inside(file, sessionDir)) {
     return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${raw.outputPath}`, code: "path-escape" } };
   }
-  if (!existsSync23(file) || !statSync8(file).isFile()) {
+  if (!existsSync23(file) || !statSync9(file).isFile()) {
     return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${raw.outputPath}` } };
   }
   const ext = extname(file).toLowerCase();
@@ -10727,7 +11579,7 @@ function locateArtifactFile(sessionDir, taskId) {
   if (!inside(file, sessionDir)) {
     return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${raw.outputPath}`, code: "path-escape" } };
   }
-  if (!existsSync23(file) || !statSync8(file).isFile()) {
+  if (!existsSync23(file) || !statSync9(file).isFile()) {
     return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${raw.outputPath}` } };
   }
   return { file, outputPath: String(raw.outputPath ?? "") };
@@ -10747,7 +11599,7 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
     if (!inside(file2, sessionDir)) {
       return { status: 403, payload: { error: `\u4EA7\u7269\u8DEF\u5F84\u8D8A\u754C\uFF1A${opts.name}`, code: "path-escape" } };
     }
-    if (!existsSync23(file2) || !statSync8(file2).isFile()) {
+    if (!existsSync23(file2) || !statSync9(file2).isFile()) {
       return { status: 404, payload: { error: `\u4EA7\u7269\u4E0D\u5B58\u5728\uFF1A${opts.name}` } };
     }
     loc = { file: file2, outputPath: file2 };
@@ -10757,7 +11609,7 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
   if (!loc.file) return loc;
   const { file } = loc;
   const ext = extname(file).toLowerCase();
-  const size = statSync8(file).size;
+  const size = statSync9(file).size;
   if (size > RAW_LIMIT) {
     return {
       status: 413,
@@ -10781,7 +11633,7 @@ function readArtifactRaw(sessionDir, taskId, opts = {}) {
 }
 function listArtifacts(sessionDir) {
   const dir = join15(sessionDir, "artifacts");
-  if (!existsSync23(dir) || !statSync8(dir).isDirectory()) {
+  if (!existsSync23(dir) || !statSync9(dir).isDirectory()) {
     return { status: 200, payload: { files: [], dir: relative3(sessionDir, dir) || "artifacts" } };
   }
   const tasks = readJsonSafe2(join15(sessionDir, "tasks.json")) ?? [];
@@ -10797,7 +11649,7 @@ function listArtifacts(sessionDir) {
     if (!inside(full, sessionDir)) continue;
     let st;
     try {
-      st = statSync8(full);
+      st = statSync9(full);
     } catch {
       continue;
     }
@@ -10830,7 +11682,7 @@ async function readTaskDiff(sessionDir, taskId) {
     return { status: 200, payload: { base: null, files: [], reason: "no-workspace", message: "\u8FD9\u6761\u4EFB\u52A1\u6CA1\u6709\u586B\u6539\u52A8\u76EE\u5F55\uFF0C\u53EA\u6709\u4F1A\u8BDD\u4EA7\u7269\uFF0C\u6CA1\u6709 git \u57FA\u7EBF" } };
   }
   const workspace = resolve6(String(task.workspace));
-  if (!existsSync23(workspace) || !statSync8(workspace).isDirectory()) {
+  if (!existsSync23(workspace) || !statSync9(workspace).isDirectory()) {
     return { status: 200, payload: { base: null, files: [], reason: "no-workspace", message: `\u6539\u52A8\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${task.workspace}` } };
   }
   const changes = readActivity(sessionDir).filter((r) => r.kind === "change" && r.taskId === taskId).sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
@@ -11006,7 +11858,7 @@ var init_workbench = __esm({
           } catch (e) {
             if (e.code !== "EEXIST") return { ok: false, error: e.message };
             try {
-              const st = statSync8(dir);
+              const st = statSync9(dir);
               if (Date.now() - st.mtimeMs > 5e3 && this.#removeMutexDir(dir)) continue;
             } catch {
             }
@@ -15415,7 +16267,7 @@ import {
   writeFileSync as writeFileSync23
 } from "node:fs";
 import { join as join20 } from "node:path";
-import { randomUUID as randomUUID13 } from "node:crypto";
+import { randomUUID as randomUUID14 } from "node:crypto";
 function sleep4(ms) {
   return new Promise((resolve9) => setTimeout(resolve9, ms));
 }
@@ -15469,7 +16321,7 @@ var init_manualAgent = __esm({
       }
       async act({ prompt, view }) {
         mkdirSync25(this.dir, { recursive: true });
-        const actionId = randomUUID13();
+        const actionId = randomUUID14();
         removeIfExists(this.actionPath);
         writeJsonAtomic2(this.pendingPath, {
           actionId,
@@ -15863,7 +16715,7 @@ var init_conversations_usage = __esm({
 });
 
 // src/panel/server.mjs
-import { createReadStream, existsSync as existsSync33, mkdirSync as mkdirSync26, readFileSync as readFileSync31, readdirSync as readdirSync7, statSync as statSync9, writeFileSync as writeFileSync24 } from "node:fs";
+import { createReadStream, existsSync as existsSync33, mkdirSync as mkdirSync26, readFileSync as readFileSync31, readdirSync as readdirSync7, statSync as statSync10, writeFileSync as writeFileSync24 } from "node:fs";
 import { createServer } from "node:http";
 import { dirname as dirname21, extname as extname2, join as join23, resolve as resolve7, sep as sep5 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
@@ -15905,7 +16757,7 @@ function resolveSessionDir(sessionsRoot, id) {
     err.code = "path-escape";
     throw err;
   }
-  if (!existsSync33(dir) || !statSync9(dir).isDirectory()) {
+  if (!existsSync33(dir) || !statSync10(dir).isDirectory()) {
     const err = new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${id}`);
     err.status = 404;
     err.code = "not-found";
@@ -16354,7 +17206,7 @@ function createPanelServer(opts) {
   const profileStore = new AgentProfileStore(opts.agentsPath ?? (configDir ? join23(configDir, "agents.json") : join23(sessionsRoot, ".agents.json")));
   const roleManager = new RoleManager(opts.rolesPath ?? (configDir ? join23(configDir, "roles.json") : join23(sessionsRoot, ".roles.json")));
   const teamManager = new TeamManager(opts.teamsPath ?? (configDir ? join23(configDir, "teams.json") : join23(sessionsRoot, ".teams.json")));
-  async function dispatchEngineTask(task, { signal } = {}) {
+  async function dispatchEngineTask(task, { signal, attemptId, markDelivered, markDeliveryUnknown } = {}) {
     const driver = (controller.drivers ?? []).find((d) => d.id === task.targetMemberId);
     const spec = (driverSpecs ?? []).find((d) => d.id === task.targetMemberId);
     if (!driver) {
@@ -16404,7 +17256,22 @@ ${task.context}` : task.prompt;
       }
     }
     try {
-      const handle = await driver.assign(driverTask);
+      let handle;
+      try {
+        handle = await driver.assign(driverTask);
+      } catch (e) {
+        if (e?.code === "DELIVERY_UNKNOWN") {
+          try {
+            markDeliveryUnknown?.("ASSIGN_DELIVERY_UNKNOWN");
+          } catch {
+          }
+        }
+        throw e;
+      }
+      try {
+        markDelivered?.(String(handle?.handleId ?? handle?.id ?? "assigned").slice(0, 120));
+      } catch {
+      }
       if (signal?.aborted) {
         try {
           await driver.abort(handle);
@@ -16423,6 +17290,13 @@ ${task.context}` : task.prompt;
           }
         }
       });
+      if (GUI_KINDS.has(driver.kind) && (poll?.timeout === true || signal?.aborted && signal?.reason === "timeout")) {
+        try {
+          markDeliveryUnknown?.(poll?.timeout === true ? "GUI_POLL_TIMEOUT" : "GUI_ENGINE_TIMEOUT");
+        } catch {
+        }
+        throw new EngineError("GUI \u6210\u5458\u6267\u884C\u8D85\u65F6\uFF0C\u65E0\u6CD5\u786E\u8BA4\u4EFB\u52A1\u662F\u5426\u5DF2\u9001\u8FBE\u6216\u4EA7\u751F\u526F\u4F5C\u7528", { status: 504, code: "DELIVERY_UNKNOWN" });
+      }
       if (normalizeStatus(poll?.status) !== "done") {
         throw new EngineError(poll?.message ?? "\u6210\u5458\u6267\u884C\u5931\u8D25", { status: 502, code: "MEMBER_FAILED" });
       }
@@ -16473,6 +17347,12 @@ ${task.context}` : task.prompt;
         dynamicCollab?.tick().catch(() => {
         });
       } catch {
+      }
+      if (ev.type === "task.transition" && ["cancelled", "failed", "timeout"].includes(ev.to)) {
+        try {
+          Promise.resolve(dynamicCollab?.onParentTaskEnded?.(ev.taskId, ev.to, { by: ev.by ?? "system" })).catch((error) => log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "dynamic-parent-cascade-failed", taskId: ev.taskId, status: ev.to, error: error?.message ?? String(error) }));
+        } catch {
+        }
       }
       if (ev.type === "task.transition" && ["failed", "timeout"].includes(ev.to)) {
         try {
@@ -16931,6 +17811,13 @@ ${task.context}` : task.prompt;
         invitationTtlMs: cfg.invitationTtlMs,
         subtaskTimeoutMs: cfg.subtaskTimeoutMs,
         maxAutoRequestsPerTask: cfg.maxAutoRequestsPerTask,
+        snapshotProvider: (task) => {
+          try {
+            return task?.sessionId ? readFormationSnapshot(sessionsRoot, task.sessionId) : null;
+          } catch {
+            return null;
+          }
+        },
         transport: async (inv) => {
           log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "v23-invitation-queued", invitationId: inv.invitationId, inviteeId: inv.inviteeId, requestId: inv.requestId });
           try {
@@ -17208,7 +18095,17 @@ ${task.context}` : task.prompt;
       return sendJson(res, 200, { ok: true, id, profile });
     }
     if (req.method === "GET" && pathname === "/api/formation/roles") {
-      return sendJson(res, 200, { ok: true, roles: roleManager.list(), rolesPath: roleManager.path });
+      return sendJson(res, 200, {
+        ok: true,
+        roles: roleManager.list(),
+        rolesPath: roleManager.path,
+        meta: {
+          capabilities: [...CANONICAL_CAPABILITIES],
+          permissionKeys: [...PERMISSION_KEYS],
+          permissionLabels: { ...PERMISSION_LABELS },
+          permissionDescriptions: { ...PERMISSION_DESCRIPTIONS }
+        }
+      });
     }
     if (req.method === "POST" && pathname === "/api/formation/roles") {
       const body = await readBody(req);
@@ -17295,6 +18192,19 @@ ${task.context}` : task.prompt;
       const validation = validateTeam(target, { ...ctx, mode });
       return sendJson(res, 200, { ok: validation.ok, validation, mode });
     }
+    if (req.method === "POST" && pathname === "/api/formation/teams/recommend") {
+      const body = await readBody(req);
+      const baseTeam = body.team && typeof body.team === "object" ? body.team : body.teamId ? teamManager.get(String(body.teamId).trim()) : null;
+      if (!baseTeam) return sendJson(res, 400, { error: "team \u6216 teamId \u5FC5\u586B", field: "team" });
+      const ctx = await formationContext();
+      const recommendation = recommendTeamMembers({
+        team: baseTeam,
+        roles: ctx.roles,
+        agents: ctx.agents,
+        maxPerSlot: Number(body.limit) || 3
+      });
+      return sendJson(res, 200, { ok: true, recommendation });
+    }
     if (req.method === "GET" && pathname === "/api/formation/snapshots") {
       const sessionId = String(q.get("sessionId") ?? "").trim();
       if (sessionId) {
@@ -17322,8 +18232,17 @@ ${task.context}` : task.prompt;
       if (!validation.ok) {
         return sendJson(res, 422, { ok: false, error: `\u4EFB\u52A1\u7F16\u961F\u6821\u9A8C\u672A\u901A\u8FC7\uFF1A${validation.errors.map((e) => e.message).join("\uFF1B")}`, code: "formation-invalid", validation });
       }
-      const created = createFormationSnapshot({ sessionsRoot, sessionId, team, roles: ctx.roles, agents: ctx.agents, label: body.label, reason: body.reason ?? "panel" });
-      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "formation-snapshot-created", sessionId, teamId: team.id, revision: created.revision });
+      const created = createFormationSnapshot({
+        sessionsRoot,
+        sessionId,
+        team,
+        roles: ctx.roles,
+        agents: ctx.agents,
+        label: body.label,
+        reason: body.reason ?? "panel",
+        metadata: { source: body.team ? "inline-team" : "team-id", teamStatus: team.status ?? null, teamOrigin: team.origin ?? "manual", createdBy: String(body.createdBy ?? "panel").slice(0, 80) }
+      });
+      log({ at: (/* @__PURE__ */ new Date()).toISOString(), action: "formation-snapshot-created", sessionId, teamId: team.id, revision: created.revision, schemaVersion: created.snapshot?.schemaVersion ?? null });
       return sendJson(res, 200, { ok: true, ...created, validation });
     }
     if (req.method === "GET" && pathname === "/api/formation/engine/roster") {
@@ -17382,7 +18301,7 @@ ${task.context}` : task.prompt;
       if (body.waitMs !== void 0) {
         const waitMs = Math.max(0, Math.min(Number(body.waitMs) || 0, 6e5));
         await taskEngine.waitFor(r.task.taskId, { timeoutMs: waitMs });
-        return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: taskEngine.get(r.task.taskId), result: taskEngine.getResult(r.task.taskId, { limit: body.limit ?? 4e3 }) });
+        return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: taskEngine.get(r.task.taskId), result: { ok: true, ...taskEngine.getResult(r.task.taskId, { limit: body.limit ?? 4e3 }) } });
       }
       return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: r.task });
     }
@@ -17526,7 +18445,17 @@ ${task.context}` : task.prompt;
       const col = getDynamicCollab();
       await col.tick().catch(() => {
       });
-      return sendJson(res, 200, { ok: true, enabled: true, configPath: v23ConfigPath, ...col.snapshot({ limit: Math.max(1, Math.min(200, Number(q.get("limit")) || 50)) }) });
+      return sendJson(res, 200, {
+        ok: true,
+        enabled: true,
+        configPath: v23ConfigPath,
+        ...col.snapshot({
+          limit: Math.max(1, Math.min(200, Number(q.get("limit")) || 50)),
+          parentTaskId: q.get("parentTaskId") || null,
+          requestId: q.get("requestId") || null,
+          subtaskId: q.get("subtaskId") || null
+        })
+      });
     }
     if (req.method === "GET" && pathname === "/api/formation/dynamic/settings") {
       const cfg = readV23Config();
@@ -17595,13 +18524,22 @@ ${task.context}` : task.prompt;
       const body = await readBody(req);
       const col = getDynamicCollab();
       if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: "subtaskId \u5FC5\u586B", code: "MISSING_SUBTASK_ID" });
-      return sendJson(res, 200, { ok: true, subtask: col.syncSubtask(String(body.subtaskId)) });
+      const subtask = col.syncSubtask(String(body.subtaskId));
+      try {
+        hub.broadcast("formation.dynamic", { type: "subtask-synced", subtaskId: subtask.subtaskId, parentTaskId: subtask.parentTaskId, status: subtask.status, attemptId: subtask.engineAttemptId ?? null });
+      } catch {
+      }
+      return sendJson(res, 200, { ok: true, subtask });
     }
     if (req.method === "POST" && pathname === "/api/formation/dynamic/verify-subtask") {
       const body = await readBody(req);
       const col = getDynamicCollab();
       if (!body.subtaskId) return sendJson(res, 400, { ok: false, error: "subtaskId \u5FC5\u586B", code: "MISSING_SUBTASK_ID" });
       const result = col.verifySubtask(String(body.subtaskId), { accepted: body.accepted === true, by: body.by ? String(body.by) : "local-operator", reason: body.reason ?? null, evidence: body.evidence ?? null });
+      try {
+        hub.broadcast("formation.dynamic", { type: "subtask-verified", subtaskId: result.subtaskId, parentTaskId: result.parentTaskId, status: result.status, accepted: result.verification?.accepted === true });
+      } catch {
+      }
       return sendJson(res, 200, { ok: true, subtask: result });
     }
     if (req.method === "POST" && pathname === "/api/formation/dynamic/rework-subtask") {
@@ -18047,7 +18985,7 @@ ${task.context}` : task.prompt;
     }
     const file = join23(HERE, name);
     const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" }[extname2(name)] ?? "application/octet-stream";
-    if (!file.startsWith(resolve7(HERE)) || !existsSync33(file) || !statSync9(file).isFile()) {
+    if (!file.startsWith(resolve7(HERE)) || !existsSync33(file) || !statSync10(file).isFile()) {
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `\u672A\u627E\u5230 ${name}` });
       res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
@@ -18117,6 +19055,7 @@ var init_server = __esm({
     init_role_manager();
     init_team_manager();
     init_formation_validator();
+    init_collaborator_matcher();
     init_formation_snapshot();
     init_task_engine();
     init_collab_modes();
@@ -18168,6 +19107,7 @@ var init_server = __esm({
       { method: "POST", path: "/api/formation/teams/clone", body: ["srcId", "name"], desc: "\u590D\u5236\u7F16\u961F\u4E3A\u65B0 id \u7684\u8349\u7A3F\u526F\u672C\uFF08version=1\uFF09" },
       { method: "POST", path: "/api/formation/teams/captain", body: ["teamId", "slotId"], desc: "\u66F4\u6362\u961F\u957F\uFF1A\u53EA\u4FDD\u7559\u6307\u5B9A\u804C\u4F4D\u69FD isCaptain=true\uFF0C\u5E76\u751F\u6210\u65B0\u7248\u672C" },
       { method: "POST", path: "/api/formation/teams/validate", body: ["team", "teamId", "mode"], desc: "\u6821\u9A8C\u7F16\u961F/\u8349\u7A3F\uFF1A\u8FD4\u56DE ok\u3001errors\uFF08\u62E6\u622A\u7EA7\uFF09\u3001warnings\uFF08\u79BB\u7EBF\u6210\u5458\u3001\u7A7A\u69FD\u7B49\u63D0\u793A\uFF09\uFF0C\u4E0D\u843D\u76D8" },
+      { method: "POST", path: "/api/formation/teams/recommend", body: ["team", "teamId", "limit"], desc: "V3 P3-06 \u667A\u80FD\u914D\u961F\u63A8\u8350\uFF1A\u590D\u7528 collaborator-matcher + validateTeam\uFF0C\u6309\u804C\u4F4D\u69FD\u8FD4\u56DE\u5019\u9009\u6392\u5E8F\u3001\u5339\u914D\u7406\u7531\u4E0E\u6DD8\u6C70\u539F\u56E0\uFF1B\u7EAF\u53EA\u8BFB\uFF0C\u4E0D\u586B\u8349\u7A3F\u3001\u4E0D\u843D\u76D8\u3001\u4E0D\u81EA\u52A8\u6D3E\u53D1" },
       { method: "GET", path: "/api/formation/snapshots", query: ["sessionId", "limit"], desc: "\u5355\u6B21\u4EFB\u52A1\u7F16\u961F\u5FEB\u7167\uFF1A\u5E26 sessionId \u8FD4\u56DE\u8BE5\u4F1A\u8BDD formation.json \u4E0E\u53D8\u66F4\u5386\u53F2\uFF1B\u4E0D\u5E26\u5219\u5217\u51FA\u6240\u6709\u4F1A\u8BDD\u7684\u7F16\u961F\u8BB0\u5F55" },
       { method: "POST", path: "/api/formation/snapshots", body: ["sessionId", "teamId", "team", "label", "reason"], desc: "\u4ECE\u6A21\u677F\u6216\u7ED9\u5B9A\u7F16\u961F\u521B\u5EFA\u5355\u6B21\u4EFB\u52A1\u5FEB\u7167\uFF08\u4E25\u683C\u6821\u9A8C\uFF0C\u5931\u8D25 422\uFF09\uFF0C\u56FA\u5316\u5230 sessions/{sessionId}/formation.json\uFF1B\u518D\u6B21\u521B\u5EFA\u751F\u6210\u65B0 revision \u5E76\u7559\u75D5 history" },
       { method: "GET", path: "/api/formation/engine/roster", query: ["sessionId"], desc: "V2 \u4EFB\u52A1\u5F15\u64CE\u540D\u518C\uFF08list_agents \u6570\u636E\u6E90\uFF09\uFF1A\u6210\u5458\u771F\u5B9E\u72B6\u6001/\u80FD\u529B/\u53EF\u62C5\u4EFB\u804C\u4F4D + \u804C\u4F4D + \u8BE5\u4F1A\u8BDD\u7F16\u961F\u5FEB\u7167\uFF08\u82E5\u5DF2\u751F\u6210\uFF09" },
@@ -18959,7 +19899,7 @@ var init_cli = __esm({
 });
 
 // single-entry.mjs
-globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\n  "version": 2,\n  "sessionsRoot": "../sessions",\n  "routePolicy": {\n    "maxConcurrent": 1,\n    "weights": {\n      "fit": 0.6,\n      "availability": 0.25,\n      "cost": 0.15\n    }\n  },\n  "scheduler": {\n    "parallel": false,\n    "cliMax": 2,\n    "guiMax": 1,\n    "$comment": "parallel=false \u65F6\u9010\u6761\u4E32\u884C\uFF08\u65E7\u884C\u4E3A\uFF09\u3002\u5F00\u4E86\u4EE5\u540E\uFF1AGUI \u6210\u5458\u56FA\u5B9A 1 \u4E2A\uFF08\u62A2\u771F\u4EBA\u684C\u9762\uFF09\uFF0CCLI \u6210\u5458\u6700\u591A cliMax \u4E2A\uFF1B\u540C\u4E00\u6539\u52A8\u76EE\u5F55\u7684\u5199\u4EFB\u52A1\u4ECD\u7136\u4E32\u884C\u3002"\n  },\n  "panel": {\n    "port": 7788,\n    "host": "127.0.0.1",\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\n  },\n  "notify": {\n    "channels": [\n      {\n        "type": "json"\n      },\n      {\n        "type": "console"\n      },\n      {\n        "type": "wecom",\n        "enabled": false,\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\n        "mentionOnApproval": [],\n        "timeoutMs": 8000\n      },\n      {\n        "type": "feishu",\n        "enabled": false,\n        "$comment": "V2.2 \u5BA1\u6279\u8EAB\u4EFD B \u65B9\u6848\uFF1A\u4EFB\u52A1\u5F85\u6279\u51C6\u65F6\u7528\u98DE\u4E66\u6D88\u606F\u53D1\u786E\u8BA4\u7801\uFF0C\u8F6E\u8BE2\u56DE\u590D\u300C\u540C\u610F/\u62D2\u7EDD + \u786E\u8BA4\u7801\u300D\u3002\u4E0D\u586B userId/chatId \u65F6\u7528 lark-cli \u5F53\u524D\u7528\u6237\u7ED9\u81EA\u5DF1\u53D1\uFF1B\u4E0D\u586B approverOpenIds \u65F6\u53EA\u8BA4\u5F53\u524D\u7528\u6237\u81EA\u5DF1\u7684 open_id\u3002cliPath \u4E3A\u672C\u673A\u8DEF\u5F84\uFF0C\u6362\u673A\u5668\u6309\u5B9E\u9645\u6539\u3002",\n        "cliPath": "C:\\\\Users\\\\Lenovo\\\\.dsh\\\\tools\\\\lark-cli\\\\lark-cli.exe",\n        "pollIntervalMs": 3000,\n        "timeoutMs": 15000\n      },\n      {\n        "type": "wecom-cli",\n        "enabled": true,\n        "cliPath": "C:/Users/Lenovo/.workbuddy/binaries/node/cli-connector-packages/node_modules/@wecom/cli/node_modules/@wecom/cli-win32-x64/bin/wecom-cli.exe",\n        "configDir": "C:/Users/Lenovo/.workbuddy/connectors/a0e5555f-7ee8-43e3-b909-df43e8c75180/wecom-cli/personal",\n        "chatId": "wonmzJTQAAuuZlOEEkN75FC92DmM3Uig",\n        "timeoutMs": 10000,\n        "$comment": "\u4F01\u4E1A\u5FAE\u4FE1\u667A\u80FD\u673A\u5668\u4EBA\u901A\u9053\uFF08P1-1/P1-5 \u66FF\u4EE3\u98DE\u4E66\uFF09\uFF1A\u8C03\u7528\u672C\u673A wecom-cli message aibot send\uFF1BconfigDir \u4E3A\u5DF2\u6388\u6743\u8FDE\u63A5\u5668\u76EE\u5F55\uFF0CchatId \u4E3A\u4F01\u4E1A\u5FAE\u4FE1 userid/\u4F1A\u8BDD ID"\n      }\n    ]\n  },\n  "drivers": [\n    {\n      "id": "mock-planner",\n      "kind": "mock",\n      "latencyMs": 200,\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\n      "cost": 1,\n      "capabilities": {\n        "text": 0.9,\n        "file-write": 0.8,\n        "planning": 0.95\n      }\n    },\n    {\n      "id": "mock-writer",\n      "kind": "mock",\n      "latencyMs": 400,\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\n      "cost": 1.2,\n      "capabilities": {\n        "text": 0.95,\n        "file-write": 0.95,\n        "writing": 0.95\n      }\n    },\n    {\n      "id": "doubao",\n      "kind": "doubao",\n      "enabled": true,\n      "cost": 3,\n      "autoGrantPermission": true,\n      "capabilities": {\n        "file-write": 0.9,\n        "local-exec": 0.9,\n        "gui-control": 0.85\n      },\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\n    },\n    {\n      "id": "workbuddy",\n      "kind": "workbuddy-cli",\n      "enabled": false,\n      "cost": 2,\n      "permissionMode": "acceptEdits",\n      "timeoutMs": 1200000,\n      "capabilities": {\n        "file-write": 0.95,\n        "local-exec": 0.9,\n        "doc-gen": 0.92,\n        "analysis": 0.9\n      },\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\n    },\n    {\n      "id": "workbuddy-ui",\n      "kind": "workbuddy",\n      "enabled": true,\n      "cost": 3,\n      "capabilities": {\n        "file-write": 0.95,\n        "local-exec": 0.95,\n        "doc-gen": 0.9,\n        "writing": 0.9,\n        "gui-control": 0.8\n      },\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\n    },\n    {\n      "id": "qwenwork-ui",\n      "kind": "qwenwork",\n      "enabled": true,\n      "cost": 3,\n      "endpoint": "http://127.0.0.1:9225",\n      "capabilities": {\n        "file-write": 0.92,\n        "local-exec": 0.9,\n        "doc-gen": 0.9,\n        "gui-control": 0.85\n      },\n      "$comment": "\u5343\u95EE\u529E\u516C\uFF08QwenWork 2.5.0\uFF0C2026-12-10 \u6821\u51C6\uFF09\u3002\u524D\u7F6E\uFF1AQwenWorkCN.exe --remote-debugging-port=9225\uFF08Launcher.exe \u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\uFF0C\u7528 qw-restart-with-cdp.cmd \u5B83\u4F1A\u81EA\u52A8\u6311\u6700\u65B0\u7248\u672C\u76EE\u5F55\uFF09\uFF1B\u9009\u62E9\u5668\u5DF2 calibrated\uFF0C\u4F1A\u8BDD\u9501\u7528 URL \u7684 chat id\u3002selectorsPath \u4E0D\u5199\uFF0C\u6309 kind \u81EA\u52A8\u53D6 drivers/qwenwork-selectors.json\u3002"\n    },\n    {\n      "id": "dsh",\n      "kind": "dsh",\n      "enabled": false,\n      "cost": 2,\n      "capabilities": {\n        "file-write": 0.9,\n        "local-exec": 0.9,\n        "doc-gen": 0.95,\n        "gui-control": 0.8\n      },\n      "endpoint": "http://127.0.0.1:9224",\n      "$comment": "\u5BA1\u67E5/\u65B9\u6848\u6210\u5458\u3002WorkBuddy \u79EF\u5206\u8017\u5C3D\u540E\u7531 DSH \u63A5\u624B\u8BBE\u8BA1\u4E0E\u4EE3\u7801\u5BA1\u67E5\u3002doc-gen 0.95 \u9AD8\u4E8E workbuddy-ui \u7684 0.9\uFF0C\u65B9\u6848\u7C7B\u4EFB\u52A1\u4F18\u5148\u8DEF\u7531\u5230\u5B83\u3002\u590D\u7528 WorkBuddyDriver\uFF08DSH \u4E5F\u662F Electron\uFF0C\u4E14\u65E0 CLI\uFF09\u3002\u524D\u7F6E\uFF1ADSH \u4EE5 --remote-debugging-port=9224 \u542F\u52A8\uFF08\u684C\u9762\u300C\u542F\u52A8DSH\uFF08\u534F\u4F5C\uFF09\u300D\uFF09\uFF0C\u4E14 dsh-selectors.json \u5FC5\u987B calibrated\u2014\u2014\u672A\u6821\u51C6\u65F6 health \u8FD4\u56DE false\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\uFF0C\u4E0D\u4F1A\u8BEF\u6D3E\u3002selectorsPath \u4E0D\u5199\uFF0C\u6309 kind \u81EA\u52A8\u53D6 drivers/dsh-selectors.json\u3002"\n    }\n  ]\n}\n', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000,\n    "inputWaitMs": 10000,\n    "inputPollMs": 500\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_reverified": "2026-12-05 \u5728 5.12.3 \u4E0A\u91CD\u63A2\uFF08scripts/probe-ui.mjs --port 9223\uFF09\uFF1A\u53EF\u7F16\u8F91\u5143\u7D20\u6574\u9875\u4ECD 1 \u4E2A\u3001\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u3001aria-label=\u53D1\u9001\u3001data-testid \u4ECD\u53EA\u6709 titlebar-row\uFF0C\u951A\u70B9\u5168\u90E8\u6CBF\u7528\uFF0C\u672A\u6539\u9009\u62E9\u5668\u3002\u6CE8\u610F 5.12.3 \u8D77\u771F\u5B9E\u4E3B\u7A0B\u5E8F\u662F versions/<ver>/WorkBuddy-app.exe\uFF0C\u9876\u5C42 WorkBuddy.exe \u53EA\u662F\u542F\u52A8\u58F3\u3001\u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\u3002",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"],\n    "urlExcludes": ["windowKind=settings", "windowAppId=settings"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "conversationCard": ".cb-agent-card[data-conversation-id]",\n    "conversationSelectedClass": "_selected_",\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "qwenwork-selectors.json": '{\n  "_status": "calibrated",\n  "name": "\u5343\u95EE\u529E\u516C",\n  "_calibratedAt": "2026-12-10T19:20:00+08:00",\n  "_target": "\u5343\u95EE\u529E\u516C 2.5.0-26120801 / Electron 38.8.6 / Chrome 140.0.7339.249\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9225\uFF09",\n  "_previousTarget": "\u5343\u95EE\u529E\u516C 2.4.4-26120201\uFF082026-12-07 \u6821\u51C6\uFF09",\n  "_changelog": [\n    "2026-12-10 \u91CD\u65B0\u5E94\u7528 2.5.0 \u6821\u51C6\uFF0812-09 \u9996\u7248\u88AB\u56DE\u6EDA\uFF0C\u672C\u6B21\u91CD\u505A\u5E76\u6838\u5BF9\u8C03\u7528\u94FE\uFF09\u3002",\n    "\u4EE5\u4E0B\u90FD\u4E0D\u662F\u300C\u4E0D\u6539\u5C31\u574F\u300D\uFF1A\u65E7\u503C\u9760\u5339\u914D\u89C4\u5219\u4ECD\u53EF\u5DE5\u4F5C\uFF0C\u672C\u6B21\u662F\u6821\u51C6\u5230\u771F\u5B9E\u6587\u6848 + \u52A0\u56FA\u3002",\n    "  \xB7 stopButton\uFF1A\u9875\u9762 aria-label \u7531\u300C\u505C\u6B62\u300D\u53D8\u4E3A\u300C\u505C\u6B62\u751F\u6210\u300D\u3002driver \u8D70 clickByLabel(exact:false)\uFF0C",\n    "    \u5339\u914D\u89C4\u5219\u662F\u300C\u9875\u9762 aria-label \u5305\u542B\u914D\u7F6E\u503C\u300D\uFF08cdp.mjs:162\uFF09\uFF0C\u6240\u4EE5\u65E7\u503C\u300C\u505C\u6B62\u300D\u4ECD\u80FD\u547D\u4E2D\u300C\u505C\u6B62\u751F\u6210\u300D\u3002",\n    "    \u6539\u6210\u7CBE\u786E\u503C\u53EA\u4E3A\u5C06\u6765\u9875\u9762\u51FA\u73B0\u591A\u4E2A\u542B\u300C\u505C\u6B62\u300D\u7684\u6309\u94AE\u65F6\u4E0D\u4F1A\u70B9\u9519\u3002",\n    "  \xB7 working marker\uFF1A\u300C\u6B63\u5728\u6267\u884C\u547D\u4EE4\u300D\u300C\u6B63\u5728\u751F\u6210\u300D\u5728 2.5.0 \u8FD0\u884C\u6001\u672A\u518D\u51FA\u73B0\uFF1B\u300C\u6B63\u5728\u6267\u884C\u300D\u300C\u601D\u8003\u4E2D\u300D\u4ECD\u6709\u6548",\n    "    \uFF08isWorking \u7528 text.includes\uFF0C\u300C\u6B63\u5728\u6267\u884C\u300D\u53EF\u5339\u914D\u300C\u6B63\u5728\u6267\u884C 8 \u79D2\u300D\uFF09\u3002",\n    "    \u65B0\u589E\u300C\u6B63\u5728\u51C6\u5907\u300D\u300C\u6B63\u5728\u7406\u89E3\u9700\u6C42\u300D\u8986\u76D6\u4EFB\u52A1\u65E9\u671F\u2014\u2014\u5B9E\u6D4B\u53D1\u9001\u540E +2000ms~+8500ms \u8FD9 6.5 \u79D2\u91CC\u53EA\u6709\u8FD9\u4E24\u4E2A\u6587\u6848\u3002",\n    "    \u5F71\u54CD\u9762\uFF1Aworking \u53EA\u5728\u4EA7\u7269\u5DF2\u843D\u76D8\u65F6\u51B3\u5B9A\u300C\u8981\u4E0D\u8981\u518D\u7B49\u4E00\u6B21 mtime \u7A33\u5B9A\u300D\uFF08WorkBuddyDriver.mjs:633\uFF09\uFF0C",\n    "    early window \u5224 false \u4E0D\u4F1A\u9020\u6210\u5047\u5B8C\u6210\uFF08\u6B64\u65F6\u4EA7\u7269\u5C1A\u672A\u843D\u76D8\uFF09\u3002",\n    "  \u2713 composer / sendButton / newTaskButton / target / done marker \u5168\u90E8\u4E0D\u53D8"\n  ],\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1AQwenWorkCN.exe --remote-debugging-port=9225\uFF08Launcher.exe \u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\uFF0C\u5FC5\u987B\u76F4\u63A5\u542F\u52A8\u7248\u672C\u76EE\u5F55\u91CC\u7684\u4E3B\u7A0B\u5E8F\uFF09",\n    "\u63A2\u6D4B\uFF1ACDP /json \u53EA\u6709 1 \u4E2A page\uFF0CURL \u542B out/renderer/index.html?windowId=main&windowStorageId=main",\n    "\u6838\u5BF9\uFF1Acontenteditable \u8F93\u5165\u6846 1 \u4E2A\uFF0Caria-label=\u63CF\u8FF0\u4EFB\u52A1\uFF0C\u8F93\u5165/\u8C03\u7528\u6280\u80FD\uFF1B\u53D1\u9001\u6309\u94AE aria-label=\u53D1\u9001\u6D88\u606F\uFF1B\u65B0\u4EFB\u52A1\u6309\u94AE aria-label=\u65B0\u4EFB\u52A1",\n    "\u8FD0\u884C\u6001\u6838\u5BF9\uFF1A\u53D1\u6162\u4EFB\u52A1\u540E 100ms \u91C7\u6837 button[aria-label] \u5DEE\u96C6\uFF0C\u5B9A\u4F4D\u5230\u300C\u505C\u6B62\u751F\u6210\u300D\uFF1B\u518D\u91C7\u6837 body \u6587\u672C\u5DEE\u96C6\u5B9A\u4F4D working markers"\n  ],\n  "_evidence": {\n    "composer": "\u6574\u9875\u552F\u4E00\u7684 div[contenteditable=\\"true\\"][role=\\"textbox\\"]\uFF0Caria-label=\u63CF\u8FF0\u4EFB\u52A1\uFF0C\u8F93\u5165/\u8C03\u7528\u6280\u80FD\uFF082.5.0 \u5B9E\u6D4B 1 \u4E2A\uFF0C\u4E00\u81F4\uFF09",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6 aria-label=\u53D1\u9001\u6D88\u606F \u7684\u6309\u94AE\u4E3A disabled\uFF0C\u6709\u5185\u5BB9\u540E\u53D8 enabled\uFF1BEnter \u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95\uFF082.5.0 \u5B9E\u6D4B\u4E00\u81F4\uFF09",\n    "newTask": "\u5DE6\u4E0A\u89D2 aria-label=\u65B0\u4EFB\u52A1\uFF1B\u70B9\u51FB\u540E\u56DE\u5230\u9996\u9875\uFF082.5.0 \u5B9E\u6D4B\u4E00\u81F4\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62\u751F\u6210 \u7684\u6309\u94AE\uFF082.4.4 \u662F\u300C\u505C\u6B62\u300D\uFF09\u3002\u5B9E\u6D4B\u6162\u4EFB\u52A1\u53D1\u9001\u540E +1700ms \u51FA\u73B0\uFF0C\u70B9\u51FB\u540E\u6D88\u5931",\n    "markers": "\u4EFB\u52A1\u5B8C\u6210\u9875\u811A\u663E\u793A\u300C\u4EFB\u52A1\u5DF2\u5B8C\u6210 N \u79D2\u300D\uFF1B\u8FD0\u884C\u4E2D\u4F9D\u6B21\u51FA\u73B0 \u6B63\u5728\u51C6\u5907 \u2192 \u6B63\u5728\u7406\u89E3\u9700\u6C42 \u2192 \u6B63\u5728\u6267\u884C N \u79D2 / \u601D\u8003\u4E2D \u2192 \u601D\u8003\u5DF2\u5B8C\u6210",\n    "url": "2.5.0 \u8D77 URL \u7531 index.html#windowId=main \u53D8\u4E3A index.html?windowId=main&windowStorageId=main&chat=<id>\uFF1BurlIncludes \u4ECD\u547D\u4E2D"\n  },\n  "endpoint": "http://127.0.0.1:9225",\n  "session": {\n    "mode": "url"\n  },\n  "target": {\n    "type": "page",\n    "urlIncludes": ["out/renderer/index"],\n    "urlExcludes": ["windowKind=settings", "windowAppId=settings"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"][role=\\"textbox\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001\u6D88\u606F" },\n    "newTaskButton": { "ariaLabel": "\u65B0\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62\u751F\u6210" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u51C6\u5907", "\u6B63\u5728\u7406\u89E3\u9700\u6C42", "\u6B63\u5728\u6267\u884C", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u4EFB\u52A1\u5DF2\u5B8C\u6210"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 400,\n    "afterSendMs": 1500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
+globalThis.__COLLAB_ASSETS__ = { "config/collab.json": '{\n  "$comment": "agent-collab \u8FD0\u884C\u914D\u7F6E\u3002sessionsRoot \u76F8\u5BF9\u672C\u6587\u4EF6\u89E3\u6790\uFF0C\u4FDD\u8BC1\u81EA\u5305\u542B\u3002drivers \u91CC\u6BCF\u4E2A\u6761\u76EE\u5BF9\u5E94\u4E00\u4E2A\u6267\u884C\u6210\u5458\uFF1Acapabilities \u4E3A {\u80FD\u529B: \u7B49\u7EA70..1}\uFF0Ccost \u4E3A\u76F8\u5BF9\u6210\u672C\u6307\u6570\uFF08\u8D8A\u5C0F\u8D8A\u4FBF\u5B9C\uFF09\u3002",\n  "version": 2,\n  "sessionsRoot": "../sessions",\n  "routePolicy": {\n    "maxConcurrent": 1,\n    "weights": {\n      "fit": 0.6,\n      "availability": 0.25,\n      "cost": 0.15\n    }\n  },\n  "scheduler": {\n    "parallel": false,\n    "cliMax": 2,\n    "guiMax": 1,\n    "$comment": "parallel=false \u65F6\u9010\u6761\u4E32\u884C\uFF08\u65E7\u884C\u4E3A\uFF09\u3002\u5F00\u4E86\u4EE5\u540E\uFF1AGUI \u6210\u5458\u56FA\u5B9A 1 \u4E2A\uFF08\u62A2\u771F\u4EBA\u684C\u9762\uFF09\uFF0CCLI \u6210\u5458\u6700\u591A cliMax \u4E2A\uFF1B\u540C\u4E00\u6539\u52A8\u76EE\u5F55\u7684\u5199\u4EFB\u52A1\u4ECD\u7136\u4E32\u884C\u3002"\n  },\n  "panel": {\n    "port": 7788,\n    "host": "127.0.0.1",\n    "$comment": "\u53EA\u76D1\u542C\u56DE\u73AF\u5730\u5740\uFF1A\u9762\u677F\u80FD\u6279\u51C6\u4E0D\u53EF\u9006\u52A8\u4F5C\uFF0C\u4E0D\u8BE5\u66B4\u9732\u5230\u5C40\u57DF\u7F51\u3002\u7AEF\u53E3\u5360\u7528\u4F1A\u81EA\u52A8\u987A\u5EF6\u3002"\n  },\n  "notify": {\n    "channels": [\n      {\n        "type": "json"\n      },\n      {\n        "type": "console"\n      },\n      {\n        "type": "wecom",\n        "enabled": false,\n        "$comment": "\u542F\u7528\u524D\u628A enabled \u6539 true\uFF0C\u5E76\u8BBE WECOM_WEBHOOK_URL\uFF1BmentionOnApproval \u586B\u4F01\u4E1A\u5FAE\u4FE1 userid\uFF0C\u6536\u5230\u5F85\u6279\u51C6\u901A\u77E5\u65F6 @ \u5230\u4EBA\u3002",\n        "timeoutMs": 8000\n      },\n      {\n        "type": "feishu",\n        "enabled": false,\n        "$comment": "V2.2 \u5BA1\u6279\u8EAB\u4EFD B \u65B9\u6848\uFF1A\u4EFB\u52A1\u5F85\u6279\u51C6\u65F6\u7528\u98DE\u4E66\u6D88\u606F\u53D1\u786E\u8BA4\u7801\uFF0C\u8F6E\u8BE2\u56DE\u590D\u300C\u540C\u610F/\u62D2\u7EDD + \u786E\u8BA4\u7801\u300D\u3002\u4E0D\u586B userId/chatId \u65F6\u7528 lark-cli \u5F53\u524D\u7528\u6237\u7ED9\u81EA\u5DF1\u53D1\uFF1B\u4E0D\u586B approverOpenIds \u65F6\u53EA\u8BA4\u5F53\u524D\u7528\u6237\u81EA\u5DF1\u7684 open_id\u3002cliPath \u4E3A\u672C\u673A\u8DEF\u5F84\uFF0C\u6362\u673A\u5668\u6309\u5B9E\u9645\u6539\u3002",\n        "pollIntervalMs": 3000,\n        "timeoutMs": 15000\n      },\n      {\n        "type": "wecom-cli",\n        "enabled": false,\n        "timeoutMs": 10000,\n        "$comment": "\u4F01\u4E1A\u5FAE\u4FE1\u667A\u80FD\u673A\u5668\u4EBA\u901A\u9053\uFF08P1-1/P1-5 \u66FF\u4EE3\u98DE\u4E66\uFF09\uFF1A\u8C03\u7528\u672C\u673A wecom-cli message aibot send\uFF1BconfigDir \u4E3A\u5DF2\u6388\u6743\u8FDE\u63A5\u5668\u76EE\u5F55\uFF0CchatId \u4E3A\u4F01\u4E1A\u5FAE\u4FE1 userid/\u4F1A\u8BDD ID"\n      }\n    ]\n  },\n  "drivers": [\n    {\n      "id": "mock-planner",\n      "kind": "mock",\n      "latencyMs": 200,\n      "persona": "\u89C4\u5212\u578B\u6210\u5458",\n      "cost": 1,\n      "capabilities": {\n        "text": 0.9,\n        "file-write": 0.8,\n        "planning": 0.95\n      }\n    },\n    {\n      "id": "mock-writer",\n      "kind": "mock",\n      "latencyMs": 400,\n      "persona": "\u5199\u4F5C\u578B\u6210\u5458",\n      "cost": 1.2,\n      "capabilities": {\n        "text": 0.95,\n        "file-write": 0.95,\n        "writing": 0.95\n      }\n    },\n    {\n      "id": "doubao",\n      "kind": "doubao",\n      "enabled": true,\n      "cost": 3,\n      "autoGrantPermission": true,\n      "capabilities": {\n        "file-write": 0.9,\n        "local-exec": 0.9,\n        "gui-control": 0.85\n      },\n      "$comment": "\u771F\u8DD1\u524D\u628A enabled \u6539\u4E3A true\uFF1B\u9700\u8C46\u5305\u4EE5 --remote-debugging-port=9222 \u542F\u52A8\u4E14\u5904\u4E8E\u5DE5\u4F5C\u6A21\u5F0F\u3002cost \u9AD8\u662F\u56E0\u4E3A\u5B83\u5360\u7528\u771F\u4EBA\u684C\u9762\u3002"\n    },\n    {\n      "id": "workbuddy",\n      "kind": "workbuddy-cli",\n      "enabled": false,\n      "cost": 2,\n      "permissionMode": "acceptEdits",\n      "timeoutMs": 1200000,\n      "capabilities": {\n        "file-write": 0.95,\n        "local-exec": 0.9,\n        "doc-gen": 0.92,\n        "analysis": 0.9\n      },\n      "$comment": "\u975E\u4EA4\u4E92\u8DEF\u7EBF\uFF1A\u5185\u7F6E codebuddy CLI\uFF08-p + JSON \u8F93\u51FA + --add-dir \u9650\u5B9A\u53EF\u5199\u76EE\u5F55\uFF09\u3002\u8BE5\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\u3001\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u56E0\u6B64\u51ED\u636E\u5FC5\u987B\u5916\u90E8\u63D0\u4F9B\uFF1Anpm run wb:set-token \u5199\u5165 .credentials/codebuddy-token\uFF08\u9700\u540C\u65F6\u5E26 CODEBUDDY_INTERNET_ENVIRONMENT=internal\uFF0C\u5426\u5219\u4E2D\u56FD\u7248\u4F1A\u8BA4\u8BC1\u5931\u8D25\uFF09\u3002\u672A\u914D\u51ED\u636E\u65F6\u9759\u6001\u5224\u5931\u8D25\u3001\u4E0D\u542F\u5B50\u8FDB\u7A0B\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BCA\u65AD\uFF1Anpm run wb:diagnose\u3002"\n    },\n    {\n      "id": "workbuddy-ui",\n      "kind": "workbuddy",\n      "enabled": true,\n      "cost": 3,\n      "capabilities": {\n        "file-write": 0.95,\n        "local-exec": 0.95,\n        "doc-gen": 0.9,\n        "writing": 0.9,\n        "gui-control": 0.8\n      },\n      "$comment": "\u5DF2\u63A5\u901A\uFF082026-12-04 14:36 \u771F\u673A\u9A8C\u8BC1\u901A\u8FC7\uFF09\u3002\u524D\u7F6E\uFF1AWorkBuddy \u4EE5 --remote-debugging-port=9223 \u542F\u52A8\uFF08\u53CC\u51FB wb-restart-with-cdp.cmd\uFF0C\u6BCF\u6B21\u91CD\u542F\u5E94\u7528\u540E\u90FD\u8981\u91CD\u8DD1\uFF09\uFF0C\u9009\u62E9\u5668\u5DF2 calibrated\u3002\u786C\u7EA6\u675F\uFF1A\u5E94\u7528\u53EA\u6709 1 \u4E2A renderer \u9875\u9762\uFF0Cdriver \u4E0E\u7528\u6237\u5171\u4EAB\u540C\u4E00\u89C6\u56FE\u2014\u2014\u6D3E\u5355\u671F\u95F4\u4E0D\u5F97\u5207\u6362\u4F1A\u8BDD\uFF0C\u5426\u5219 readResult \u4F1A\u8BFB\u5230\u522B\u7684\u4F1A\u8BDD\u3002\u6539\u7248\u540E\u91CD\u8DD1 scripts/probe-ui.mjs \u91CD\u65B0\u6821\u51C6\u3002"\n    },\n    {\n      "id": "qwenwork-ui",\n      "kind": "qwenwork",\n      "enabled": true,\n      "cost": 3,\n      "endpoint": "http://127.0.0.1:9225",\n      "capabilities": {\n        "file-write": 0.92,\n        "local-exec": 0.9,\n        "doc-gen": 0.9,\n        "gui-control": 0.85\n      },\n      "$comment": "\u5343\u95EE\u529E\u516C\uFF08QwenWork 2.5.0\uFF0C2026-12-10 \u6821\u51C6\uFF09\u3002\u524D\u7F6E\uFF1AQwenWorkCN.exe --remote-debugging-port=9225\uFF08Launcher.exe \u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\uFF0C\u7528 qw-restart-with-cdp.cmd \u5B83\u4F1A\u81EA\u52A8\u6311\u6700\u65B0\u7248\u672C\u76EE\u5F55\uFF09\uFF1B\u9009\u62E9\u5668\u5DF2 calibrated\uFF0C\u4F1A\u8BDD\u9501\u7528 URL \u7684 chat id\u3002selectorsPath \u4E0D\u5199\uFF0C\u6309 kind \u81EA\u52A8\u53D6 drivers/qwenwork-selectors.json\u3002"\n    },\n    {\n      "id": "dsh",\n      "kind": "dsh",\n      "enabled": false,\n      "cost": 2,\n      "capabilities": {\n        "file-write": 0.9,\n        "local-exec": 0.9,\n        "doc-gen": 0.95,\n        "gui-control": 0.8\n      },\n      "endpoint": "http://127.0.0.1:9224",\n      "$comment": "\u5BA1\u67E5/\u65B9\u6848\u6210\u5458\u3002WorkBuddy \u79EF\u5206\u8017\u5C3D\u540E\u7531 DSH \u63A5\u624B\u8BBE\u8BA1\u4E0E\u4EE3\u7801\u5BA1\u67E5\u3002doc-gen 0.95 \u9AD8\u4E8E workbuddy-ui \u7684 0.9\uFF0C\u65B9\u6848\u7C7B\u4EFB\u52A1\u4F18\u5148\u8DEF\u7531\u5230\u5B83\u3002\u590D\u7528 WorkBuddyDriver\uFF08DSH \u4E5F\u662F Electron\uFF0C\u4E14\u65E0 CLI\uFF09\u3002\u524D\u7F6E\uFF1ADSH \u4EE5 --remote-debugging-port=9224 \u542F\u52A8\uFF08\u684C\u9762\u300C\u542F\u52A8DSH\uFF08\u534F\u4F5C\uFF09\u300D\uFF09\uFF0C\u4E14 dsh-selectors.json \u5FC5\u987B calibrated\u2014\u2014\u672A\u6821\u51C6\u65F6 health \u8FD4\u56DE false\u3001\u8DEF\u7531\u81EA\u52A8\u8DF3\u8FC7\uFF0C\u4E0D\u4F1A\u8BEF\u6D3E\u3002selectorsPath \u4E0D\u5199\uFF0C\u6309 kind \u81EA\u52A8\u53D6 drivers/dsh-selectors.json\u3002"\n    }\n  ]\n}', "doubao-selectors.json": '{\n  "$comment": "\u8C46\u5305\u5BA2\u6237\u7AEF CDP \u9009\u62E9\u5668\u4E0E\u7B49\u5F85\u53C2\u6570\u3002P0 \u5B9E\u6D4B\uFF082026-12-04\uFF09\u786E\u8BA4\u7684\u7A33\u5B9A\u951A\u70B9\uFF0CUI \u6539\u7248\u65F6\u53EA\u6539\u8FD9\u91CC\uFF0C\u4E0D\u6539 driver \u4EE3\u7801\u3002",\n  "version": 1,\n  "endpoint": "http://127.0.0.1:9222",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["doubao-chat/chat"]\n  },\n  "chat": {\n    "inputSelector": ".ProseMirror",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "workingMarkers": ["\u6B63\u5728\u5DE5\u4F5C\u4E2D", "\u751F\u6210\u4E2D", "\u6267\u884C\u4E2D", "\u6B63\u5728\u6267\u884C"],\n    "doneMarkers": ["\u5171\u7528\u65F6", "\u5DF2\u5B8C\u6210", "\u8017\u65F6"],\n    "envButton": { "text": "\u672C\u5730\u7535\u8111", "testId": "chat_input_action_mode" },\n    "permissionButton": { "ariaLabel": "\u5168\u90E8\u5141\u8BB8", "text": "\u5168\u90E8\u5141\u8BB8" },\n    "newTaskButton": { "text": "\u65B0\u5DE5\u4F5C\u4EFB\u52A1" },\n    "workTab": { "text": "\u5DE5\u4F5C" }\n  },\n  "timing": {\n    "afterClickMs": 1200,\n    "afterInsertMs": 400,\n    "afterSendMs": 2000,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000,\n    "inputWaitMs": 10000,\n    "inputPollMs": 500\n  }\n}\n', "workbuddy-selectors.json": '{\n  "_status": "calibrated",\n  "_calibratedAt": "2026-12-04T14:26:00+08:00",\n  "_target": "WorkBuddy 5.11.3 / Electron 37.10.3 / Chrome 138\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9223\uFF09",\n  "_reverified": "2026-12-05 \u5728 5.12.3 \u4E0A\u91CD\u63A2\uFF08scripts/probe-ui.mjs --port 9223\uFF09\uFF1A\u53EF\u7F16\u8F91\u5143\u7D20\u6574\u9875\u4ECD 1 \u4E2A\u3001\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u3001aria-label=\u53D1\u9001\u3001data-testid \u4ECD\u53EA\u6709 titlebar-row\uFF0C\u951A\u70B9\u5168\u90E8\u6CBF\u7528\uFF0C\u672A\u6539\u9009\u62E9\u5668\u3002\u6CE8\u610F 5.12.3 \u8D77\u771F\u5B9E\u4E3B\u7A0B\u5E8F\u662F versions/<ver>/WorkBuddy-app.exe\uFF0C\u9876\u5C42 WorkBuddy.exe \u53EA\u662F\u542F\u52A8\u58F3\u3001\u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\u3002",\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1A\u53CC\u51FB wb-restart-with-cdp.cmd\uFF08\u5148\u6740\u8FDB\u7A0B\u518D\u5E26 --remote-debugging-port=9223 \u91CD\u542F\uFF0C\u5E76\u81EA\u68C0\u7AEF\u53E3\uFF09",\n    "\u63A2\u6D4B\uFF1Anode scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png",\n    "\u590D\u6838\uFF1Anode scripts/_inspect.mjs\uFF08\u8F93\u5165\u6846\u5019\u9009\u3001\u8F93\u5165\u533A\u6309\u94AE\u3001\u9875\u811A\u6807\u8BB0\u4E00\u6B21\u6027\u5217\u51FA\uFF09"\n  ],\n  "_evidence": {\n    "composer": "\u9996\u9875\u4E0E\u4F1A\u8BDD\u9875\u5171\u7528\u540C\u4E00\u4E2A\u53EF\u7F16\u8F91\u5143\u7D20 div[contenteditable=true]\uFF08class _editable_1cxd2_1\uFF09\uFF0C\u6574\u9875\u53EA\u6709 1 \u4E2A\u3002\u9996\u9875\u6CA1\u6709\u4EFB\u4F55 data-testid \u951A\u70B9\uFF08\u6574\u9875\u4EC5 titlebar-row\uFF09\uFF0C\u6240\u4EE5\u9009\u62E9\u5668\u4E0D\u80FD\u4F9D\u8D56 conversation-input",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6\u8F93\u5165\u533A\u6CA1\u6709\u53D1\u9001\u6309\u94AE\uFF0856x32 \u90A3\u4E2A\u662F\u8FDE\u63A5\u5668 chip\uFF09\uFF0C\u56E0\u6B64\u4EE5 Enter \u63D0\u4EA4\u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95",\n    "newTask": "\u4FA7\u680F\u300C\u65B0\u5EFA\u4EFB\u52A1\u300D\u6309\u94AE\uFF0C\u6587\u5B57\u7CBE\u786E\u5339\u914D\uFF1B\u70B9\u51FB\u540E\u89C6\u56FE\u5207\u5230\u9996\u9875\uFF08\u6807\u9898 WorkBuddy, \u6211\u5E2E\u4F60\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62 \u7684 32x32 \u6309\u94AE",\n    "markers": "\u8FD0\u884C\u4E2D\u9875\u811A text=\u6B63\u5728\u6267\u884C\u547D\u4EE4/\u5DF2\u6D88\u8017\uFF1B\u7ED3\u675F\u540E\u53D8\u4E3A \u5171\u6D88\u8017\uFF08conversation-finished-footer\uFF09\u3002\u6CE8\u610F\u4E24\u4E2A\u9875\u811A\u4F1A\u540C\u65F6\u5B58\u5728\u4E8E DOM\uFF0C\u5224\u5B9A\u65F6 done \u9700\u538B\u8FC7 working"\n  },\n  "endpoint": "http://127.0.0.1:9223",\n  "target": {\n    "type": "page",\n    "urlIncludes": ["renderer/index"],\n    "urlExcludes": ["windowKind=settings", "windowAppId=settings"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001" },\n    "newTaskButton": { "text": "\u65B0\u5EFA\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62" },\n    "conversationCard": ".cb-agent-card[data-conversation-id]",\n    "conversationSelectedClass": "_selected_",\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u5171\u6D88\u8017"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 500,\n    "afterSendMs": 2500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 900000\n  }\n}\n', "qwenwork-selectors.json": '{\n  "_status": "calibrated",\n  "name": "\u5343\u95EE\u529E\u516C",\n  "_calibratedAt": "2026-12-10T19:20:00+08:00",\n  "_target": "\u5343\u95EE\u529E\u516C 2.5.0-26120801 / Electron 38.8.6 / Chrome 140.0.7339.249\uFF08\u5B9E\u6D4B\u4E8E 127.0.0.1:9225\uFF09",\n  "_previousTarget": "\u5343\u95EE\u529E\u516C 2.4.4-26120201\uFF082026-12-07 \u6821\u51C6\uFF09",\n  "_changelog": [\n    "2026-12-10 \u91CD\u65B0\u5E94\u7528 2.5.0 \u6821\u51C6\uFF0812-09 \u9996\u7248\u88AB\u56DE\u6EDA\uFF0C\u672C\u6B21\u91CD\u505A\u5E76\u6838\u5BF9\u8C03\u7528\u94FE\uFF09\u3002",\n    "\u4EE5\u4E0B\u90FD\u4E0D\u662F\u300C\u4E0D\u6539\u5C31\u574F\u300D\uFF1A\u65E7\u503C\u9760\u5339\u914D\u89C4\u5219\u4ECD\u53EF\u5DE5\u4F5C\uFF0C\u672C\u6B21\u662F\u6821\u51C6\u5230\u771F\u5B9E\u6587\u6848 + \u52A0\u56FA\u3002",\n    "  \xB7 stopButton\uFF1A\u9875\u9762 aria-label \u7531\u300C\u505C\u6B62\u300D\u53D8\u4E3A\u300C\u505C\u6B62\u751F\u6210\u300D\u3002driver \u8D70 clickByLabel(exact:false)\uFF0C",\n    "    \u5339\u914D\u89C4\u5219\u662F\u300C\u9875\u9762 aria-label \u5305\u542B\u914D\u7F6E\u503C\u300D\uFF08cdp.mjs:162\uFF09\uFF0C\u6240\u4EE5\u65E7\u503C\u300C\u505C\u6B62\u300D\u4ECD\u80FD\u547D\u4E2D\u300C\u505C\u6B62\u751F\u6210\u300D\u3002",\n    "    \u6539\u6210\u7CBE\u786E\u503C\u53EA\u4E3A\u5C06\u6765\u9875\u9762\u51FA\u73B0\u591A\u4E2A\u542B\u300C\u505C\u6B62\u300D\u7684\u6309\u94AE\u65F6\u4E0D\u4F1A\u70B9\u9519\u3002",\n    "  \xB7 working marker\uFF1A\u300C\u6B63\u5728\u6267\u884C\u547D\u4EE4\u300D\u300C\u6B63\u5728\u751F\u6210\u300D\u5728 2.5.0 \u8FD0\u884C\u6001\u672A\u518D\u51FA\u73B0\uFF1B\u300C\u6B63\u5728\u6267\u884C\u300D\u300C\u601D\u8003\u4E2D\u300D\u4ECD\u6709\u6548",\n    "    \uFF08isWorking \u7528 text.includes\uFF0C\u300C\u6B63\u5728\u6267\u884C\u300D\u53EF\u5339\u914D\u300C\u6B63\u5728\u6267\u884C 8 \u79D2\u300D\uFF09\u3002",\n    "    \u65B0\u589E\u300C\u6B63\u5728\u51C6\u5907\u300D\u300C\u6B63\u5728\u7406\u89E3\u9700\u6C42\u300D\u8986\u76D6\u4EFB\u52A1\u65E9\u671F\u2014\u2014\u5B9E\u6D4B\u53D1\u9001\u540E +2000ms~+8500ms \u8FD9 6.5 \u79D2\u91CC\u53EA\u6709\u8FD9\u4E24\u4E2A\u6587\u6848\u3002",\n    "    \u5F71\u54CD\u9762\uFF1Aworking \u53EA\u5728\u4EA7\u7269\u5DF2\u843D\u76D8\u65F6\u51B3\u5B9A\u300C\u8981\u4E0D\u8981\u518D\u7B49\u4E00\u6B21 mtime \u7A33\u5B9A\u300D\uFF08WorkBuddyDriver.mjs:633\uFF09\uFF0C",\n    "    early window \u5224 false \u4E0D\u4F1A\u9020\u6210\u5047\u5B8C\u6210\uFF08\u6B64\u65F6\u4EA7\u7269\u5C1A\u672A\u843D\u76D8\uFF09\u3002",\n    "  \u2713 composer / sendButton / newTaskButton / target / done marker \u5168\u90E8\u4E0D\u53D8"\n  ],\n  "_howCalibrated": [\n    "\u542F\u52A8\uFF1AQwenWorkCN.exe --remote-debugging-port=9225\uFF08Launcher.exe \u4E0D\u8F6C\u53D1\u8C03\u8BD5\u53C2\u6570\uFF0C\u5FC5\u987B\u76F4\u63A5\u542F\u52A8\u7248\u672C\u76EE\u5F55\u91CC\u7684\u4E3B\u7A0B\u5E8F\uFF09",\n    "\u63A2\u6D4B\uFF1ACDP /json \u53EA\u6709 1 \u4E2A page\uFF0CURL \u542B out/renderer/index.html?windowId=main&windowStorageId=main",\n    "\u6838\u5BF9\uFF1Acontenteditable \u8F93\u5165\u6846 1 \u4E2A\uFF0Caria-label=\u63CF\u8FF0\u4EFB\u52A1\uFF0C\u8F93\u5165/\u8C03\u7528\u6280\u80FD\uFF1B\u53D1\u9001\u6309\u94AE aria-label=\u53D1\u9001\u6D88\u606F\uFF1B\u65B0\u4EFB\u52A1\u6309\u94AE aria-label=\u65B0\u4EFB\u52A1",\n    "\u8FD0\u884C\u6001\u6838\u5BF9\uFF1A\u53D1\u6162\u4EFB\u52A1\u540E 100ms \u91C7\u6837 button[aria-label] \u5DEE\u96C6\uFF0C\u5B9A\u4F4D\u5230\u300C\u505C\u6B62\u751F\u6210\u300D\uFF1B\u518D\u91C7\u6837 body \u6587\u672C\u5DEE\u96C6\u5B9A\u4F4D working markers"\n  ],\n  "_evidence": {\n    "composer": "\u6574\u9875\u552F\u4E00\u7684 div[contenteditable=\\"true\\"][role=\\"textbox\\"]\uFF0Caria-label=\u63CF\u8FF0\u4EFB\u52A1\uFF0C\u8F93\u5165/\u8C03\u7528\u6280\u80FD\uFF082.5.0 \u5B9E\u6D4B 1 \u4E2A\uFF0C\u4E00\u81F4\uFF09",\n    "sendButton": "\u7A7A\u8F93\u5165\u65F6 aria-label=\u53D1\u9001\u6D88\u606F \u7684\u6309\u94AE\u4E3A disabled\uFF0C\u6709\u5185\u5BB9\u540E\u53D8 enabled\uFF1BEnter \u4E3A\u4E3B\u3001\u6309\u94AE\u4E3A\u515C\u5E95\uFF082.5.0 \u5B9E\u6D4B\u4E00\u81F4\uFF09",\n    "newTask": "\u5DE6\u4E0A\u89D2 aria-label=\u65B0\u4EFB\u52A1\uFF1B\u70B9\u51FB\u540E\u56DE\u5230\u9996\u9875\uFF082.5.0 \u5B9E\u6D4B\u4E00\u81F4\uFF09",\n    "stop": "\u8FD0\u884C\u4E2D\u51FA\u73B0 aria-label=\u505C\u6B62\u751F\u6210 \u7684\u6309\u94AE\uFF082.4.4 \u662F\u300C\u505C\u6B62\u300D\uFF09\u3002\u5B9E\u6D4B\u6162\u4EFB\u52A1\u53D1\u9001\u540E +1700ms \u51FA\u73B0\uFF0C\u70B9\u51FB\u540E\u6D88\u5931",\n    "markers": "\u4EFB\u52A1\u5B8C\u6210\u9875\u811A\u663E\u793A\u300C\u4EFB\u52A1\u5DF2\u5B8C\u6210 N \u79D2\u300D\uFF1B\u8FD0\u884C\u4E2D\u4F9D\u6B21\u51FA\u73B0 \u6B63\u5728\u51C6\u5907 \u2192 \u6B63\u5728\u7406\u89E3\u9700\u6C42 \u2192 \u6B63\u5728\u6267\u884C N \u79D2 / \u601D\u8003\u4E2D \u2192 \u601D\u8003\u5DF2\u5B8C\u6210",\n    "url": "2.5.0 \u8D77 URL \u7531 index.html#windowId=main \u53D8\u4E3A index.html?windowId=main&windowStorageId=main&chat=<id>\uFF1BurlIncludes \u4ECD\u547D\u4E2D"\n  },\n  "endpoint": "http://127.0.0.1:9225",\n  "session": {\n    "mode": "url"\n  },\n  "target": {\n    "type": "page",\n    "urlIncludes": ["out/renderer/index"],\n    "urlExcludes": ["windowKind=settings", "windowAppId=settings"]\n  },\n  "ui": {\n    "composer": "div[contenteditable=\\"true\\"][role=\\"textbox\\"]",\n    "sendKey": "Enter",\n    "sendButton": { "ariaLabel": "\u53D1\u9001\u6D88\u606F" },\n    "newTaskButton": { "ariaLabel": "\u65B0\u4EFB\u52A1" },\n    "stopButton": { "ariaLabel": "\u505C\u6B62\u751F\u6210" },\n    "alwaysNewTask": true\n  },\n  "markers": {\n    "working": ["\u6B63\u5728\u51C6\u5907", "\u6B63\u5728\u7406\u89E3\u9700\u6C42", "\u6B63\u5728\u6267\u884C", "\u601D\u8003\u4E2D", "\u6B63\u5728\u6267\u884C\u547D\u4EE4", "\u6B63\u5728\u751F\u6210"],\n    "done": ["\u4EFB\u52A1\u5DF2\u5B8C\u6210"]\n  },\n  "timing": {\n    "afterClickMs": 800,\n    "afterInsertMs": 400,\n    "afterSendMs": 1500,\n    "pollIntervalMs": 3000,\n    "hardTimeoutMs": 600000\n  }\n}\n', "panel/index.html": `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -21339,6 +22279,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   <nav class="head-actions" aria-label="\u5DE5\u4F5C\u53F0\u64CD\u4F5C">
     <a class="ghost" href="/room.html">\u4F1A\u8BAE\u5385</a>
       <a class="ghost" href="/fleet.html">\u7F16\u961F</a>
+      <a class="ghost" href="/formation-center.html">\u914D\u961F\u4E2D\u5FC3</a>
     <button class="primary" data-act="new-dispatch">\u65B0\u5EFA\u534F\u4F5C</button>
     <button class="ghost" data-act="toggle-presets">\u65B9\u6848 / \u56E2\u961F</button>
     <button class="ghost" id="theme-btn" title="\u5207\u6362\u754C\u9762\u914D\u8272">\u914D\u8272\uFF1A\u6696\u7070</button>
@@ -26941,7 +27882,31 @@ startTimer();
   .sec-gap { margin-top: 16px; }
   .snap-card { cursor: pointer; }
   .snap-card:hover { border-color: var(--accent); }
-</style>
+
+   { cursor: grab; user-select: none; color: var(--muted); font-size: 14px; padding: 0 3px; }
+  .drag-handle:active { cursor: grabbing; }
+  .slot-card.dragover { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(88,166,255,.35) inset; }
+  .slot-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .slot-order { display: inline-flex; gap: 2px; }
+  .slot-perms { margin-top: 6px; }
+  .perm-chip { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(63,185,80,.12); border: 1px solid rgba(63,185,80,.3); color: var(--ok); }
+  .perm-chip.off { background: transparent; border-color: var(--line); color: var(--muted); }
+  .perm-warn { color: var(--warn); font-size: 12px; margin-top: 6px; }
+  .recommend-box { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px 14px; }
+  .rec-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .rec-slot { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
+  .rec-slot:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+  .rec-cand { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 6px; background: var(--panel2); }
+  .rec-reasons { margin: 4px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; }
+  .rec-excluded { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px; width: 100%; }
+  .perm-opt { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); font-size: 12px; }
+  .perm-opt small { display: block; color: var(--muted); margin-top: 2px; font-size: 11px; line-height: 1.35; }
+  .cap-picks { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+  .cap-pick { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 1px 8px; font-size: 11px; }
+  .cap-pick.on { color: var(--text); border-color: var(--accent); }
+
+  </style>
 </head>
 <body>
 <header class="topbar">
@@ -26976,12 +27941,21 @@ startTimer();
         <h2 id="editor-title" style="margin:0">\u7F16\u8F91\u7F16\u961F</h2>
         <span id="editor-version" class="badge"></span>
         <span id="editor-status" class="badge"></span>
+        <span id="editor-origin" class="badge accent hidden">\u667A\u80FD\u8349\u7A3F</span>
+        <span id="editor-dirty" class="badge warn hidden">\u25CF \u6709\u672A\u4FDD\u5B58\u4FEE\u6539</span>
       </div>
       <div class="row sec-gap">
         <div class="grow"><label class="fld">\u7F16\u961F\u540D\u79F0</label><input type="text" id="ed-name" placeholder="\u4F8B\u5982\uFF1A\u5F00\u53D1\u961F / \u8C03\u7814\u961F" oninput="onTeamMeta()"></div>
         <div class="grow" style="flex:2 1 320px"><label class="fld">\u8BF4\u660E\uFF08\u53EF\u9009\uFF09</label><input type="text" id="ed-desc" placeholder="\u8FD9\u4E2A\u7F16\u961F\u9002\u5408\u4EC0\u4E48\u4EFB\u52A1" oninput="onTeamMeta()"></div>
         <label class="small muted" style="margin-top:18px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="ed-multi" onchange="onTeamMeta()"> \u5141\u8BB8\u540C\u4E00\u6210\u5458\u517C\u4EFB\u591A\u4E2A\u804C\u4F4D\u69FD</label>
       </div>
+
+      <div class="row sec-gap" id="smart-toolbar">
+        <label class="small muted" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="ed-smart" checked onchange="setSmartEnabled(this.checked)"> \u542F\u7528\u667A\u80FD\u914D\u961F\u63A8\u8350</label>
+        <button class="btn" id="btn-recommend" onclick="requestRecommendations()">\u2728 \u751F\u6210\u914D\u961F\u63A8\u8350</button>
+        <span id="recommend-hint" class="muted small">\u53EA\u751F\u6210\u5019\u9009\u4E0E\u7406\u7531\uFF1B\u63A5\u53D7\u540E\u624D\u586B\u5165\u8349\u7A3F\uFF0C\u4E0D\u81EA\u52A8\u8986\u76D6\u3001\u4E0D\u81EA\u52A8\u6D3E\u53D1</span>
+      </div>
+      <div id="editor-recommend" class="recommend-box hidden"></div>
 
       <div class="editor-grid">
         <aside class="col-box">
@@ -27048,10 +28022,11 @@ startTimer();
       <label class="fld">\u4EC0\u4E48\u65F6\u5019\u7528\uFF08\u5FC5\u586B\uFF09</label><textarea id="rf-when"></textarea>
       <label class="fld">\u4EC0\u4E48\u65F6\u5019\u4E0D\u7528</label><textarea id="rf-notwhen"></textarea>
       <div class="row">
-        <div class="grow"><label class="fld">\u5FC5\u9700\u80FD\u529B\uFF08\u9017\u53F7\u5206\u9694\uFF0C\u5982 analysis, file-read\uFF09</label><input type="text" id="rf-caps"></div>
+        <div class="grow"><label class="fld">\u5FC5\u9700\u80FD\u529B\uFF08\u53EF\u70B9\u4E0B\u65B9\u89C4\u8303\u80FD\u529B\uFF0C\u6216\u9017\u53F7\u5206\u9694\u81EA\u5B9A\u4E49 tag\uFF09</label><input type="text" id="rf-caps" placeholder="analysis, file-read"><div id="rf-cap-picks" class="cap-picks"></div></div>
         <div class="grow"><label class="fld">\u7981\u6B62\u884C\u4E3A\uFF08\u9017\u53F7\u5206\u9694\uFF09</label><input type="text" id="rf-forbid"></div>
       </div>
-      <div class="row sec-gap" id="rf-perms"></div>
+      <div class="sec-gap" id="rf-perms"></div>
+      <div id="rf-perm-hint" class="small muted" style="margin-top:6px"></div>
       <div class="row sec-gap">
         <button class="btn primary" onclick="saveRole()">\u4FDD\u5B58\u804C\u4F4D</button>
         <button class="btn" onclick="document.getElementById('role-form').classList.add('hidden')">\u53D6\u6D88</button>
@@ -27145,11 +28120,43 @@ startTimer();
 <script>
 const S = {
   roles: [], agents: [], teams: [], snapshots: [],
+  rolesMeta: {
+    capabilities: ['analysis', 'planning', 'file-read', 'file-write', 'local-exec', 'code-review', 'testing', 'document-writing'],
+    permissionKeys: ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto'],
+    permissionLabels: {
+      canWriteFiles: '\u53EF\u5199\u6587\u4EF6', canRunCommands: '\u53EF\u6267\u884C\u547D\u4EE4', canCallAgents: '\u53EF\u8C03\u7528\u6210\u5458',
+      canReviewOthers: '\u53EF\u5BA1\u67E5\u4ED6\u4EBA', canApprove: '\u53EF\u5BA1\u6279', hasVeto: '\u6709\u5426\u51B3\u6743',
+    },
+    permissionDescriptions: {
+      canWriteFiles: '\u5141\u8BB8\u4FEE\u6539/\u4EA7\u51FA\u6587\u4EF6', canRunCommands: '\u5141\u8BB8\u6267\u884C\u672C\u5730\u547D\u4EE4', canCallAgents: '\u5141\u8BB8\u7EE7\u7EED\u8C03\u7528\u6210\u5458\u6216\u53D1\u8D77\u6C42\u52A9',
+      canReviewOthers: '\u5141\u8BB8\u5BA1\u67E5/\u9A8C\u6536\u4ED6\u4EBA\u4EA7\u7269', canApprove: '\u5141\u8BB8\u901A\u8FC7\u5BA1\u6279\u95F8\u95E8', hasVeto: '\u5141\u8BB8\u5426\u51B3\u4EA4\u4ED8\u7ED3\u8BBA',
+    },
+  },
   view: 'center',
   editing: null,       // \u5F53\u524D\u7F16\u8F91\u7684\u7F16\u961F\u526F\u672C
   selectedSlotId: null,
   editingRoleId: null,
+  dirty: false,           // \u672A\u4FDD\u5B58\u6807\u8BB0\uFF08\u5207\u6362\u89C6\u56FE\u5FC5\u987B\u4FDD\u7559\uFF09
+  smartEnabled: true,     // \u667A\u80FD\u63A8\u8350\u72EC\u7ACB\u5F00\u5173\uFF0C\u5173\u95ED\u540E\u624B\u52A8\u914D\u961F\u5B8C\u5168\u53EF\u7528
+  recommendation: null,
+  recommendBusy: false,
 };
+
+const PERM_KEYS = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto'];
+const CAP_OPTIONS = ['analysis', 'planning', 'file-read', 'file-write', 'local-exec', 'code-review', 'testing', 'document-writing'];
+function permKeys() { return (S.rolesMeta && S.rolesMeta.permissionKeys) || PERM_KEYS; }
+function permLabel(k) { return (S.rolesMeta && S.rolesMeta.permissionLabels && S.rolesMeta.permissionLabels[k]) || k; }
+function permDesc(k) { return (S.rolesMeta && S.rolesMeta.permissionDescriptions && S.rolesMeta.permissionDescriptions[k]) || ''; }
+function capOptions() { return (S.rolesMeta && S.rolesMeta.capabilities) || CAP_OPTIONS; }
+function applyRolesMeta(meta) {
+  if (!meta || typeof meta !== 'object') return;
+  S.rolesMeta = {
+    capabilities: Array.isArray(meta.capabilities) ? meta.capabilities : CAP_OPTIONS,
+    permissionKeys: Array.isArray(meta.permissionKeys) ? meta.permissionKeys : PERM_KEYS,
+    permissionLabels: { ...(S.rolesMeta.permissionLabels || {}), ...(meta.permissionLabels || {}) },
+    permissionDescriptions: { ...(S.rolesMeta.permissionDescriptions || {}), ...(meta.permissionDescriptions || {}) },
+  };
+}
 
 function esc(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27204,6 +28211,7 @@ async function loadCore() {
     ]);
     S.agents = ag.agents || [];
     S.roles = rl.roles || [];
+    applyRolesMeta(rl.meta);
     S.teams = tm.teams || [];
     document.getElementById('health').textContent = '\u6210\u5458 ' + S.agents.length + ' \xB7 \u804C\u4F4D ' + S.roles.length + ' \xB7 \u7F16\u961F ' + S.teams.length + ' \xB7 \u63A2\u6D3B ' + (ag.probedAt || '').slice(11, 19);
   } catch (e) {
@@ -27245,6 +28253,7 @@ function renderTeamList() {
     return \`<div class="card">
       <div class="row"><strong>\${esc(t.name)}</strong>
         <span class="badge \${t.status === 'template' ? 'accent' : ''}">\${t.status === 'template' ? '\u957F\u671F\u6A21\u677F' : '\u8349\u7A3F'}</span>
+        \${t.origin === 'smart' ? '<span class="badge accent" title="\u7531\u667A\u80FD\u63A8\u8350\u586B\u5165\u7684\u53EF\u7F16\u8F91\u8349\u7A3F\uFF0C\u4ECD\u8D70\u540C\u4E00 Team \u6A21\u578B\u4E0E\u4FDD\u5B58 API">\u667A\u80FD\u8349\u7A3F</span>' : ''}
         <span class="badge">v\${esc(t.version)}</span></div>
       <div class="muted small" style="margin:6px 0">\${esc(t.description || '\uFF08\u65E0\u8BF4\u660E\uFF09')}</div>
       <div class="chips">\${slots || '<span class="muted small">\u6682\u65E0\u804C\u4F4D\u69FD</span>'}</div>
@@ -27263,14 +28272,42 @@ function agentStatusShort(a) {
 }
 
 /* ---------------- \u7F16\u8F91\u5668 ---------------- */
+function markDirty() {
+  if (!S.editing) return;
+  S.dirty = true;
+  renderEditorHeader();
+}
+function renderEditorHeader() {
+  const e = S.editing;
+  if (!e) return;
+  document.getElementById('editor-title').textContent = e._isNew ? '\u65B0\u5EFA\u7F16\u961F' : ('\u7F16\u8F91\u7F16\u961F\uFF1A' + (e.name || e.id));
+  document.getElementById('editor-version').textContent = e._isNew ? '\u672A\u4FDD\u5B58' : 'v' + e.version;
+  const st = document.getElementById('editor-status');
+  st.textContent = e.status === 'template' ? '\u957F\u671F\u6A21\u677F' : '\u8349\u7A3F';
+  st.className = 'badge ' + (e.status === 'template' ? 'accent' : '');
+  const originEl = document.getElementById('editor-origin');
+  const smartOrigin = e.origin === 'smart';
+  originEl.classList.toggle('hidden', !smartOrigin);
+  originEl.title = '\u7531\u667A\u80FD\u63A8\u8350\u586B\u5165\u7684\u53EF\u7F16\u8F91\u8349\u7A3F\uFF08\u4ECD\u8D70\u540C\u4E00\u4FDD\u5B58 API\uFF09';
+  const dirtyEl = document.getElementById('editor-dirty');
+  dirtyEl.classList.toggle('hidden', !S.dirty);
+  dirtyEl.setAttribute('aria-hidden', String(!S.dirty));
+}
+function invalidateRecommendations() {
+  if (!S.recommendation) return;
+  S.recommendation = null;
+  renderRecommendations();
+}
 function newTeam() {
   S.editing = {
-    id: '', name: '', description: '', status: 'draft', version: 0,
+    id: '', name: '', description: '', status: 'draft', origin: 'manual', version: 0,
     rules: { allowMultiPosition: false },
     slots: [{ slotId: 'slot-captain', roleId: 'captain', memberId: null, isCaptain: true, title: null }],
   };
   S.selectedSlotId = 'slot-captain';
   S.editing._isNew = true;
+  S.dirty = true;
+  S.recommendation = null;
   enterEditor();
 }
 function openEditor(id) {
@@ -27278,27 +28315,43 @@ function openEditor(id) {
   if (!t) { toast('\u7F16\u961F\u4E0D\u5B58\u5728\uFF1A' + id, true); return; }
   S.editing = JSON.parse(JSON.stringify(t));
   S.editing._isNew = false;
+  if (!S.editing.origin) S.editing.origin = 'manual';
   S.selectedSlotId = (t.slots && t.slots[0] && t.slots[0].slotId) || null;
+  S.dirty = false;
+  S.recommendation = null;
   enterEditor();
 }
 function enterEditor() {
   document.getElementById('center-list').classList.add('hidden');
   document.getElementById('center-editor').classList.remove('hidden');
   document.querySelector('.actions-bar').style.display = 'flex';
+  const vbox = document.getElementById('editor-validation');
+  if (vbox) vbox.innerHTML = ''; // \u5207\u6362/\u65B0\u5EFA\u7F16\u961F\u65F6\u6E05\u6389\u4E0A\u4E00\u6761\u7F16\u961F\u7684\u6821\u9A8C\u7ED3\u679C\uFF0C\u907F\u514D\u8BEF\u5BFC
   renderEditor();
 }
 function backToList() {
   S.editing = null;
+  S.dirty = false;
+  S.recommendation = null;
   document.getElementById('center-editor').classList.add('hidden');
   document.getElementById('center-list').classList.remove('hidden');
   document.querySelector('.actions-bar').style.display = 'none';
   renderTeamList();
 }
+function syncTeamMeta() {
+  if (!S.editing) return;
+  const nameEl = document.getElementById('ed-name');
+  const descEl = document.getElementById('ed-desc');
+  const multiEl = document.getElementById('ed-multi');
+  if (nameEl) S.editing.name = nameEl.value;
+  if (descEl) S.editing.description = descEl.value;
+  if (multiEl) S.editing.rules = { allowMultiPosition: multiEl.checked };
+}
 function onTeamMeta() {
   if (!S.editing) return;
-  S.editing.name = document.getElementById('ed-name').value;
-  S.editing.description = document.getElementById('ed-desc').value;
-  S.editing.rules = { allowMultiPosition: document.getElementById('ed-multi').checked };
+  syncTeamMeta();
+  markDirty();
+  renderEditorHeader();
 }
 function renderEditor() {
   if (!S.editing) return;
@@ -27306,14 +28359,12 @@ function renderEditor() {
   document.getElementById('ed-name').value = e.name || '';
   document.getElementById('ed-desc').value = e.description || '';
   document.getElementById('ed-multi').checked = Boolean(e.rules && e.rules.allowMultiPosition);
-  document.getElementById('editor-title').textContent = e._isNew ? '\u65B0\u5EFA\u7F16\u961F' : ('\u7F16\u8F91\u7F16\u961F\uFF1A' + (e.name || e.id));
-  document.getElementById('editor-version').textContent = e._isNew ? '\u672A\u4FDD\u5B58' : 'v' + e.version;
-  const st = document.getElementById('editor-status');
-  st.textContent = e.status === 'template' ? '\u957F\u671F\u6A21\u677F' : '\u8349\u7A3F';
-  st.className = 'badge ' + (e.status === 'template' ? 'accent' : '');
+  renderEditorHeader();
+  renderSmartToolbar();
   renderEditorMembers();
   renderEditorSlots();
   renderRoleDetail();
+  renderRecommendations();
 }
 function renderEditorMembers() {
   const q = (document.getElementById('member-search').value || '').trim().toLowerCase();
@@ -27340,11 +28391,30 @@ function dragMember(ev, memberId) {
   ev.dataTransfer.setData('text/plain', 'member:' + memberId);
   ev.dataTransfer.effectAllowed = 'copy';
 }
+function dragSlot(ev, slotId) {
+  ev.stopPropagation();
+  ev.dataTransfer.setData('text/plain', 'slot:' + slotId);
+  ev.dataTransfer.effectAllowed = 'move';
+}
+function slotPermSummaryHtml(role) {
+  if (!role) return '';
+  const perms = role.permissions || {};
+  const granted = permKeys().filter((k) => perms[k]);
+  if (!granted.length) return '<div class="chips slot-perms"><span class="perm-chip off">\u65E0\u7279\u6B8A\u6743\u9650</span></div>';
+  const html = granted.map((k) => {
+    const risky = k === 'canReviewOthers' && !role.preset && (perms.canWriteFiles || perms.canRunCommands);
+    return \`<span class="chip perm-chip\${risky ? ' warn' : ''}" title="\${esc(permDesc(k))}">\${esc(permLabel(k))}</span>\`;
+  }).join('');
+  return \`<div class="chips slot-perms">\${html}</div>\`;
+}
 function renderEditorSlots() {
   const e = S.editing;
   const box = document.getElementById('editor-slots');
+  const addSelect = document.getElementById('add-role-select');
+  const prevAdd = addSelect ? addSelect.value : '';
   const roleOptions = (selected) => S.roles.map((r) => \`<option value="\${esc(r.id)}" \${r.id === selected ? 'selected' : ''}>\${esc(r.name)}\${r.preset ? '' : '\uFF08\u81EA\u5B9A\u4E49\uFF09'}</option>\`).join('');
-  box.innerHTML = (e.slots || []).map((s) => {
+  const slotCount = (e.slots || []).length;
+  box.innerHTML = (e.slots || []).map((s, idx) => {
     const agent = s.memberId ? agentById(s.memberId) : null;
     const role = roleById(s.roleId);
     const memberOptions = '<option value="">\u2014 \u7A7A\u69FD\uFF08\u5F85\u5B9A\uFF09 \u2014</option>' + S.agents.map((a) => {
@@ -27354,14 +28424,19 @@ function renderEditorSlots() {
     const offlineWarn = agent && agent.status !== 'connected' && agent.status !== 'available' && agent.status !== 'busy'
       ? \`<span class="badge err">\u79BB\u7EBF\uFF1A\${esc(agent.healthDetail || agent.statusLabel || agent.status)}</span>\` : '';
     return \`<div class="slot-card \${S.selectedSlotId === s.slotId ? 'selected' : ''} \${s.isCaptain ? 'captain' : ''}"
-        id="slot-\${esc(s.slotId)}" onclick="selectSlot('\${esc(s.slotId)}')"
+        id="slot-\${esc(s.slotId)}" tabindex="0" onclick="selectSlot('\${esc(s.slotId)}')" onkeydown="slotKeydown(event,'\${esc(s.slotId)}')"
         ondragover="slotDragOver(event,'\${esc(s.slotId)}')" ondragleave="slotDragLeave(event,'\${esc(s.slotId)}')" ondrop="slotDrop(event,'\${esc(s.slotId)}')">
       <div class="slot-head">
+        <span class="drag-handle" draggable="true" title="\u62D6\u62FD\u6392\u5E8F\uFF1A\u62D6\u5230\u69FD\u4F4D\u4E0A/\u4E0B\u534A\u533A\u5373\u63D2\u5230\u5B83\u524D\u9762/\u540E\u9762" onclick="event.stopPropagation()" ondragstart="dragSlot(event,'\${esc(s.slotId)}')">\u283F</span>
         <span class="badge \${s.isCaptain ? 'warn' : ''}">\${s.isCaptain ? '\u2605 \u961F\u957F' : '\u804C\u4F4D\u69FD'}</span>
         <select style="max-width:190px" onclick="event.stopPropagation()" onchange="changeSlotRole('\${esc(s.slotId)}', this.value)">\${roleOptions(s.roleId)}</select>
         \${agent ? \`<span class="badge \${statusBadgeClass(agent.status)}">\${esc(agent.name)}</span>\` : '<span class="badge">\u672A\u6307\u6D3E</span>'}
         \${offlineWarn}
         <span class="grow"></span>
+        <span class="slot-order">
+          <button class="btn small" title="\u4E0A\u79FB\uFF08Alt+\u2191\uFF09" aria-label="\u4E0A\u79FB\u804C\u4F4D\u69FD" onclick="event.stopPropagation(); moveSlot('\${esc(s.slotId)}', -1)" \${idx === 0 ? 'disabled' : ''}>\u2191</button>
+          <button class="btn small" title="\u4E0B\u79FB\uFF08Alt+\u2193\uFF09" aria-label="\u4E0B\u79FB\u804C\u4F4D\u69FD" onclick="event.stopPropagation(); moveSlot('\${esc(s.slotId)}', 1)" \${idx === slotCount - 1 ? 'disabled' : ''}>\u2193</button>
+        </span>
         <button class="btn small" onclick="event.stopPropagation(); makeCaptain('\${esc(s.slotId)}')" \${s.isCaptain ? 'disabled' : ''}>\u8BBE\u4E3A\u961F\u957F</button>
         <button class="btn small danger" onclick="event.stopPropagation(); removeSlot('\${esc(s.slotId)}')">\u79FB\u9664</button>
       </div>
@@ -27371,9 +28446,13 @@ function renderEditorSlots() {
         <div><label class="fld">\u81EA\u5B9A\u4E49\u79F0\u547C\uFF08\u53EF\u9009\uFF09</label>
           <input type="text" value="\${esc(s.title || '')}" placeholder="\${esc(role ? role.name : '')}" oninput="setSlotTitle('\${esc(s.slotId)}', this.value)"></div>
       </div>
+      \${slotPermSummaryHtml(role)}
     </div>\`;
   }).join('') || '<div class="muted small">\u8FD8\u6CA1\u6709\u804C\u4F4D\u69FD\uFF0C\u4ECE\u4E0B\u65B9\u9009\u62E9\u804C\u4F4D\u540E\u70B9\u300C\u6DFB\u52A0\u804C\u4F4D\u69FD\u300D\u3002</div>';
-  document.getElementById('add-role-select').innerHTML = S.roles.map((r) => \`<option value="\${esc(r.id)}">\${esc(r.id === 'captain' ? '\u961F\u957F' : '')}\${esc(r.name)}\uFF08\${esc(r.id)}\uFF09</option>\`).join('');
+  if (addSelect) {
+    addSelect.innerHTML = S.roles.map((r) => \`<option value="\${esc(r.id)}">\${esc(r.name)}\uFF08\${esc(r.id)}\uFF09</option>\`).join('');
+    if (prevAdd && S.roles.some((r) => r.id === prevAdd)) addSelect.value = prevAdd;
+  }
 }
 function selectSlot(slotId) {
   S.selectedSlotId = slotId;
@@ -27384,33 +28463,75 @@ function slotById(slotId) { return (S.editing?.slots || []).find((s) => s.slotId
 function changeSlotRole(slotId, roleId) {
   const s = slotById(slotId); if (!s) return;
   s.roleId = roleId;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function setSlotMember(slotId, memberId) {
   const s = slotById(slotId); if (!s) return;
   s.memberId = memberId || null;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function setSlotTitle(slotId, title) {
   const s = slotById(slotId); if (!s) return;
   s.title = title || null;
+  markDirty();
+}
+function moveSlot(slotId, delta) {
+  if (!S.editing) return;
+  const slots = S.editing.slots || [];
+  const from = slots.findIndex((s) => s.slotId === slotId);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= slots.length) return;
+  const [moved] = slots.splice(from, 1);
+  slots.splice(to, 0, moved);
+  markDirty(); invalidateRecommendations();
+  renderEditorSlots(); renderRoleDetail();
+  requestAnimationFrame(() => { const el = document.getElementById('slot-' + slotId); if (el) el.focus(); });
+}
+function moveSlotBefore(draggedSlotId, targetSlotId, insertAfter = false) {
+  if (!S.editing || draggedSlotId === targetSlotId) return;
+  const slots = S.editing.slots || [];
+  const from = slots.findIndex((s) => s.slotId === draggedSlotId);
+  if (from < 0) return;
+  const [moved] = slots.splice(from, 1);
+  let targetIdx = slots.findIndex((s) => s.slotId === targetSlotId);
+  if (targetIdx < 0) { slots.splice(from, 0, moved); return; }
+  if (insertAfter) targetIdx += 1;
+  slots.splice(targetIdx, 0, moved);
+  markDirty(); invalidateRecommendations();
+  renderEditorSlots(); renderRoleDetail();
+}
+function slotKeydown(ev, slotId) {
+  if (!ev.altKey) return;
+  if (ev.key === 'ArrowUp') { ev.preventDefault(); moveSlot(slotId, -1); }
+  else if (ev.key === 'ArrowDown') { ev.preventDefault(); moveSlot(slotId, 1); }
 }
 function makeCaptain(slotId) {
   if (!S.editing) return;
+  const wasDirty = S.dirty;
   for (const s of S.editing.slots) s.isCaptain = (s.slotId === slotId);
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
-  if (!S.editing._isNew && S.editing.id) {
+  // \u5DF2\u6709\u5DF2\u4FDD\u5B58\u7F16\u961F\u4E14\u5F53\u524D\u65E0\u672A\u4FDD\u5B58\u6539\u52A8\u65F6\u4FDD\u6301\u65E7\u884C\u4E3A\uFF1A\u7ACB\u5373\u8C03 captain \u8DEF\u7531\u751F\u6210\u65B0\u7248\u672C\uFF1B
+  // \u82E5\u5F53\u524D\u5DF2\u6709\u672A\u4FDD\u5B58\u6539\u52A8\uFF0C\u5219\u53EA\u6539\u672C\u5730\u8349\u7A3F\uFF0C\u907F\u514D\u8986\u76D6\u5176\u4ED6\u672A\u4FDD\u5B58\u8F93\u5165\uFF08\u4FDD\u5B58\u65F6\u4E00\u8D77\u843D\u76D8\uFF09\u3002
+  if (!S.editing._isNew && S.editing.id && !wasDirty) {
     api('POST', '/api/formation/teams/captain', { teamId: S.editing.id, slotId }).then((r) => {
       S.editing = JSON.parse(JSON.stringify(r.team)); S.editing._isNew = false;
+      if (!S.editing.origin) S.editing.origin = 'manual';
+      S.dirty = false;
       return loadCore();
     }).then(() => { toast('\u961F\u957F\u5DF2\u66F4\u6362\u5E76\u751F\u6210\u65B0\u7248\u672C'); renderEditor(); })
       .catch((e) => toast('\u66F4\u6362\u961F\u957F\u5931\u8D25\uFF1A' + e.message, true));
+  } else if (!S.editing._isNew && S.editing.id) {
+    toast('\u5DF2\u8BBE\u4E3A\u961F\u957F\uFF08\u968F\u5F53\u524D\u8349\u7A3F\u4E00\u8D77\u4FDD\u5B58\uFF09');
   }
 }
 function removeSlot(slotId) {
   if (!S.editing) return;
   S.editing.slots = S.editing.slots.filter((s) => s.slotId !== slotId);
   if (S.selectedSlotId === slotId) S.selectedSlotId = (S.editing.slots[0] && S.editing.slots[0].slotId) || null;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function addSlot() {
@@ -27422,6 +28543,7 @@ function addSlot() {
   const slotId = 'slot-' + n;
   S.editing.slots.push({ slotId, roleId, memberId: null, isCaptain: false, title: null });
   S.selectedSlotId = slotId;
+  markDirty(); invalidateRecommendations();
   renderEditorSlots(); renderRoleDetail();
 }
 function slotDragOver(ev, slotId) {
@@ -27438,6 +28560,18 @@ function slotDrop(ev, slotId) {
   const el = document.getElementById('slot-' + slotId);
   if (el) el.classList.remove('dragover');
   const data = ev.dataTransfer.getData('text/plain') || '';
+  if (data.startsWith('slot:')) {
+    const draggedSlotId = data.slice(5);
+    // \u6309\u843D\u70B9\u4F4D\u4E8E\u76EE\u6807\u69FD\u4E2D\u7EBF\u4E4B\u4E0A/\u4E4B\u4E0B\u51B3\u5B9A\u63D2\u5230\u524D\u9762\u8FD8\u662F\u540E\u9762\uFF0C\u4FDD\u8BC1\u53EF\u4EE5\u62D6\u5230\u672B\u5C3E
+    let insertAfter = false;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      insertAfter = Number.isFinite(ev.clientY) && ev.clientY > rect.top + rect.height / 2;
+    }
+    moveSlotBefore(draggedSlotId, slotId, insertAfter);
+    toast(\`\u5DF2\u8C03\u6574\u804C\u4F4D\u69FD\u987A\u5E8F\uFF08\u63D2\u5230\u76EE\u6807\${insertAfter ? '\u4E4B\u540E' : '\u4E4B\u524D'}\uFF0C\u672A\u4FDD\u5B58\uFF09\`);
+    return;
+  }
   if (!data.startsWith('member:')) return;
   const memberId = data.slice(7);
   if (!agentById(memberId)) { toast('\u672A\u77E5\u6210\u5458\uFF1A' + memberId, true); return; }
@@ -27451,8 +28585,9 @@ function renderRoleDetail() {
   const role = roleById(slot.roleId);
   if (!role) { box.innerHTML = '<div class="muted small">\u672A\u77E5\u804C\u4F4D\uFF1A' + esc(slot.roleId) + '</div>'; return; }
   const perms = role.permissions || {};
-  const permNames = { canWriteFiles: '\u53EF\u5199\u6587\u4EF6', canRunCommands: '\u53EF\u6267\u884C\u547D\u4EE4', canCallAgents: '\u53EF\u8C03\u7528\u6210\u5458', canReviewOthers: '\u53EF\u5BA1\u67E5\u4ED6\u4EBA', canApprove: '\u53EF\u5BA1\u6279', hasVeto: '\u6709\u5426\u51B3\u6743' };
-  const permHtml = Object.entries(permNames).map(([k, label]) => \`<span class="badge \${perms[k] ? 'ok' : ''}">\${perms[k] ? '\u2713' : '\u2717'} \${label}</span>\`).join(' ');
+  const permHtml = permKeys().map((k) => \`<span class="badge \${perms[k] ? 'ok' : ''}" title="\${esc(permDesc(k))}">\${perms[k] ? '\u2713' : '\u2717'} \${esc(permLabel(k))}</span>\`).join(' ');
+  const permWarn = !role.preset && isRoleReviewer(role) && isRoleExecutor(role)
+    ? \`<div class="perm-warn" data-code="ROLE_PERMISSION_CONFLICT">\u26A0 \u8BE5\u81EA\u5B9A\u4E49\u804C\u4F4D\u540C\u65F6\u5177\u5907\u6267\u884C\u4E0E\u5BA1\u67E5\u6743\u9650\uFF0C\u5206\u6D3E\u5230\u7F16\u961F\u65F6\u4F1A\u88AB\u6821\u9A8C\u62E6\u622A\uFF08ROLE_PERMISSION_CONFLICT\uFF0C\u9632\u6B62\u6539\u540D\u79F0\u7ED5\u8FC7\u81EA\u5BA1\uFF09\uFF1B\u8BF7\u62C6\u5206\u4E3A\u6267\u884C\u3001\u5BA1\u67E5\u4E24\u4E2A\u804C\u4F4D\u3002</div>\` : '';
   const agent = slot.memberId ? agentById(slot.memberId) : null;
   // \u4E0E formation-validator \u7684 CAPABILITY_SYNONYMS \u4FDD\u6301\u4E00\u81F4\uFF1A\u540C\u4E49\u80FD\u529B\u53EF\u6EE1\u8DB3\u804C\u4F4D\u5FC5\u9700\u80FD\u529B
   const CAP_SYNONYMS = { 'file-read': ['file-write'], 'analysis': ['planning', 'doc-gen'], 'document-writing': ['doc-gen', 'writing'] };
@@ -27466,7 +28601,7 @@ function renderRoleDetail() {
     <h3 style="margin-top:10px">\u4EC0\u4E48\u65F6\u5019\u7528</h3><div class="small">\${esc(role.whenToUse || '\uFF08\u65E0\uFF09')}</div>
     <h3 style="margin-top:10px">\u4EC0\u4E48\u65F6\u5019\u4E0D\u7528</h3><div class="small">\${esc(role.whenNotToUse || '\uFF08\u65E0\uFF09')}</div>
     <h3 style="margin-top:10px">\u5FC5\u9700\u80FD\u529B</h3><div class="chips">\${(role.requiredCapabilities || []).map((c) => \`<span class="chip">\${esc(c)}</span>\`).join('') || '<span class="muted small">\u65E0</span>'}</div>
-    <h3 style="margin-top:10px">\u6743\u9650</h3><div class="chips">\${permHtml}</div>
+    <h3 style="margin-top:10px">\u6743\u9650\uFF08\u663E\u5F0F\u6743\u9650\u4F4D\uFF09</h3><div class="chips">\${permHtml}</div>\${permWarn}
     <h3 style="margin-top:10px">\u7981\u6B62\u884C\u4E3A</h3><ul class="kv-list">\${(role.forbiddenActions || []).map((x) => \`<li>\${esc(x)}</li>\`).join('') || '<li>\u65E0</li>'}</ul>
     <div class="sec-gap">
       <h3>\u5F53\u524D\u69FD\u4F4D\uFF1A\${esc(slot.title || role.name)}\${slot.isCaptain ? '\uFF08\u961F\u957F\uFF09' : ''}</h3>
@@ -27485,16 +28620,33 @@ function setSlotOverride(key, value) {
   if (!slot.roleOverrides) slot.roleOverrides = {};
   if (value && value.trim()) slot.roleOverrides[key] = value.trim(); else delete slot.roleOverrides[key];
   if (!Object.keys(slot.roleOverrides).length) delete slot.roleOverrides;
+  markDirty();
+}
+/** \u4E0E formation-validator.isReviewerRole / isExecutorRole \u7684\u8BED\u4E49\u53E3\u5F84\u4E00\u81F4\uFF0C\u4EC5\u7528\u4E8E\u89D2\u8272\u8868\u5355/\u8BE6\u60C5\u63D0\u793A\uFF08\u6700\u7EC8\u4EE5\u670D\u52A1\u7AEF\u6821\u9A8C\u4E3A\u51C6\uFF09 */
+function isRoleReviewer(role) {
+  if (!role) return false;
+  if (['code-reviewer', 'reviewer', 'final-auditor', 'tester'].includes(role.id)) return true;
+  if (['executor', 'co-executor', 'writer', 'researcher'].includes(role.id)) return false;
+  return Boolean(role.permissions && role.permissions.canReviewOthers);
+}
+function isRoleExecutor(role) {
+  if (!role) return false;
+  if (['executor', 'co-executor', 'writer', 'researcher'].includes(role.id)) return true;
+  if (['code-reviewer', 'reviewer', 'final-auditor', 'tester'].includes(role.id)) return false;
+  const p = role.permissions || {};
+  if (p.canWriteFiles) return true;
+  return Boolean(p.canRunCommands && !p.canReviewOthers);
 }
 
 /* \u7F16\u8F91\u5668\u52A8\u4F5C */
 function collectTeamPayload(statusOverride) {
-  onTeamMeta();
+  syncTeamMeta();
   const e = S.editing;
   const out = {
     name: e.name,
     description: e.description,
     status: statusOverride || e.status,
+    origin: e.origin === 'smart' ? 'smart' : 'manual',
     rules: { allowMultiPosition: Boolean(e.rules && e.rules.allowMultiPosition) },
     slots: (e.slots || []).map((s) => {
       const o = { slotId: s.slotId, roleId: s.roleId, memberId: s.memberId || null, isCaptain: Boolean(s.isCaptain), title: s.title || null };
@@ -27526,6 +28678,8 @@ async function saveTeam(status) {
     const r = await api('POST', '/api/formation/teams', payload);
     S.editing = JSON.parse(JSON.stringify(r.team));
     S.editing._isNew = false;
+    if (!S.editing.origin) S.editing.origin = 'manual';
+    S.dirty = false;
     S.selectedSlotId = S.selectedSlotId || S.editing.slots[0]?.slotId || null;
     renderValidation(r.validation);
     await loadCore();
@@ -27592,6 +28746,124 @@ function useTeamForTask(teamId) {
   });
 }
 
+/* ---------------- \u667A\u80FD\u914D\u961F\u63A8\u8350\uFF08P3-06\uFF1A\u53EA\u8BFB\u5019\u9009\uFF0C\u4EBA\u5DE5\u786E\u8BA4\u540E\u624D\u586B\u5165\u540C\u4E00\u8349\u7A3F\uFF09 ---------------- */
+function setSmartEnabled(enabled) {
+  S.smartEnabled = Boolean(enabled);
+  if (!S.smartEnabled) S.recommendation = null;
+  renderSmartToolbar();
+  renderRecommendations();
+}
+function renderSmartToolbar() {
+  const btn = document.getElementById('btn-recommend');
+  const hint = document.getElementById('recommend-hint');
+  const chk = document.getElementById('ed-smart');
+  if (!btn) return;
+  if (chk) chk.checked = S.smartEnabled;
+  btn.classList.toggle('hidden', !S.smartEnabled);
+  btn.disabled = !S.smartEnabled || S.recommendBusy || !S.editing;
+  btn.textContent = S.recommendBusy ? '\u63A8\u8350\u8BA1\u7B97\u4E2D\u2026' : '\u2728 \u751F\u6210\u914D\u961F\u63A8\u8350';
+  if (hint) hint.textContent = S.smartEnabled
+    ? '\u53EA\u751F\u6210\u5019\u9009\u4E0E\u7406\u7531\uFF1B\u63A5\u53D7\u540E\u624D\u586B\u5165\u8349\u7A3F\uFF0C\u4E0D\u81EA\u52A8\u8986\u76D6\u3001\u4E0D\u81EA\u52A8\u6D3E\u53D1'
+    : '\u667A\u80FD\u63A8\u8350\u5DF2\u5173\u95ED\uFF1B\u624B\u52A8\u914D\u961F\u3001\u6821\u9A8C\u3001\u4FDD\u5B58\u4E0D\u53D7\u5F71\u54CD';
+}
+async function requestRecommendations() {
+  if (!S.editing || !S.smartEnabled || S.recommendBusy) return;
+  S.recommendBusy = true; renderSmartToolbar();
+  try {
+    const payload = collectTeamPayload('draft'); // \u53EA\u540C\u6B65\u8F93\u5165\uFF0C\u4E0D\u89E6\u53D1\u4FDD\u5B58/\u6D3E\u53D1
+    const r = await api('POST', '/api/formation/teams/recommend', { team: payload, limit: 3 });
+    if (!S.smartEnabled) return;
+    S.recommendation = r.recommendation || null;
+    renderRecommendations();
+    toast(S.recommendation && S.recommendation.ok ? '\u5DF2\u751F\u6210\u63A8\u8350\uFF1B\u8349\u7A3F\u5C1A\u672A\u4FEE\u6539' : '\u6682\u65E0\u53EF\u63A8\u8350\u7684\u5019\u9009\u4EBA');
+  } catch (e) {
+    toast('\u751F\u6210\u63A8\u8350\u5931\u8D25\uFF1A' + e.message, true);
+  } finally {
+    S.recommendBusy = false;
+    renderSmartToolbar();
+  }
+}
+function dismissRecommendations() {
+  S.recommendation = null;
+  renderRecommendations();
+  toast('\u5DF2\u5173\u95ED\u63A8\u8350\uFF1B\u8349\u7A3F\u672A\u6539\u52A8');
+}
+function renderRecommendations() {
+  const box = document.getElementById('editor-recommend');
+  if (!box) return;
+  const rec = S.recommendation;
+  if (!S.editing || !S.smartEnabled || !rec) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  const emptySlots = (rec.slots || []).filter((sr) => {
+    const s = slotById(sr.slotId);
+    return s && !s.memberId && sr.candidates && sr.candidates.length;
+  });
+  const header = \`<div class="rec-head"><strong>\u667A\u80FD\u914D\u961F\u63A8\u8350</strong><span class="badge">\u53EA\u8BFB\u5019\u9009</span><span class="muted small">\u6309\u80FD\u529B/\u5728\u7EBF\u72B6\u6001/\u804C\u4F4D\u8303\u56F4\u6253\u5206\uFF0C\u5E76\u9010\u4EBA\u901A\u8FC7\u56E2\u961F\u6821\u9A8C\uFF1B\u4E0D\u4F1A\u81EA\u52A8\u586B\u5165\u6216\u6D3E\u53D1</span><span class="grow"></span>\${emptySlots.length ? \`<button class="btn small primary" onclick="acceptEmptyRecommendations()">\u586B\u5165 \${emptySlots.length} \u4E2A\u7A7A\u69FD\u63A8\u8350</button>\` : ''}<button class="btn small" onclick="dismissRecommendations()">\u62D2\u7EDD\u5E76\u5173\u95ED</button></div>\`;
+  const slotsHtml = (rec.slots || []).map((sr) => {
+    const slot = slotById(sr.slotId);
+    if (!slot) return '';
+    const cur = slot.memberId ? (agentById(slot.memberId)?.name || slot.memberId) : '\u7A7A\u69FD';
+    const title = slot.title ? \`\uFF08\${esc(slot.title)}\uFF09\` : '';
+    const cands = (sr.candidates || []).map((c, i) => {
+      const isCurrent = slot.memberId === c.memberId;
+      const action = isCurrent
+        ? '<span class="badge ok">\u5F53\u524D\u6210\u5458</span>'
+        : slot.memberId
+          ? \`<button class="btn small" onclick="acceptRecommendation('\${esc(sr.slotId)}','\${esc(c.memberId)}', true)">\u66FF\u6362\u5F53\u524D\u6210\u5458\uFF08\${esc(cur)} \u2192 \${esc(c.name)}\uFF09</button>\`
+          : \`<button class="btn small primary" onclick="acceptRecommendation('\${esc(sr.slotId)}','\${esc(c.memberId)}')">\u586B\u5165\u8BE5\u69FD</button>\`;
+      const reasons = (c.reasons || []).map((x) => \`<li>\${esc(x)}</li>\`).join('');
+      return \`<div class="rec-cand"><div class="row"><span class="badge">#\${i + 1}</span><strong>\${esc(c.name || c.memberId)}</strong><span class="muted small">\${esc(c.memberId)} \xB7 \u8BC4\u5206 \${Number(c.score || 0).toFixed(2)}</span><span class="grow"></span>\${action}</div><ul class="rec-reasons">\${reasons}</ul></div>\`;
+    }).join('') || '<div class="muted small">\u6CA1\u6709\u901A\u8FC7\u786C\u6761\u4EF6\u4E0E\u56E2\u961F\u6821\u9A8C\u7684\u5019\u9009\u3002</div>';
+    const excluded = (sr.excluded || []).slice(0, 4).map((ex) => \`<div class="rec-excluded">\u672A\u5165\u9009\uFF1A\${esc(ex.name || ex.memberId || '\u2014')} \u2014\u2014 \${esc((ex.reasons || []).join('\uFF1B'))}</div>\`).join('');
+    return \`<div class="rec-slot"><div class="row"><strong>\${esc(sr.roleName || sr.roleId)}</strong><span class="badge \${slot.memberId ? 'ok' : ''}">\u5F53\u524D\uFF1A\${esc(cur)}</span><span class="muted small">\u69FD\u4F4D \${esc(sr.slotId)}\${title}\${sr.requiredCapabilities && sr.requiredCapabilities.length ? ' \xB7 \u5FC5\u9700\uFF1A' + sr.requiredCapabilities.map(esc).join('/') : ''}</span></div>\${cands}\${excluded ? \`<div style="margin-top:6px">\${excluded}</div>\` : ''}</div>\`;
+  }).join('');
+  box.innerHTML = header + slotsHtml;
+}
+function acceptRecommendation(slotId, memberId, isReplace = false) {
+  if (!S.editing) return;
+  const slot = slotById(slotId); if (!slot) return;
+  const agent = agentById(memberId); if (!agent) { toast('\u672A\u77E5\u6210\u5458\uFF1A' + memberId, true); return; }
+  const prev = slot.memberId ? (agentById(slot.memberId)?.name || slot.memberId) : null;
+  slot.memberId = memberId;
+  S.editing.origin = 'smart';
+  markDirty(); // \u4FDD\u7559\u63A8\u8350\u9762\u677F\uFF0C\u65B9\u4FBF\u7EE7\u7EED\u9010\u69FD\u8C03\u6574\uFF1B\u4E0D\u81EA\u52A8\u6D3E\u53D1
+  renderEditorSlots(); renderRoleDetail(); renderRecommendations();
+  toast(isReplace && prev
+    ? \`\u5DF2\u6309\u4F60\u7684\u9009\u62E9\u5C06\u300C\${slot.title || (roleById(slot.roleId)?.name || slotId)}\u300D\u4ECE \${prev} \u66FF\u6362\u4E3A \${agent.name}\uFF08\u4EC5\u8349\u7A3F\uFF0C\u672A\u6D3E\u53D1\uFF09\`
+    : \`\u5DF2\u5C06 \${agent.name} \u586B\u5165\u8349\u7A3F\uFF08\u4EC5\u8349\u7A3F\uFF0C\u672A\u6D3E\u53D1\uFF09\`);
+}
+async function acceptEmptyRecommendations() {
+  const rec = S.recommendation;
+  if (!S.editing || !S.smartEnabled || !rec) return;
+  let filled = 0; let skipped = 0;
+  for (const sr of rec.slots || []) {
+    const slot = slotById(sr.slotId);
+    if (!slot || slot.memberId || !sr.candidates || !sr.candidates.length) continue;
+    let chosen = null;
+    for (const c of sr.candidates) {
+      const draft = collectTeamPayload('draft');
+      const ds = draft.slots.find((x) => x.slotId === sr.slotId);
+      if (!ds) continue;
+      ds.memberId = c.memberId;
+      try {
+        const v = await api('POST', '/api/formation/teams/validate', { team: draft, mode: 'draft' });
+        if (v.ok) { chosen = c; break; }
+      } catch (e) { /* \u8BE5\u5019\u9009\u586B\u5165\u540E\u51B2\u7A81\u5219\u5C1D\u8BD5\u4E0B\u4E00\u4F4D */ }
+    }
+    if (chosen) {
+      const target = S.editing.slots.find((x) => x.slotId === sr.slotId);
+      target.memberId = chosen.memberId;
+      S.editing.origin = 'smart';
+      filled += 1;
+    } else skipped += 1;
+  }
+  if (filled) {
+    markDirty();
+    renderEditorSlots(); renderRoleDetail(); renderRecommendations();
+  }
+  toast(filled ? \`\u5DF2\u586B\u5165 \${filled} \u4E2A\u7A7A\u69FD\u63A8\u8350\uFF08\u4EC5\u8349\u7A3F\uFF0C\u672A\u6D3E\u53D1\uFF09\` : (skipped ? '\u5019\u9009\u4E0E\u73B0\u6709\u8349\u7A3F\u51B2\u7A81\uFF0C\u672A\u586B\u5165\u4EFB\u4F55\u7A7A\u69FD' : '\u5F53\u524D\u6CA1\u6709\u53EF\u586B\u5165\u7684\u7A7A\u69FD'), !filled && skipped > 0);
+}
+
 /* ---------------- \u6210\u5458\u4ED3\u5E93 ---------------- */
 async function loadMembers(force) {
   try {
@@ -27651,27 +28923,58 @@ async function loadRoles() {
   try {
     const rl = await api('GET', '/api/formation/roles');
     S.roles = rl.roles || [];
+    applyRolesMeta(rl.meta);
     renderRoles();
   } catch (e) { toast('\u52A0\u8F7D\u804C\u4F4D\u5931\u8D25\uFF1A' + e.message, true); }
 }
 function renderRoles() {
   const box = document.getElementById('roles-cards');
-  const permNames = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto'];
   box.innerHTML = S.roles.map((r) => {
-    const granted = permNames.filter((k) => r.permissions && r.permissions[k]);
+    const granted = permKeys().filter((k) => r.permissions && r.permissions[k]);
+    const risky = !r.preset && isRoleReviewer(r) && isRoleExecutor(r);
     return \`<div class="card">
-      <div class="row"><strong>\${esc(r.name)}</strong><span class="badge \${r.preset ? 'accent' : ''}">\${r.preset ? '\u7CFB\u7EDF\u9884\u8BBE' : '\u81EA\u5B9A\u4E49'}</span><span class="grow"></span><span class="muted small">\${esc(r.id)}</span></div>
+      <div class="row"><strong>\${esc(r.name)}</strong><span class="badge \${r.preset ? 'accent' : ''}">\${r.preset ? '\u7CFB\u7EDF\u9884\u8BBE' : '\u81EA\u5B9A\u4E49'}</span>\${risky ? '<span class="badge err">\u6267\u884C+\u5BA1\u67E5\u51B2\u7A81</span>' : ''}<span class="grow"></span><span class="muted small">\${esc(r.id)}</span></div>
       <div class="muted small" style="margin:6px 0">\${esc(r.description || '')}</div>
       <div class="small"><b>\u804C\u8D23\uFF1A</b>\${esc(r.responsibilities || '')}</div>
       <div class="small" style="margin-top:4px"><b>\u4F55\u65F6\u7528\uFF1A</b>\${esc(r.whenToUse || '')}</div>
       <div class="chips">\${(r.requiredCapabilities || []).map((c) => \`<span class="chip">\${esc(c)}</span>\`).join('')}</div>
-      <div class="chips">\${granted.map((k) => \`<span class="chip">\${esc(k)}</span>\`).join('') || '<span class="muted small">\u65E0\u7279\u6B8A\u6743\u9650</span>'}</div>
+      <div class="chips">\${granted.map((k) => \`<span class="chip" title="\${esc(permDesc(k))}">\${esc(permLabel(k))}</span>\`).join('') || '<span class="muted small">\u65E0\u7279\u6B8A\u6743\u9650</span>'}</div>
       <div class="row" style="margin-top:8px">
         <button class="btn small" onclick="editRole('\${esc(r.id)}')">\${r.preset ? '\u67E5\u770B' : '\u7F16\u8F91'}</button>
         \${r.preset ? '' : \`<button class="btn small danger" onclick="deleteRole('\${esc(r.id)}')">\u5220\u9664</button>\`}
       </div>
     </div>\`;
   }).join('');
+}
+function rolePermFormHtml(role, disabled) {
+  const perms = role && role.permissions ? role.permissions : {};
+  return \`<div class="perm-grid">\${permKeys().map((k) => \`<label class="perm-opt" title="\${esc(permDesc(k))}"><input type="checkbox" data-perm="\${esc(k)}" \${perms[k] ? 'checked' : ''} \${disabled ? 'disabled' : ''} onchange="updateRolePermHint()"><span><b>\${esc(permLabel(k))}</b> <span class="muted">\${esc(k)}</span><small>\${esc(permDesc(k))}</small></span></label>\`).join('')}</div>\`;
+}
+function renderRoleCapPicks() {
+  const input = document.getElementById('rf-caps');
+  const box = document.getElementById('rf-cap-picks');
+  if (!input || !box) return;
+  const active = new Set(input.value.split(/[,\uFF0C]/).map((x) => x.trim().toLowerCase()).filter(Boolean));
+  box.innerHTML = capOptions().map((c) => \`<button type="button" class="cap-pick \${active.has(c) ? 'on' : ''}" title="\u70B9\u51FB\u6DFB\u52A0/\u79FB\u9664\u89C4\u8303\u80FD\u529B \${esc(c)}" onclick="toggleRoleCap('\${esc(c)}')">\${esc(c)}</button>\`).join('');
+}
+function toggleRoleCap(cap) {
+  const input = document.getElementById('rf-caps');
+  if (!input) return;
+  const list = input.value.split(/[,\uFF0C]/).map((x) => x.trim()).filter(Boolean);
+  const idx = list.findIndex((x) => x.toLowerCase() === cap.toLowerCase());
+  if (idx >= 0) list.splice(idx, 1); else list.push(cap);
+  input.value = list.join(', ');
+  renderRoleCapPicks();
+}
+function updateRolePermHint() {
+  const perms = {};
+  document.querySelectorAll('#rf-perms input[data-perm]').forEach((el) => { perms[el.dataset.perm] = el.checked; });
+  const hint = document.getElementById('rf-perm-hint');
+  if (!hint) return;
+  const conflict = (perms.canWriteFiles || (perms.canRunCommands && !perms.canReviewOthers)) && perms.canReviewOthers;
+  hint.innerHTML = conflict
+    ? '<span class="perm-warn" data-code="ROLE_PERMISSION_CONFLICT">\u26A0 \u540C\u65F6\u52FE\u9009\u201C\u53EF\u5199\u6587\u4EF6/\u53EF\u6267\u884C\u547D\u4EE4\u201D\u4E0E\u201C\u53EF\u5BA1\u67E5\u4ED6\u4EBA\u201D\uFF1A\u8BE5\u81EA\u5B9A\u4E49\u804C\u4F4D\u5206\u6D3E\u5230\u7F16\u961F\u65F6\u4F1A\u88AB\u7EDF\u4E00\u6821\u9A8C\u62E6\u622A\uFF08ROLE_PERMISSION_CONFLICT\uFF09\uFF0C\u4E0D\u80FD\u9760\u6539\u540D\u7ED5\u8FC7\u81EA\u5BA1\u7EA6\u675F\uFF1B\u5EFA\u8BAE\u62C6\u6210\u6267\u884C\u3001\u5BA1\u67E5\u4E24\u4E2A\u804C\u4F4D\u3002</span>'
+    : '\u6743\u9650\u4F1A\u968F\u81EA\u5B9A\u4E49\u804C\u4F4D\u5B9A\u4E49\u4FDD\u5B58\uFF1B\u5206\u6D3E\u65F6\u7531\u7F16\u961F\u6821\u9A8C\u5668\u6309\u7EDF\u4E00\u89C4\u5219\u5224\u65AD\uFF08\u9884\u8BBE\u4E0E\u81EA\u5B9A\u4E49\u804C\u4F4D\u540C\u4E00\u5957\u89C4\u5219\uFF09\u3002';
 }
 function newRole() {
   S.editingRoleId = null;
@@ -27680,8 +28983,9 @@ function newRole() {
   document.getElementById('role-form-title').textContent = '\u65B0\u5EFA\u81EA\u5B9A\u4E49\u804C\u4F4D';
   document.getElementById('rf-id').value = ''; document.getElementById('rf-id').disabled = false;
   for (const id of ['rf-name', 'rf-desc', 'rf-resp', 'rf-when', 'rf-notwhen', 'rf-caps', 'rf-forbid']) document.getElementById(id).value = '';
-  document.getElementById('rf-perms').innerHTML = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto']
-    .map((k) => \`<label class="small muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-perm="\${k}"> \${k}</label>\`).join('');
+  document.getElementById('rf-perms').innerHTML = rolePermFormHtml({ permissions: {} }, false);
+  renderRoleCapPicks();
+  updateRolePermHint();
 }
 function editRole(id) {
   const r = roleById(id); if (!r) return;
@@ -27698,8 +29002,9 @@ function editRole(id) {
   document.getElementById('rf-notwhen').value = r.whenNotToUse || '';
   document.getElementById('rf-caps').value = (r.requiredCapabilities || []).join(', ');
   document.getElementById('rf-forbid').value = (r.forbiddenActions || []).join(', ');
-  document.getElementById('rf-perms').innerHTML = ['canWriteFiles', 'canRunCommands', 'canCallAgents', 'canReviewOthers', 'canApprove', 'hasVeto']
-    .map((k) => \`<label class="small muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-perm="\${k}" \${r.permissions && r.permissions[k] ? 'checked' : ''} \${r.preset ? 'disabled' : ''}> \${k}</label>\`).join('');
+  document.getElementById('rf-perms').innerHTML = rolePermFormHtml(r, Boolean(r.preset));
+  renderRoleCapPicks();
+  updateRolePermHint();
 }
 async function saveRole() {
   const id = document.getElementById('rf-id').value.trim();
@@ -27888,11 +29193,16 @@ function renderDynAll() {
   if (!d.formations.length) formBox.innerHTML = '<div class="card muted">\u6682\u65E0\u4E34\u65F6\u52A8\u6001\u7F16\u961F\u3002\u9080\u8BF7\u88AB\u63A5\u53D7\uFF08\u6216\u7B56\u7565\u81EA\u52A8\u63A5\u53D7\uFF09\u540E\u624D\u4F1A\u521B\u5EFA\u3002</div>';
   else formBox.innerHTML = \`<div class="grid-cards">\${d.formations.map((f) => {
     const subs = subsOf(f.formationId);
+    const ref = f.parentSnapshotRef;
+    const snapRefHtml = ref && ref.snapshotId
+      ? \`\u7236\u4EFB\u52A1\u5FEB\u7167\uFF1A\${esc(ref.formationName || ref.formationId || '\u7F16\u961F')} rev\${esc(ref.revision ?? '?')} \xB7 \${esc(ref.snapshotId)}\`
+      : '\u7236\u4EFB\u52A1\u5FEB\u7167\uFF1A\u672A\u751F\u6210/\u672A\u5F15\u7528\uFF08\u4ECD\u4E3A\u72EC\u7ACB\u4E34\u65F6\u7F16\u961F\uFF09';
     return \`<div class="card">
       <div class="row"><strong>\${esc(f.formationId)}</strong>\${dynBadge(f.status)}<span class="badge accent">DYNAMIC</span><span class="grow"></span><span class="muted small">\u6DF1\u5EA6 \${esc(f.depth)}</span></div>
       <div class="small muted" style="margin-top:5px">\u7236\u4EFB\u52A1 \${esc(f.parentTaskId)} \xB7 \u9080\u8BF7\u63A5\u53D7\u540E\u521B\u5EFA \xB7 \u622A\u6B62 \${esc((f.expiresAt || '').replace('T', ' ').slice(0, 19))}</div>
+      <div class="small muted" style="margin-top:4px">\${snapRefHtml}</div>
       \${(f.members || []).map((m) => \`<div class="small" style="margin-top:6px"><b>\${esc(m.memberId)}</b> \xB7 \u4E34\u65F6\u89D2\u8272 \${esc(m.tempRole)} \xB7 \u52A0\u5165 \${esc((m.joinedAt || '').replace('T', ' ').slice(0, 19))}\${m.revokedAt ? ' \xB7 <span style="color:var(--ok)">\u6388\u6743\u5DF2\u64A4\u9500 ' + esc((m.revokedAt || '').slice(11, 19)) + '</span>' : ''}
-        <div class="chips">\${Object.entries(m.temporaryPermissions || {}).map(([k, v]) => \`<span class="chip">\${esc(k)} \${v ? '\u2713' : '\u2717'}</span>\`).join('')}</div></div>\`).join('')}
+        <div class="chips">\${Object.entries(m.temporaryPermissions || {}).map(([k, v]) => \`<span class="chip">\${esc(permLabel(k))} \${v ? '\u2713' : '\u2717'}</span>\`).join('')}</div></div>\`).join('')}
       <div class="small muted" style="margin-top:6px">\u9884\u7B97 \${esc(f.budget?.used ?? 0)}/\${esc(f.budget?.limit ?? 0)} \xB7 \u5B50\u4EFB\u52A1 \${subs.length} \u4E2A\${f.closeReason ? ' \xB7 \u7ED3\u675F\u539F\u56E0 ' + esc(f.closeReason) : ''}</div>
     </div>\`;
   }).join('')}</div>\`;

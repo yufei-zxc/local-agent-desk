@@ -7,6 +7,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { makeEventEnvelope } from './event-envelope.mjs';
 
 export const INVITATION_STATUS = Object.freeze({
   PENDING: 'PENDING',
@@ -85,7 +86,18 @@ export class InvitationManager {
     try {
       const dir = dirname(this.auditPath);
       if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      appendFileSync(this.auditPath, JSON.stringify({ at: nowIso(), scope: 'invitation', ...event }) + '\n', 'utf8');
+      const inv = event.invitationId ? this.invitations.get(String(event.invitationId)) : null;
+      const traceId = event.traceId ?? inv?.traceId ?? null;
+      const fields = {
+        scope: 'invitation',
+        ...event,
+        taskId: event.taskId ?? traceId ?? null,
+        traceId,
+        actor: event.actor ?? event.by ?? 'system',
+        aggregateType: event.aggregateType ?? 'invitation',
+        aggregateId: event.aggregateId ?? event.invitationId ?? event.requestId ?? null,
+      };
+      appendFileSync(this.auditPath, JSON.stringify(makeEventEnvelope(event.action ?? 'invitation.event', fields)) + '\n', 'utf8');
     } catch { /* ignore */ }
   }
 
@@ -148,6 +160,7 @@ export class InvitationManager {
       responseReason: null,
       respondedBy: null,
       idempotencyKey,
+      traceId: str(input.traceId, 120) || null,
       delivery: { attempted: false, ok: null, channel: null, at: null, detail: null, error: null },
       policy: input.policy ? clone(input.policy) : null,
       riskLevel: input.riskLevel ?? null,

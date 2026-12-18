@@ -53,7 +53,10 @@ async function panelRequest(method, path, body, timeoutMs = 15000) {
 }
 
 // 调用审计日志：每次工具调用落一行 JSON，用于机械核对「客户端拿到的结果」与「服务端发出的结果」一致（P0-1）。
-const AUDIT_LOG = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'logs', 'mcp-calls.jsonl');
+// 测试可通过 AGENT_COLLAB_MCP_AUDIT_LOG 指向临时文件，避免污染生产审计日志；未设置时保持原默认路径。
+const AUDIT_LOG = process.env.AGENT_COLLAB_MCP_AUDIT_LOG
+  ? resolve(process.env.AGENT_COLLAB_MCP_AUDIT_LOG)
+  : resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'logs', 'mcp-calls.jsonl');
 
 function audit(entry) {
   try {
@@ -171,6 +174,8 @@ const TOOL_DEFS = [
         requiredTools: { type: 'array', items: { type: 'string' }, description: '需要协作方具备的工具权限（硬条件，禁止 * / admin 等绕过值）' },
         taskDescription: { type: 'string', description: '必填：任务目标说明' },
         expectedOutput: { type: 'string', description: '必填：期望产出' },
+        constraints: { type: 'array', items: { type: 'string' }, description: '可选：任务约束（不得越权/不得修改范围等，写入请求并参与去重）' },
+        idempotencyKey: { type: 'string', description: '可选：显式幂等键；同一键重复求助返回同一请求，不新增尝试次数' },
         priority: { type: 'string', description: '优先级 low/normal/high/urgent' },
         deadline: { type: 'string', description: '截止时间 ISO 字符串（可选）' },
         requestedTempRole: { type: 'string', description: '临时角色（只在动态编队内有效）' },
@@ -181,10 +186,15 @@ const TOOL_DEFS = [
   },
   {
     name: 'dynamic_status',
-    description: 'V2.3 动态协作状态：读取功能开关与真实持久化的求助请求、邀请、临时编队、子任务和策略快照（只读真实状态，不伪造）。',
+    description: 'V2.3 动态协作状态：读取功能开关与真实持久化的求助请求、邀请、临时编队、子任务和策略快照（只读真实状态，不伪造）。支持按 parentTaskId/requestId/subtaskId 过滤，供父 Agent 汇总子任务结果与产物证据。',
     inputSchema: {
       type: 'object',
-      properties: { limit: { type: 'number', description: '可选：每类最多返回条数，默认 50' } },
+      properties: {
+        limit: { type: 'number', description: '可选：每类最多返回条数，默认 50' },
+        parentTaskId: { type: 'string', description: '可选：只查看该父任务关联的求助/邀请/编队/子任务结果' },
+        requestId: { type: 'string', description: '可选：只查看该求助请求关联记录' },
+        subtaskId: { type: 'string', description: '可选：只查看某个子任务及其所属请求/编队' },
+      },
       required: [],
       additionalProperties: true,
     },
@@ -348,6 +358,8 @@ async function callTool(name, args = {}) {
       requiredCapabilities: Array.isArray(args.requiredCapabilities) ? args.requiredCapabilities : undefined,
       requiredTools: Array.isArray(args.requiredTools) ? args.requiredTools : undefined,
       taskDescription: String(args.taskDescription), expectedOutput: String(args.expectedOutput),
+      constraints: Array.isArray(args.constraints) ? args.constraints : undefined,
+      idempotencyKey: args.idempotencyKey ? String(args.idempotencyKey) : undefined,
       priority: args.priority ? String(args.priority) : undefined,
       deadline: args.deadline ? String(args.deadline) : undefined,
       requestedTempRole: args.requestedTempRole ? String(args.requestedTempRole) : undefined,
@@ -356,7 +368,11 @@ async function callTool(name, args = {}) {
     return textResult(r.data, !r.ok);
   }
   if (name === 'dynamic_status') {
-    const qs = args.limit !== undefined ? `?limit=${encodeURIComponent(String(args.limit))}` : '';
+    const params = new URLSearchParams();
+    for (const k of ['limit', 'parentTaskId', 'requestId', 'subtaskId']) {
+      if (args[k] !== undefined && args[k] !== null && args[k] !== '') params.set(k, String(args[k]));
+    }
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const r = await panelRequest('GET', `/api/formation/dynamic/overview${qs}`);
     audit({ event: 'result', tool: name, status: r.status, ok: r.ok, enabled: r.data?.enabled ?? null });
     return textResult(r.data, !r.ok);

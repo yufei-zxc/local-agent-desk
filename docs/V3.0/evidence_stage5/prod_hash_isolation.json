@@ -1,0 +1,17 @@
+{
+  "comparedAt": "2026-12-18T14:36:58.956Z",
+  "before": {
+    "fileCount": 50,
+    "totalBytes": 482265,
+    "treeDigest": "9c11ecca9c0488a8e0acf52d216df6965169cc3f8d3e187ad55d25c51f6cfff2"
+  },
+  "after": {
+    "fileCount": 50,
+    "totalBytes": 482265,
+    "treeDigest": "9c11ecca9c0488a8e0acf52d216df6965169cc3f8d3e187ad55d25c51f6cfff2"
+  },
+  "unchanged": true,
+  "changed": [],
+  "added": [],
+  "removed": []
+}

@@ -24,6 +24,8 @@ export class SnapshotError extends Error {
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const MAX_HISTORY = 50;
+/** 快照结构版本：v2 增加 schemaVersion / metadata；旧快照缺少字段仍按 v1 兼容读取 */
+export const SNAPSHOT_SCHEMA_VERSION = 2;
 
 function sessionDirOf(sessionsRoot, sessionId) {
   const id = String(sessionId ?? '').trim();
@@ -46,7 +48,7 @@ function readJson(file, fallback) {
 }
 
 /** 把模板 + 当前职位/成员固化成独立快照对象（纯函数，便于测试） */
-export function buildFormationSnapshot({ team, roles = [], agents = [], label = '', reason = 'created', revision = 1, previous = null }) {
+export function buildFormationSnapshot({ team, roles = [], agents = [], label = '', reason = 'created', revision = 1, previous = null, metadata = {} }) {
   const roleMap = new Map((roles ?? []).map((r) => [r.id, r]));
   const agentMap = new Map((agents ?? []).map((a) => [a.id, a]));
   const slots = (team?.slots ?? []).map((slot) => {
@@ -91,8 +93,16 @@ export function buildFormationSnapshot({ team, roles = [], agents = [], label = 
   const captainSlot = slots.find((s) => s.isCaptain) ?? null;
   const permissionsByRole = {};
   for (const s of slots) if (!permissionsByRole[s.roleId]) permissionsByRole[s.roleId] = clone(s.role.permissions ?? {});
+  const metaIn = metadata && typeof metadata === 'object' ? metadata : {};
   return {
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     snapshotId: `fmt-${Date.now().toString(36)}${randomUUID().slice(0, 4)}`,
+    metadata: {
+      source: String(metaIn.source ?? 'team').trim().slice(0, 40) || 'team',
+      teamStatus: team?.status ?? null,
+      teamOrigin: team?.origin === 'smart' ? 'smart' : 'manual',
+      createdBy: String(metaIn.createdBy ?? 'panel').trim().slice(0, 80) || 'panel',
+    },
     formationId: team?.id ?? null,
     formationName: team?.name ?? null,
     formationVersion: team?.version ?? null,
@@ -109,7 +119,7 @@ export function buildFormationSnapshot({ team, roles = [], agents = [], label = 
 }
 
 /** 创建（或生成新修订版）任务快照并落盘；返回 { snapshot, revision, history } */
-export function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents, label = '', reason = 'created' }) {
+export function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, agents, label = '', reason = 'created', metadata = {} }) {
   const dir = sessionDirOf(sessionsRoot, sessionId);
   const file = join(dir, 'formation.json');
   const historyFile = join(dir, 'formation-history.json');
@@ -129,9 +139,9 @@ export function createFormationSnapshot({ sessionsRoot, sessionId, team, roles, 
       snapshot: existing,
     });
   }
-  const snapshot = buildFormationSnapshot({ team, roles, agents, label, reason, revision, previous: existing });
+  const snapshot = buildFormationSnapshot({ team, roles, agents, label, reason, revision, previous: existing, metadata });
   writeJsonAtomic(file, snapshot);
-  list.push({ at: snapshot.createdAt, action: 'created', revision, snapshotId: snapshot.snapshotId, formationId: snapshot.formationId, formationVersion: snapshot.formationVersion, label: snapshot.label, reason: snapshot.reason });
+  list.push({ at: snapshot.createdAt, action: 'created', revision, snapshotId: snapshot.snapshotId, schemaVersion: snapshot.schemaVersion, formationId: snapshot.formationId, formationVersion: snapshot.formationVersion, label: snapshot.label, reason: snapshot.reason });
   while (list.length > MAX_HISTORY) list.shift();
   writeJsonAtomic(historyFile, list);
   return { snapshot, revision, history: list };
@@ -159,10 +169,12 @@ export function listFormationSnapshots(sessionsRoot, limit = 60) {
     if (snap && snap.snapshotId) {
       out.push({
         sessionId: name,
+        schemaVersion: snap.schemaVersion ?? 1,
         snapshotId: snap.snapshotId,
         formationId: snap.formationId ?? null,
         formationName: snap.formationName ?? null,
         formationVersion: snap.formationVersion ?? null,
+        origin: snap.metadata?.teamOrigin ?? 'manual',
         revision: snap.revision ?? 1,
         label: snap.label ?? null,
         createdAt: snap.createdAt ?? null,

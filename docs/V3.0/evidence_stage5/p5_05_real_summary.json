@@ -1,0 +1,224 @@
+{
+  "capturedAt": "2026-12-18T15:28:43.510Z",
+  "parentTaskId": "ft-mxt51tp1-26251f",
+  "panel": {
+    "pid": 14384,
+    "at": "2026-12-18T15:28:43.469Z",
+    "lockBusy": false
+  },
+  "members": [
+    "qwenwork-ui",
+    "workbuddy-ui",
+    "doubao"
+  ],
+  "requests": [
+    {
+      "requestId": "hr-mxt56643-4d1040",
+      "requesterId": "qwenwork-ui",
+      "status": "COMPLETED",
+      "reason": "NEED_REVIEW",
+      "formationId": "df-mxt567mr-bc071d",
+      "candidates": [
+        "workbuddy-ui"
+      ],
+      "excludedMock": [
+        "mock-planner",
+        "mock-writer"
+      ]
+    },
+    {
+      "requestId": "hr-mxt52gk2-814bde",
+      "requesterId": "qwenwork-ui",
+      "status": "COMPLETED",
+      "reason": "MISSING_CAPABILITY",
+      "formationId": "df-mxt52i3i-2d20d2",
+      "candidates": [
+        "doubao",
+        "workbuddy-ui"
+      ],
+      "excludedMock": [
+        "mock-planner",
+        "mock-writer"
+      ]
+    }
+  ],
+  "invitations": [
+    {
+      "invitationId": "inv-mxt56643-20f5bf",
+      "inviteeId": "workbuddy-ui",
+      "status": "ACCEPTED",
+      "respondedBy": "workbuddy-ui",
+      "delivery": {
+        "ok": true,
+        "channel": "panel-invitation-queue+wecom-cli"
+      }
+    },
+    {
+      "invitationId": "inv-mxt52gk2-983dbf",
+      "inviteeId": "doubao",
+      "status": "ACCEPTED",
+      "respondedBy": "doubao",
+      "delivery": {
+        "ok": true,
+        "channel": "panel-invitation-queue+wecom-cli"
+      }
+    }
+  ],
+  "formations": [
+    {
+      "formationId": "df-mxt567mr-bc071d",
+      "type": "DYNAMIC",
+      "status": "COMPLETED",
+      "ownerId": "qwenwork-ui",
+      "revokedAt": [
+        "2026-12-18T15:27:42.398Z"
+      ]
+    },
+    {
+      "formationId": "df-mxt52i3i-2d20d2",
+      "type": "DYNAMIC",
+      "status": "COMPLETED",
+      "ownerId": "qwenwork-ui",
+      "revokedAt": [
+        "2026-12-18T15:27:12.227Z"
+      ]
+    }
+  ],
+  "subtasks": [
+    {
+      "subtaskId": "ds-mxt567n8-e61370",
+      "assigneeId": "workbuddy-ui",
+      "status": "VERIFIED",
+      "engineTaskId": "ft-mxt567n9-cccfb8",
+      "reworkOf": null,
+      "accepted": true,
+      "verdict": "AGREE"
+    },
+    {
+      "subtaskId": "ds-mxt535fy-f3513d",
+      "assigneeId": "doubao",
+      "status": "VERIFIED",
+      "engineTaskId": "ft-mxt535fy-a55541",
+      "reworkOf": "ds-mxt52i3x-a63ce8",
+      "accepted": true,
+      "verdict": null
+    },
+    {
+      "subtaskId": "ds-mxt52i3x-a63ce8",
+      "assigneeId": "doubao",
+      "status": "REWORKED",
+      "engineTaskId": "ft-mxt52i3y-d94846",
+      "reworkOf": null,
+      "accepted": false,
+      "verdict": null
+    }
+  ],
+  "engineTasks": [
+    {
+      "taskId": "ft-mxt567n9-cccfb8",
+      "targetMemberId": "workbuddy-ui",
+      "status": "succeeded",
+      "traceId": "ft-mxt51tp1-26251f",
+      "attemptId": "att-mxt567nb-b89bb3",
+      "elapsedMs": 23133,
+      "formatValid": true
+    },
+    {
+      "taskId": "ft-mxt535fy-a55541",
+      "targetMemberId": "doubao",
+      "status": "succeeded",
+      "traceId": "ft-mxt51tp1-26251f",
+      "attemptId": "att-mxt535g0-b4e0b0",
+      "elapsedMs": 136790,
+      "formatValid": true
+    },
+    {
+      "taskId": "ft-mxt52i3y-d94846",
+      "targetMemberId": "doubao",
+      "status": "succeeded",
+      "traceId": "ft-mxt51tp1-26251f",
+      "attemptId": "att-mxt52i40-eb2cd9",
+      "elapsedMs": 26399,
+      "formatValid": true
+    },
+    {
+      "taskId": "ft-mxt51tp1-26251f",
+      "targetMemberId": "qwenwork-ui",
+      "status": "succeeded",
+      "traceId": "ft-mxt51tp1-26251f",
+      "attemptId": "att-mxt51tp7-a73f36",
+      "elapsedMs": 24658,
+      "formatValid": null
+    }
+  ],
+  "permissions": [
+    {
+      "memberId": "workbuddy-ui",
+      "tempRole": "reviewer",
+      "revokedAt": "2026-12-18T15:27:42.398Z",
+      "canWriteFiles": false,
+      "canReviewOthers": true
+    },
+    {
+      "memberId": "doubao",
+      "tempRole": "executor",
+      "revokedAt": "2026-12-18T15:27:12.227Z",
+      "canWriteFiles": true,
+      "canReviewOthers": false
+    }
+  ],
+  "artifacts": [
+    {
+      "basename": "ft-mxt567n9-cccfb8.md",
+      "exists": true,
+      "path": "C:\\Users\\<redacted>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt567n9-cccfb8.md",
+      "bytes": 463,
+      "sha256": "a841e7d18a033a2ac4b71b92dbee48df272c0b83713dc1d176a97275cb740566",
+      "originalBytes": 463,
+      "originalSha256": "a841e7d18a033a2ac4b71b92dbee48df272c0b83713dc1d176a97275cb740566"
+    },
+    {
+      "basename": "ft-mxt535fy-a55541.md",
+      "exists": true,
+      "path": "C:\\Users\\<redacted>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt535fy-a55541.md",
+      "bytes": 650,
+      "sha256": "5ef884df21e9040de38ccb3b207b93b8a3b980aa7adee58069487fa1661f506b",
+      "originalBytes": 646,
+      "originalSha256": "df49fc1db3f0e8e8e971dbe69163698706e08d7be7827a6944209405aac782e9"
+    },
+    {
+      "basename": "ft-mxt52i3y-d94846.md",
+      "exists": true,
+      "path": "C:\\Users\\<redacted>\\.dsh\\agent-collab\\sessions\\_formation_engine\\artifacts\\ft-mxt52i3y-d94846.md",
+      "bytes": 666,
+      "sha256": "fbe6a70e7ffca41063be974241ddcf33eb52f0efebf533addfdb835b3c2f700e",
+      "originalBytes": 662,
+      "originalSha256": "e09a618c6154426c66a66352e92a56f162bed46422620c00af593f1784ce971b"
+    },
+    {
+      "basename": "ft-mxt51tp1-26251f.md",
+      "exists": true,
+      "path": "C:\\Users\\<redacted>\\.dsh\\agent-collab\\sessions\\v30-p5-05-real-20261218\\artifacts\\ft-mxt51tp1-26251f.md",
+      "bytes": 179,
+      "sha256": "9c1dbfffd4e6279efc9b7b96a29893748a83217edeca70740c1c32d1185c18b9",
+      "originalBytes": 179,
+      "originalSha256": "9c1dbfffd4e6279efc9b7b96a29893748a83217edeca70740c1c32d1185c18b9"
+    }
+  ],
+  "checks": {
+    "parentSucceeded": true,
+    "threeDistinctRealMembers": true,
+    "noMockExecuted": true,
+    "requestsCompleted": true,
+    "formationsCompleted": true,
+    "invitationsAccepted": true,
+    "reworkFlowClosed": true,
+    "independentReviewPassed": true,
+    "permissionsRevoked": true,
+    "traceUnified": true,
+    "engineTasksAllSucceeded": true,
+    "lockIdle": true,
+    "artifactsAllExist": true
+  },
+  "allChecksPassed": true
+}
