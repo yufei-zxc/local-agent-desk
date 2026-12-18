@@ -1,8 +1,8 @@
 {
-  "scannedAt": "2026-12-18T15:45:46.261Z",
+  "scannedAt": "2026-12-18T16:20:59.314Z",
   "bundlePath": "C:\\Users\\Lenovo\\.dsh\\agent-collab\\agent-collab.single.mjs",
-  "bytes": 1616778,
-  "sha256": "9a335bceec33de35c25fd96d2165152d0345baf014814bc180ff32acb64c571b",
+  "bytes": 1616895,
+  "sha256": "20c971352d56eaa0c08c4ee5b463637d8872883e06fbce255556d36bba55cbd2",
   "assetsInBundle": {
     "formation-center 自由搭配拖拽上阵": true,
     "formation-center 智能推荐（推荐面板函数）": true,
