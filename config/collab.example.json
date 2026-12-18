@@ -1,5 +1,5 @@
 {
-  "$comment": "agent-collab 运行配置。sessionsRoot 相对本文件解析，保证自包含。drivers 里每个条目对应一个执行成员：capabilities 为 {能力: 等级0..1}，cost 为相对成本指数（越小越便宜）。",
+  "$comment": "脱敏示例：复制为 config/collab.json 后按本机环境填写；真实配置已被 .gitignore 忽略，禁止提交。",
   "version": 2,
   "sessionsRoot": "../sessions",
   "routePolicy": {
@@ -32,26 +32,25 @@
       {
         "type": "wecom",
         "enabled": false,
-        "$comment": "启用前把 enabled 改 true，并设 WECOM_WEBHOOK_URL；mentionOnApproval 填企业微信 userid，收到待批准通知时 @ 到人。",
-        "mentionOnApproval": [],
+        "$comment": "按需填写企业微信机器人配置（不要提交真实值）",
         "timeoutMs": 8000
       },
       {
         "type": "feishu",
         "enabled": false,
-        "$comment": "V2.2 审批身份 B 方案：任务待批准时用飞书消息发确认码，轮询回复「同意/拒绝 + 确认码」。不填 userId/chatId 时用 lark-cli 当前用户给自己发；不填 approverOpenIds 时只认当前用户自己的 open_id。cliPath 为本机路径，换机器按实际改。",
-        "cliPath": "C:\\Users\\Lenovo\\.dsh\\tools\\lark-cli\\lark-cli.exe",
+        "$comment": "按需填写飞书 CLI 路径（不要提交真实值）",
+        "cliPath": "",
         "pollIntervalMs": 3000,
         "timeoutMs": 15000
       },
       {
         "type": "wecom-cli",
-        "enabled": true,
-        "cliPath": "C:/Users/Lenovo/.workbuddy/binaries/node/cli-connector-packages/node_modules/@wecom/cli/node_modules/@wecom/cli-win32-x64/bin/wecom-cli.exe",
-        "configDir": "C:/Users/Lenovo/.workbuddy/connectors/a0e5555f-7ee8-43e3-b909-df43e8c75180/wecom-cli/personal",
-        "chatId": "wonmzJTQAAuuZlOEEkN75FC92DmM3Uig",
+        "enabled": false,
+        "cliPath": "",
+        "configDir": "",
+        "chatId": "",
         "timeoutMs": 10000,
-        "$comment": "企业微信智能机器人通道（P1-1/P1-5 替代飞书）：调用本机 wecom-cli message aibot send；configDir 为已授权连接器目录，chatId 为企业微信 userid/会话 ID"
+        "$comment": "按需填写企业微信 CLI 路径、配置目录与会话 ID（不要提交真实值）"
       }
     ]
   },

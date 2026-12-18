@@ -4,7 +4,7 @@
 // 用途：验证豆包桌面客户端能否添加自定义连接器、发现工具、调用工具，并把结果收回当前对话。
 //
 // 启动方式（由豆包客户端「新建自定义连接器 → STDIO」拉起，或本地手测）：
-//   node C:\Users\Lenovo\.dsh\agent-collab\src\mcp\mcp-server.mjs
+//   node src/mcp/mcp-server.mjs
 //
 // 协议：JSON-RPC 2.0 over stdio，按行分隔（同时容忍 LSP 风格 Content-Length 头）。
 

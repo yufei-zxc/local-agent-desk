@@ -1,7 +1,14 @@
-# 凭据：绝不能进版本库
+# 凭据与本地私有配置：绝不能进版本库
 .credentials/
+.env
+.env.*
+!.env.example
 *.token
 *.key
+secrets/
+credentials/
+config/collab.json
+config/collab.local.json
 
 # 运行产物：每次协作一个目录，含产物、账本、CLI 原始输出
 sessions/

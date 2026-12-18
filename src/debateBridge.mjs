@@ -11,12 +11,13 @@
  */
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { homedir } from 'node:os';
 
 const require = createRequire(import.meta.url);
 
 /** 默认指向本机已注册的 dsh-debate 插件；换机器用环境变量 DSH_DEBATE_PLUGIN 覆盖。 */
 export const DEFAULT_DEBATE_PLUGIN =
-  process.env.DSH_DEBATE_PLUGIN ?? 'C:/Users/Lenovo/.dsh/plugins-src/dsh-debate';
+  process.env.DSH_DEBATE_PLUGIN ?? join(homedir(), '.dsh', 'plugins-src', 'dsh-debate');
 
 let _core = null;
 let _pluginRoot = null;

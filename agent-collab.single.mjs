@@ -2160,6 +2160,7 @@ import { spawn as nodeSpawn, execFileSync } from "node:child_process";
 import { existsSync as existsSync4 } from "node:fs";
 import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname as dirname3, join as join2 } from "node:path";
+import { homedir } from "node:os";
 function parseCliOutput(stdout) {
   const raw = String(stdout ?? "").trim();
   if (!raw) return { ok: false, reason: "\u7A7A\u8F93\u51FA", text: "", json: null, raw };
@@ -2229,7 +2230,7 @@ var init_WorkBuddyCliDriver = __esm({
     init_MemberDriver();
     init_driverUtils();
     init_credentials();
-    DEFAULT_CLI_PATH = process.env.WORKBUDDY_CLI_PATH ?? "C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy";
+    DEFAULT_CLI_PATH = process.env.WORKBUDDY_CLI_PATH ?? join2(homedir(), "AppData", "Local", "Programs", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy");
     AUTH_PATTERN = /Authentication required|Please use \/login|not logged in|未登录/i;
     AUTH_ENV_KEYS = ["CODEBUDDY_AUTH_TOKEN", "CODEBUDDY_API_KEY"];
     AUTH_HINT = "\u8BE5 CLI \u672A\u8BA4\u8BC1\u3002\u6CE8\u610F\uFF1A\u6B64\u5B89\u88C5\u5305\u53EA\u6709 lite \u6784\u5EFA\uFF0C\u6CA1\u6709\u4EA4\u4E92\u754C\u9762\uFF0C\u4E5F\u6CA1\u6709 /login \u53EF\u8F93\u3002\u4E24\u6761\u51FA\u8DEF\uFF1A\u2460\u6CE8\u5165 CODEBUDDY_AUTH_TOKEN \u6216 CODEBUDDY_API_KEY\uFF1B\u2461\u6539\u7528 CDP \u6210\u5458 workbuddy-ui";
@@ -2757,6 +2758,7 @@ var init_verifier = __esm({
 // src/debateBridge.mjs
 import { createRequire } from "node:module";
 import { join as join3 } from "node:path";
+import { homedir as homedir2 } from "node:os";
 function loadDebateCore(pluginRoot = DEFAULT_DEBATE_PLUGIN) {
   if (_core && _pluginRoot === pluginRoot) return _core;
   const barrel = require2(join3(pluginRoot, "dist", "index.js"));
@@ -2864,7 +2866,7 @@ var require2, DEFAULT_DEBATE_PLUGIN, _core, _pluginRoot;
 var init_debateBridge = __esm({
   "src/debateBridge.mjs"() {
     require2 = createRequire(import.meta.url);
-    DEFAULT_DEBATE_PLUGIN = process.env.DSH_DEBATE_PLUGIN ?? "C:/Users/Lenovo/.dsh/plugins-src/dsh-debate";
+    DEFAULT_DEBATE_PLUGIN = process.env.DSH_DEBATE_PLUGIN ?? join3(homedir2(), ".dsh", "plugins-src", "dsh-debate");
     _core = null;
     _pluginRoot = null;
   }

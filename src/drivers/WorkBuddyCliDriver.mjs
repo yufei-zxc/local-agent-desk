@@ -22,6 +22,7 @@ import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { MemberBase } from './MemberDriver.mjs';
 import { buildPrompt, inspectArtifact } from './driverUtils.mjs';
 import { DEFAULT_CREDENTIALS_PATH, describeSource, loadToken } from './credentials.mjs';
@@ -29,7 +30,7 @@ import { DEFAULT_CREDENTIALS_PATH, describeSource, loadToken } from './credentia
 /** WorkBuddy 桌面版内置 CLI 的默认位置。换机器：环境变量 WORKBUDDY_CLI_PATH > 配置 cliPath > 此默认值。 */
 export const DEFAULT_CLI_PATH =
   process.env.WORKBUDDY_CLI_PATH
-  ?? 'C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy';
+  ?? join(homedir(), 'AppData', 'Local', 'Programs', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy');
 
 const AUTH_PATTERN = /Authentication required|Please use \/login|not logged in|未登录/i;
 
