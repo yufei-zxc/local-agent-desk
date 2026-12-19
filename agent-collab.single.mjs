@@ -4895,9 +4895,92 @@ import { basename as basename2, dirname as dirname7, join as join8, resolve as r
 function isCorruptionError(error) {
   return error instanceof JsonStoreError && (error.code === "JSON_PARSE_FAILED" || error.code === "JSON_SCHEMA_FAILED");
 }
+function readCorruptionSidecar(key) {
+  const sidecar = corruptionSidecar(key);
+  if (!existsSync9(sidecar)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync7(sidecar, "utf8"));
+    if (parsed && typeof parsed === "object" && typeof parsed.code === "string" && parsed.code) {
+      return { ...parsed, path: parsed.path || key, statePath: sidecar };
+    }
+    return {
+      path: key,
+      code: "JSON_CORRUPT_STATE",
+      message: "\u635F\u574F\u4FDD\u62A4\u6807\u8BB0\u5B58\u5728\u4F46\u5185\u5BB9\u65E0\u6548\uFF0C\u7EE7\u7EED\u6309\u635F\u574F\u4FDD\u62A4\u5904\u7406",
+      detectedAt: null,
+      backupPath: null,
+      backupError: null,
+      statePath: sidecar
+    };
+  } catch (e) {
+    return {
+      path: key,
+      code: "JSON_CORRUPT_STATE",
+      message: `\u635F\u574F\u4FDD\u62A4\u6807\u8BB0\u65E0\u6CD5\u89E3\u6790\uFF0C\u7EE7\u7EED\u6309\u635F\u574F\u4FDD\u62A4\u5904\u7406\uFF1A${String(e?.message ?? e).slice(0, 200)}`,
+      detectedAt: null,
+      backupPath: null,
+      backupError: null,
+      statePath: sidecar
+    };
+  }
+}
+function writeCorruptionSidecar(key, record) {
+  const sidecar = corruptionSidecar(key);
+  const tmp = `${sidecar}.tmp-${process.pid}-${++tmpSeq}`;
+  try {
+    mkdirSync7(dirname7(sidecar), { recursive: true });
+    const { statePath: _ignored, ...persisted } = record;
+    writeFileSync6(tmp, JSON.stringify({ version: 1, ...persisted }, null, 2) + "\n", "utf8");
+    renameSync3(tmp, sidecar);
+    return null;
+  } catch (e) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+    }
+    return String(e?.message ?? e).slice(0, 300);
+  }
+}
+function removeCorruptionSidecar(key) {
+  try {
+    rmSync(corruptionSidecar(key), { force: true });
+  } catch {
+  }
+}
+function getCorruptionRecord(file) {
+  const key = corruptKey(file);
+  const mem = corruptJsonFiles.get(key);
+  if (mem) return mem;
+  if (!existsSync9(file)) return null;
+  const side = readCorruptionSidecar(key);
+  if (side) {
+    corruptJsonFiles.set(key, side);
+    return side;
+  }
+  return null;
+}
+function clearJsonCorruption(file) {
+  const key = corruptKey(file);
+  corruptJsonFiles.delete(key);
+  removeCorruptionSidecar(key);
+}
+function makeCorruptLockedError(file, prior, cause = null) {
+  const suffix = prior?.backupPath ? `\uFF1B\u635F\u574F\u526F\u672C\uFF1A${prior.backupPath}` : "";
+  const err = new JsonStoreError(
+    `\u76EE\u6807 JSON \u6587\u4EF6\u5904\u4E8E\u635F\u574F\u4FDD\u62A4\u72B6\u6001\uFF0C\u62D2\u7EDD\u8986\u76D6/\u8BFB\u53D6\uFF08\u539F\u59CB\u6587\u4EF6\u4FDD\u6301\u4E0D\u53D8${suffix}\uFF09\uFF1A${prior?.message ?? prior?.code ?? "JSON \u5DF2\u635F\u574F"}`,
+    { code: "JSON_CORRUPT_LOCKED", path: file, cause }
+  );
+  err.corrupt = true;
+  if (prior) {
+    err.corruption = { ...prior };
+    if (prior.backupPath) err.backupPath = prior.backupPath;
+    if (prior.backupError) err.backupError = prior.backupError;
+  }
+  return err;
+}
 function recordJsonCorruption(file, error) {
   const key = corruptKey(file);
-  const prev = corruptJsonFiles.get(key);
+  const prev = corruptJsonFiles.get(key) ?? readCorruptionSidecar(key);
   let backupPath = prev?.backupPath ?? null;
   let backupError = prev?.backupError ?? null;
   if (!prev) {
@@ -4915,6 +4998,8 @@ function recordJsonCorruption(file, error) {
     backupPath,
     backupError
   };
+  const statePersistError = writeCorruptionSidecar(key, record);
+  if (statePersistError) record.statePersistError = statePersistError;
   corruptJsonFiles.set(key, record);
   if (error && typeof error === "object") {
     error.corrupt = true;
@@ -4950,9 +5035,10 @@ function readJsonFile(file, { schema = null, defaultValue = null } = {}) {
   assertPath(file);
   const key = corruptKey(file);
   if (!existsSync9(file)) {
-    corruptJsonFiles.delete(key);
+    clearJsonCorruption(file);
     return defaultValue;
   }
+  const prior = getCorruptionRecord(file);
   let text3;
   try {
     text3 = readFileSync7(file, "utf8");
@@ -4975,31 +5061,33 @@ function readJsonFile(file, { schema = null, defaultValue = null } = {}) {
     recordJsonCorruption(file, err);
     throw err;
   }
+  if (prior && !schema) {
+    throw makeCorruptLockedError(file, prior);
+  }
   try {
     validateJsonSchema(data, schema, { path: file });
   } catch (e) {
     recordJsonCorruption(file, e);
     throw e;
   }
-  corruptJsonFiles.delete(key);
+  if (prior || corruptJsonFiles.has(key)) clearJsonCorruption(file);
   return data;
 }
 function writeJsonAtomic(file, data, { schema = null, spacing = 2 } = {}) {
   assertPath(file);
-  const key = corruptKey(file);
   if (existsSync9(file)) {
+    const prior = getCorruptionRecord(file);
+    if (prior && !schema) throw makeCorruptLockedError(file, prior);
     try {
       readJsonFile(file, { schema });
     } catch (e) {
-      if (isCorruptionError(e)) {
-        throw new JsonStoreError(
-          `\u76EE\u6807 JSON \u6587\u4EF6\u5DF2\u635F\u574F\uFF0C\u62D2\u7EDD\u8986\u76D6\uFF08\u539F\u59CB\u6587\u4EF6\u4FDD\u6301\u4E0D\u53D8${e.backupPath ? `\uFF1B\u635F\u574F\u526F\u672C\uFF1A${e.backupPath}` : ""}\uFF09\uFF1A${e?.message ?? e}`,
-          { code: "JSON_CORRUPT_LOCKED", path: file, cause: e }
-        );
+      if (isCorruptionError(e) || e instanceof JsonStoreError && e.code === "JSON_CORRUPT_LOCKED") {
+        const latest = getCorruptionRecord(file) ?? prior;
+        throw makeCorruptLockedError(file, latest, e);
       }
     }
   } else {
-    corruptJsonFiles.delete(key);
+    clearJsonCorruption(file);
   }
   validateJsonSchema(data, schema, { path: file });
   let text3;
@@ -5036,7 +5124,7 @@ function writeJsonAtomic(file, data, { schema = null, spacing = 2 } = {}) {
       cause: e
     });
   }
-  corruptJsonFiles.delete(key);
+  clearJsonCorruption(file);
   return file;
 }
 function backupJsonFile(file, { backupDir = null, label = "bak" } = {}) {
@@ -5060,7 +5148,7 @@ function backupJsonFile(file, { backupDir = null, label = "bak" } = {}) {
     });
   }
 }
-var JsonStoreError, tmpSeq, corruptJsonFiles, corruptKey;
+var JsonStoreError, tmpSeq, corruptJsonFiles, corruptKey, corruptionSidecar;
 var init_json_store = __esm({
   "src/store/json-store.mjs"() {
     JsonStoreError = class extends Error {
@@ -5075,6 +5163,7 @@ var init_json_store = __esm({
     tmpSeq = 0;
     corruptJsonFiles = /* @__PURE__ */ new Map();
     corruptKey = (file) => resolve2(file);
+    corruptionSidecar = (key) => `${key}.corrupt-state.json`;
   }
 });
 
@@ -6595,12 +6684,12 @@ var init_task_engine = __esm({
         this.approvalTimers.delete(taskId);
         this.timers.delete(timer);
       }
-      #scheduleApprovalExpiry(task) {
+      #scheduleApprovalExpiry(task, { minDelayMs = 0 } = {}) {
         if (!task || task.status !== ENGINE_STATUS.WAITING_APPROVAL) return;
         this.#clearApprovalTimer(task.taskId);
         const exp = Date.parse(task.approval?.expiresAt || 0);
         if (!Number.isFinite(exp)) return;
-        const delay = Math.max(0, exp - Date.now()) + 5;
+        const delay = Math.max(minDelayMs, Math.max(0, exp - Date.now()) + 5);
         const timer = setTimeout(() => {
           this.approvalTimers.delete(task.taskId);
           this.timers.delete(timer);
@@ -6609,6 +6698,10 @@ var init_task_engine = __esm({
             this.expireApprovals();
           } catch (e) {
             this.#recordError("transition", e, { phase: "approval_timeout", taskId: task.taskId });
+            const current = this.tasks.get(task.taskId);
+            if (!this.closed && current && current.status === ENGINE_STATUS.WAITING_APPROVAL && !this.approvalTimers.has(task.taskId)) {
+              this.#scheduleApprovalExpiry(current, { minDelayMs: 1e3 });
+            }
           }
         }, delay);
         timer.unref?.();
@@ -6827,7 +6920,7 @@ ${targetMemberId}`).digest("hex");
           throw new EngineError(`\u4EFB\u52A1\u7248\u672C\u51B2\u7A81\uFF1A\u671F\u671B ${expectedVersion}\uFF0C\u5F53\u524D ${cur}`, { status: 409, code: "VERSION_CONFLICT", field: "expectedVersion" });
         }
       }
-      #transition(task, to, { by = "engine", note = null, error = null, result = void 0, allowRetry = false, persist = true } = {}) {
+      #transition(task, to, { by = "engine", note = null, error = null, result = void 0, allowRetry = false, persist = true, beforePersist = null } = {}) {
         const from = task.status;
         if (!(TRANSITIONS[from] ?? []).includes(to)) {
           throw new EngineError(`\u975E\u6CD5\u72B6\u6001\u8FC1\u79FB\uFF1A${from} \u2192 ${to}`, { status: 409, code: "BAD_TRANSITION" });
@@ -6849,6 +6942,8 @@ ${targetMemberId}`).digest("hex");
         }
         const at = nowIso();
         const before = clone3(task);
+        const beforeQueue = [...this.queue];
+        const hadApprovalTimer = this.approvalTimers.has(task.taskId);
         const fromVersion = Number(task.version) || 1;
         task.version = fromVersion + 1;
         task.status = to;
@@ -6895,11 +6990,18 @@ ${targetMemberId}`).digest("hex");
         task.history.push({ at, from, to, by, note, version: task.version, attemptId: task.currentAttemptId ?? null });
         if (persist) {
           try {
+            if (typeof beforePersist === "function") beforePersist(task);
             this.#persist();
           } catch (e) {
             restoreTaskSnapshot(task, before);
+            this.queue = beforeQueue;
+            if (from === ENGINE_STATUS.WAITING_APPROVAL && hadApprovalTimer && task.status === ENGINE_STATUS.WAITING_APPROVAL) {
+              this.#scheduleApprovalExpiry(task, { minDelayMs: 1e3 });
+            }
             throw e;
           }
+        } else if (typeof beforePersist === "function") {
+          beforePersist(task);
         }
         this.#audit({
           action: "transition",
@@ -6945,6 +7047,7 @@ ${targetMemberId}`).digest("hex");
         const rec = this.#findAttempt(task, attemptId);
         if (!rec) return null;
         const at = nowIso();
+        const before = clone3(task);
         rec.delivery = ATTEMPT_DELIVERY.DELIVERED;
         rec.deliveredAt = rec.deliveredAt ?? at;
         rec.updatedAt = at;
@@ -6953,7 +7056,9 @@ ${targetMemberId}`).digest("hex");
         try {
           this.#persist();
         } catch (e) {
+          restoreTaskSnapshot(task, before);
           this.#recordError("persist", e, { phase: "attempt_delivered", taskId, attemptId });
+          throw e;
         }
         this.#audit({ action: "attempt.delivered", taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.DELIVERED, detail: detail ? String(detail).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
         return clone3(rec);
@@ -6964,6 +7069,7 @@ ${targetMemberId}`).digest("hex");
         const rec = this.#findAttempt(task, attemptId);
         if (!rec) return null;
         const at = nowIso();
+        const before = clone3(task);
         rec.delivery = ATTEMPT_DELIVERY.UNKNOWN;
         rec.deliveryUnknownAt = rec.deliveryUnknownAt ?? at;
         rec.deliveryUnknownReason = reason ? String(reason).slice(0, 200) : null;
@@ -6975,7 +7081,9 @@ ${targetMemberId}`).digest("hex");
         try {
           this.#persist();
         } catch (e) {
+          restoreTaskSnapshot(task, before);
           this.#recordError("persist", e, { phase: "attempt_delivery_unknown", taskId, attemptId });
+          throw e;
         }
         this.#audit({ action: "attempt.delivery_unknown", taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.UNKNOWN, reason: reason ? String(reason).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
         return clone3(rec);
@@ -6991,10 +7099,11 @@ ${targetMemberId}`).digest("hex");
           if (idx < 0) return;
           const [taskId] = this.queue.splice(idx, 1);
           const task = this.tasks.get(taskId);
-          this.#start(task);
+          this.#start(task, idx);
+          if (!this.running.has(taskId)) return;
         }
       }
-      async #start(task) {
+      async #start(task, queueIndex = null) {
         const controller = new AbortController();
         let cancelReject = null;
         const cancelPromise = new Promise((_, reject2) => {
@@ -7005,6 +7114,7 @@ ${targetMemberId}`).digest("hex");
         const runEntry = { controller, cancel: (reason) => cancelReject(new EngineError(reason ?? "\u4EFB\u52A1\u88AB\u53D6\u6D88", { status: 409, code: "TASK_CANCELLED" })) };
         this.running.set(task.taskId, runEntry);
         this.memberBusy.add(task.targetMemberId);
+        const beforeAttempt = clone3(task);
         const attemptNumber = (task.attempts ?? 0) + 1;
         const attemptId = `att-${Date.now().toString(36)}-${randomUUID8().slice(0, 6)}`;
         const attemptAt = nowIso();
@@ -7028,6 +7138,10 @@ ${targetMemberId}`).digest("hex");
         try {
           this.#transition(task, ENGINE_STATUS.RUNNING, { by: "engine", note: `attempt ${task.attempts}` });
         } catch (e) {
+          restoreTaskSnapshot(task, beforeAttempt);
+          if (queueIndex !== null && task.status === ENGINE_STATUS.QUEUED && !this.queue.includes(task.taskId)) {
+            this.queue.splice(Math.min(Math.max(0, queueIndex), this.queue.length), 0, task.taskId);
+          }
           this.running.delete(task.taskId);
           this.memberBusy.delete(task.targetMemberId);
           this.#recordError("transition", e, { phase: "start.running", taskId: task.taskId });
@@ -7072,6 +7186,7 @@ ${targetMemberId}`).digest("hex");
             try {
               this.#transition(current, ENGINE_STATUS.CANCELLED, { by: "engine", note: message, error: { code: "CANCELLED", message } });
             } catch (e) {
+              current.cancelRequested = false;
               this.#recordError("transition", e, { phase: "start.cancel", taskId: current.taskId });
             }
           } else if (code === "TASK_TIMEOUT") {
@@ -7082,12 +7197,14 @@ ${targetMemberId}`).digest("hex");
             try {
               this.#transition(current, ENGINE_STATUS.TIMEOUT, { by: "engine", error: { code: "TIMEOUT", message } });
             } catch (e) {
+              current.cancelRequested = false;
               this.#recordError("transition", e, { phase: "start.timeout", taskId: current.taskId });
             }
           } else {
             try {
               this.#transition(current, ENGINE_STATUS.FAILED, { by: "engine", error: { code, message } });
             } catch (e) {
+              current.cancelRequested = false;
               this.#recordError("transition", e, { phase: "start.failed", taskId: current.taskId });
             }
           }
@@ -7127,12 +7244,23 @@ ${targetMemberId}`).digest("hex");
           }
           try {
             if (kid.status === ENGINE_STATUS.WAITING_APPROVAL) {
-              if (kid.approval) kid.approval = { ...kid.approval, status: "cancelled", decidedAt: nowIso(), by };
-              this.#transition(kid, ENGINE_STATUS.CANCELLED, { by, note: note || "parent cancelled" });
+              const at = nowIso();
+              this.#transition(kid, ENGINE_STATUS.CANCELLED, {
+                by,
+                note: note || "parent cancelled",
+                beforePersist: (t) => {
+                  if (t.approval) t.approval = { ...t.approval, status: "cancelled", decidedAt: at, by };
+                }
+              });
               done.push(kid.taskId);
             } else if (kid.status === ENGINE_STATUS.QUEUED) {
-              this.queue = this.queue.filter((id) => id !== kid.taskId);
-              this.#transition(kid, ENGINE_STATUS.CANCELLED, { by, note: note || "parent cancelled" });
+              this.#transition(kid, ENGINE_STATUS.CANCELLED, {
+                by,
+                note: note || "parent cancelled",
+                beforePersist: () => {
+                  this.queue = this.queue.filter((id) => id !== kid.taskId);
+                }
+              });
               done.push(kid.taskId);
             } else if (kid.status === ENGINE_STATUS.RUNNING) {
               kid.cancelRequested = true;
@@ -7150,6 +7278,7 @@ ${targetMemberId}`).digest("hex");
             done.push(...this.#cancelDescendants(kid.taskId, { by, note }));
           } catch (e) {
             this.#recordError("transition", e, { phase: "cancel_descendant", parentId, childId: kid.taskId });
+            if (e?.code === "STORE_CORRUPT" || e?.code === "PERSIST_FAILED") throw e;
           }
         }
         return done;
@@ -7164,14 +7293,25 @@ ${targetMemberId}`).digest("hex");
           return { task: this.get(task.taskId), changed: false, ...cascaded.length ? { cascaded } : {} };
         }
         if (task.status === ENGINE_STATUS.WAITING_APPROVAL) {
-          if (task.approval) task.approval = { ...task.approval, status: "cancelled", decidedAt: nowIso(), by };
-          this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: note || "cancelled while waiting approval" });
+          const at = nowIso();
+          this.#transition(task, ENGINE_STATUS.CANCELLED, {
+            by,
+            note: note || "cancelled while waiting approval",
+            beforePersist: (t) => {
+              if (t.approval) t.approval = { ...t.approval, status: "cancelled", decidedAt: at, by };
+            }
+          });
           const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || "parent cancelled" });
           return { task: this.get(task.taskId), changed: true, ...cascaded.length ? { cascaded } : {} };
         }
         if (task.status === ENGINE_STATUS.QUEUED) {
-          this.queue = this.queue.filter((id) => id !== task.taskId);
-          this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: note || "cancelled while queued" });
+          this.#transition(task, ENGINE_STATUS.CANCELLED, {
+            by,
+            note: note || "cancelled while queued",
+            beforePersist: () => {
+              this.queue = this.queue.filter((id) => id !== task.taskId);
+            }
+          });
           const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || "parent cancelled" });
           return { task: this.get(task.taskId), changed: true, ...cascaded.length ? { cascaded } : {} };
         }
@@ -7200,17 +7340,16 @@ ${targetMemberId}`).digest("hex");
         if (task.startedAt && task.attempts >= 1 && allowSideEffects !== true) {
           throw new EngineError(`\u8BE5\u4EFB\u52A1\u5DF2\u5B9E\u9645\u6D3E\u53D1\u8FC7\uFF08attempts=${task.attempts}\uFF09\uFF0C\u91CD\u8BD5\u53EF\u80FD\u91CD\u590D\u4EA7\u751F\u526F\u4F5C\u7528\uFF1B\u786E\u8BA4\u540E\u4F20 allowSideEffects=true`, { status: 409, code: "RETRY_SIDE_EFFECT_RISK", field: "allowSideEffects" });
         }
-        const beforeRetry = clone3(task);
-        this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? " (allowSideEffects)" : ""}`, allowRetry: true, persist: false });
-        task.startedAt = null;
-        if (!this.queue.includes(task.taskId)) this.queue.push(task.taskId);
-        try {
-          this.#persist();
-        } catch (e) {
-          this.queue = this.queue.filter((id) => id !== task.taskId);
-          restoreTaskSnapshot(task, beforeRetry);
-          throw e;
-        }
+        const note = `retry after ${task.status}${allowSideEffects === true ? " (allowSideEffects)" : ""}`;
+        this.#transition(task, ENGINE_STATUS.QUEUED, {
+          by,
+          note,
+          allowRetry: true,
+          beforePersist: (t) => {
+            t.startedAt = null;
+            if (!this.queue.includes(t.taskId)) this.queue.push(t.taskId);
+          }
+        });
         this.#audit({ action: "retry", taskId: task.taskId, version: task.version, by, allowSideEffects: allowSideEffects === true, attempts: task.attempts });
         this.#schedule();
         return { task: this.get(task.taskId) };
@@ -7222,12 +7361,20 @@ ${targetMemberId}`).digest("hex");
           if (task.status !== ENGINE_STATUS.WAITING_APPROVAL) continue;
           const exp = Date.parse(task.approval?.expiresAt || 0);
           if (Number.isFinite(exp) && exp <= now2) {
-            if (task.approval) task.approval = { ...task.approval, status: "expired", decidedAt: nowIso(), by: "engine" };
+            const at = nowIso();
             try {
-              this.#transition(task, ENGINE_STATUS.CANCELLED, { by: "engine", note: "approval timeout", error: { code: "APPROVAL_TIMEOUT", message: "\u7B49\u5F85\u4EBA\u5DE5\u6279\u51C6\u8D85\u65F6\uFF0C\u4EFB\u52A1\u5DF2\u53D6\u6D88" } });
+              this.#transition(task, ENGINE_STATUS.CANCELLED, {
+                by: "engine",
+                note: "approval timeout",
+                error: { code: "APPROVAL_TIMEOUT", message: "\u7B49\u5F85\u4EBA\u5DE5\u6279\u51C6\u8D85\u65F6\uFF0C\u4EFB\u52A1\u5DF2\u53D6\u6D88" },
+                beforePersist: (t) => {
+                  if (t.approval) t.approval = { ...t.approval, status: "expired", decidedAt: at, by: "engine" };
+                }
+              });
               expired.push(task.taskId);
             } catch (e) {
               this.#recordError("transition", e, { phase: "expire_approvals", taskId: task.taskId });
+              if (e?.code === "STORE_CORRUPT" || e?.code === "PERSIST_FAILED") throw e;
             }
           }
         }
@@ -7247,16 +7394,26 @@ ${targetMemberId}`).digest("hex");
         const binding = task.approval?.binding ?? null;
         const digest = (kind) => binding ? createHash3("sha256").update(JSON.stringify({ ...binding, kind, by: String(by ?? ""), note: String(note ?? ""), at })).digest("hex") : null;
         if (decision === "approve" || decision === true || decision === "approved") {
-          task.approval = { ...task.approval || {}, status: "approved", decidedAt: at, by, note, bindingDigest: digest("approve") };
-          this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: "approved" });
-          this.queue.push(task.taskId);
-          this.#persist();
+          this.#transition(task, ENGINE_STATUS.QUEUED, {
+            by,
+            note: "approved",
+            beforePersist: (t) => {
+              t.approval = { ...t.approval || {}, status: "approved", decidedAt: at, by, note, bindingDigest: digest("approve") };
+              if (!this.queue.includes(t.taskId)) this.queue.push(t.taskId);
+            }
+          });
           this.#schedule();
           return { task: this.get(task.taskId), approved: true };
         }
         if (decision === "reject" || decision === false || decision === "rejected") {
-          task.approval = { ...task.approval || {}, status: "rejected", decidedAt: at, by, note, bindingDigest: digest("reject") };
-          this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: "rejected", error: { code: "APPROVAL_REJECTED", message: note || "\u4EBA\u5DE5\u5BA1\u6279\u62D2\u7EDD\uFF0C\u4EFB\u52A1\u5DF2\u53D6\u6D88" } });
+          this.#transition(task, ENGINE_STATUS.CANCELLED, {
+            by,
+            note: "rejected",
+            error: { code: "APPROVAL_REJECTED", message: note || "\u4EBA\u5DE5\u5BA1\u6279\u62D2\u7EDD\uFF0C\u4EFB\u52A1\u5DF2\u53D6\u6D88" },
+            beforePersist: (t) => {
+              t.approval = { ...t.approval || {}, status: "rejected", decidedAt: at, by, note, bindingDigest: digest("reject") };
+            }
+          });
           return { task: this.get(task.taskId), approved: false };
         }
         throw new EngineError("decision \u53EA\u80FD\u662F approve \u6216 reject", { status: 400, code: "BAD_DECISION", field: "decision" });
@@ -7274,9 +7431,15 @@ ${targetMemberId}`).digest("hex");
           if (info[k] !== void 0 && info[k] !== null) patch[k] = String(info[k]).slice(0, 300);
         }
         if (!patch.channel) patch.channel = "feishu";
+        const before = clone3(task);
         task.approval.feishu = { ...task.approval.feishu ?? {}, ...patch };
         task.updatedAt = nowIso();
-        this.#persist();
+        try {
+          this.#persist();
+        } catch (e) {
+          restoreTaskSnapshot(task, before);
+          throw e;
+        }
         this.#audit({ action: "approval.notify", taskId: task.taskId, ...patch });
         return this.get(task.taskId);
       }
@@ -7306,9 +7469,15 @@ ${targetMemberId}`).digest("hex");
           evidence[k] = { value: v, by: String(by ?? "system").slice(0, 120), source: source ? String(source).slice(0, 120) : null, at };
         }
         meta.qualityEvidence = evidence;
+        const before = clone3(task);
         task.result.meta = meta;
         task.updatedAt = at;
-        this.#persist();
+        try {
+          this.#persist();
+        } catch (e) {
+          restoreTaskSnapshot(task, before);
+          throw e;
+        }
         this.#audit({ action: "quality.evidence", taskId: task.taskId, by: String(by ?? "").slice(0, 120), source: source ? String(source).slice(0, 120) : null, ...updates });
         return { task: this.get(task.taskId), updated: updates };
       }

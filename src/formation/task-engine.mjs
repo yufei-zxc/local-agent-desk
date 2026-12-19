@@ -285,17 +285,23 @@ export class TaskEngine {
     this.timers.delete(timer);
   }
 
-  #scheduleApprovalExpiry(task) {
+  #scheduleApprovalExpiry(task, { minDelayMs = 0 } = {}) {
     if (!task || task.status !== ENGINE_STATUS.WAITING_APPROVAL) return;
     this.#clearApprovalTimer(task.taskId);
     const exp = Date.parse(task.approval?.expiresAt || 0);
     if (!Number.isFinite(exp)) return;
-    const delay = Math.max(0, exp - Date.now()) + 5;
+    const delay = Math.max(minDelayMs, Math.max(0, exp - Date.now()) + 5);
     const timer = setTimeout(() => {
       this.approvalTimers.delete(task.taskId);
       this.timers.delete(timer);
       if (this.closed) return;
-      try { this.expireApprovals(); } catch (e) { this.#recordError('transition', e, { phase: 'approval_timeout', taskId: task.taskId }); }
+      try { this.expireApprovals(); } catch (e) {
+        this.#recordError('transition', e, { phase: 'approval_timeout', taskId: task.taskId });
+        const current = this.tasks.get(task.taskId);
+        if (!this.closed && current && current.status === ENGINE_STATUS.WAITING_APPROVAL && !this.approvalTimers.has(task.taskId)) {
+          this.#scheduleApprovalExpiry(current, { minDelayMs: 1000 });
+        }
+      }
     }, delay);
     timer.unref?.();
     this.timers.add(timer);
@@ -524,7 +530,7 @@ export class TaskEngine {
     }
   }
 
-  #transition(task, to, { by = 'engine', note = null, error = null, result = undefined, allowRetry = false, persist = true } = {}) {
+  #transition(task, to, { by = 'engine', note = null, error = null, result = undefined, allowRetry = false, persist = true, beforePersist = null } = {}) {
     const from = task.status;
     if (!(TRANSITIONS[from] ?? []).includes(to)) {
       throw new EngineError(`非法状态迁移：${from} → ${to}`, { status: 409, code: 'BAD_TRANSITION' });
@@ -547,6 +553,8 @@ export class TaskEngine {
     }
     const at = nowIso();
     const before = clone(task);
+    const beforeQueue = [...this.queue];
+    const hadApprovalTimer = this.approvalTimers.has(task.taskId);
     const fromVersion = Number(task.version) || 1;
     task.version = fromVersion + 1;
     task.status = to;
@@ -595,12 +603,19 @@ export class TaskEngine {
     task.history.push({ at, from, to, by, note, version: task.version, attemptId: task.currentAttemptId ?? null });
     if (persist) {
       try {
+        if (typeof beforePersist === 'function') beforePersist(task);
         this.#persist();
       } catch (e) {
-        // P2-11：持久化失败时回滚内存状态，不把未落盘状态当成功返回。
+        // P2-11：持久化（或提交前构造）失败时回滚内存状态（任务 + 队列 + 审批定时器），不把未落盘状态当成功返回。
         restoreTaskSnapshot(task, before);
+        this.queue = beforeQueue;
+        if (from === ENGINE_STATUS.WAITING_APPROVAL && hadApprovalTimer && task.status === ENGINE_STATUS.WAITING_APPROVAL) {
+          this.#scheduleApprovalExpiry(task, { minDelayMs: 1000 });
+        }
         throw e;
       }
+    } else if (typeof beforePersist === 'function') {
+      beforePersist(task);
     }
     this.#audit({
       action: 'transition', taskId: task.taskId, version: task.version, fromVersion, from, to, by, note,
@@ -633,12 +648,17 @@ export class TaskEngine {
     const rec = this.#findAttempt(task, attemptId);
     if (!rec) return null;
     const at = nowIso();
+    const before = clone(task);
     rec.delivery = ATTEMPT_DELIVERY.DELIVERED;
     rec.deliveredAt = rec.deliveredAt ?? at;
     rec.updatedAt = at;
     if (detail) rec.deliveryDetail = String(detail).slice(0, 200);
     if (!ATTEMPT_TERMINAL.has(rec.status)) rec.status = ATTEMPT_STATUS.RUNNING;
-    try { this.#persist(); } catch (e) { this.#recordError('persist', e, { phase: 'attempt_delivered', taskId, attemptId }); }
+    try { this.#persist(); } catch (e) {
+      restoreTaskSnapshot(task, before);
+      this.#recordError('persist', e, { phase: 'attempt_delivered', taskId, attemptId });
+      throw e;
+    }
     this.#audit({ action: 'attempt.delivered', taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.DELIVERED, detail: detail ? String(detail).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
     return clone(rec);
   }
@@ -649,6 +669,7 @@ export class TaskEngine {
     const rec = this.#findAttempt(task, attemptId);
     if (!rec) return null;
     const at = nowIso();
+    const before = clone(task);
     rec.delivery = ATTEMPT_DELIVERY.UNKNOWN;
     rec.deliveryUnknownAt = rec.deliveryUnknownAt ?? at;
     rec.deliveryUnknownReason = reason ? String(reason).slice(0, 200) : null;
@@ -657,7 +678,11 @@ export class TaskEngine {
       rec.status = ATTEMPT_STATUS.DELIVERY_UNKNOWN;
       rec.errorCode = 'DELIVERY_UNKNOWN';
     }
-    try { this.#persist(); } catch (e) { this.#recordError('persist', e, { phase: 'attempt_delivery_unknown', taskId, attemptId }); }
+    try { this.#persist(); } catch (e) {
+      restoreTaskSnapshot(task, before);
+      this.#recordError('persist', e, { phase: 'attempt_delivery_unknown', taskId, attemptId });
+      throw e;
+    }
     this.#audit({ action: 'attempt.delivery_unknown', taskId: task.taskId, attemptId, delivery: ATTEMPT_DELIVERY.UNKNOWN, reason: reason ? String(reason).slice(0, 200) : null, traceId: task.traceId ?? task.rootTaskId ?? task.taskId });
     return clone(rec);
   }
@@ -673,11 +698,13 @@ export class TaskEngine {
       if (idx < 0) return;
       const [taskId] = this.queue.splice(idx, 1);
       const task = this.tasks.get(taskId);
-      this.#start(task);
+      this.#start(task, idx);
+      // 启动阶段写盘失败时，#start 会同步回滚并把任务放回队列；这里必须停下，避免持久化故障时死循环。
+      if (!this.running.has(taskId)) return;
     }
   }
 
-  async #start(task) {
+  async #start(task, queueIndex = null) {
     const controller = new AbortController();
     let cancelReject = null;
     const cancelPromise = new Promise((_, reject) => { cancelReject = reject; });
@@ -685,6 +712,7 @@ export class TaskEngine {
     const runEntry = { controller, cancel: (reason) => cancelReject(new EngineError(reason ?? '任务被取消', { status: 409, code: 'TASK_CANCELLED' })) };
     this.running.set(task.taskId, runEntry);
     this.memberBusy.add(task.targetMemberId);
+    const beforeAttempt = clone(task);
     const attemptNumber = (task.attempts ?? 0) + 1;
     const attemptId = `att-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
     const attemptAt = nowIso();
@@ -700,6 +728,11 @@ export class TaskEngine {
     try {
       this.#transition(task, ENGINE_STATUS.RUNNING, { by: 'engine', note: `attempt ${task.attempts}` });
     } catch (e) {
+      // 启动落盘失败：回滚 attempt 元数据，并把任务按原队列位置放回队列（磁盘仍是 queued）。
+      restoreTaskSnapshot(task, beforeAttempt);
+      if (queueIndex !== null && task.status === ENGINE_STATUS.QUEUED && !this.queue.includes(task.taskId)) {
+        this.queue.splice(Math.min(Math.max(0, queueIndex), this.queue.length), 0, task.taskId);
+      }
       this.running.delete(task.taskId);
       this.memberBusy.delete(task.targetMemberId);
       this.#recordError('transition', e, { phase: 'start.running', taskId: task.taskId });
@@ -740,16 +773,20 @@ export class TaskEngine {
       }
       if (code === 'TASK_CANCELLED' || current.cancelRequested) {
         try { controller.abort('cancelled'); } catch { /* ignore */ }
-        try { this.#transition(current, ENGINE_STATUS.CANCELLED, { by: 'engine', note: message, error: { code: 'CANCELLED', message } }); } catch (e) { /* 已终态 */
+        try { this.#transition(current, ENGINE_STATUS.CANCELLED, { by: 'engine', note: message, error: { code: 'CANCELLED', message } }); } catch (e) { /* 已终态或落盘失败 */
+          // 落盘失败时 #transition 已回滚到 RUNNING；cancelRequested 未落盘，内存也恢复为 false，保持磁盘一致。
+          current.cancelRequested = false;
           this.#recordError('transition', e, { phase: 'start.cancel', taskId: current.taskId });
         }
       } else if (code === 'TASK_TIMEOUT') {
         try { controller.abort('timeout'); } catch { /* ignore */ }
-        try { this.#transition(current, ENGINE_STATUS.TIMEOUT, { by: 'engine', error: { code: 'TIMEOUT', message } }); } catch (e) { /* 已终态 */
+        try { this.#transition(current, ENGINE_STATUS.TIMEOUT, { by: 'engine', error: { code: 'TIMEOUT', message } }); } catch (e) { /* 已终态或落盘失败 */
+          current.cancelRequested = false;
           this.#recordError('transition', e, { phase: 'start.timeout', taskId: current.taskId });
         }
       } else {
-        try { this.#transition(current, ENGINE_STATUS.FAILED, { by: 'engine', error: { code, message } }); } catch (e) { /* 已终态 */
+        try { this.#transition(current, ENGINE_STATUS.FAILED, { by: 'engine', error: { code, message } }); } catch (e) { /* 已终态或落盘失败 */
+          current.cancelRequested = false;
           this.#recordError('transition', e, { phase: 'start.failed', taskId: current.taskId });
         }
       }
@@ -788,12 +825,17 @@ export class TaskEngine {
       }
       try {
         if (kid.status === ENGINE_STATUS.WAITING_APPROVAL) {
-          if (kid.approval) kid.approval = { ...kid.approval, status: 'cancelled', decidedAt: nowIso(), by };
-          this.#transition(kid, ENGINE_STATUS.CANCELLED, { by, note: note || 'parent cancelled' });
+          const at = nowIso();
+          this.#transition(kid, ENGINE_STATUS.CANCELLED, {
+            by, note: note || 'parent cancelled',
+            beforePersist: (t) => { if (t.approval) t.approval = { ...t.approval, status: 'cancelled', decidedAt: at, by }; },
+          });
           done.push(kid.taskId);
         } else if (kid.status === ENGINE_STATUS.QUEUED) {
-          this.queue = this.queue.filter((id) => id !== kid.taskId);
-          this.#transition(kid, ENGINE_STATUS.CANCELLED, { by, note: note || 'parent cancelled' });
+          this.#transition(kid, ENGINE_STATUS.CANCELLED, {
+            by, note: note || 'parent cancelled',
+            beforePersist: () => { this.queue = this.queue.filter((id) => id !== kid.taskId); },
+          });
           done.push(kid.taskId);
         } else if (kid.status === ENGINE_STATUS.RUNNING) {
           kid.cancelRequested = true;
@@ -803,8 +845,9 @@ export class TaskEngine {
           done.push(kid.taskId);
         }
         done.push(...this.#cancelDescendants(kid.taskId, { by, note }));
-      } catch (e) { /* 单个子任务取消失败不阻塞其余，但记录错误 */
+      } catch (e) { /* 单个子任务取消失败不阻塞其余，但记录错误；持久化失败必须向上暴露 */
         this.#recordError('transition', e, { phase: 'cancel_descendant', parentId, childId: kid.taskId });
+        if (e?.code === 'STORE_CORRUPT' || e?.code === 'PERSIST_FAILED') throw e;
       }
     }
     return done;
@@ -820,14 +863,19 @@ export class TaskEngine {
       return { task: this.get(task.taskId), changed: false, ...(cascaded.length ? { cascaded } : {}) };
     }
     if (task.status === ENGINE_STATUS.WAITING_APPROVAL) {
-      if (task.approval) task.approval = { ...task.approval, status: 'cancelled', decidedAt: nowIso(), by };
-      this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: note || 'cancelled while waiting approval' });
+      const at = nowIso();
+      this.#transition(task, ENGINE_STATUS.CANCELLED, {
+        by, note: note || 'cancelled while waiting approval',
+        beforePersist: (t) => { if (t.approval) t.approval = { ...t.approval, status: 'cancelled', decidedAt: at, by }; },
+      });
       const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || 'parent cancelled' });
       return { task: this.get(task.taskId), changed: true, ...(cascaded.length ? { cascaded } : {}) };
     }
     if (task.status === ENGINE_STATUS.QUEUED) {
-      this.queue = this.queue.filter((id) => id !== task.taskId);
-      this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: note || 'cancelled while queued' });
+      this.#transition(task, ENGINE_STATUS.CANCELLED, {
+        by, note: note || 'cancelled while queued',
+        beforePersist: () => { this.queue = this.queue.filter((id) => id !== task.taskId); },
+      });
       const cascaded = this.#cancelDescendants(task.taskId, { by, note: note || 'parent cancelled' });
       return { task: this.get(task.taskId), changed: true, ...(cascaded.length ? { cascaded } : {}) };
     }
@@ -852,17 +900,14 @@ export class TaskEngine {
     if (task.startedAt && task.attempts >= 1 && allowSideEffects !== true) {
       throw new EngineError(`该任务已实际派发过（attempts=${task.attempts}），重试可能重复产生副作用；确认后传 allowSideEffects=true`, { status: 409, code: 'RETRY_SIDE_EFFECT_RISK', field: 'allowSideEffects' });
     }
-    const beforeRetry = clone(task);
-    this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: `retry after ${task.status}${allowSideEffects === true ? ' (allowSideEffects)' : ''}`, allowRetry: true, persist: false });
-    task.startedAt = null;
-    if (!this.queue.includes(task.taskId)) this.queue.push(task.taskId);
-    try {
-      this.#persist();
-    } catch (e) {
-      this.queue = this.queue.filter((id) => id !== task.taskId);
-      restoreTaskSnapshot(task, beforeRetry);
-      throw e;
-    }
+    const note = `retry after ${task.status}${allowSideEffects === true ? ' (allowSideEffects)' : ''}`;
+    this.#transition(task, ENGINE_STATUS.QUEUED, {
+      by, note, allowRetry: true,
+      beforePersist: (t) => {
+        t.startedAt = null;
+        if (!this.queue.includes(t.taskId)) this.queue.push(t.taskId);
+      },
+    });
     this.#audit({ action: 'retry', taskId: task.taskId, version: task.version, by, allowSideEffects: allowSideEffects === true, attempts: task.attempts });
     this.#schedule();
     return { task: this.get(task.taskId) };
@@ -875,12 +920,16 @@ export class TaskEngine {
       if (task.status !== ENGINE_STATUS.WAITING_APPROVAL) continue;
       const exp = Date.parse(task.approval?.expiresAt || 0);
       if (Number.isFinite(exp) && exp <= now) {
-        if (task.approval) task.approval = { ...task.approval, status: 'expired', decidedAt: nowIso(), by: 'engine' };
+        const at = nowIso();
         try {
-          this.#transition(task, ENGINE_STATUS.CANCELLED, { by: 'engine', note: 'approval timeout', error: { code: 'APPROVAL_TIMEOUT', message: '等待人工批准超时，任务已取消' } });
+          this.#transition(task, ENGINE_STATUS.CANCELLED, {
+            by: 'engine', note: 'approval timeout', error: { code: 'APPROVAL_TIMEOUT', message: '等待人工批准超时，任务已取消' },
+            beforePersist: (t) => { if (t.approval) t.approval = { ...t.approval, status: 'expired', decidedAt: at, by: 'engine' }; },
+          });
           expired.push(task.taskId);
-        } catch (e) { /* 已被并发处理或持久化失败 */
+        } catch (e) { /* 非法历史状态记录后继续；持久化失败必须向上暴露，不能伪装成功 */
           this.#recordError('transition', e, { phase: 'expire_approvals', taskId: task.taskId });
+          if (e?.code === 'STORE_CORRUPT' || e?.code === 'PERSIST_FAILED') throw e;
         }
       }
     }
@@ -902,16 +951,23 @@ export class TaskEngine {
     const binding = task.approval?.binding ?? null;
     const digest = (kind) => (binding ? createHash('sha256').update(JSON.stringify({ ...binding, kind, by: String(by ?? ''), note: String(note ?? ''), at })).digest('hex') : null);
     if (decision === 'approve' || decision === true || decision === 'approved') {
-      task.approval = { ...(task.approval || {}), status: 'approved', decidedAt: at, by, note, bindingDigest: digest('approve') };
-      this.#transition(task, ENGINE_STATUS.QUEUED, { by, note: 'approved' });
-      this.queue.push(task.taskId);
-      this.#persist();
+      this.#transition(task, ENGINE_STATUS.QUEUED, {
+        by, note: 'approved',
+        beforePersist: (t) => {
+          t.approval = { ...(t.approval || {}), status: 'approved', decidedAt: at, by, note, bindingDigest: digest('approve') };
+          if (!this.queue.includes(t.taskId)) this.queue.push(t.taskId);
+        },
+      });
       this.#schedule();
       return { task: this.get(task.taskId), approved: true };
     }
     if (decision === 'reject' || decision === false || decision === 'rejected') {
-      task.approval = { ...(task.approval || {}), status: 'rejected', decidedAt: at, by, note, bindingDigest: digest('reject') };
-      this.#transition(task, ENGINE_STATUS.CANCELLED, { by, note: 'rejected', error: { code: 'APPROVAL_REJECTED', message: note || '人工审批拒绝，任务已取消' } });
+      this.#transition(task, ENGINE_STATUS.CANCELLED, {
+        by, note: 'rejected', error: { code: 'APPROVAL_REJECTED', message: note || '人工审批拒绝，任务已取消' },
+        beforePersist: (t) => {
+          t.approval = { ...(t.approval || {}), status: 'rejected', decidedAt: at, by, note, bindingDigest: digest('reject') };
+        },
+      });
       return { task: this.get(task.taskId), approved: false };
     }
     throw new EngineError('decision 只能是 approve 或 reject', { status: 400, code: 'BAD_DECISION', field: 'decision' });
@@ -930,9 +986,15 @@ export class TaskEngine {
       if (info[k] !== undefined && info[k] !== null) patch[k] = String(info[k]).slice(0, 300);
     }
     if (!patch.channel) patch.channel = 'feishu';
+    const before = clone(task);
     task.approval.feishu = { ...(task.approval.feishu ?? {}), ...patch };
     task.updatedAt = nowIso();
-    this.#persist();
+    try {
+      this.#persist();
+    } catch (e) {
+      restoreTaskSnapshot(task, before);
+      throw e;
+    }
     this.#audit({ action: 'approval.notify', taskId: task.taskId, ...patch });
     return this.get(task.taskId);
   }
@@ -963,9 +1025,15 @@ export class TaskEngine {
       evidence[k] = { value: v, by: String(by ?? 'system').slice(0, 120), source: source ? String(source).slice(0, 120) : null, at };
     }
     meta.qualityEvidence = evidence;
+    const before = clone(task);
     task.result.meta = meta;
     task.updatedAt = at;
-    this.#persist();
+    try {
+      this.#persist();
+    } catch (e) {
+      restoreTaskSnapshot(task, before);
+      throw e;
+    }
     this.#audit({ action: 'quality.evidence', taskId: task.taskId, by: String(by ?? '').slice(0, 120), source: source ? String(source).slice(0, 120) : null, ...updates });
     return { task: this.get(task.taskId), updated: updates };
   }
