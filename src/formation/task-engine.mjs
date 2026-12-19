@@ -196,6 +196,9 @@ export class TaskEngine {
       lastPersistError: null, lastAuditError: null, lastListenerError: null,
     };
     this.loadError = null;
+    this.loadErrorCode = null;
+    this.loadErrorCorrupt = false;
+    this.corruptBackupPath = null;
     /** @type {Map<string, object>} */
     this.tasks = new Map();
     this.queue = [];
@@ -239,6 +242,9 @@ export class TaskEngine {
     } catch (e) {
       // P2-11：损坏的存储不阻塞引擎启动，但必须可观测（不静默当成空库）。
       this.loadError = String(e?.message ?? e).slice(0, 500);
+      this.loadErrorCode = e?.code ?? null;
+      this.loadErrorCorrupt = e?.corrupt === true;
+      this.corruptBackupPath = e?.backupPath ?? null;
       this.#recordError('persist', e, { phase: 'load', path: this.path });
     }
   }
@@ -308,6 +314,14 @@ export class TaskEngine {
   }
 
   #persist() {
+    if (this.loadErrorCorrupt) {
+      const blocked = new EngineError(
+        `任务存储文件已损坏，拒绝覆盖；原始文件保持不变（恢复前不能写入）：${this.loadError}`,
+        { status: 500, code: 'STORE_CORRUPT' },
+      );
+      this.#recordError('persist', blocked, { phase: 'write_blocked_corrupt', path: this.path, backupPath: this.corruptBackupPath });
+      throw blocked;
+    }
     try {
       writeJsonAtomic(
         this.path,
@@ -317,6 +331,15 @@ export class TaskEngine {
     } catch (e) {
       this.#recordError('persist', e, { phase: 'write', path: this.path });
       if (e instanceof EngineError) throw e;
+      if (e?.code === 'JSON_CORRUPT_LOCKED') {
+        this.loadError = String(e.message ?? e).slice(0, 500);
+        this.loadErrorCode = e.code;
+        this.loadErrorCorrupt = true;
+        this.corruptBackupPath = e.backupPath ?? this.corruptBackupPath ?? null;
+        throw new EngineError(`任务存储文件已损坏，拒绝覆盖；原始文件保持不变：${e.message}`, {
+          status: 500, code: 'STORE_CORRUPT',
+        });
+      }
       throw new EngineError(`任务状态持久化失败：${e?.message ?? e}`, { status: 500, code: 'PERSIST_FAILED' });
     }
   }
@@ -957,7 +980,7 @@ export class TaskEngine {
       if (t.status === ENGINE_STATUS.QUEUED) m.queued += 1;
       if (t.status === ENGINE_STATUS.WAITING_APPROVAL) m.waitingApproval += 1;
     }
-    return { concurrency: this.concurrency, running: this.running.size, queueLength: this.queue.length, members: Object.values(members), limits: { maxHelpDepth: this.maxHelpDepth, maxHelpCount: this.maxHelpCount }, health: { ...this.health, loadError: this.loadError ?? null } };
+    return { concurrency: this.concurrency, running: this.running.size, queueLength: this.queue.length, members: Object.values(members), limits: { maxHelpDepth: this.maxHelpDepth, maxHelpCount: this.maxHelpCount }, health: { ...this.health, loadError: this.loadError ?? null, loadErrorCode: this.loadErrorCode ?? null, loadErrorCorrupt: this.loadErrorCorrupt, corruptBackupPath: this.corruptBackupPath ?? null } };
   }
 
   /** 取结果：摘要 + 分页正文（智谱 P1-5：不让大结果撑爆队长上下文） */

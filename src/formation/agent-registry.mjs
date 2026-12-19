@@ -38,11 +38,12 @@ const KIND_META = {
 };
 
 export class RegistryError extends Error {
-  constructor(message, { status = 400, field = null } = {}) {
+  constructor(message, { status = 400, field = null, code = null } = {}) {
     super(message);
     this.name = 'RegistryError';
     this.status = status;
     this.field = field;
+    this.code = code;
   }
 }
 
@@ -60,6 +61,10 @@ export class AgentProfileStore {
   constructor(path) {
     this.path = path;
     this.data = { version: 1, profiles: {} };
+    this.loadError = null;
+    this.loadErrorCode = null;
+    this.loadErrorCorrupt = false;
+    this.corruptBackupPath = null;
     this.#load();
   }
 
@@ -68,9 +73,12 @@ export class AgentProfileStore {
       const raw = readJsonFile(this.path, { schema: isProfileStoreShape });
       if (!raw) return;
       this.data = { version: 1, profiles: raw.profiles };
-    } catch {
-      // 文件损坏不覆盖：下次保存在此基础上重建，原坏文件由调用方自觉备份
-      this.data = { version: 1, profiles: {} };
+    } catch (e) {
+      // 加载失败不崩溃，但必须保留错误状态；后续 set() 会明确拒绝，禁止静默覆盖原文件。
+      this.loadError = String(e?.message ?? e).slice(0, 500);
+      this.loadErrorCode = e?.code ?? null;
+      this.loadErrorCorrupt = e?.corrupt === true;
+      this.corruptBackupPath = e?.backupPath ?? null;
     }
   }
 
@@ -84,6 +92,12 @@ export class AgentProfileStore {
 
   /** 写一个成员的 profile（只接受白名单字段，空字符串=清除该字段） */
   set(id, patch = {}) {
+    if (this.loadError) {
+      throw new RegistryError(`成员档案存储加载失败，拒绝保存（原始文件保持不变）：${this.loadError}`, {
+        status: 500, field: 'profiles',
+        code: this.loadErrorCorrupt ? 'PROFILE_STORE_CORRUPT' : 'PROFILE_STORE_LOAD_FAILED',
+      });
+    }
     if (!id || typeof id !== 'string') throw new RegistryError('缺少成员 id', { field: 'id' });
     const next = { ...(this.data.profiles[id] ?? {}) };
     for (const key of PROFILE_FIELDS) {
@@ -102,13 +116,27 @@ export class AgentProfileStore {
       }
     }
     next.updatedAt = new Date().toISOString();
-    this.data.profiles[id] = next;
-    this.#persist();
+    const nextData = { version: 1, profiles: { ...this.data.profiles, [id]: next } };
+    try {
+      this.#persist(nextData);
+    } catch (e) {
+      if (e?.code === 'JSON_CORRUPT_LOCKED') {
+        this.loadError = String(e.message ?? e).slice(0, 500);
+        this.loadErrorCode = e.code;
+        this.loadErrorCorrupt = true;
+        this.corruptBackupPath = e.backupPath ?? this.corruptBackupPath ?? null;
+        throw new RegistryError(`成员档案存储已损坏，拒绝保存（原始文件保持不变）：${e.message}`, {
+          status: 500, field: 'profiles', code: 'PROFILE_STORE_CORRUPT',
+        });
+      }
+      throw e;
+    }
+    this.data = nextData;
     return next;
   }
 
-  #persist() {
-    writeJsonAtomic(this.path, this.data, { schema: isProfileStoreShape });
+  #persist(data = this.data) {
+    writeJsonAtomic(this.path, data, { schema: isProfileStoreShape });
   }
 }
 

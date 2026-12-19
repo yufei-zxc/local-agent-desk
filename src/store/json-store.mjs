@@ -8,7 +8,7 @@
  *  - 所有错误只携带路径与原因，不吞掉调用方对损坏/失败的可观测处理。
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export class JsonStoreError extends Error {
   constructor(message, { code = 'JSON_STORE_ERROR', path = null, cause = null } = {}) {
@@ -21,6 +21,50 @@ export class JsonStoreError extends Error {
 }
 
 let tmpSeq = 0;
+/** 进程内损坏保护状态：按绝对路径索引，直到目标恢复为合法 JSON 或被明确移走。 */
+const corruptJsonFiles = new Map();
+const corruptKey = (file) => resolve(file);
+
+function isCorruptionError(error) {
+  return error instanceof JsonStoreError
+    && (error.code === 'JSON_PARSE_FAILED' || error.code === 'JSON_SCHEMA_FAILED');
+}
+
+function recordJsonCorruption(file, error) {
+  const key = corruptKey(file);
+  const prev = corruptJsonFiles.get(key);
+  let backupPath = prev?.backupPath ?? null;
+  let backupError = prev?.backupError ?? null;
+  if (!prev) {
+    try {
+      backupPath = backupJsonFile(file, { label: 'corrupt' });
+    } catch (e) {
+      backupError = String(e?.message ?? e).slice(0, 300);
+    }
+  }
+  const record = {
+    path: file,
+    code: error?.code ?? 'JSON_CORRUPT',
+    message: String(error?.message ?? error ?? 'JSON 文件损坏').slice(0, 500),
+    detectedAt: prev?.detectedAt ?? new Date().toISOString(),
+    backupPath,
+    backupError,
+  };
+  corruptJsonFiles.set(key, record);
+  if (error && typeof error === 'object') {
+    error.corrupt = true;
+    error.backupPath = backupPath;
+    if (backupError) error.backupError = backupError;
+  }
+  return record;
+}
+
+/** 查询指定文件当前是否处于损坏保护状态；返回副本，不暴露内部可变对象。 */
+export function getJsonCorruption(file) {
+  if (!file || typeof file !== 'string') return null;
+  const record = corruptJsonFiles.get(corruptKey(file));
+  return record ? { ...record } : null;
+}
 
 function assertPath(file) {
   if (!file || typeof file !== 'string') {
@@ -60,7 +104,11 @@ export function validateJsonSchema(data, schema, { path = null } = {}) {
  */
 export function readJsonFile(file, { schema = null, defaultValue = null } = {}) {
   assertPath(file);
-  if (!existsSync(file)) return defaultValue;
+  const key = corruptKey(file);
+  if (!existsSync(file)) {
+    corruptJsonFiles.delete(key);
+    return defaultValue;
+  }
   let text;
   try {
     text = readFileSync(file, 'utf8');
@@ -73,11 +121,19 @@ export function readJsonFile(file, { schema = null, defaultValue = null } = {}) 
   try {
     data = JSON.parse(text);
   } catch (e) {
-    throw new JsonStoreError(`JSON 解析失败：${e?.message ?? e}`, {
+    const err = new JsonStoreError(`JSON 解析失败：${e?.message ?? e}`, {
       code: 'JSON_PARSE_FAILED', path: file, cause: e,
     });
+    recordJsonCorruption(file, err);
+    throw err;
   }
-  validateJsonSchema(data, schema, { path: file });
+  try {
+    validateJsonSchema(data, schema, { path: file });
+  } catch (e) {
+    recordJsonCorruption(file, e);
+    throw e;
+  }
+  corruptJsonFiles.delete(key);
   return data;
 }
 
@@ -87,6 +143,23 @@ export function readJsonFile(file, { schema = null, defaultValue = null } = {}) 
  */
 export function writeJsonAtomic(file, data, { schema = null, spacing = 2 } = {}) {
   assertPath(file);
+  const key = corruptKey(file);
+  if (existsSync(file)) {
+    try {
+      // 写入前先确认已存在目标是合法 JSON；损坏文件拒绝覆盖，正常文件可按原行为更新。
+      readJsonFile(file, { schema });
+    } catch (e) {
+      if (isCorruptionError(e)) {
+        throw new JsonStoreError(
+          `目标 JSON 文件已损坏，拒绝覆盖（原始文件保持不变${e.backupPath ? `；损坏副本：${e.backupPath}` : ''}）：${e?.message ?? e}`,
+          { code: 'JSON_CORRUPT_LOCKED', path: file, cause: e },
+        );
+      }
+      // 非损坏类读取错误（例如目标是目录）继续走原写入流程，保持既有错误码兼容。
+    }
+  } else {
+    corruptJsonFiles.delete(key);
+  }
   validateJsonSchema(data, schema, { path: file });
   let text;
   try {
@@ -113,6 +186,7 @@ export function writeJsonAtomic(file, data, { schema = null, spacing = 2 } = {})
       code: 'JSON_WRITE_FAILED', path: file, cause: e,
     });
   }
+  corruptJsonFiles.delete(key);
   return file;
 }
 

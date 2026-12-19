@@ -1234,7 +1234,7 @@ export function createPanelServer(opts) {
       : null;
     const agents = buildAgentRegistry({ driverSpecs, probes, profileStore, runtime, lastConnectedAt });
     agentRosterCache = { agents, at: now };
-    return { agents, probedAt: now, profilesPath: profileStore.path };
+    return { agents, probedAt: now, profilesPath: profileStore.path, profileLoadError: profileStore.loadError ?? null, profileLoadErrorCode: profileStore.loadErrorCode ?? null, profileCorruptBackupPath: profileStore.corruptBackupPath ?? null };
   }
 
   /** 阶段 2 校验/快照共用上下文：当前职位表 + 现探活的成员表（校验时离线成员会出现在 warnings） */
