@@ -7,6 +7,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { driverLabel } from '../shared/driverMeta.mjs';
 
 /** 成员显示名。配置里没有的 driver 原样显示 id，不猜中文名。 */
 const DRIVER_LABELS = {
@@ -36,7 +37,7 @@ const TERMINAL = {
  * 会话目录名以时间戳开头（20261207113156924-...），字典序即时间序，
  * 所以直接切尾部，不 stat 每个目录——156 个目录全 stat 会拖慢这个接口。
  */
-export function readFleet(sessionsRoot, { limit = 80 } = {}) {
+export function readFleet(sessionsRoot, { limit = 80, labelOf = null } = {}) {
   const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 300) : 80;
   let names = [];
   try {
@@ -151,7 +152,7 @@ export function readFleet(sessionsRoot, { limit = 80 } = {}) {
     if (!laneMap.has(key)) {
       laneMap.set(key, {
         driverId: key,
-        name: DRIVER_LABELS[key] ?? key,
+        name: (typeof labelOf === 'function' ? labelOf(key) : null) ?? driverLabel(key),
         tasks: [],
         done: 0,
         failed: 0,

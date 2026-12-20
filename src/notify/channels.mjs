@@ -13,6 +13,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { defaultRegistry } from '../core/pluginRegistry.mjs';
 
 /** 企业微信 markdown 上限 4096 字节，留点余量给标题和链接。 */
 const MAX_MARKDOWN_BYTES = 3800;
@@ -31,6 +32,7 @@ export class Notifier {
     this.channels = opts.channels?.length ? opts.channels : [{ type: 'json' }];
     this.outboxPath = opts.outboxPath;
     this.panelUrl = opts.panelUrl ?? null;
+    this.registry = opts.registry ?? defaultRegistry;
     this.sent = [];
   }
 
@@ -80,133 +82,162 @@ export class Notifier {
   }
 
   async #dispatch(channel, envelope) {
-    switch (channel.type) {
-      case 'console':
-        console.log(`\n[通知:${envelope.kind}] ${envelope.title}\n${envelope.text}\n`);
-        return { channel: 'console', ok: true };
-
-      case 'json': {
-        const target = channel.path ?? this.outboxPath;
-        if (!target) return { channel: 'json', ok: false, error: '未指定 outbox 路径' };
-        mkdirSync(dirname(target), { recursive: true });
-        appendFileSync(target, JSON.stringify(envelope) + '\n', 'utf8');
-        return { channel: 'json', ok: true, path: target };
-      }
-
-      case 'wecom':
-        return this.#sendWecom(channel, envelope);
-
-      case 'wecom-cli':
-        return this.#sendWecomCli(channel, envelope);
-
-      default:
-        return { channel: channel.type, ok: false, error: `未知通道 ${channel.type}` };
-    }
-  }
-
-  /** 企业微信智能机器人通道：调用本机 wecom-cli 的 message aibot send 发 markdown（P1-1/P1-5 替代飞书）。 */
-  #sendWecomCli(channel, envelope) {
-    const cliPath = channel.cliPath || process.env.WECOM_CLI_EXE || '';
-    const chatId = channel.chatId || process.env.WECOM_CHAT_ID || '';
-    if (!cliPath || !chatId) {
-      return Promise.resolve({ channel: 'wecom-cli', ok: false, skipped: true, error: '未配置 wecom-cli 的 cliPath/chatId' });
-    }
-    const link = this.#linkFor(envelope.meta);
-    const lines = [`**${envelope.title}**`, envelope.text];
-    if (envelope.kind === 'approval') lines.push('', '> 不可逆动作已挂起，需人工批准后才执行');
-    if (link) lines.push('', `[打开协作面板](${link})`);
-    const content = truncateBytes(lines.join('\n'), 18000);
-    const payload = JSON.stringify({ chat_id: chatId, msg_type: 'markdown', markdown: { content } });
-    const configDir = channel.configDir || process.env.WECOM_CLI_CONFIG_DIR || '';
-    const timeoutMs = Math.max(1000, Number(channel.timeoutMs) || DEFAULT_TIMEOUT_MS);
-    // 只传最小必要环境变量给 wecom-cli；PATH 用干净的系统路径（宿主注入的 PATH 可能被沙箱 shim 改写导致 CLI 退出码 5）
-    const winRoot = process.env.SYSTEMROOT || process.env.SystemRoot || 'C:\\Windows';
-    const childEnv = {
-      PATH: [join(winRoot, 'System32'), winRoot, join(winRoot, 'System32', 'Wbem')].join(';'),
-      SYSTEMROOT: winRoot,
-      USERPROFILE: process.env.USERPROFILE || 'C:\\Users\\Default',
-      TEMP: process.env.TEMP || process.env.TMP || 'C:\\Windows\\Temp',
-      TMP: process.env.TMP || process.env.TEMP || 'C:\\Windows\\Temp',
+    const ctx = {
+      outboxPath: this.outboxPath,
+      panelUrl: this.panelUrl,
+      link: this.#linkFor(envelope.meta),
     };
-    if (configDir) childEnv.WECOM_CLI_CONFIG_DIR = configDir;
-    return new Promise((resolve) => {
-      execFile(cliPath, ['message', 'aibot', 'send', '--json', payload], {
-        timeout: timeoutMs,
-        windowsHide: true,
-        maxBuffer: 2 * 1024 * 1024,
-        encoding: 'utf8',
-        env: childEnv,
-      }, (error, stdout, stderr) => {
-        if (error) {
-          const detail = String(stderr || '').trim() || String(stdout || '').trim() || String(error.message || '');
-          resolve({ channel: 'wecom-cli', ok: false, error: `wecom-cli 调用失败(${error.code ?? 'exit'},cwd=${process.cwd()},len=${payload.length}): ${detail.slice(0, 260)}`, code: error.code ?? null });
-          return;
-        }
-        const text = String(stdout ?? '').trim();
-        try {
-          const j = JSON.parse(text);
-          if (j?.success === true) { resolve({ channel: 'wecom-cli', ok: true }); return; }
-          resolve({ channel: 'wecom-cli', ok: false, error: j?.errmsg || j?.error || 'wecom-cli 返回 success!=true', errcode: j?.errcode });
-        } catch {
-          resolve({ channel: 'wecom-cli', ok: false, error: `wecom-cli 输出不是 JSON：${text.slice(0, 200)}` });
-        }
-      });
-    });
-  }
-
-  async #sendWecom(channel, envelope) {
-    const url = channel.webhook ?? process.env.WECOM_WEBHOOK_URL;
-    if (!url) {
-      // 不抛错：没配置就是不启用，不该让主流程失败
-      return { channel: 'wecom', ok: false, skipped: true, error: '未配置 webhook（WECOM_WEBHOOK_URL 或 channels[].webhook）' };
+    const plugin = this.registry?.getNotifier?.(channel.type);
+    if (plugin) {
+      return plugin.send(envelope, channel, ctx);
     }
-
-    const link = this.#linkFor(envelope.meta);
-    const lines = [`**${envelope.title}**`, envelope.text];
-    if (envelope.kind === 'approval') {
-      lines.push('', '> 不可逆动作已挂起，需人工批准后才执行');
+    const builtin = BUILTIN_NOTIFIER_MAP[channel.type];
+    if (builtin) {
+      return builtin.send(envelope, channel, ctx);
     }
-    if (link) lines.push('', `[打开协作面板](${link})`);
-    const content = truncateBytes(lines.join('\n'), MAX_MARKDOWN_BYTES);
-
-    const markdown = { content };
-    // @ 只对「需要人动手」的消息生效，完成类通知不打扰
-    const mention = channel.mention ?? (envelope.kind === 'approval' ? (channel.mentionOnApproval ?? []) : []);
-    const list = normalizeMentions(mention);
-    if (list.length) {
-      if (list.includes('@all')) markdown.mentioned_list = ['@all'];
-      else markdown.mentioned_list = list;
-    }
-    if (channel.mentionMobile?.length) markdown.mentioned_mobile_list = channel.mentionMobile;
-
-    const timeoutMs = channel.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    let res;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ msgtype: 'markdown', markdown }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (error) {
-      const reason = error.name === 'TimeoutError' ? `超时（${timeoutMs}ms）` : error.message;
-      return { channel: 'wecom', ok: false, error: reason };
-    }
-
-    const data = await res.json().catch(() => ({}));
-    const errcode = data.errcode ?? 0;
-    if (!res.ok || errcode !== 0) {
-      // 45009 = 接口调用超过限制，是最常见的失败；把原因原样带出去，方便判断要不要重试
-      return {
-        channel: 'wecom',
-        ok: false,
-        error: `HTTP ${res.status} errcode ${errcode}${data.errmsg ? ` ${data.errmsg}` : ''}`,
-        errcode,
-      };
-    }
-    return { channel: 'wecom', ok: true, mentioned: markdown.mentioned_list ?? [] };
+    return { channel: channel.type, ok: false, error: `未知通道 ${channel.type}` };
   }
 }
+
+async function sendConsole(envelope) {
+  console.log(`\n[通知:${envelope.kind}] ${envelope.title}\n${envelope.text}\n`);
+  return { channel: 'console', ok: true };
+}
+
+async function sendJson(envelope, channel, ctx) {
+  const target = channel.path ?? ctx?.outboxPath;
+  if (!target) return { channel: 'json', ok: false, error: '未指定 outbox 路径' };
+  mkdirSync(dirname(target), { recursive: true });
+  appendFileSync(target, JSON.stringify(envelope) + '\n', 'utf8');
+  return { channel: 'json', ok: true, path: target };
+}
+
+/** 企业微信智能机器人通道：调用本机 wecom-cli 的 message aibot send 发 markdown（P1-1/P1-5 替代飞书）。 */
+function sendWecomCli(envelope, channel, ctx) {
+  const cliPath = channel.cliPath || process.env.WECOM_CLI_EXE || '';
+  const chatId = channel.chatId || process.env.WECOM_CHAT_ID || '';
+  if (!cliPath || !chatId) {
+    return Promise.resolve({ channel: 'wecom-cli', ok: false, skipped: true, error: '未配置 wecom-cli 的 cliPath/chatId' });
+  }
+  const link = ctx?.link ?? null;
+  const lines = [`**${envelope.title}**`, envelope.text];
+  if (envelope.kind === 'approval') lines.push('', '> 不可逆动作已挂起，需人工批准后才执行');
+  if (link) lines.push('', `[打开协作面板](${link})`);
+  const content = truncateBytes(lines.join('\n'), 18000);
+  const payload = JSON.stringify({ chat_id: chatId, msg_type: 'markdown', markdown: { content } });
+  const configDir = channel.configDir || process.env.WECOM_CLI_CONFIG_DIR || '';
+  const timeoutMs = Math.max(1000, Number(channel.timeoutMs) || DEFAULT_TIMEOUT_MS);
+  // 只传最小必要环境变量给 wecom-cli；PATH 用干净的系统路径（宿主注入的 PATH 可能被沙箱 shim 改写导致 CLI 退出码 5）
+  const winRoot = process.env.SYSTEMROOT || process.env.SystemRoot || 'C:\\Windows';
+  const childEnv = {
+    PATH: [join(winRoot, 'System32'), winRoot, join(winRoot, 'System32', 'Wbem')].join(';'),
+    SYSTEMROOT: winRoot,
+    USERPROFILE: process.env.USERPROFILE || 'C:\\Users\\Default',
+    TEMP: process.env.TEMP || process.env.TMP || 'C:\\Windows\\Temp',
+    TMP: process.env.TMP || process.env.TEMP || 'C:\\Windows\\Temp',
+  };
+  if (configDir) childEnv.WECOM_CLI_CONFIG_DIR = configDir;
+  return new Promise((resolve) => {
+    execFile(cliPath, ['message', 'aibot', 'send', '--json', payload], {
+      timeout: timeoutMs,
+      windowsHide: true,
+      maxBuffer: 2 * 1024 * 1024,
+      encoding: 'utf8',
+      env: childEnv,
+    }, (error, stdout, stderr) => {
+      if (error) {
+        const detail = String(stderr || '').trim() || String(stdout || '').trim() || String(error.message || '');
+        resolve({ channel: 'wecom-cli', ok: false, error: `wecom-cli 调用失败(${error.code ?? 'exit'},cwd=${process.cwd()},len=${payload.length}): ${detail.slice(0, 260)}`, code: error.code ?? null });
+        return;
+      }
+      const text = String(stdout ?? '').trim();
+      try {
+        const j = JSON.parse(text);
+        if (j?.success === true) { resolve({ channel: 'wecom-cli', ok: true }); return; }
+        resolve({ channel: 'wecom-cli', ok: false, error: j?.errmsg || j?.error || 'wecom-cli 返回 success!=true', errcode: j?.errcode });
+      } catch {
+        resolve({ channel: 'wecom-cli', ok: false, error: `wecom-cli 输出不是 JSON：${text.slice(0, 200)}` });
+      }
+    });
+  });
+}
+
+async function sendWecom(envelope, channel, ctx) {
+  const url = channel.webhook ?? process.env.WECOM_WEBHOOK_URL;
+  if (!url) {
+    // 不抛错：没配置就是不启用，不该让主流程失败
+    return { channel: 'wecom', ok: false, skipped: true, error: '未配置 webhook（WECOM_WEBHOOK_URL 或 channels[].webhook）' };
+  }
+
+  const link = ctx?.link ?? null;
+  const lines = [`**${envelope.title}**`, envelope.text];
+  if (envelope.kind === 'approval') {
+    lines.push('', '> 不可逆动作已挂起，需人工批准后才执行');
+  }
+  if (link) lines.push('', `[打开协作面板](${link})`);
+  const content = truncateBytes(lines.join('\n'), MAX_MARKDOWN_BYTES);
+
+  const markdown = { content };
+  // @ 只对「需要人动手」的消息生效，完成类通知不打扰
+  const mention = channel.mention ?? (envelope.kind === 'approval' ? (channel.mentionOnApproval ?? []) : []);
+  const list = normalizeMentions(mention);
+  if (list.length) {
+    if (list.includes('@all')) markdown.mentioned_list = ['@all'];
+    else markdown.mentioned_list = list;
+  }
+  if (channel.mentionMobile?.length) markdown.mentioned_mobile_list = channel.mentionMobile;
+
+  const timeoutMs = channel.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ msgtype: 'markdown', markdown }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    const reason = error.name === 'TimeoutError' ? `超时（${timeoutMs}ms）` : error.message;
+    return { channel: 'wecom', ok: false, error: reason };
+  }
+
+  const data = await res.json().catch(() => ({}));
+  const errcode = data.errcode ?? 0;
+  if (!res.ok || errcode !== 0) {
+    // 45009 = 接口调用超过限制，是最常见的失败；把原因原样带出去，方便判断要不要重试
+    return {
+      channel: 'wecom',
+      ok: false,
+      error: `HTTP ${res.status} errcode ${errcode}${data.errmsg ? ` ${data.errmsg}` : ''}`,
+      errcode,
+    };
+  }
+  return { channel: 'wecom', ok: true, mentioned: markdown.mentioned_list ?? [] };
+}
+
+const BUILTIN_NOTIFIERS = [
+  { type: 'console', send: sendConsole, manifest: { builtin: true, protocol: 'stdio' } },
+  { type: 'json', send: sendJson, manifest: { builtin: true, protocol: 'jsonl-file' } },
+  { type: 'wecom', send: sendWecom, manifest: { builtin: true, protocol: 'webhook' } },
+  { type: 'wecom-cli', send: sendWecomCli, manifest: { builtin: true, protocol: 'cli' } },
+];
+
+const BUILTIN_NOTIFIER_MAP = Object.fromEntries(BUILTIN_NOTIFIERS.map((p) => [p.type, p]));
+
+/** 将全部内置通知通道（含现网 wecom-cli）注册到指定 PluginRegistry。 */
+export function registerBuiltinNotifiers(registry = defaultRegistry) {
+  for (const plugin of BUILTIN_NOTIFIERS) {
+    if (!registry.getNotifier(plugin.type)) registry.registerNotifier(plugin);
+  }
+  return registry;
+}
+
+/** 注册外部 NotifyPlugin（如飞书 / Slack / 自定义 Webhook）。 */
+export function registerNotifierPlugin(plugin, registry = defaultRegistry) {
+  return registry.registerNotifier(plugin);
+}
+
+registerBuiltinNotifiers(defaultRegistry);
 
 /** 统一 @ 写法：支持字符串 / 数组 / {id} 对象，过滤空值。 */
 export function normalizeMentions(raw) {

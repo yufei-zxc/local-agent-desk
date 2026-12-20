@@ -10,6 +10,7 @@ import { roundtable } from './rulesets/roundtable.mjs';
 import { direct } from './rulesets/direct.mjs';
 import { quick } from './rulesets/quick.mjs';
 import { werewolf } from './rulesets/werewolf.mjs';
+import { defaultRegistry } from '../core/pluginRegistry.mjs';
 
 /**
  * 字段类型只有两种：int（数字输入）与 seat（选人，渲染成下拉）。
@@ -79,11 +80,35 @@ export const ROOM_FORMATS = [
   },
 ];
 
-export function getRoomFormat(id) {
+const BUILTIN_RULESET_MAP = { roundtable, direct, quick, werewolf };
+
+/** 将内置会议规则集注册到 Core PluginRegistry（RulesetPlugin 插槽）。 */
+export function registerBuiltinRulesets(registry = defaultRegistry) {
+  for (const meta of ROOM_FORMATS) {
+    const rs = BUILTIN_RULESET_MAP[meta.id];
+    if (rs && !registry.getRuleset(meta.id)) {
+      registry.registerRuleset({ id: meta.id, ruleset: rs, formatMeta: meta });
+    }
+  }
+  return registry;
+}
+
+registerBuiltinRulesets(defaultRegistry);
+
+export function getRoomFormat(id, registry = defaultRegistry) {
+  const fromPlugin = registry?.getRuleset?.(id)?.formatMeta;
+  if (fromPlugin) return fromPlugin;
   return ROOM_FORMATS.find((f) => f.id === id) ?? null;
 }
 
+export function getRulesetById(id, registry = defaultRegistry) {
+  const fromPlugin = registry?.getRuleset?.(id)?.ruleset;
+  if (fromPlugin) return fromPlugin;
+  return BUILTIN_RULESET_MAP[id] ?? null;
+}
+
 /** 面板能直接建房的形式（狼人杀不在内：要 6 个独立席位与夜间私密动作）。 */
-export function creatableFormats() {
-  return ROOM_FORMATS.filter((f) => f.panelCreate);
+export function creatableFormats(registry = defaultRegistry) {
+  const all = registry?.listRoomFormats?.();
+  return (all?.length ? all : ROOM_FORMATS).filter((f) => f.panelCreate);
 }

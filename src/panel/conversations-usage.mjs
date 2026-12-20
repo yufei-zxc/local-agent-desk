@@ -8,6 +8,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { driverLabel } from '../shared/driverMeta.mjs';
 
 const DRIVER_LABELS = {
   doubao: '豆包',
@@ -36,7 +37,7 @@ function artifactBytes(checks) {
   return 0;
 }
 
-export function readConversationUsage(sessionsRoot, { limit = 300 } = {}) {
+export function readConversationUsage(sessionsRoot, { limit = 300, labelOf = null } = {}) {
   const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 2000) : 300;
   let names = [];
   try {
@@ -98,7 +99,7 @@ export function readConversationUsage(sessionsRoot, { limit = 300 } = {}) {
   const conversations = [...map.values()]
     .map((row) => ({
       ...row,
-      name: DRIVER_LABELS[row.driverId] ?? row.driverId ?? '未知成员',
+      name: (typeof labelOf === 'function' ? labelOf(row.driverId) : null) ?? driverLabel(row.driverId),
       // 判定提示：到线就该换新对话了，具体换不换由人定
       level: row.tasks >= 20 || row.bytes >= 600000 ? 'full' : (row.tasks >= 12 || row.bytes >= 300000 ? 'warm' : 'ok'),
     }))

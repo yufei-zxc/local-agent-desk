@@ -33,6 +33,9 @@ import { CircuitBreaker } from './circuitBreaker.mjs';
 import { ApprovalStore, ApprovalError, APPROVAL_STATUS } from './approvals.mjs';
 import { TaskScheduler, poolOfDriver, isFailedStatus } from './Scheduler.mjs';
 import { ConversationRegistry, ConversationError } from './conversations.mjs';
+import { EventBus } from '../core/eventBus.mjs';
+import { defaultRegistry } from '../core/pluginRegistry.mjs';
+import { AgentDirectory } from '../core/agentCard.mjs';
 
 export class CollabController {
   /**
@@ -54,7 +57,13 @@ export class CollabController {
     this.drivers = opts.drivers ?? [];
     this.sessionsRoot = opts.sessionsRoot;
     this.notifier = opts.notifier ?? new Notifier({ channels: [{ type: 'console' }] });
-    this.onEvent = opts.onEvent ?? (() => {});
+    this.registry = opts.registry ?? defaultRegistry;
+    this.events = opts.events ?? new EventBus();
+    this.#primaryEventListener = typeof opts.onEvent === 'function' ? opts.onEvent : (() => {});
+    this.agentDirectory = opts.agentDirectory ?? new AgentDirectory({
+      drivers: this.drivers,
+      cardsDir: opts.cardsDir ?? null,
+    });
     // 会话注册表：账号 epoch 与会话墓碑。落在会话根下，不进 config。
     this.conversations = opts.conversations ?? ConversationRegistry.under(this.sessionsRoot);
     // maxConcurrent 默认 1：同一成员同时只接一单。顺序执行时不会卡住（执行完即释放），
@@ -72,6 +81,35 @@ export class CollabController {
       cooldownMs: this.routePolicy.circuitCooldownMs ?? opts.circuitCooldownMs,
     });
     mkdirSync(this.sessionsRoot, { recursive: true });
+  }
+
+  #primaryEventListener;
+
+  /** 向后兼容的 onEvent 出口：读取返回统一发射函数，写入只替换主监听位、不冲掉 EventBus 订阅。 */
+  get onEvent() {
+    return (evt) => this.#emitEvent(evt);
+  }
+
+  set onEvent(fn) {
+    this.#primaryEventListener = typeof fn === 'function' ? fn : (() => {});
+  }
+
+  #emitEvent(evt) {
+    try { this.#primaryEventListener(evt); } catch { /* 保持与 EventBus 一致的隔离边界 */ }
+    this.events.emit(evt);
+  }
+
+  /** 只读列出所有成员身份工牌（声明面，不含执行权限）。 */
+  listAgentCards() {
+    return this.agentDirectory.list();
+  }
+
+  /** 只读返回工牌与运行态（探活+熔断）的融合视图。 */
+  describeAgents() {
+    return this.agentDirectory.listWithRuntime({
+      healthOf: (id) => this.#healthFor(id),
+      circuitOf: (id) => this.circuit.describe(id),
+    });
   }
 
   // ---------------------------------------------------------------- 会话注册表
@@ -774,17 +812,18 @@ export class CollabController {
     for (const driver of this.drivers) {
       // 熔断状态与探活分开报：探活 ok 只代表「连得上」，不代表「有额度能干活」。
       const circuit = this.circuit.describe(driver.id);
+      const card = this.agentDirectory.get(driver.id);
       try {
         const h = await driver.health();
         this.#healthCache.set(driver.id, h);
         // creditProbe 是「额度能不能只读探到」的能力声明，不是探活结果：
         //   none          → 不看额度（模拟成员 / 本地进程）
         //   ui-menu-only  → 只有打开头像菜单才看得到，只读探测拿不到 → 面板必须显示「额度未核」
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', ...h, circuit });
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', card, ...h, circuit });
       } catch (error) {
         const h = { ok: false, detail: error.message };
         this.#healthCache.set(driver.id, h);
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', ...h, circuit });
+        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', card, ...h, circuit });
       }
     }
     return out;

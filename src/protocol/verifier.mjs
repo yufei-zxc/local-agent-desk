@@ -5,12 +5,14 @@
  * 每条检查独立记录，失败时能直接看出是「没产出」「产出太短」还是「内容不符」。
  */
 import { statSync, readFileSync, existsSync } from 'node:fs';
+import { defaultRegistry } from '../core/pluginRegistry.mjs';
 
 /**
  * @param {object} task normalizeTask 的产物
+ * @param {{registry?: import('../core/pluginRegistry.mjs').PluginRegistry}} [opts]
  * @returns {{ok: boolean, checks: Array<{name: string, ok: boolean, detail: string}>}}
  */
-export function verify(task) {
+export function verify(task, opts = {}) {
   const checks = [];
   const push = (name, ok, detail) => checks.push({ name, ok, detail });
   const acc = task.acceptance ?? {};
@@ -77,6 +79,27 @@ export function verify(task) {
       }
     } catch (error) {
       push('JSON 可解析', false, error.message);
+    }
+  }
+
+  // 可选 VerifierPlugin 插槽扩展：仅在任务 acceptance.verifiers 显式声明时执行，故障隔离
+  const registry = opts.registry ?? defaultRegistry;
+  const pluginIds = Array.isArray(acc.verifiers) ? acc.verifiers : [];
+  for (const vid of pluginIds) {
+    const plugin = registry?.getVerifier?.(String(vid));
+    if (!plugin) {
+      push(`扩展校验器 ${vid}`, false, `未注册的校验器插件：${vid}`);
+      continue;
+    }
+    try {
+      const extra = plugin.verify(task, { text, path, baseChecks: checks.slice() });
+      for (const item of (Array.isArray(extra) ? extra : [])) {
+        if (item && typeof item.name === 'string') {
+          push(item.name, Boolean(item.ok), String(item.detail ?? ''));
+        }
+      }
+    } catch (error) {
+      push(`扩展校验器 ${vid}`, false, `插件异常：${error?.message ?? String(error)}`);
     }
   }
 

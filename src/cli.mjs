@@ -87,6 +87,7 @@ function buildController(config, { verbose = true } = {}) {
   const controller = new CollabController({
     drivers,
     sessionsRoot: config.sessionsRoot,
+    cardsDir: config.configDir ? join(config.configDir, 'agents') : null,
     notifier,
     routePolicy: config.routePolicy,
     // 调度开关：不配就是串行（与旧行为一致）

@@ -732,7 +732,17 @@ export function forwardEvent(evt, { controller, jobs, hub, lock, log }) {
     hub.broadcast('session.updated', { sessionId: String(evt.dir).split(/[\\/]/).pop() });
     return;
   }
-  const sessioned = ['task.verified', 'task.pending', 'task.rejected', 'task.failed', 'approval.decided'];
+  if (evt.type === 'driver.circuit-tripped') {
+    hub.broadcast('drivers.changed', {
+      driverId: evt.driverId ?? null,
+      action: 'trip',
+      reason: evt.reason ?? null,
+      expiresAt: evt.expiresAt ?? null,
+      sessionId: evt.sessionId ?? null,
+    });
+    return;
+  }
+  const sessioned = ['task.verified', 'task.pending', 'task.rejected', 'task.failed', 'task.blocked', 'task.skipped', 'approval.decided'];
   if (sessioned.includes(evt.type)) {
     // 事件自带 sessionId 时优先用它：taskIndex 以 taskId 为键，跨会话重名会错投，
     // 且 finish 有意不清索引，会话结束后的迟到事件也会投错（复审 Q7-B / 收敛复审 R4）。

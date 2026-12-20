@@ -2342,6 +2342,563 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
     #stage:not(:has(.session.active)) #agent-sec { height: 40px; }
     #stage:not(:has(.session.active)) { grid-template-rows: minmax(0, 1fr) 116px 68px; }
   }
+
+  /* ============================================================
+     v9：布局优化 + AgentCard 只读工牌 + 底座/插件视图
+     完全保留原版 9 套主题变量、高光材质、按钮体系与 v6/v7/v10/v12 动效，
+     只优化信息分层、会话筛选、智能审批展开与新底座入口。
+     ============================================================ */
+
+  /* ---- 1. 顶栏分层：子页面导航组 / 主操作 / 工具组 ---- */
+  header .head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  header .nav-group,
+  header .tool-group {
+    display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+    border: 1px solid var(--line); border-radius: calc(var(--r-xs) + 3px);
+    background: color-mix(in srgb, var(--panel-2) 60%, transparent);
+  }
+  header .head-actions .nav-group a.ghost,
+  header .head-actions .tool-group button.ghost {
+    height: 26px; padding: 0 9px; border-color: transparent; background: transparent;
+    border-radius: var(--r-xs); color: var(--muted); font-size: 12px; position: relative;
+  }
+  header .head-actions .nav-group a.ghost:hover,
+  header .head-actions .tool-group button.ghost:hover:not(:disabled) {
+    background: var(--row-hover); border-color: transparent; color: var(--text);
+  }
+  header .head-actions .tool-group button.ghost.is-active {
+    background: var(--accent-bg); border-color: var(--accent-line); color: var(--text);
+  }
+  header .head-actions > button.primary { height: 30px; padding: 0 12px; }
+  .badge-dot {
+    display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--warn); margin-left: 4px; vertical-align: 1px;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 24%, transparent);
+  }
+
+  /* 成员胶囊：主体可点开工牌弹层，右侧「绑」保持独立点击 */
+  header #drivers.head-fleet > span.drv-chip {
+    cursor: pointer; transition: border-color var(--ease), background var(--ease);
+    padding: 2px 5px 2px 7px;
+  }
+  header #drivers.head-fleet > span.drv-chip:hover {
+    border-color: var(--accent-line); background: var(--row-hover);
+  }
+  header #drivers.head-fleet .drv-name { font-size: 12px; line-height: 1.2; }
+  header #drivers.head-fleet .drv-credit {
+    font-style: normal; font-size: 10px; line-height: 1.2; padding: 0 4px; border-radius: 999px;
+    color: var(--warn-text); background: var(--warn-bg); border: 1px solid var(--warn-line);
+    margin-left: 1px;
+  }
+  header #drivers.head-fleet .drv-chip.tripped {
+    border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text);
+  }
+
+  /* 迷你幽灵按钮（栏头/看板工具） */
+  button.mini:not(.tab):not(.link) {
+    height: 22px; padding: 0 8px; font-size: 11px; border-radius: var(--r-xs);
+    border-color: var(--line); background: transparent; color: var(--muted);
+    letter-spacing: 0; text-transform: none; font-weight: 500;
+  }
+  button.mini:not(.tab):not(.link):hover:not(:disabled) {
+    color: var(--text); border-color: var(--line-2); background: var(--row-hover);
+  }
+  .col-head .col-tools { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+  .board-pane .pane-head #btn-toggle-board { margin-left: 4px; }
+
+  /* ---- 2. 会话搜索与状态筛选工具条（固定在 .pane-body 上方） ---- */
+  #session-toolbar {
+    flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--panel-2) 48%, transparent);
+  }
+  #session-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  #session-filters button.sf-btn:not(.tab):not(.link) {
+    height: 24px; padding: 0 9px; font-size: 11.5px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+    font-weight: 500; gap: 5px;
+  }
+  #session-filters button.sf-btn:not(.tab):not(.link):hover {
+    color: var(--text); border-color: var(--line-2); background: var(--row-hover);
+  }
+  #session-filters button.sf-btn.on:not(.tab):not(.link) {
+    color: var(--text); border-color: var(--accent-line); background: var(--accent-bg);
+  }
+  #session-filters .sf-btn .n {
+    font-family: var(--mono); font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums;
+  }
+  #session-filters .sf-btn.on .n { color: var(--accent); }
+  .search-wrap {
+    position: relative; display: flex; align-items: center; margin-left: auto;
+    min-width: 180px; flex: 0 1 260px;
+  }
+  #session-search {
+    width: 100%; height: 26px; padding: 0 26px 0 9px; font-size: 12px;
+    border-radius: var(--r-xs); background: var(--bg); border: 1px solid var(--line);
+  }
+  #session-search-clear {
+    position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+    height: 20px !important; width: 20px !important; padding: 0 !important;
+    border: 0 !important; background: transparent !important; color: var(--dim) !important;
+    font-size: 13px !important; line-height: 1 !important; border-radius: 4px !important;
+  }
+  #session-search-clear:hover { color: var(--text) !important; background: var(--row-hover) !important; transform: translateY(-50%) !important; }
+
+  /* 关闭旧版不可交互的 counter 概览伪元素（由 #session-toolbar 替代） */
+  #stage:not(.has-session):not(:has(.session.active)) #sessions::after,
+  #stage:not(:has(.session.active)) #sessions::after {
+    content: none !important; display: none !important;
+  }
+
+  /* 选中态侧栏里工具条收紧为两行（上搜索、下 4 枚精巧胶囊） */
+  #stage.has-session #session-toolbar,
+  #stage:has(.session.active) #session-toolbar {
+    flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 8px 7px;
+  }
+  #stage.has-session .search-wrap,
+  #stage:has(.session.active) .search-wrap {
+    margin-left: 0; flex: none; min-width: 0; width: 100%;
+  }
+  #stage.has-session #session-filters,
+  #stage:has(.session.active) #session-filters {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+  }
+  #stage.has-session #session-filters button.sf-btn:not(.tab):not(.link),
+  #stage:has(.session.active) #session-filters button.sf-btn:not(.tab):not(.link) {
+    height: 22px; padding: 0 4px; font-size: 11px; gap: 2px; border-radius: var(--r-xs);
+  }
+  #stage.has-session #session-filters .sf-btn .n,
+  #stage:has(.session.active) #session-filters .sf-btn .n { font-size: 10px; }
+
+  /* ---- 3. 双态布局 + 智能待审批 + 折叠控制 ---- */
+  /* 3a. 未选态：隐藏空看板，底部保留精致 42px 状态条 */
+  #stage:not(.has-session):not(:has(.session.active)) {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: "left left" "mid right";
+  }
+  #stage:not(.has-session):not(:has(.session.active)) .mid { overflow: visible; flex-direction: row; align-items: stretch; }
+  #stage:not(.has-session):not(:has(.session.active)) .mid .board-pane { display: none; }
+  #stage:not(.has-session):not(:has(.session.active)) #agent-sec {
+    min-height: 42px; height: auto; align-self: end;
+    display: flex; align-items: center; padding: 0 12px;
+    border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel);
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #agent-sec details { width: 100%; }
+  #stage:not(.has-session):not(:has(.session.active)) #agent-sec details > summary {
+    padding: 9px 0; min-height: 40px; display: flex; align-items: center;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #agent-sec details[open] {
+    max-width: min(640px, 60vw); padding-bottom: 10px;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #agent-sec details[open] #agent-run-card {
+    max-height: 220px; overflow: auto;
+  }
+  #stage:not(.has-session):not(:has(.session.active)):not(.has-approvals) .right .approvals-pane {
+    height: 42px; min-height: 42px; max-height: 42px; flex-direction: row; align-items: center;
+  }
+  #stage:not(.has-session):not(:has(.session.active)):not(.has-approvals) .approvals-pane > .pane-head {
+    border-bottom: 0; border-right: 1px solid var(--line); height: 100%; padding: 0 14px;
+  }
+  #stage:not(.has-session):not(:has(.session.active)):not(.has-approvals) .approvals-pane > .pane-body {
+    display: flex; align-items: center; overflow: hidden;
+  }
+  #stage:not(.has-session):not(:has(.session.active)):not(.has-approvals) .approval-empty {
+    margin: 0; padding: 0 14px; min-height: 0; flex-direction: row; gap: 8px;
+    border: 0; background: none; text-align: left;
+  }
+  #stage:not(.has-session):not(:has(.session.active)):not(.has-approvals) .ae-icon {
+    width: 22px; height: 22px; flex: 0 0 22px; font-size: 12px; box-shadow: none;
+  }
+  #stage:not(.has-session):not(:has(.session.active)):not(.has-approvals) .ae-sub { display: none; }
+
+  /* 未选态且有待审批：自动展开审批列表，绝不裁切 */
+  #stage:not(.has-session):not(:has(.session.active)).has-approvals {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(120px, 240px) auto;
+    grid-template-areas: "left" "right" "mid";
+  }
+  #stage:not(.has-session):not(:has(.session.active)).has-approvals .right .approvals-pane {
+    height: 100%; min-height: 0; max-height: 240px; flex-direction: column;
+  }
+  #stage:not(.has-session):not(:has(.session.active)).has-approvals .approvals-pane > .pane-head {
+    border-right: 0; border-bottom: 1px solid var(--line); height: auto; padding: 9px 12px;
+  }
+  #stage:not(.has-session):not(:has(.session.active)).has-approvals .approvals-pane > .pane-body {
+    display: block; overflow: auto; padding: 10px;
+  }
+
+  /* 3b. 选中态（无待审批）：左 276px + 主区 + 42px 精简底条 */
+  #stage.has-session,
+  #stage:has(.session.active) {
+    grid-template-columns: 276px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 42px;
+    grid-template-areas: "left mid" "left right";
+  }
+  #stage.has-session:not(.has-approvals) .right .approvals-pane,
+  #stage:has(.session.active):not(.has-approvals) .right .approvals-pane {
+    height: 42px; min-height: 42px; max-height: 42px; flex-direction: row; align-items: center;
+  }
+  #stage.has-session:not(.has-approvals) .approvals-pane > .pane-head,
+  #stage:has(.session.active):not(.has-approvals) .approvals-pane > .pane-head {
+    border-bottom: 0; border-right: 1px solid var(--line); height: 100%; padding: 0 14px;
+  }
+  #stage.has-session:not(.has-approvals) .approvals-pane > .pane-body,
+  #stage:has(.session.active):not(.has-approvals) .approvals-pane > .pane-body {
+    display: flex; align-items: center; overflow: hidden;
+  }
+  #stage.has-session:not(.has-approvals) .approval-empty,
+  #stage:has(.session.active):not(.has-approvals) .approval-empty {
+    margin: 0; padding: 0 14px; min-height: 0; flex-direction: row; gap: 8px;
+    border: 0; background: none; text-align: left;
+  }
+  #stage.has-session:not(.has-approvals) .ae-icon,
+  #stage:has(.session.active):not(.has-approvals) .ae-icon {
+    width: 22px; height: 22px; flex: 0 0 22px; font-size: 12px; box-shadow: none;
+  }
+  #stage.has-session:not(.has-approvals) .ae-sub,
+  #stage:has(.session.active):not(.has-approvals) .ae-sub { display: none; }
+
+  /* 3c. 选中态且有待审批（宽屏）：自动升为真三栏，完整显示待审批卡片 */
+  #stage.has-session.has-approvals,
+  #stage:has(.session.active).has-approvals {
+    grid-template-columns: 260px minmax(0, 1fr) 340px;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "left mid right";
+  }
+  #stage.has-session.has-approvals .right .approvals-pane,
+  #stage:has(.session.active).has-approvals .right .approvals-pane {
+    height: auto; min-height: 0; max-height: none; flex: 1; flex-direction: column;
+  }
+  #stage.has-session.has-approvals .approvals-pane > .pane-head,
+  #stage:has(.session.active).has-approvals .approvals-pane > .pane-head {
+    border-right: 0; border-bottom: 1px solid var(--line); height: auto; padding: 9px 12px;
+  }
+  #stage.has-session.has-approvals .approvals-pane > .pane-body,
+  #stage:has(.session.active).has-approvals .approvals-pane > .pane-body {
+    display: block; overflow: auto; padding: 10px;
+  }
+
+  /* 3d. 左栏收起态 */
+  #stage.has-session.left-collapsed .col.left,
+  #stage:has(.session.active).left-collapsed .col.left { display: none; }
+  #stage.has-session.left-collapsed:not(.has-approvals),
+  #stage:has(.session.active).left-collapsed:not(.has-approvals) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 42px;
+    grid-template-areas: "mid" "right";
+  }
+  #stage.has-session.left-collapsed.has-approvals,
+  #stage:has(.session.active).left-collapsed.has-approvals {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "mid right";
+  }
+
+  /* 3e. 看板折叠态：让详情区占满主区 */
+  .mid .board-pane.is-compact { flex: 0 0 auto; min-height: 0; max-height: none; }
+  .mid .board-pane.is-compact > .pane-body { display: none; }
+
+  /* 未选态里「需关注」大卡高度略收紧，搭配工具条一屏看更多 */
+  #stage:not(.has-session):not(:has(.session.active)) .session:has(.pill.bad),
+  #stage:not(.has-session):not(:has(.session.active)) .session:has(.pill.warn),
+  #stage:not(.has-session):not(:has(.session.active)) .session:has(.pill:not(.ok):not(.bad):not(.warn)),
+  #stage:not(.has-session):not(:has(.session.active)) .session:not(:has(.pill)) {
+    height: clamp(134px, calc((100vh - 300px) / 3), 184px);
+    padding: 16px 18px 13px 20px;
+    gap: 9px;
+  }
+
+  /* ---- 4. 成员工牌弹层（#card-pop） ---- */
+  #card-pop {
+    position: fixed; z-index: 61; width: min(440px, 92vw); max-height: min(640px, 84vh); overflow: auto;
+    background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-pop); padding: 14px 16px; display: none;
+  }
+  #card-pop.on { display: block; animation: item-in var(--dur-base) var(--ease-out) both; }
+  .cp-head { display: flex; align-items: flex-start; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .cp-title-wrap { flex: 1; min-width: 0; }
+  .cp-name { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .cp-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 2px; word-break: break-all; }
+  .cp-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .cp-desc { font-size: 12.5px; color: var(--text); line-height: 1.55; margin: 10px 0 0; }
+  .cp-warn {
+    margin-top: 10px; padding: 7px 10px; border-radius: var(--r-xs); font-size: 11.5px; line-height: 1.5;
+    background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text);
+  }
+  .cp-bad {
+    margin-top: 10px; padding: 7px 10px; border-radius: var(--r-xs); font-size: 11.5px; line-height: 1.5;
+    background: var(--bad-bg); border: 1px solid var(--bad-line); color: var(--bad-text);
+  }
+  .cp-specs {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 10px;
+  }
+  .cp-spec {
+    padding: 7px 9px; border-radius: var(--r-xs); background: var(--surface-3); border: 1px solid var(--edge);
+    min-width: 0;
+  }
+  .cp-spec .k { display: block; font-size: 10.5px; color: var(--dim); margin-bottom: 2px; }
+  .cp-spec .v { display: block; font-size: 12px; color: var(--text); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cp-sec-title {
+    margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--muted);
+    letter-spacing: .5px; text-transform: uppercase;
+  }
+  .cap-list { display: flex; flex-direction: column; gap: 5px; }
+  .cap-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 36px; gap: 8px; align-items: center; font-size: 11.5px; }
+  .cap-row .cap-id { color: var(--muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cap-row .cap-bar { height: 6px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
+  .cap-row .cap-bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--ok)); border-radius: inherit; }
+  .cap-row .cap-val { text-align: right; color: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .cp-tags { display: flex; gap: 5px; flex-wrap: wrap; }
+  .cp-foot {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+  }
+  .cp-foot .spacer { flex: 1; }
+  .cp-runtime { margin-top: 8px; font-size: 11.5px; color: var(--muted); line-height: 1.5; word-break: break-word; }
+
+  /* ---- 5. 底座与插件视图（#plugins-sec） ---- */
+  #plugins-sec .pg-head-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+  #plugins-sec .pg-stats {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px;
+  }
+  .pg-stat {
+    padding: 12px 14px; border-radius: var(--radius-lg);
+    background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-card);
+  }
+  .pg-stat .k { font-size: 11px; color: var(--muted); }
+  .pg-stat .v { font-size: 20px; font-weight: 600; font-family: var(--mono); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .pg-diag {
+    padding: 10px 14px; border-radius: var(--radius-card); margin-bottom: 12px;
+    background: var(--panel); border: 1px solid var(--line); font-size: 12px; color: var(--muted);
+  }
+  .pg-diag.warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-text); }
+  .pg-diag pre {
+    margin: 6px 0 0; padding: 8px; border-radius: var(--r-xs); background: var(--surface-3);
+    border: 1px solid var(--edge); font-family: var(--mono); font-size: 11px; white-space: pre-wrap; max-height: 180px; overflow: auto;
+  }
+  .pg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .pg-slot { padding: 12px 14px; }
+  .pg-slot h3 {
+    margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--muted);
+    display: flex; align-items: center; gap: 8px; letter-spacing: .5px; text-transform: uppercase;
+  }
+  .pg-list { display: flex; flex-direction: column; gap: 6px; }
+  .pg-item {
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+    border-radius: var(--r-xs); background: var(--surface-3); border: 1px solid var(--edge);
+    font-size: 12px;
+  }
+  .pg-item .main { flex: 1; min-width: 0; }
+  .pg-item .nm { font-weight: 600; color: var(--text); }
+  .pg-item .sub { font-size: 11px; color: var(--muted); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pg-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+  .pg-card {
+    padding: 12px; border-radius: var(--radius-card); background: var(--panel); border: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .pg-card .top { display: flex; align-items: center; gap: 7px; }
+  .pg-card .top b { font-size: 13px; }
+  .pg-card .desc { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .pg-card .acts { display: flex; gap: 6px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--edge); }
+
+  /* 主题兼容：paper / contrast / terminal */
+  :root[data-theme="contrast"] .cap-row .cap-bar > i,
+  :root[data-theme="terminal"] .cap-row .cap-bar > i { background: var(--accent); }
+  :root[data-theme="contrast"] .pg-stat,
+  :root[data-theme="terminal"] .pg-stat { box-shadow: none; }
+  :root[data-theme="terminal"] #card-pop,
+  :root[data-theme="terminal"] .pg-stat,
+  :root[data-theme="terminal"] .pg-card { border-radius: 2px; }
+
+  /* 响应式收口 */
+  @media (max-width: 1180px) {
+    #stage.has-session.has-approvals,
+    #stage:has(.session.active).has-approvals {
+      grid-template-columns: 240px minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) minmax(120px, 230px);
+      grid-template-areas: "left mid" "left right";
+    }
+    #stage.has-session.left-collapsed.has-approvals,
+    #stage:has(.session.active).left-collapsed.has-approvals {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "mid" "right";
+    }
+    #plugins-sec .pg-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 1080px) {
+    header .nav-group, header .tool-group { flex-wrap: wrap; }
+    #stage:not(.has-session):not(:has(.session.active)) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) auto auto;
+      grid-template-areas: "left" "right" "mid";
+    }
+    #stage.has-session,
+    #stage:has(.session.active),
+    #stage.has-session.has-approvals,
+    #stage:has(.session.active).has-approvals {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 220px max-content auto;
+      grid-template-areas: "left" "mid" "right";
+      overflow-y: auto; align-content: start;
+    }
+    .pg-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 760px) {
+    #plugins-sec .pg-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cp-specs { grid-template-columns: minmax(0, 1fr); }
+    .search-wrap { margin-left: 0; flex: 1 1 100%; }
+  }
+
+  /* ============================================================
+     v10：总览命名精简与语义标签排版（纯前端展示层，不改后端数据）
+     用显式 .is-attn / .is-ok / .is-sysdir 取代机器 ID 和误判空目录，
+     底部右列改放「会议形式 / 发言模式 / 任务类型 + 轮次」。
+     ============================================================ */
+  .session .s3 .smeta {
+    font-family: var(--font-ui); font-size: 11px; font-weight: 500;
+    color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .session .s3 .stag { display: none; font-family: var(--font-ui); font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+  .session .s3 .time { font-variant-numeric: tabular-nums; color: var(--dim); }
+  .detail-head .detail-meta {
+    flex: none; cursor: pointer; font-family: var(--font-ui); font-size: 11px;
+    color: var(--muted); border-color: var(--line); background: var(--panel-2);
+  }
+  .detail-head .detail-meta:hover { color: var(--text); border-color: var(--accent-line); }
+
+  /* 总览态：真正需关注的大卡（更清爽舒展，标题最多 2 行） */
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn {
+    order: -1;
+    grid-column: span 2;
+    height: clamp(112px, calc((100vh - 330px) / 4), 146px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto;
+    gap: 8px;
+    align-content: stretch;
+    padding: 14px 18px 11px 18px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--line-2);
+    border-radius: var(--radius-card);
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn.is-bad  { border-left-color: var(--bad); }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn.is-warn { border-left-color: var(--warn); }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn.is-run  { border-left-color: var(--run); }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn .obj {
+    grid-column: 1; grid-row: 1; align-self: center;
+    width: 100%; min-width: 0;
+    font-size: 14.5px; line-height: 1.5; font-weight: 600; color: var(--text);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; white-space: normal; text-overflow: ellipsis;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn .s2 {
+    grid-column: 1; grid-row: 2; margin: 0; align-self: end; gap: 6px; flex-wrap: wrap;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn .pill {
+    font-size: 11px; padding: 1px 8px; border-radius: 999px;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn .s3 {
+    grid-column: 1; grid-row: 3; margin: 0; align-self: end;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding-top: 8px; border-top: 1px solid var(--edge);
+    font-size: 11.5px;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn .s3 .smeta {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 68%;
+    padding: 1px 8px; border-radius: 999px;
+    background: color-mix(in srgb, var(--panel) 78%, transparent);
+    border: 1px solid var(--line); color: var(--muted); font-size: 11px;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn .s3 .stag { display: none; }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn::after { content: none; display: none; }
+
+  /* 总览态：已通过的 4 列紧凑单行卡（精炼标题 + 短模式标签 + 简洁时间 + 通过） */
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok {
+    order: 0;
+    grid-column: span 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 7px;
+    height: 40px;
+    padding: 0 10px 0 12px;
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok .obj {
+    grid-column: 1; font-size: 12.5px; font-weight: 500; color: var(--text);
+    display: block; -webkit-line-clamp: unset;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok .s2 { display: none; }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok .s3 {
+    grid-column: 2; margin: 0; padding: 0; border: 0;
+    display: inline-flex; align-items: center; gap: 6px; flex: none;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok .s3 .smeta { display: none; }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok .s3 .stag {
+    display: inline-block; padding: 0 5px; line-height: 16px; border-radius: 4px;
+    background: var(--surface-3); border: 1px solid var(--edge); color: var(--muted);
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok .s3 .time {
+    font-size: 10.5px; color: var(--dim);
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok::after {
+    grid-column: 3; grid-row: 1; align-self: center; justify-self: end;
+    content: '通过'; font-size: 10.5px; line-height: 17px; padding: 0 6px;
+    border-radius: 9px; border: 1px solid var(--ok-line);
+    color: var(--ok-text); background: var(--ok-bg); white-space: nowrap;
+  }
+
+  /* 总览态：空记录目录沉底弱化，绝不冒充「需关注」大卡 */
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-sysdir {
+    order: 2;
+    grid-column: span 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 10px 0 12px;
+    background: transparent;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-card);
+    opacity: .68;
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-sysdir:hover { opacity: 1; }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-sysdir .obj {
+    grid-column: 1; font-size: 12px; font-weight: 400; color: var(--muted);
+    display: block; -webkit-line-clamp: unset;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--mono);
+  }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-sysdir .s2,
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-sysdir .s3 { display: none; }
+  #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-sysdir::after {
+    grid-column: 2; grid-row: 1; align-self: center; justify-self: end;
+    content: '目录'; font-size: 10px; line-height: 16px; padding: 0 5px;
+    border-radius: 4px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap;
+  }
+
+  /* 侧栏态（选中会话后）：左侧时间、右侧直观模式标签 */
+  #stage.has-session .session .s3,
+  #stage:has(.session.active) .session .s3 {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  #stage.has-session .session .s3 .smeta,
+  #stage:has(.session.active) .session .s3 .smeta { font-size: 10.5px; color: var(--muted); }
+  #stage.has-session .session.is-sysdir,
+  #stage:has(.session.active) .session.is-sysdir { opacity: .66; }
+
+  @media (max-width: 1180px) {
+    #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-attn { grid-column: span 1; }
+  }
+  @media (max-width: 640px) {
+    #stage:not(.has-session):not(:has(.session.active)) #sessions > .session.is-ok .s3 .stag { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -2376,21 +2933,44 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   </div>
   <div class="head-fleet" id="drivers" aria-label="成员探活状态"></div>
   <nav class="head-actions" aria-label="工作台操作">
-    <a class="ghost" href="/room.html">会议厅</a>
+    <div class="nav-group" role="group" aria-label="子工作台">
+      <a class="ghost" href="/room.html">会议厅</a>
       <a class="ghost" href="/fleet.html">编队</a>
       <a class="ghost" href="/formation-center.html">配队中心</a>
+      <a class="ghost" href="/workflow.html">工作流</a>
+    </div>
     <button class="primary" data-act="new-dispatch">新建协作</button>
-    <button class="ghost" data-act="toggle-presets">方案 / 团队</button>
-    <button class="ghost" id="theme-btn" title="切换界面配色">配色：暖灰</button>
-    <button class="ghost" id="refresh">刷新</button>
+    <div class="tool-group" role="group" aria-label="面板工具">
+      <button class="ghost" data-act="toggle-presets">方案 / 团队</button>
+      <button class="ghost" data-act="toggle-plugins">底座 / 插件<span class="badge-dot" id="plugins-badge" hidden title="工牌加载存在诊断提醒"></span></button>
+      <button class="ghost" id="theme-btn" title="切换界面配色">配色：暖灰</button>
+      <button class="ghost" id="refresh" title="刷新看板并执行实时探活">刷新</button>
+    </div>
   </nav>
 </header>
 <div id="gui-banner" hidden></div>
 
 <div id="stage">
   <aside class="col left">
-    <div class="col-head">会话 <span class="count" id="session-count">0</span></div>
+    <div class="col-head">会话 <span class="count" id="session-count">0</span>
+      <span class="col-tools">
+        <button type="button" class="ghost mini" id="btn-back-overview" hidden title="返回会话总览墙">← 总览</button>
+        <button type="button" class="ghost mini" id="btn-collapse-left" hidden title="收起会话侧栏">收起</button>
+      </span>
+    </div>
     <div class="pane grow">
+      <div id="session-toolbar" aria-label="会话筛选与搜索">
+        <div id="session-filters" role="group" aria-label="按状态筛选会话">
+          <button type="button" class="sf-btn on" data-sf="all" aria-pressed="true">全部 <span class="n" id="sf-n-all">0</span></button>
+          <button type="button" class="sf-btn" data-sf="attn" aria-pressed="false">需关注 <span class="n" id="sf-n-attn">0</span></button>
+          <button type="button" class="sf-btn" data-sf="run" aria-pressed="false">运行中 <span class="n" id="sf-n-run">0</span></button>
+          <button type="button" class="sf-btn" data-sf="ok" aria-pressed="false">已通过 <span class="n" id="sf-n-ok">0</span></button>
+        </div>
+        <div class="search-wrap">
+          <input type="search" id="session-search" placeholder="搜索会话目标或 ID…" aria-label="搜索会话">
+          <button type="button" id="session-search-clear" hidden title="清空搜索" aria-label="清空搜索">×</button>
+        </div>
+      </div>
       <div class="pane-body" id="sessions"><div class="empty">加载中…</div></div>
     </div>
   </aside>
@@ -2403,12 +2983,16 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
       </details>
     </section>
 
-    <div class="pane board-pane">
-      <div class="pane-head">任务看板 <span class="count" id="board-session">未选会话</span><span class="count" id="job-count">0</span>
+    <div class="pane board-pane" id="board-pane">
+      <div class="pane-head">
+        <button type="button" class="ghost mini" id="btn-expand-left" hidden title="展开会话侧栏">☰ 会话</button>
+        <button type="button" class="ghost mini" id="btn-board-overview" hidden title="返回会话总览墙">← 总览</button>
+        任务看板 <span class="count" id="board-session">未选会话</span><span class="count" id="job-count">0</span>
         <span class="view-switch" role="group" aria-label="看板视图">
           <button type="button" id="view-board" class="on" aria-pressed="true">看板</button>
           <button type="button" id="view-fleet" aria-pressed="false">编队</button>
         </span>
+        <button type="button" class="ghost mini" id="btn-toggle-board" title="折叠或展开看板，给详情区更多空间">收起看板</button>
       </div>
       <div class="pane-body">
         <div class="board" id="board"></div>
@@ -2554,6 +3138,16 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
       <div id="plan-preview-out"></div>
     </div>
   </section>
+
+  <section id="plugins-sec" hidden>
+    <h2>底座与插件 <span class="count" id="plugins-count">0</span>
+      <span class="pg-head-actions">
+        <button class="ghost" data-act="probe-drivers" title="对全部成员执行一次真实 CDP 探活">刷新探活</button>
+        <button class="ghost" data-act="close-panel">返回看板</button>
+      </span>
+    </h2>
+    <div id="plugins-body"><div class="empty">点击打开时读取 /api/plugins…</div></div>
+  </section>
 </div>
 
 <div id="drawer-mask" hidden></div>
@@ -2582,6 +3176,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   <div class="bp-list" id="bp-items"></div>
   <div class="bp-note" id="bp-note"></div>
 </div>
+<div id="card-pop" role="dialog" aria-label="成员工牌详情"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -3292,9 +3887,11 @@ const statusPill = (r) => {
 
 async function loadApprovals() {
   const { pending } = await api('/api/approvals');
-  bumpCount($('pending-count'), pending.length);
+  const list = Array.isArray(pending) ? pending : [];
+  bumpCount($('pending-count'), list.length);
+  $('stage')?.classList.toggle('has-approvals', list.length > 0);
   const box = $('approvals');
-  if (!pending.length) {
+  if (!list.length) {
     box.innerHTML = `<div class="approval-empty">
       <div class="ae-icon" aria-hidden="true">✓</div>
       <div class="ae-title">没有待批准的不可逆动作</div>
@@ -3302,7 +3899,7 @@ async function loadApprovals() {
     </div>`;
     return;
   }
-  box.innerHTML = pending.map((a) => `
+  box.innerHTML = list.map((a) => `
     <div class="card approval" data-task="${esc(a.taskId)}" data-session="${esc(a.sessionId)}">
       <div class="head">
         <div style="flex:1">
@@ -3427,48 +4024,282 @@ function renderRoute(d) {
 let sessionRenderGen = 0;
 const SESSION_FIRST_BATCH = 30;
 const SESSION_CHUNK = 24;
+let allSessions = [];
+let sessionFilter = 'all';
+let sessionQuery = '';
+let leftCollapsed = false;
+try { leftCollapsed = localStorage.getItem('collab.leftCollapsed') === '1'; } catch {}
+let boardCompact = false;
+try { boardCompact = localStorage.getItem('collab.boardCompact') === '1'; } catch {}
+
+function isEmptySystemDir(s) {
+  const c = s?.counts || {};
+  return !String(s?.objective || '').trim() && !s?.startedAt && !c.total && !s?.pendingApprovals && !s?.hasSummary;
+}
+function isSessionRunning(s) {
+  return Boolean(s?.running && !isEmptySystemDir(s));
+}
+function isSessionAttn(s) {
+  if (isEmptySystemDir(s)) return false;
+  const c = s?.counts || {};
+  return Boolean(s?.pendingApprovals || c.failed || c.blocked || s?.running || !c.accepted);
+}
+function isSessionOkOnly(s) {
+  const c = s?.counts || {};
+  return Boolean(c.accepted && !isSessionAttn(s));
+}
+function fmtShortTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function parseSessionDisplay(s) {
+  const id = String(s?.id || '');
+  const rawObj = String(s?.objective || '').trim();
+  const roundMatch = id.match(/-r(\d+)$/i);
+  const round = roundMatch ? Number(roundMatch[1]) : null;
+  const sysDir = isEmptySystemDir(s);
+
+  let kind = 'task';
+  let metaLabel = '协作派单';
+  let shortTag = '派单';
+  let body = rawObj;
+
+  const roomMatch = rawObj.match(/^会议厅\s+([^\s：:]+)[：:]\s*([\s\S]*)$/);
+  if (roomMatch) {
+    const roomKey = roomMatch[1];
+    body = roomMatch[2].trim();
+    kind = 'room';
+    let mode = '会议讨论';
+    let shortMode = '会议';
+    if (/roundtable/i.test(roomKey)) { mode = '圆桌讨论'; shortMode = '圆桌'; }
+    else if (/direct/i.test(roomKey)) { mode = '直聊'; shortMode = '直聊'; }
+    else if (/quick/i.test(roomKey)) { mode = '快聊'; shortMode = '快聊'; }
+    else if (/werewolf/i.test(roomKey)) { mode = '狼人杀'; shortMode = '狼人杀'; }
+    metaLabel = round ? `${mode} · 第 ${round} 轮` : mode;
+    shortTag = round ? `${shortMode} R${round}` : shortMode;
+    if (/^会议厅真实运行[。.]?$/.test(body)) {
+      const cleanKey = roomKey.replace(/^live-/i, '').replace(/-\d{10,}$/, '');
+      body = cleanKey ? `会议厅联调 · ${cleanKey}` : '会议厅联调';
+    }
+  } else if (sysDir) {
+    kind = 'sysdir';
+    metaLabel = '记录目录';
+    shortTag = '目录';
+    body = id;
+  } else {
+    const hay = `${id} ${rawObj}`;
+    if (/代码审查|动效审查|code-review|review-impl|审查提交/i.test(hay)) {
+      kind = 'review'; metaLabel = '代码审查'; shortTag = '审查';
+    } else if (/review|审查|复核|复审|评审/i.test(hay)) {
+      kind = 'review'; metaLabel = '方案复核'; shortTag = '复核';
+    } else if (/approval|审批/i.test(hay)) {
+      kind = 'approval'; metaLabel = '审批验证'; shortTag = '审批';
+    } else if (/bind|绑定/i.test(hay)) {
+      kind = 'bind'; metaLabel = '会话绑定'; shortTag = '绑定';
+    }
+  }
+
+  let title = body;
+  if (!sysDir && title) {
+    // 取首段主旨，去除冗长背景/现状与模板引导词
+    title = title.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || title;
+    title = title.replace(/^议题[：:]\s*/, '');
+    title = title.replace(/(?:每人一句话(?:表态)?\s*[—\-–：:]+\s*|两个座位轮流说[：:]\s*|两位成员各用一句话介绍[：:]\s*)/g, '');
+    const cut = title.search(/(?:\s+|[。！？；])\s*(?:现状|背景|已落地的实现|用户[^：:]{0,6}的原话|同时保留)[：:]/);
+    if (cut > 0) title = title.slice(0, cut);
+    title = title.replace(/[？?。.]?\s*(?:你赞成吗|你赞成还是反对)?[？?]?\s*(?:请)?(?:给?一个理由|说明理由)[。.]?$/, '');
+    title = title.replace(/\s+/g, ' ').replace(/[：:；;，,、—\-–。]+$/, '').trim();
+  }
+  if (title === '显式任务清单派单') {
+    const suffix = id.replace(/^\d{8,17}-/, '').trim();
+    if (suffix && suffix !== id) title = suffix;
+  }
+  if (!title) {
+    const fallback = rawObj.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+    title = fallback || id.replace(/^\d{8,17}-/, '') || id;
+  }
+  return { title, metaLabel, shortTag, kind, isSysDir: sysDir, rawTitle: rawObj || id };
+}
+function syncStageClasses() {
+  const st = $('stage');
+  const hasCur = Boolean(current);
+  st?.classList.toggle('has-session', hasCur);
+  st?.classList.toggle('left-collapsed', hasCur && leftCollapsed);
+  if ($('btn-back-overview')) $('btn-back-overview').hidden = !hasCur;
+  if ($('btn-collapse-left')) $('btn-collapse-left').hidden = !hasCur;
+  if ($('btn-expand-left')) $('btn-expand-left').hidden = !(hasCur && leftCollapsed);
+  if ($('btn-board-overview')) $('btn-board-overview').hidden = !(hasCur && leftCollapsed);
+  const bp = $('board-pane');
+  if (bp) bp.classList.toggle('is-compact', hasCur && boardCompact);
+  const tb = $('btn-toggle-board');
+  if (tb) {
+    tb.hidden = !hasCur;
+    tb.textContent = boardCompact ? '展开看板' : '收起看板';
+  }
+  if (!hasCur && $('detail-section')) $('detail-section').hidden = true;
+}
 
 function sessionRowHtml(s) {
   const c = s.counts || {};
+  const info = parseSessionDisplay(s);
   const pills = [];
   if (s.pendingApprovals) pills.push(`<span class="pill warn">待批 ${s.pendingApprovals}</span>`);
   if (c.accepted) pills.push(`<span class="pill ok">通过 ${c.accepted}/${c.total ?? c.accepted}</span>`);
   if (c.failed) pills.push(`<span class="pill bad">未过 ${c.failed}</span>`);
   if (c.blocked) pills.push(`<span class="pill warn">受阻 ${c.blocked}</span>`);
-  if (s.running) pills.push('<span class="pill">运行中</span>');
-  return `<div class="session${s.id === current ? ' active' : ''}" data-id="${esc(s.id)}" title="${esc(s.dir ?? s.id)}" role="button" tabindex="0" aria-current="${s.id === current ? 'true' : 'false'}">
-      <span class="obj">${esc(s.objective || s.id)}</span>
+  if (c.skipped) pills.push(`<span class="pill">跳过 ${c.skipped}</span>`);
+  if (isSessionRunning(s)) pills.push('<span class="pill">运行中</span>');
+
+  let cls = 'session';
+  if (s.id === current) cls += ' active';
+  if (info.isSysDir) cls += ' is-sysdir';
+  else if (isSessionAttn(s)) {
+    cls += ' is-attn';
+    if (c.failed) cls += ' is-bad';
+    else if (s.pendingApprovals || c.blocked) cls += ' is-warn';
+    else if (isSessionRunning(s)) cls += ' is-run';
+  } else {
+    cls += ' is-ok';
+  }
+
+  const tip = [info.rawTitle, info.metaLabel, s.startedAt ? fmtTime(s.startedAt) : '', `ID：${s.id}`]
+    .filter(Boolean).join('\n');
+  const shortTime = fmtShortTime(s.startedAt);
+  const fullTime = s.startedAt ? fmtTime(s.startedAt) : '';
+
+  return `<div class="${cls}" data-id="${esc(s.id)}" title="${esc(tip)}" role="button" tabindex="0" aria-current="${s.id === current ? 'true' : 'false'}">
+      <span class="obj">${esc(info.title)}</span>
       <span class="s2">${pills.join(' ')}</span>
-      <span class="s3"><span class="time">${fmtTime(s.startedAt)}</span><span class="sid">${esc(s.id)}</span></span>
+      <span class="s3"><span class="time" title="${esc(fullTime)}">${esc(shortTime)}</span><span class="stag" title="${esc(info.metaLabel)}">${esc(info.shortTag)}</span><span class="sid smeta" title="会话 ID：${esc(s.id)}">${esc(info.metaLabel)}</span></span>
     </div>`;
 }
 
-async function loadSessions() {
-  const { sessions } = await api('/api/sessions');
+function updateSessionFilterCounts() {
+  const total = allSessions.length;
+  let attn = 0, run = 0, ok = 0;
+  for (const s of allSessions) {
+    if (isSessionRunning(s)) run++;
+    if (isSessionAttn(s)) attn++;
+    else if (isSessionOkOnly(s)) ok++;
+  }
+  if ($('sf-n-all')) $('sf-n-all').textContent = total;
+  if ($('sf-n-attn')) $('sf-n-attn').textContent = attn;
+  if ($('sf-n-run')) $('sf-n-run').textContent = run;
+  if ($('sf-n-ok')) $('sf-n-ok').textContent = ok;
+  for (const b of document.querySelectorAll('#session-filters .sf-btn')) {
+    const on = b.dataset.sf === sessionFilter;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  const clr = $('session-search-clear');
+  if (clr) clr.hidden = !sessionQuery;
+}
+
+function renderSessions() {
+  syncStageClasses();
+  updateSessionFilterCounts();
   const gen = ++sessionRenderGen;
-  $('session-count').textContent = sessions.length;
+  $('session-count').textContent = allSessions.length;
   const box = $('sessions');
-  if (!sessions.length) {
+  if (!allSessions.length) {
     box.innerHTML = '<div class="empty">还没有会话。点右上角「新建协作」派一单，或跑 <code>node src/cli.mjs demo</code>。</div>';
     return;
   }
-  const first = sessions.slice(0, SESSION_FIRST_BATCH);
+  const q = sessionQuery.trim().toLowerCase();
+  let list = allSessions.filter((s) => {
+    if (sessionFilter === 'attn' && !isSessionAttn(s)) return false;
+    if (sessionFilter === 'run' && !isSessionRunning(s)) return false;
+    if (sessionFilter === 'ok' && !isSessionOkOnly(s)) return false;
+    if (q) {
+      const info = parseSessionDisplay(s);
+      const hay = `${info.title} ${info.metaLabel} ${s.objective || ''} ${s.id || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  // 未选会话时三段排序：需关注 → 已通过 → 空记录目录（目录沉底不扰视）
+  if (!current && sessionFilter === 'all' && !q) {
+    const attn = [], okList = [], sysList = [];
+    for (const s of list) {
+      if (isEmptySystemDir(s)) sysList.push(s);
+      else if (isSessionAttn(s)) attn.push(s);
+      else okList.push(s);
+    }
+    list = attn.concat(okList, sysList);
+  }
+  if (!list.length) {
+    box.innerHTML = '<div class="empty">没有匹配的会话。试试清空搜索或切换筛选条件。</div>';
+    return;
+  }
+  const first = list.slice(0, SESSION_FIRST_BATCH);
   box.innerHTML = first.map(sessionRowHtml).join('');
   let i = first.length;
   const finish = () => markNew(box, '.session', (el) => el.dataset.id, seenIds.sessions, MOTION_BUDGET.session);
-  if (i >= sessions.length) { finish(); return; }
+  if (i >= list.length) { finish(); return; }
   const pump = () => {
-    // 这一批已经过期（用户切了会话、或 SSE 又刷了一次），立刻停手
     if (gen !== sessionRenderGen) return;
-    if (i >= sessions.length) { finish(); return; }
-    const batch = sessions.slice(i, i + SESSION_CHUNK);
+    if (i >= list.length) { finish(); return; }
+    const batch = list.slice(i, i + SESSION_CHUNK);
     i += SESSION_CHUNK;
     box.insertAdjacentHTML('beforeend', batch.map(sessionRowHtml).join(''));
-    if (i < sessions.length) requestAnimationFrame(pump);
+    if (i < list.length) requestAnimationFrame(pump);
     else finish();
   };
   requestAnimationFrame(pump);
 }
+
+async function loadSessions() {
+  const { sessions } = await api('/api/sessions');
+  allSessions = Array.isArray(sessions) ? sessions : [];
+  renderSessions();
+}
+
+let sessionSearchTimer = null;
+$('session-filters')?.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button.sf-btn');
+  if (!btn) return;
+  sessionFilter = btn.dataset.sf || 'all';
+  renderSessions();
+});
+$('session-search')?.addEventListener('input', (ev) => {
+  sessionQuery = ev.target.value || '';
+  if ($('session-search-clear')) $('session-search-clear').hidden = !sessionQuery;
+  clearTimeout(sessionSearchTimer);
+  sessionSearchTimer = setTimeout(renderSessions, 80);
+});
+$('session-search-clear')?.addEventListener('click', () => {
+  sessionQuery = '';
+  if ($('session-search')) { $('session-search').value = ''; $('session-search').focus(); }
+  renderSessions();
+});
+function goOverview() {
+  current = null;
+  detailData = null;
+  syncStageClasses();
+  renderSessions();
+  renderBoard();
+}
+$('btn-back-overview')?.addEventListener('click', goOverview);
+$('btn-board-overview')?.addEventListener('click', goOverview);
+$('btn-collapse-left')?.addEventListener('click', () => {
+  leftCollapsed = true;
+  try { localStorage.setItem('collab.leftCollapsed', '1'); } catch {}
+  syncStageClasses();
+});
+$('btn-expand-left')?.addEventListener('click', () => {
+  leftCollapsed = false;
+  try { localStorage.setItem('collab.leftCollapsed', '0'); } catch {}
+  syncStageClasses();
+});
+$('btn-toggle-board')?.addEventListener('click', () => {
+  boardCompact = !boardCompact;
+  try { localStorage.setItem('collab.boardCompact', boardCompact ? '1' : '0'); } catch {}
+  syncStageClasses();
+});
+syncStageClasses();
 
 $('sessions').addEventListener('click', (ev) => {
   const row = ev.target.closest('.session');
@@ -3656,9 +4487,10 @@ function renderDetail(d) {
     ['approvals', '批准记录'],
     ['plan', '讨论终稿'],
   ];
+  const info = parseSessionDisplay(d);
   const head = `<div class="detail-head">
-    <span class="obj" title="${esc(d.objective || d.id)}">${esc(d.objective || d.id)}</span>
-    <span class="mono" style="color:var(--muted)">${esc(d.id)}</span>
+    <span class="obj" title="${esc(info.rawTitle)}">${esc(info.title)}</span>
+    <span class="pill detail-meta" data-copy-id="${esc(d.id)}" title="点击复制会话 ID：${esc(d.id)}" role="button" tabindex="0">${esc(info.metaLabel)}</span>
     ${c.accepted ? `<span class="pill ok">通过 ${c.accepted}/${c.total}</span>` : ''}
     ${d.pending?.length ? `<span class="pill warn">待批 ${d.pending.length}</span>` : ''}
     ${autoReviewPill(d.autoReview)}
@@ -3750,6 +4582,13 @@ $('detail').addEventListener('click', async (ev) => {
   if (tab) { currentTab = tab.dataset.tab; loadDetail(); return; }
   if (ev.target.id === 'reload-detail') loadDetail();
   if (ev.target.id === 'art-entry') { openArtDrawer(); return; }
+  const copyEl = ev.target.closest?.('[data-copy-id]');
+  if (copyEl) {
+    const rawId = copyEl.dataset.copyId;
+    try { await navigator.clipboard.writeText(rawId); toast(`已复制会话 ID：${rawId}`); }
+    catch { toast(`会话 ID：${rawId}`); }
+    return;
+  }
   const review = ev.target.closest('button[data-act="open-review"]');
   if (review) { current = review.dataset.id; currentTab = 'tasks'; refreshAll(); return; }
   if (ev.target.closest('button[data-act="post-note"]')) postNote();
@@ -4635,6 +5474,9 @@ async function submitDispatch() {
     motion.whenReady(() => toast(`已派单：${r.taskCount} 个任务，会话 ${r.sessionId}`, false, 'launch'));
     current = r.sessionId;
     currentTab = 'tasks';
+    sessionFilter = 'all';
+    sessionQuery = '';
+    if ($('session-search')) $('session-search').value = '';
     closePanels();
     armIgnite(r.sessionId);          // F → 看板：首轮渲染给这个会话的 run 卡点火
     launchBeam();                    // F：光带（boot 未放行则排队）
@@ -4753,24 +5595,49 @@ $('dispatch-card').addEventListener('click', (ev) => {
 
 $('f-plan').addEventListener('change', updatePlanHint);
 
-/** 面板区：派单 / 方案与团队从顶栏唤出时占满内容区，替代三栏；「返回看板」回到三栏。 */
+/** 面板区：派单 / 方案与团队 / 底座与插件 从顶栏唤出时占满内容区，替代三栏；「返回看板」回到三栏。 */
+function syncPanelButtons(active) {
+  document.querySelector('header button[data-act="toggle-presets"]')?.classList.toggle('is-active', active === 'presets');
+  document.querySelector('header button[data-act="toggle-plugins"]')?.classList.toggle('is-active', active === 'plugins');
+}
+
 function closePanels() {
   $('panel-zone').hidden = true;
   $('stage').hidden = false;
+  syncPanelButtons(null);
 }
 
 function openPanel(which) {
+  closeCardPop?.();
+  closeBindPop?.();
   $('panel-zone').hidden = false;
   $('stage').hidden = true;
   $('dispatch-sec').hidden = which !== 'dispatch';
   $('presets-sec').hidden = which !== 'presets';
+  if ($('plugins-sec')) $('plugins-sec').hidden = which !== 'plugins';
+  syncPanelButtons(which);
 }
 
 $('panel-zone').addEventListener('click', (ev) => {
-  if (ev.target.closest('button[data-act="close-panel"]')) closePanels();
+  if (ev.target.closest('button[data-act="close-panel"]')) { closePanels(); return; }
+  if (ev.target.closest('button[data-act="probe-drivers"]')) {
+    const btn = ev.target.closest('button[data-act="probe-drivers"]');
+    btn.disabled = true;
+    loadDrivers({ probe: true })
+      .then(() => loadPlugins())
+      .then(() => toast('已完成成员实时探活'))
+      .catch((e) => toast('探活失败：' + e.message, true))
+      .finally(() => { btn.disabled = false; });
+  }
 });
 
 document.querySelector('header').addEventListener('click', (ev) => {
+  const pl = ev.target.closest('button[data-act="toggle-plugins"]');
+  if (pl) {
+    const open = $('panel-zone').hidden || $('plugins-sec')?.hidden;
+    if (open) { openPanel('plugins'); loadPlugins(); } else closePanels();
+    return;
+  }
   const t = ev.target.closest('button[data-act="toggle-presets"]');
   if (t) {
     const open = $('panel-zone').hidden || $('presets-sec').hidden;
@@ -5430,11 +6297,11 @@ function connectSSE() {
   });
   es.addEventListener('session.updated', () => scheduleRefresh());
   es.addEventListener('agentTasks.updated', () => { loadAgentTasks(); });
-  // 手动熔断、门槛确认之后服务端会发这两种事件，这里只刷新对应的区块
-  es.addEventListener('drivers.changed', () => { loadDrivers().catch(() => {}); });
+  // 手动熔断、自动熔断、门槛确认之后服务端会发这两种事件；成员走零探活 /api/agent-cards 秒刷
+  es.addEventListener('drivers.changed', () => { loadDrivers({ probe: false }).catch(() => {}); });
   es.addEventListener('presets.changed', () => { loadGates(planDraft?.id).catch(() => {}); });
   // 另一个标签页改了绑定：跟着刷新，避免两边看到不同的「绑」
-  es.addEventListener('memberBindings.changed', () => { loadMemberBindings().then(() => loadDrivers()).catch(() => {}); });
+  es.addEventListener('memberBindings.changed', () => { loadMemberBindings().then(() => loadDrivers({ probe: false })).catch(() => {}); });
   es.onerror = () => {
     // SSE 不可用 → 退回 5s 轮询；重连按 2s→4s→8s→16s→30s 退避，页面隐藏时最长 60s 一次
     es.close();
@@ -5453,10 +6320,41 @@ let esFailures = 0;   // 连续失败次数，onopen 后归零
 // ---------------------------------------------------------------- 启动
 
 let driversData = [];
+let agentCardsData = [];
+let agentCardsDiagnostics = null;
+let pluginsData = null;
+let initialProbeDone = false;
+let cardPopTarget = null;
 
-// 成员显示名：模拟成员用 x1 / x2，其余照旧显示 id
+// 成员显示名：优先采用只读 AgentCard.name，再回退模拟成员短名与 id
 const DRIVER_SHORT_NAMES = { 'mock-planner': 'x1', 'mock-writer': 'x2' };
-const driverName = (d) => DRIVER_SHORT_NAMES[d?.id] ?? (d?.id ?? '');
+const driverName = (d) => d?.card?.name || DRIVER_SHORT_NAMES[d?.id] || (d?.id ?? '');
+
+function normalizeCardEntry(entry) {
+  const c = entry?.card || {};
+  const rt = entry?.runtime || {};
+  const h = rt.health || null;
+  const ok = h ? Boolean(h.ok) : true;
+  return {
+    id: c.agentId,
+    kind: c.kind || 'unknown',
+    ok,
+    probed: Boolean(h),
+    cost: c.execution?.cost ?? null,
+    detail: h?.detail || (h ? '' : '尚未探活（点击探活刷新）'),
+    creditProbe: h?.creditProbe || c.execution?.creditProbe || 'none',
+    circuit: rt.circuit || { tripped: false },
+    card: c,
+    runtime: rt,
+  };
+}
+
+function updatePluginsBadge(diag) {
+  const badge = $('plugins-badge');
+  if (!badge) return;
+  const hasWarn = Boolean(diag && ((diag.skipped?.length || 0) + (diag.unmatched?.length || 0) + (diag.strippedAudit?.length || 0) > 0));
+  badge.hidden = !hasWarn;
+}
 
 // 成员级会话绑定：服务端为唯一真相（/api/member-bindings），localStorage 只当启动缓存。
 // ⚠️ 原来只存 localStorage，而 localStorage 按 origin 隔离：面板端口从 7788 顺延到 7789–7797、
@@ -5652,38 +6550,342 @@ $('bp-list').addEventListener('click', async () => {
   }
 });
 
+function closeCardPop() {
+  const pop = $('card-pop');
+  if (pop) pop.classList.remove('on');
+  cardPopTarget = null;
+}
+
+function renderCardPop(driverId) {
+  const pop = $('card-pop');
+  if (!pop) return;
+  const d = driversData.find((x) => x.id === driverId);
+  if (!d) {
+    pop.innerHTML = `<div class="cp-head"><div class="cp-title-wrap"><div class="cp-name">${esc(driverId)}</div><div class="cp-sub">未找到工牌数据</div></div><button type="button" class="ghost mini" data-card-act="close">关闭</button></div>`;
+    return;
+  }
+  const c = d.card || {};
+  const cir = d.circuit ?? { tripped: false };
+  const creditUnknown = d.creditProbe === 'ui-menu-only';
+  const dotCls = cir.tripped ? 'bad' : (!d.ok ? 'bad' : (!d.probed || creditUnknown ? 'warn' : 'ok'));
+  const statusText = cir.tripped ? (cir.manual ? '手动熔断' : '已熔断')
+    : (!d.probed ? '待探活' : (d.ok ? '在线可用' : '离线不可用'));
+  const caps = Array.isArray(c.capabilities) ? c.capabilities : [];
+  const tags = Array.isArray(c.tags) ? c.tags : [];
+  const sup = c.execution?.supports || {};
+  const supText = [
+    sup.inlineCapture ? '内联抓图' : '',
+    sup.listConversations ? '读对话列表' : '',
+  ].filter(Boolean).join(' · ') || '基础收发';
+  const stripped = (agentCardsDiagnostics?.strippedAudit || []).filter((x) => x && x.agentId === d.id);
+  const b = memberBindings[d.id];
+  const endpoint = c.transport?.endpoint || '无';
+  pop.innerHTML = `
+    <div class="cp-head">
+      <div class="cp-title-wrap">
+        <div class="cp-name"><span class="dot ${dotCls}"></span>${esc(driverName(d))}<span class="pill">${esc(c.kind || d.kind)}</span></div>
+        <div class="cp-sub">${esc(d.id)}${c.version ? ` · v${esc(c.version)}` : ''}</div>
+        <div class="cp-badges">
+          <span class="pill ${cir.tripped || !d.ok ? 'bad' : (!d.probed || creditUnknown ? 'warn' : 'ok')}">${esc(statusText)}</span>
+          <span class="pill" title="工牌仅作只读能力声明，权限/审批/锁均以服务端规则为准">${esc(c.authority === 'declaration-only' ? '仅声明' : (c.authority || '只读'))}</span>
+          ${creditUnknown ? '<span class="pill warn">额度未核</span>' : ''}
+          ${b ? '<span class="pill ok">已绑对话</span>' : ''}
+        </div>
+      </div>
+      <button type="button" class="ghost mini" data-card-act="close" title="关闭（Esc）">关闭</button>
+    </div>
+    ${c.description ? `<p class="cp-desc">${esc(c.description)}</p>` : ''}
+    ${creditUnknown ? '<div class="cp-warn">⚠ 积分余额仅在客户端头像菜单可见，只读探活无法读取。余额耗尽时会先派单失败一次再自动熔断，请人工确认余额。</div>' : ''}
+    ${cir.tripped ? `<div class="cp-bad">熔断原因：${esc(cir.reason || '未填')}${cir.expiresAt ? ` · 预计 ${esc(fmtTime(cir.expiresAt))} 恢复` : ''}</div>` : ''}
+    ${stripped.length ? `<div class="cp-warn">诊断：该工牌有越权字段已被服务端自动剥离（${esc(stripped.map((x) => (x.keys || []).join(', ')).join('；'))}）。</div>` : ''}
+    <div class="cp-specs">
+      <div class="cp-spec"><span class="k">协议 / 端点</span><span class="v" title="${esc(`${c.transport?.type || '—'} · ${endpoint}`)}">${esc(c.transport?.type || '—')} · ${esc(endpoint)}</span></div>
+      <div class="cp-spec"><span class="k">执行池 / 成本</span><span class="v">${esc(c.execution?.pool || '—')} · cost ${esc(d.cost ?? '—')}</span></div>
+      <div class="cp-spec"><span class="k">额度探测</span><span class="v">${esc(d.creditProbe || 'none')}</span></div>
+      <div class="cp-spec"><span class="k">附加支持</span><span class="v" title="${esc(supText)}">${esc(supText)}</span></div>
+    </div>
+    ${caps.length ? `<div class="cp-sec-title">能力声明（${caps.length}）</div><div class="cap-list">${caps.map((cap) => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(cap.level || 0) * 100)));
+      return `<div class="cap-row"><span class="cap-id" title="${esc(cap.id)}">${esc(cap.id)}</span><span class="cap-bar"><i style="width:${pct}%"></i></span><span class="cap-val">${esc(Number(cap.level || 0).toFixed(2))}</span></div>`;
+    }).join('')}</div>` : ''}
+    ${tags.length ? `<div class="cp-sec-title">标签</div><div class="cp-tags">${tags.map((t) => `<span class="pill">${esc(t)}</span>`).join('')}</div>` : ''}
+    <div class="cp-runtime">运行态：${esc(d.detail || '—')}${b ? `<br>绑定对话：<span class="mono">${esc(b.conversationId)}</span>` : ''}</div>
+    <div class="cp-foot">
+      <button type="button" class="ghost mini" data-card-act="probe">立即探活</button>
+      <button type="button" class="ghost mini" data-card-act="bind">${b ? '换绑对话' : '绑定对话'}</button>
+      <span class="spacer"></span>
+      ${cir.tripped
+        ? `<button type="button" class="ghost mini" data-card-act="reset">解除熔断</button>`
+        : `<button type="button" class="danger mini" data-card-act="trip">手动熔断</button>`}
+    </div>
+  `;
+}
+
+function openCardPop(driverId, anchorEl) {
+  closeBindPop();
+  cardPopTarget = driverId;
+  const pop = $('card-pop');
+  if (!pop) return;
+  renderCardPop(driverId);
+  pop.classList.add('on');
+  const r = anchorEl.getBoundingClientRect();
+  const width = Math.min(440, window.innerWidth * 0.92);
+  pop.style.left = `${Math.max(10, Math.min(r.left, window.innerWidth - width - 12))}px`;
+  pop.style.top = `${Math.max(10, Math.min(r.bottom + 8, window.innerHeight - 360))}px`;
+}
+
+async function circuitAction(driverId, act) {
+  let reason = null;
+  if (act === 'trip') {
+    reason = window.prompt(`熔断 ${driverId} 的原因（会显示在成员状态里，别人能看到为什么）`, '');
+    if (reason === null) return;
+  }
+  try {
+    await api('/api/drivers/circuit', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ driverId, action: act, reason, by: operatorName() }),
+    });
+    toast(act === 'trip' ? `已熔断 ${driverId}：冷却期内不会派单给它` : `已解除 ${driverId} 的熔断`);
+    await loadDrivers({ probe: false });
+    if (!$('plugins-sec')?.hidden) renderPlugins();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 document.addEventListener('click', (ev) => {
   const btn = ev.target.closest?.('[data-bind]');
   if (btn) {
     ev.stopPropagation();
+    closeCardPop();
     openBindPop(btn.dataset.bind, btn);
     return;
   }
-  const pop = $('bind-pop');
-  if (pop && pop.classList.contains('on') && !pop.contains(ev.target)) closeBindPop();
+  const cact = ev.target.closest?.('#card-pop [data-card-act]');
+  if (cact && cardPopTarget) {
+    const act = cact.dataset.cardAct;
+    const targetId = cardPopTarget;
+    if (act === 'close') { closeCardPop(); return; }
+    if (act === 'bind') {
+      closeCardPop();
+      const anchor = document.querySelector(`#drivers [data-bind="${CSS.escape(targetId)}"]`) || cact;
+      openBindPop(targetId, anchor);
+      return;
+    }
+    if (act === 'probe') {
+      cact.disabled = true;
+      loadDrivers({ probe: true })
+        .then(() => toast(`已完成 ${targetId} 实时探活`))
+        .catch((e) => toast('探活失败：' + e.message, true))
+        .finally(() => { cact.disabled = false; });
+      return;
+    }
+    if (act === 'trip' || act === 'reset') {
+      cact.disabled = true;
+      circuitAction(targetId, act).finally(() => { cact.disabled = false; });
+      return;
+    }
+  }
+  const chip = ev.target.closest?.('[data-card-open]');
+  if (chip) {
+    const id = chip.dataset.cardOpen;
+    if (cardPopTarget === id && $('card-pop')?.classList.contains('on')) closeCardPop();
+    else openCardPop(id, chip);
+    return;
+  }
+  const bpop = $('bind-pop');
+  if (bpop && bpop.classList.contains('on') && !bpop.contains(ev.target)) closeBindPop();
+  const cpop = $('card-pop');
+  if (cpop && cpop.classList.contains('on') && !cpop.contains(ev.target)) closeCardPop();
 });
 
-async function loadDrivers() {
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    closeCardPop();
+    closeBindPop();
+  }
+});
+
+async function loadDrivers(opts = {}) {
+  const probe = Boolean(opts && opts.probe);
   try {
-    const { drivers } = await api('/api/drivers');
-    driversData = drivers ?? [];
+    let nextList = null;
+    if (probe) {
+      const dr = await api('/api/drivers');
+      const probed = Array.isArray(dr?.drivers) ? dr.drivers : [];
+      try {
+        const cr = await api('/api/agent-cards');
+        if (Array.isArray(cr?.cards)) {
+          agentCardsData = cr.cards;
+          agentCardsDiagnostics = cr.diagnostics ?? null;
+          if (cr.lock) { lockInfo = cr.lock; renderBanner(); }
+          nextList = cr.cards.map(normalizeCardEntry);
+        }
+      } catch { /* 回退到 drivers 返回 */ }
+      if (!nextList) nextList = probed;
+    } else {
+      let usedCards = false;
+      try {
+        const cr = await api('/api/agent-cards');
+        if (Array.isArray(cr?.cards)) {
+          usedCards = true;
+          agentCardsData = cr.cards;
+          agentCardsDiagnostics = cr.diagnostics ?? null;
+          if (cr.lock) { lockInfo = cr.lock; renderBanner(); }
+          nextList = cr.cards.map(normalizeCardEntry);
+          const real = nextList.filter((d) => d.kind !== 'mock');
+          if (real.length && real.every((d) => !d.probed) && !initialProbeDone) {
+            initialProbeDone = true;
+            setTimeout(() => loadDrivers({ probe: true }).catch(() => {}), 30);
+          }
+        }
+      } catch { /* 兼容旧后端/模拟环境，回退 /api/drivers */ }
+      if (!usedCards) {
+        const dr = await api('/api/drivers');
+        nextList = Array.isArray(dr?.drivers) ? dr.drivers : [];
+      }
+    }
+    driversData = nextList ?? [];
+    updatePluginsBadge(agentCardsDiagnostics);
     // 顶部成员状态条只放真成员：模拟成员（mock）不放上去，它们只在演练里用
     const shown = driversData.filter((d) => d.kind !== 'mock');
-    // 熔断的成员用黄色标出，并把原因和恢复时间放进悬停提示
     $('drivers').innerHTML = shown.map((d) => {
       const c = d.circuit ?? { tripped: false };
-      const cls = c.tripped ? 'warn' : (d.ok ? 'ok' : 'bad');
-      const tip = c.tripped ? `已熔断：${c.reason}，${fmtTime(c.expiresAt)} 恢复` : `${d.ok ? '可用' : '不可用'} ${d.detail || ''}`;
+      const creditUnknown = d.ok && !c.tripped && d.creditProbe === 'ui-menu-only';
+      const cls = c.tripped ? 'bad' : (!d.ok ? 'bad' : (!d.probed || creditUnknown ? 'warn' : 'ok'));
+      const tip = c.tripped
+        ? `已熔断：${c.reason || '未填'}${c.expiresAt ? `，${fmtTime(c.expiresAt)} 恢复` : ''}（点击查看工牌）`
+        : `${!d.probed ? '待探活' : (d.ok ? '可用' : '不可用')} ${d.detail || ''}${creditUnknown ? ' · 额度未核' : ''}（点击查看工牌）`;
       const b = memberBindings[d.id];
       const bindTip = b ? `已绑定对话 ${b.conversationId}（点开可换）` : '绑定这个成员用哪个对话';
       const btn = `<button class="bind-btn${b ? ' bound' : ''}" type="button" data-bind="${esc(d.id)}" title="${esc(bindTip)}">绑</button>`;
-      return `<span class="${c.tripped ? 'tripped' : ''}" title="${esc(tip)}"><span class="dot ${cls}"></span>${esc(driverName(d))}${c.tripped ? '（熔断）' : ''}${btn}</span>`;
+      const creditTag = creditUnknown ? '<em class="drv-credit">未核</em>' : '';
+      return `<span class="drv-chip${c.tripped ? ' tripped' : ''}" data-card-open="${esc(d.id)}" title="${esc(tip)}" role="button" tabindex="0"><span class="dot ${cls}"></span><span class="drv-name">${esc(driverName(d))}</span>${creditTag}${c.tripped ? '（熔断）' : ''}${btn}</span>`;
     }).join('');
     $('drivers').title = shown.map((d) => `${driverName(d)}(${d.kind}) ${d.ok ? '可用' : '不可用'} ${d.detail || ''}`).join('\n');
     if (!shown.length) $('drivers').textContent = '未配置成员';
     renderMembers();
+    if (cardPopTarget && $('card-pop')?.classList.contains('on')) renderCardPop(cardPopTarget);
+    if (!$('plugins-sec')?.hidden && pluginsData) renderPlugins();
   } catch { /* 驱动探活失败不影响主流程 */ }
 }
+
+$('drivers')?.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const chip = ev.target.closest?.('[data-card-open]');
+  if (!chip || ev.target.closest('[data-bind]')) return;
+  ev.preventDefault();
+  openCardPop(chip.dataset.cardOpen, chip);
+});
+
+async function loadPlugins() {
+  const body = $('plugins-body');
+  if (!body) return;
+  try {
+    const data = await api('/api/plugins');
+    if (!data || !data.registry) {
+      pluginsData = null;
+      if ($('plugins-count')) $('plugins-count').textContent = '0';
+      body.innerHTML = '<div class="card empty">当前后端未提供 /api/plugins 底座元数据。</div>';
+      return;
+    }
+    pluginsData = data;
+    if (data.cards) {
+      agentCardsDiagnostics = data.cards;
+      updatePluginsBadge(data.cards);
+    }
+    renderPlugins();
+  } catch (e) {
+    body.innerHTML = `<div class="card empty" style="color:var(--bad-text)">读取底座信息失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderPlugins() {
+  const body = $('plugins-body');
+  if (!body || !pluginsData?.registry) return;
+  const reg = pluginsData.registry;
+  const drivers = Array.isArray(reg.drivers) ? reg.drivers : [];
+  const rulesets = Array.isArray(reg.rulesets) ? reg.rulesets : [];
+  const notifiers = Array.isArray(reg.notifiers) ? reg.notifiers : [];
+  const verifiers = Array.isArray(reg.verifiers) ? reg.verifiers : [];
+  const diag = pluginsData.cards || agentCardsDiagnostics || {};
+  const totalSlots = drivers.length + rulesets.length + notifiers.length + verifiers.length;
+  if ($('plugins-count')) $('plugins-count').textContent = totalSlots;
+
+  const skipped = Array.isArray(diag.skipped) ? diag.skipped : [];
+  const unmatched = Array.isArray(diag.unmatched) ? diag.unmatched : [];
+  const stripped = Array.isArray(diag.strippedAudit) ? diag.strippedAudit : [];
+  const hasWarn = Boolean(skipped.length || unmatched.length || stripped.length);
+  const diagDetail = hasWarn ? JSON.stringify({ skipped, unmatched, strippedAudit: stripped }, null, 2) : '';
+
+  const slotCard = (title, list, renderItem) => `
+    <div class="card pg-slot">
+      <h3>${esc(title)} <span class="count">${list.length}</span></h3>
+      <div class="pg-list">${list.length ? list.map(renderItem).join('') : '<div class="empty" style="padding:12px">当前槽位暂无注册项（预留扩展）</div>'}</div>
+    </div>`;
+
+  const cardTiles = driversData.map((d) => {
+    const c = d.card || {};
+    const cir = d.circuit ?? { tripped: false };
+    const creditUnknown = d.creditProbe === 'ui-menu-only';
+    const dotCls = cir.tripped ? 'bad' : (!d.ok ? 'bad' : (!d.probed || creditUnknown ? 'warn' : 'ok'));
+    const statusText = cir.tripped ? '已熔断' : (!d.probed ? '待探活' : (d.ok ? '可用' : '离线'));
+    return `<div class="pg-card" data-pg-driver="${esc(d.id)}">
+      <div class="top">
+        <span class="dot ${dotCls}"></span>
+        <b>${esc(driverName(d))}</b>
+        <span class="pill">${esc(c.kind || d.kind)}</span>
+        <span class="pill ${cir.tripped || !d.ok ? 'bad' : (!d.probed || creditUnknown ? 'warn' : 'ok')}" style="margin-left:auto">${esc(statusText)}</span>
+      </div>
+      <div class="desc">${esc(c.description || d.detail || '—')}</div>
+      <div class="fp">${esc(d.id)} · ${esc(c.transport?.type || '—')} · ${esc(c.execution?.pool || '—')} · cost ${esc(d.cost ?? '—')}${creditUnknown ? ' · 额度未核' : ''}</div>
+      <div class="acts">
+        <button type="button" class="ghost mini" data-pg-act="card" data-id="${esc(d.id)}">查看工牌</button>
+        ${d.kind !== 'mock' ? (cir.tripped
+          ? `<button type="button" class="ghost mini" data-pg-act="reset" data-id="${esc(d.id)}">解除熔断</button>`
+          : `<button type="button" class="danger mini" data-pg-act="trip" data-id="${esc(d.id)}">手动熔断</button>`) : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  body.innerHTML = `
+    <div class="pg-stats">
+      <div class="pg-stat"><div class="k">Driver 驱动槽位</div><div class="v">${drivers.length}</div></div>
+      <div class="pg-stat"><div class="k">Ruleset 规则槽位</div><div class="v">${rulesets.length}</div></div>
+      <div class="pg-stat"><div class="k">Notify 通知槽位</div><div class="v">${notifiers.length}</div></div>
+      <div class="pg-stat"><div class="k">Verifier 验收槽位</div><div class="v">${verifiers.length}</div></div>
+      <div class="pg-stat"><div class="k">AgentCard 工牌数</div><div class="v">${esc(diag.totalCards ?? driversData.length)}</div></div>
+    </div>
+    <div class="pg-diag${hasWarn ? ' warn' : ''}">
+      <div>${hasWarn
+        ? `⚠ 本地工牌加载存在诊断提醒：跳过 ${skipped.length} · 未匹配 ${unmatched.length} · 剥离字段 ${stripped.length}`
+        : `✓ 工牌目录健康（共 ${esc(diag.totalCards ?? driversData.length)} 张，无跳过 / 未匹配 / 越权字段）`}</div>
+      ${diag.cardsDir ? `<div class="fp" style="margin-top:4px">目录：${esc(diag.cardsDir)}</div>` : ''}
+      ${diagDetail ? `<pre>${esc(diagDetail)}</pre>` : ''}
+    </div>
+    <div class="pg-grid">
+      ${slotCard('Driver · 驱动', drivers, (x) => `<div class="pg-item"><div class="main"><div class="nm mono">${esc(x.kind)}</div><div class="sub">协议：${esc(x.manifest?.protocol || '—')}</div></div><span class="pill">${x.manifest?.builtin ? '内置' : '插件'}</span></div>`)}
+      ${slotCard('Ruleset · 会议规则', rulesets, (x) => `<div class="pg-item"><div class="main"><div class="nm">${esc(x.name || x.id)} <span class="fp">${esc(x.id)}</span></div><div class="sub">${esc(x.tagline || '')} · ${esc(x.minPlayers ?? '?')}–${esc(x.maxPlayers ?? '?')} 人</div></div><span class="pill${x.panelCreate ? ' ok' : ''}">${x.panelCreate ? '可建局' : '预设'}</span></div>`)}
+      ${slotCard('Notify · 通知通道', notifiers, (x) => `<div class="pg-item"><div class="main"><div class="nm mono">${esc(x.type)}</div><div class="sub">通道协议：${esc(x.manifest?.protocol || '—')}</div></div><span class="pill">${x.manifest?.builtin ? '内置' : '插件'}</span></div>`)}
+      ${slotCard('Verifier · 验收器', verifiers, (x) => `<div class="pg-item"><div class="main"><div class="nm mono">${esc(x.id || x.name || 'custom')}</div><div class="sub">${esc(x.manifest?.description || '')}</div></div><span class="pill">扩展</span></div>`)}
+    </div>
+    <div class="cp-sec-title" style="margin-top:6px">只读 Agent 工牌全览（${driversData.length}）· authority: declaration-only</div>
+    <div class="pg-cards-grid">${cardTiles || '<div class="empty">暂无工牌</div>'}</div>
+  `;
+}
+
+$('plugins-sec')?.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-pg-act]');
+  if (!btn) return;
+  const act = btn.dataset.pgAct;
+  const id = btn.dataset.id;
+  if (!id) return;
+  if (act === 'card') { openCardPop(id, btn); return; }
+  if (act === 'trip' || act === 'reset') {
+    btn.disabled = true;
+    circuitAction(id, act).finally(() => { btn.disabled = false; });
+  }
+});
 
 function renderMembers() {
   const el = $('members-body');
@@ -5765,12 +6967,13 @@ $('members-sec')?.addEventListener('click', async (ev) => {
   await loadDrivers();
 });
 
-async function refreshAll() {
+async function refreshAll(opts = {}) {
+  const probe = Boolean(opts && opts.probe);
   boot.step(1, '正在连接工作台…');
   try {
     // 先拿服务端绑定，再渲染成员胶囊 —— 否则「绑」按钮会先按 localStorage 旧值画一次再跳变
     await loadMemberBindings();
-    await Promise.all([loadApprovals(), loadSessions(), loadDrivers(), loadLock(), loadAgentTasks()]);
+    await Promise.all([loadApprovals(), loadSessions(), loadDrivers({ probe }), loadLock(), loadAgentTasks()]);
     if (current) await loadDetail();
     else detailData = null;
     renderBoard();
@@ -5790,7 +6993,7 @@ async function refreshAll() {
   }
 }
 
-$('refresh').addEventListener('click', refreshAll);
+$('refresh').addEventListener('click', () => refreshAll({ probe: true }));
 
 // 通知里的深链形如 /#session=<id>：进来直接定位到该会话，省一次点击
 function applyHash() {
@@ -5810,11 +7013,11 @@ refreshAll()
   // SSE 必须等遮罩彻底清场后再建连：onopen 后服务端 250ms 防抖会推一次全量刷新，
   // 那一次渲染（148 行 + 详情）正好压在 Act3 的 460ms 退场窗口里 —— 这排是「整段不流畅」的主因。
   .finally(() => { boot.finish(); applyHash(); motion.whenReady(connectSSE); loadPresets(); });
-// 5s 轮询兜底：SSE 在线时只补探活/锁（事件已驱动刷新），SSE 掉了全量轮询。
+// 5s 轮询兜底：SSE 在线时只走零探活 /api/agent-cards（顺带更新 lockInfo）与任务进度，避免无效打扰 CDP。
 timer = setInterval(() => {
   if (busy || document.visibilityState !== 'visible') return;
-  if (connMode === 'sse') { loadDrivers().catch(() => {}); loadLock().then(renderBanner).catch(() => {}); loadAgentTasks().catch(() => {}); }
-  else refreshAll();
+  if (connMode === 'sse') { loadDrivers({ probe: false }).catch(() => {}); loadLock().then(renderBanner).catch(() => {}); loadAgentTasks().catch(() => {}); }
+  else refreshAll({ probe: false });
 }, 5000);
 </script>
 </body>

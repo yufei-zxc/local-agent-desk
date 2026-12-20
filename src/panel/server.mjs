@@ -68,6 +68,7 @@ import {
 } from '../room/index.mjs';
 import { readFleet } from './fleet.mjs';
 import { readConversationUsage } from './conversations-usage.mjs';
+import { driverLabel } from '../shared/driverMeta.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 // 会话 id 允许中文：自动生成的 label 会进目录名（如「启动动效v12」「代码审查-1740」）。
@@ -93,7 +94,9 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/job', query: ['id'], desc: '一张单跑到哪一步。phase 取 running、done、failed、interrupted 之一；pendingApprovals 是等待人工批准的数量' },
   { method: 'GET', path: '/api/approvals', desc: '所有会话里等待批准的任务' },
   { method: 'GET', path: '/api/route', query: ['id', 'taskId'], desc: '路由预览：这张任务会派给谁，其他成员为什么被淘汰' },
-  { method: 'GET', path: '/api/drivers', desc: '成员列表与探活结果，每项带 circuit（是否熔断、何时恢复、是不是手动熔断）' },
+  { method: 'GET', path: '/api/drivers', desc: '成员列表与实时探活结果（会触发 CDP 探活），每项带 circuit（是否熔断、何时恢复、是不是手动熔断）与只读身份工牌 card' },
+  { method: 'GET', path: '/api/agent-cards', desc: '成员只读身份工牌与缓存运行态（零 CDP 探活）：返回 cards（card + 最近一次探活与熔断快照）、lock 与工牌发现/提权剥离诊断' },
+  { method: 'GET', path: '/api/plugins', desc: 'Core 插件注册表只读快照：返回 driver / ruleset / notify / verifier 四类插槽已注册清单与工牌发现诊断' },
   { method: 'POST', path: '/api/drivers/circuit', body: ['driverId', 'action', 'reason', 'cooldownMs'], desc: '手动熔断或解除某个成员。action 取 trip（熔断）或 reset（解除）' },
   { method: 'GET', path: '/api/formation/agents', desc: 'V2 成员仓库（只读）：collab.json 真实 drivers + 现探活 + config/agents.json profile，给出真实在线/忙闲状态、结构化能力、擅长/不擅长描述、可担任职位、当前负载' },
   { method: 'POST', path: '/api/formation/agents/test', body: ['id'], desc: '对指定成员做真实探活（调用驱动 health() 检查连通性），返回 status/detail；不发送测试消息、不改配置' },
@@ -127,7 +130,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/formation/workflows/decide', body: ['id', 'action', 'expectedVersion'], desc: '工作流等待用户决定时（如超过最大返工次数 MAX_REWORKS_REACHED）：action=continue 允许再返工一次，stop 停止；by 由服务端固定' },
   { method: 'POST', path: '/api/formation/machine-check', body: ['checks', 'cwd', 'timeoutMs', 'lockedFiles', 'isolate', 'sourceRoot', 'runId'], desc: 'V2 阶段 5 机器验收：白名单命令、无 shell、cwd realpath 限工作区、逐条超时；lockedFiles 在执行前后校验 SHA-256 防验收脚本被改动；isolate=true 时先复制工作区快照到 sessions/.formation/acceptance/<runId>/workspace 并在快照内执行（目录隔离+哈希留证，非 OS 级只读隔离）' },
   { method: 'GET', path: '/api/lock', desc: '桌面占用情况' },
-  { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated' },
+  { method: 'GET', path: '/api/stream', desc: '事件流（SSE）：ledger.append、job.phase、session.updated、agentTasks.updated、drivers.changed、memberBindings.changed、conversations.changed、presets.changed' },
   { method: 'GET', path: '/api/artifact', query: ['id', 'taskId', 'mode', 'raw', 'download'], desc: '读取任务产物：默认文本（256KB 截断）；raw=1 返回原始字节（图片/PDF 内联，其余附件），download=1 强制附件；mode=diff 时返回该任务改动相对 git HEAD 的统一 diff（非 git 目录明确返回无基线）' },
   { method: 'GET', path: '/api/artifacts', query: ['id'], desc: '本次会话 artifacts 目录的全部产物清单（文件名/大小/修改时间/关联任务号），按时间倒序；用于「一单跑完到底产出了什么」，不用再去 sessions 目录里翻' },
   { method: 'GET', path: '/api/formation/performance', desc: 'V2 阶段 6：按成员统计历史任务表现（总任务数/成功/失败/成功率/平均耗时），只统计终态任务' },
@@ -973,10 +976,8 @@ export function createPanelServer(opts) {
   });
   // 成员 ↔ 对话绑定：落服务端，浏览器 localStorage 只当缓存（端口顺延/换浏览器都不该掉）
   const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join(sessionsRoot, '.member-bindings.json'), { log });
-  // 包一层 onEvent：原有回调（CLI 打印等）照常先跑，工作台只追加转发，不改核心。
-  const prevEvent = controller.onEvent;
-  controller.onEvent = (evt) => {
-    prevEvent(evt);
+  // 订阅控制器事件（优先 EventBus 多播订阅，兼容旧式 onEvent 链式包装）
+  const onControllerEvent = (evt) => {
     forwardEvent(evt, { controller, jobs, hub, lock, log });
     // 进度只是给人看的附属信息：同步失败只记日志，不能影响上面两步
     if (evt?.type === 'ledger.append' && typeof evt.sessionId === 'string') {
@@ -984,6 +985,15 @@ export function createPanelServer(opts) {
       catch (error) { log({ at: new Date().toISOString(), action: 'progress-sync-failed', sessionId: evt.sessionId, error: error?.message ?? String(error) }); }
     }
   };
+  if (typeof controller.events?.on === 'function') {
+    controller.events.on('*', onControllerEvent);
+  } else {
+    const prevEvent = controller.onEvent;
+    controller.onEvent = (evt) => {
+      prevEvent(evt);
+      onControllerEvent(evt);
+    };
+  }
 
   function withLock(key, fn) {
     const prev = locks.get(key) ?? Promise.resolve();
@@ -1566,8 +1576,9 @@ export function createPanelServer(opts) {
       return sendJson(res, 200, { rooms: listRooms(sessionsRoot) });
     }
     if (req.method === 'GET' && pathname === '/api/room-formats') {
-      // 形式清单给页面渲染建房表单：字段范围、人数上下限都在这里，页面不写死
-      return sendJson(res, 200, { formats: ROOM_FORMATS });
+      // 形式清单优先读 Core PluginRegistry，页面不写死规则集
+      const fromReg = controller.registry?.listRoomFormats?.();
+      return sendJson(res, 200, { formats: fromReg?.length ? fromReg : ROOM_FORMATS });
     }
     if (req.method === 'GET' && pathname === '/api/room') {
       const roomId = String(q.get('id') ?? '');
@@ -1620,11 +1631,13 @@ export function createPanelServer(opts) {
 
     if (req.method === 'GET' && pathname === '/api/workbench-conversations') {
       const limit = Number(q.get('limit') ?? 300);
-      return sendJson(res, 200, readConversationUsage(sessionsRoot, { limit }));
+      const labelOf = (id) => controller.agentDirectory?.get(id)?.name ?? null;
+      return sendJson(res, 200, readConversationUsage(sessionsRoot, { limit, labelOf }));
     }
     if (req.method === 'GET' && pathname === '/api/fleet') {
       const limit = Number(q.get('limit') ?? 80);
-      return sendJson(res, 200, readFleet(sessionsRoot, { limit }));
+      const labelOf = (id) => controller.agentDirectory?.get(id)?.name ?? null;
+      return sendJson(res, 200, readFleet(sessionsRoot, { limit, labelOf }));
     }
     if (req.method === 'GET' && pathname === '/api/health') {      // pid 供启动器做存活校验：只认端口指纹会在进程将死时误判（复审 Q6）。
       return sendJson(res, 200, { ok: true, pid: process.pid, sessionsRoot, at: new Date().toISOString(), lock: lock.snapshot() });
@@ -2181,8 +2194,11 @@ export function createPanelServer(opts) {
         teams: presets.listTeams(),
         plans: presets.listPlans(),
         roles: ROLES,
-        // 前端「选产品」下拉的可选项：只列真实注册进来的成员，不硬编码
-        products: controller.drivers.map((d) => ({ id: d.id, kind: d.kind })),
+        // 前端「选产品」下拉的可选项：只列真实注册进来的成员，并附带只读工牌 name/card
+        products: controller.drivers.map((d) => {
+          const card = controller.agentDirectory?.get(d.id) ?? null;
+          return { id: d.id, kind: d.kind, name: card?.name ?? driverLabel(d.id, d), card };
+        }),
         presetsPath: presets.path,
         // 就绪门槛的人工确认记录：{ 方案 id: { 门槛 id: { by, at } } }
         gateConfirms: presets.gateConfirms(),
@@ -2353,6 +2369,21 @@ export function createPanelServer(opts) {
     if (req.method === 'GET' && pathname === '/api/drivers') {
       const probes = await controller.probeDrivers();
       return sendJson(res, 200, { drivers: probes });
+    }
+    if (req.method === 'GET' && pathname === '/api/agent-cards') {
+      return sendJson(res, 200, {
+        cards: typeof controller.describeAgents === 'function' ? controller.describeAgents() : [],
+        lock: lock.snapshot(),
+        diagnostics: controller.agentDirectory?.diagnostics?.() ?? null,
+      });
+    }
+    if (req.method === 'GET' && pathname === '/api/plugins') {
+      const registry = controller.registry?.describe?.() ?? null;
+      return sendJson(res, 200, {
+        slots: registry?.slots ?? [],
+        registry,
+        cards: controller.agentDirectory?.diagnostics?.() ?? null,
+      });
     }
 
     // ---- 手动熔断 / 解除 ---------------------------------------------------
