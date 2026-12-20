@@ -4,8 +4,9 @@
  * 机器验收在该快照内执行，原工作区只作为只读复制源；manifest.json 记录文件哈希与来源。
  * 诚实边界：这是目录隔离 + 哈希留证，不是 OS 级只读隔离（同用户进程仍可绕过）。
  */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 
 const DEFAULT_EXCLUDES = ['node_modules', '.git', '.cache', '.dsh', 'backups'];
@@ -20,11 +21,45 @@ export class AcceptanceSnapshotError extends Error {
   }
 }
 
+function setTreeReadOnly(rootDir, readOnly) {
+  if (process.platform === 'win32') {
+    const user = process.env.USERNAME || process.env.USER;
+    if (!user) return { ok: false, reason: 'missing-username' };
+    const perm = readOnly ? `${user}:(OI)(CI)(RX)` : `${user}:(OI)(CI)(F)`;
+    execFileSync('icacls', [rootDir, '/inheritance:r', '/grant:r', perm], { stdio: 'ignore', windowsHide: true });
+    return { ok: true, method: 'icacls', perm };
+  }
+  const walkChmod = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const abs = join(dir, entry.name);
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        walkChmod(abs);
+        chmodSync(abs, readOnly ? 0o555 : 0o755);
+      } else if (st.isFile()) {
+        chmodSync(abs, readOnly ? 0o444 : 0o644);
+      }
+    }
+  };
+  walkChmod(rootDir);
+  chmodSync(rootDir, readOnly ? 0o555 : 0o755);
+  return { ok: true, method: 'chmod' };
+}
+
+/** 解除验收快照目录的只读保护（便于清理或归档）。 */
+export function unlockAcceptanceSnapshot(snapshotOrWorkspaceDir) {
+  if (!snapshotOrWorkspaceDir) return { ok: false, reason: 'missing-dir' };
+  const dir = resolve(String(snapshotOrWorkspaceDir));
+  if (!existsSync(dir)) return { ok: false, reason: 'not-found' };
+  return setTreeReadOnly(dir, false);
+}
+
 /**
  * 创建验收快照。
- * @param {{sourceRoot:string, acceptanceRoot:string, runId?:string, exclude?:string[]}} opts
+ * @param {{sourceRoot:string, acceptanceRoot:string, runId?:string, exclude?:string[], lockReadOnly?:boolean}} opts
  */
-export function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, exclude = [] } = {}) {
+export function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = null, exclude = [], lockReadOnly = false } = {}) {
   if (!sourceRoot) throw new AcceptanceSnapshotError('缺少 sourceRoot');
   if (!acceptanceRoot) throw new AcceptanceSnapshotError('缺少 acceptanceRoot');
   const src = resolve(String(sourceRoot));
@@ -73,6 +108,17 @@ export function createAcceptanceSnapshot({ sourceRoot, acceptanceRoot, runId = n
     note: '目录快照隔离 + 哈希留证，非 OS 级只读隔离',
   };
   const manifestPath = join(snapshotRoot, 'manifest.json');
-  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
-  return { runId: id, snapshotRoot, workspaceRoot, manifestPath, manifest };
+  const manifestText = JSON.stringify(manifest, null, 2);
+  writeFileSync(manifestPath, manifestText, 'utf8');
+  const manifestSha256 = createHash('sha256').update(manifestText, 'utf8').digest('hex');
+
+  let readOnlyResult = null;
+  if (lockReadOnly) {
+    try {
+      readOnlyResult = setTreeReadOnly(workspaceRoot, true);
+    } catch (e) {
+      readOnlyResult = { ok: false, reason: e?.message ?? String(e) };
+    }
+  }
+  return { runId: id, snapshotRoot, workspaceRoot, manifestPath, manifestSha256, readOnly: readOnlyResult, manifest };
 }

@@ -167,13 +167,20 @@ export class DynamicCollaboration {
   }
 
   #chainFor(request) {
-    const parent = this.#tryTask(request.parentTaskId);
     const chain = new Set();
-    if (parent) {
+    const visited = new Set();
+    let curId = request?.parentTaskId ? String(request.parentTaskId) : null;
+    while (curId && !visited.has(curId) && visited.size < 16) {
+      visited.add(curId);
+      const parent = this.#tryTask(curId);
+      if (!parent) break;
       for (const c of parent.chain ?? []) chain.add(String(c));
+      if (parent.requesterId) chain.add(String(parent.requesterId));
       if (parent.targetMemberId) chain.add(String(parent.targetMemberId));
+      curId = parent.parentTaskId ? String(parent.parentTaskId) : null;
     }
-    if (request.requesterId) chain.add(String(request.requesterId));
+    for (const c of request?.chain ?? []) chain.add(String(c));
+    if (request?.requesterId) chain.add(String(request.requesterId));
     return [...chain];
   }
 

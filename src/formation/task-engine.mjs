@@ -754,6 +754,13 @@ export class TaskEngine {
       markDeliveryUnknown: (reason = null) => this.#markAttemptDeliveryUnknown(task.taskId, attemptId, reason),
     };
     try {
+      // 执行前复核 promptSha256（防止磁盘篡改后重启绕过审批绑定）
+      if (snapshot.promptSha256) {
+        const actualPromptSha256 = createHash('sha256').update(`${String(snapshot.prompt ?? '').slice(0, 20000)}\n${String(snapshot.targetMemberId ?? '')}`).digest('hex');
+        if (actualPromptSha256 !== snapshot.promptSha256) {
+          throw new EngineError('任务 prompt 或目标成员与创建/审批时不一致，已拒绝执行', { status: 409, code: 'PROMPT_TAMPERED' });
+        }
+      }
       const raw = await Promise.race([
         Promise.resolve().then(() => this.dispatcher(snapshot, { signal: controller.signal, ...attemptCtx })),
         timeoutPromise,

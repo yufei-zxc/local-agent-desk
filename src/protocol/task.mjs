@@ -5,7 +5,8 @@
  * 没有产物约定的任务不允许派单——这是 P0 验证出的核心教训：
  * 只回一句「我做好了」等于没做，必须有落盘文件供验收器核对。
  */
-import { isAbsolute } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 /** 权限级别，数值越大越危险；irreversible 强制人工批准。 */
@@ -291,10 +292,34 @@ function normalizePath(p) {
   return p.replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
-/** 判断 child 是否位于 root 内（防路径穿越）。 */
+/** 将路径解析到真实路径；若末端不存在，则向上回溯到最近存在的祖先目录再拼接，防止父目录 junction/symlink 绕过。 */
+function resolveRealWithFallback(p) {
+  let cur = resolve(p);
+  const missing = [];
+  while (true) {
+    if (existsSync(cur)) {
+      try {
+        const real = realpathSync(cur);
+        return missing.length ? join(real, ...missing.reverse()) : real;
+      } catch {
+        break;
+      }
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    missing.push(cur.slice(parent.length).replace(/^[\\/]+/, ''));
+    cur = parent;
+  }
+  return resolve(p);
+}
+
+/** 判断 child 是否位于 root 内（防路径穿越与符号链接/junction 逃逸）。 */
 export function isInside(child, root) {
-  const c = normalizePath(child).toLowerCase();
-  const r = normalizePath(root).toLowerCase();
+  const isWin = process.platform === 'win32';
+  const cRaw = normalizePath(resolveRealWithFallback(child));
+  const rRaw = normalizePath(resolveRealWithFallback(root));
+  const c = isWin ? cRaw.toLowerCase() : cRaw;
+  const r = isWin ? rRaw.toLowerCase() : rRaw;
   return c === r || c.startsWith(r.endsWith('/') ? r : r + '/');
 }
 

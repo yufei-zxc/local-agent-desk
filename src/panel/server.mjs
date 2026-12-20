@@ -16,7 +16,7 @@
  *  - 同一会话串行：resume 会真派单，双击按钮不能跑两遍，用一个 Promise 锁挡住；
  *  - 前端是同目录 index.html，同源 fetch，不需要 CORS。
  */
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -250,13 +250,73 @@ function readJsonSafe(path, fallback = null) {
   }
 }
 
-/** 读账本尾部 N 行（账本会一直长，全量读进来没必要）。 */
+/** 从文件末尾分块读取最多 limit 条非空行，避免大日志/账本全量加载到内存。 */
+function readFileTailLines(filePath, limit) {
+  if (!existsSync(filePath)) return [];
+  const maxLines = Math.trunc(Number(limit));
+  let text;
+  if (maxLines > 0) {
+    const fd = openSync(filePath, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      if (size === 0) return [];
+      let position = size;
+      let remaining = maxLines;
+      let lineHasContent = false;
+      let start = 0;
+      const chunkSize = 64 * 1024;
+
+      // 从末尾向前找第 N 条非空行的起点。换行符是单字节，扫描不会破坏 UTF-8 边界。
+      while (position > 0 && remaining > 0) {
+        const length = Math.min(chunkSize, position);
+        const chunkStart = position - length;
+        const chunk = Buffer.allocUnsafe(length);
+        const bytesRead = readSync(fd, chunk, 0, length, chunkStart);
+        if (bytesRead <= 0) break;
+        for (let i = bytesRead - 1; i >= 0; i--) {
+          if (chunk[i] === 0x0A) {
+            if (lineHasContent) {
+              remaining -= 1;
+              lineHasContent = false;
+            }
+            if (remaining === 0) {
+              start = chunkStart + i + 1;
+              break;
+            }
+          } else {
+            lineHasContent = true;
+          }
+        }
+        if (remaining === 0) break;
+        position = chunkStart;
+      }
+
+      // 若文件总行数不足 N，或第 N 条延伸到文件开头，则从开头读取。
+      if (remaining > 0) start = 0;
+      const byteLength = size - start;
+      const tail = Buffer.allocUnsafe(byteLength);
+      let offset = 0;
+      while (offset < byteLength) {
+        const count = readSync(fd, tail, offset, byteLength - offset, start + offset);
+        if (count <= 0) break;
+        offset += count;
+      }
+      text = tail.subarray(0, offset).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } else {
+    // 保持旧版 Array.slice(-limit) 对 0、负数等非正 limit 的行为兼容。
+    text = readFileSync(filePath, 'utf8');
+  }
+  const lines = text.split('\n').filter(Boolean);
+  return lines.slice(-limit);
+}
+
+/** 读账本尾部 N 行：正数 limit 从文件末尾分块读取，避免加载整个历史账本。 */
 export function readLedgerTail(dir, limit = 80) {
   const path = join(dir, 'ledger.jsonl');
-  if (!existsSync(path)) return [];
-  const text = readFileSync(path, 'utf8');
-  const lines = text.split('\n').filter(Boolean);
-  return lines.slice(-limit).map((line) => {
+  return readFileTailLines(path, limit).map((line) => {
     try {
       return JSON.parse(line);
     } catch {
@@ -265,23 +325,74 @@ export function readLedgerTail(dir, limit = 80) {
   });
 }
 
+// 基于 stat (mtimeMs + size) 的有界只读缓存，避免列表轮询反复全量读盘和 JSON.parse。
+const STAT_CACHE_MAX = 500;
+const sessionSummaryCache = new Map();
+const roomEventsSummaryCache = new Map();
+
+function statSig(p) {
+  try {
+    const st = statSync(p);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return '-';
+  }
+}
+
+function setBoundedCache(map, key, val) {
+  if (map.size >= STAT_CACHE_MAX && !map.has(key)) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
+function summarizeRoomEvents(file) {
+  const sig = statSig(file);
+  if (sig === '-') {
+    roomEventsSummaryCache.delete(file);
+    return { count: 0, lastType: null, lastAt: null };
+  }
+  const cached = roomEventsSummaryCache.get(file);
+  if (cached && cached.sig === sig) return cached.val;
+  const events = readJsonlSafe(file);
+  const last = events.length ? events[events.length - 1] : null;
+  const val = { count: events.length, lastType: last?.type ?? null, lastAt: last?.at ?? null };
+  setBoundedCache(roomEventsSummaryCache, file, { sig, val });
+  return val;
+}
+
 /** 会话摘要：列表页要的字段，避免为每一行读全量 results。 */
 export function summarizeSession(dir) {
-  const meta = readJsonSafe(join(dir, 'meta.json')) ?? {};
-  const results = readJsonSafe(join(dir, 'results.json')) ?? [];
-  const approvals = readJsonSafe(join(dir, 'approvals.json')) ?? [];
-  const counts = {
-    total: results.length,
-    accepted: results.filter((r) => r.accepted).length,
-    pending: results.filter((r) => r.status === TASK_STATUS.PENDING).length,
-    // 阻塞单列：它是「成员说卡住了」，不该混进 failed 让人以为做坏了。
-    blocked: results.filter((r) => r.status === TASK_STATUS.BLOCKED).length,
-    failed: results.filter((r) => !r.accepted
-      && r.status !== TASK_STATUS.PENDING
-      && r.status !== TASK_STATUS.BLOCKED).length,
-  };
-  const pending = approvals.filter((a) => a.status === APPROVAL_STATUS.PENDING);
-  return {
+  const metaPath = join(dir, 'meta.json');
+  const resultsPath = join(dir, 'results.json');
+  const approvalsPath = join(dir, 'approvals.json');
+  const summaryPath = join(dir, 'summary.md');
+  const sig = `${statSig(metaPath)}|${statSig(resultsPath)}|${statSig(approvalsPath)}|${statSig(summaryPath)}`;
+  const cached = sessionSummaryCache.get(dir);
+  if (cached && cached.sig === sig) {
+    return { ...cached.val, counts: { ...cached.val.counts } };
+  }
+
+  const meta = readJsonSafe(metaPath) ?? {};
+  const results = readJsonSafe(resultsPath) ?? [];
+  const approvals = readJsonSafe(approvalsPath) ?? [];
+  let accepted = 0;
+  let pendingCount = 0;
+  let blocked = 0;
+  let failed = 0;
+  for (const r of results) {
+    if (r.accepted) accepted += 1;
+    if (r.status === TASK_STATUS.PENDING) pendingCount += 1;
+    else if (r.status === TASK_STATUS.BLOCKED) blocked += 1;
+    else if (!r.accepted) failed += 1;
+  }
+  const counts = { total: results.length, accepted, pending: pendingCount, blocked, failed };
+  let pendingApprovals = 0;
+  for (const a of approvals) {
+    if (a.status === APPROVAL_STATUS.PENDING) pendingApprovals += 1;
+  }
+  const val = {
     id: dir.split(/[\\/]/).pop(),
     dir,
     objective: meta.objective ?? null,
@@ -289,11 +400,13 @@ export function summarizeSession(dir) {
     startedAt: meta.startedAt ?? null,
     discussion: meta.discussion ?? null,
     counts,
-    pendingApprovals: pending.length,
-    hasSummary: existsSync(join(dir, 'summary.md')),
+    pendingApprovals,
+    hasSummary: existsSync(summaryPath),
     // 有产物但没 results.json 说明还在跑（或中断），前端据此显示「运行中/未完成」
     running: results.length === 0,
   };
+  setBoundedCache(sessionSummaryCache, dir, { sig, val });
+  return { ...val, counts: { ...counts } };
 }
 
 /**
@@ -557,8 +670,7 @@ export function listRooms(sessionsRoot) {
     if (!ROOM_ID_PATTERN.test(ent.name)) continue;
     const meta = roomJsonSafe(join(root, ent.name, 'meta.json'));
     if (!meta) continue;
-    const events = readJsonlSafe(join(root, ent.name, 'events.jsonl'));
-    const last = events.length ? events[events.length - 1] : null;
+    const ev = summarizeRoomEvents(join(root, ent.name, 'events.jsonl'));
     const formMeta = getRoomFormat(meta.rulesetId);
     rooms.push({
       id: ent.name,
@@ -574,9 +686,9 @@ export function listRooms(sessionsRoot) {
       participantNames: Array.isArray(meta.participants)
         ? meta.participants.map((p) => p?.name ?? p?.id ?? null).filter(Boolean)
         : [],
-      events: events.length,
-      lastType: last?.type ?? null,
-      lastAt: last?.at ?? null,
+      events: ev.count,
+      lastType: ev.lastType,
+      lastAt: ev.lastAt,
     });
   }
   rooms.sort((a, b) => {
@@ -2057,7 +2169,7 @@ export function createPanelServer(opts) {
       getDynamicCollab(); // 关闭时返回 403 FEATURE_DISABLED
       const auditFile = join(dynamicDir, 'audit.jsonl');
       const limit = Math.max(1, Math.min(300, Number(q.get('limit')) || 100));
-      const lines = existsSync(auditFile) ? readFileSync(auditFile, 'utf8').split('\n').filter(Boolean).slice(-limit) : [];
+      const lines = readFileTailLines(auditFile, limit);
       const events = [];
       for (const line of lines) { try { events.push(JSON.parse(line)); } catch { /* 跳过损坏行 */ } }
       return sendJson(res, 200, { ok: true, auditPath: auditFile, events });

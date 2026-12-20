@@ -71,7 +71,8 @@ export class TaskScheduler {
       ? this.limits.cliMax + this.limits.guiMax
       : 1;
 
-    const settledCount = () => results.reduce((s, r) => s + (r ? 1 : 0), 0);
+    // 增量维护已结算数，避免每轮调度都 O(n) 扫描整个结果数组。
+    let settledTotal = 0;
     const depStatus = (id) => {
       const i = indexById.get(id);
       if (i === undefined) return 'missing';
@@ -79,7 +80,7 @@ export class TaskScheduler {
     };
 
     outer:
-    while (settledCount() < n) {
+    while (settledTotal < n) {
       // 1) 传播跳过：反复扫，直到没有新的可跳过任务
       let changed = true;
       while (changed) {
@@ -94,6 +95,7 @@ export class TaskScheduler {
           const failed = statuses.find((s) => isFailedStatus(s.status));
           if (failed && tasks[i].onUpstreamFail !== 'continue') {
             results[i] = this.onSkip(tasks[i], `上游 ${failed.id} 未通过`, failed.id);
+            if (results[i]) settledTotal += 1;
             this.onSettled(results[i]);
             changed = true;
           }
@@ -101,7 +103,6 @@ export class TaskScheduler {
       }
 
       // 2) 找出可启动的任务
-      const forced = running.size === 0 && settledCount() < n;
       let started = 0;
       for (let i = 0; i < n; i++) {
         if (results[i] || running.has(i)) continue;
@@ -138,6 +139,7 @@ export class TaskScheduler {
           }))
           .then((r) => {
             results[i] = r;
+            if (r) settledTotal += 1;
             this.onSettled(r);
           })
           .finally(() => {
@@ -162,6 +164,7 @@ export class TaskScheduler {
       const deps = Array.isArray(tasks[i].dependsOn) ? tasks[i].dependsOn : [];
       const waitingFor = deps.filter((d) => depStatus(d) === 'pending');
       results[i] = this.onWait(tasks[i], waitingFor.length ? waitingFor : deps);
+      if (results[i]) settledTotal += 1;
       this.onSettled(results[i]);
     }
     return results;
