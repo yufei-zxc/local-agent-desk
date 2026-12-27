@@ -1,10 +1,12 @@
-# agent-collab
+# Local Agent Desk · 本地多 AI 协作工作台
 
-[![CI](https://github.com/yufei-zxc/agent-collab/actions/workflows/ci.yml/badge.svg)](https://github.com/yufei-zxc/agent-collab/actions/workflows/ci.yml)
+[![CI](https://github.com/yufei-zxc/local-agent-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/yufei-zxc/local-agent-desk/actions/workflows/ci.yml)
 
-把「讨论结论」变成「可验收的真任务」——零运行时依赖的本地多 Agent 协作工作台。
+**本地优先的多 AI 协作与安全隔离工作台**（原仓库名 `agent-collab`）：统一编排桌面端 AI / CLI / 任意 OpenAI 兼容与 Responses 接口，把「讨论结论」变成「可验收的真任务」，内置审批闸门、机器产物验收与零泄露脱敏预检。
 
-> **第一次用请读 [`USER-GUIDE.md`](./USER-GUIDE.md)**：上手路线、客户端调试端口启动、面板操作与常见问题，不需要懂代码。
+> **Local-first multi-agent workbench** for desktop AI apps, CLIs, and OpenAI-compatible / Responses endpoints — featuring capability routing, approval gates, machine verification, and fail-closed secret preflight (`tools/pirten-workbench/`).
+
+> **第一次用请读 [`USER-GUIDE.md`](./USER-GUIDE.md)**：上手路线、客户端调试端口启动、面板操作、隔离接入外部模型（第 12 节）与常见问题，不需要懂代码。
 
 ## 快速开始（Quick Start）
 
