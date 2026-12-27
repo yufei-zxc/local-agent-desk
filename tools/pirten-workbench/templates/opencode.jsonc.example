@@ -1,0 +1,57 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "pirten/gpt-6.3-astra",
+  "warming": false,
+  "providers": {
+    "pirten": {
+      "name": "Pirten",
+      "env": [
+        "PIRTEN_API_KEY"
+      ],
+      "package": "@opencode/ai/providers/openai-compatible/responses",
+      "settings": {
+        "baseURL": "https://api.pirten.com/v1"
+      },
+      "models": {
+        "gpt-6.3-astra": {
+          "name": "GPT-6.3 Astra"
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT-6.2 Sol"
+        }
+      }
+    }
+  },
+  "policies": [
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "pirten",
+      "effect": "allow"
+    },
+    {
+      "action": "tool.use",
+      "resource": "external_directory:*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "read:*/.pirten-bridge/*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "read:*/.ssh/*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "read:*.env*",
+      "effect": "deny"
+    }
+  ]
+}

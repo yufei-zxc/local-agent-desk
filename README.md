@@ -650,6 +650,16 @@ WorkBuddy 是纯 GUI 的 Electron 应用，没有本地 HTTP API。CLI 那条缺
 - **负载公平性是有界衰减，不是泄漏**：`fairness = 1 - 0.1 × load/(load+3)`，罚分上界 `0.1×0.25=0.025`，累计接单数不会把成员压死，也压不过能力差 `0.03`。
 - **企业微信只做群机器人**：没有应用号回执与消息卡片按钮，批准仍需点进面板。
 
+## Pirten OpenCode 隔离套件（`tools/pirten-workbench`）
+
+独立附带一套零第三方依赖的 **OpenCode v2 + Pirten 开发者计划隔离接入与防泄露工具集**（不影响核心 `src/`、`config/` 与 CI）：
+
+- `templates/opencode.jsonc.example`：OpenCode v2 Responses 协议（`/v1/responses`）、关闭保活请求（`warming: false`）与权限硬隔离模板；
+- `pirten-tools/`：Fail-Closed 自动脱敏预检（`preflight.mjs`，29/29 测试）与 4 指标合格率检查（`quality-check.mjs`）；
+- `bridge/`：本地可逆脱敏桥接（`sanitize.mjs`，4/4 测试）与 4 重自动门禁派单脚本（`dispatch.ps1`）。
+
+完整部署与国内无 VPN 使用说明见 [tools/pirten-workbench/README.md](./tools/pirten-workbench/README.md)。
+
 ## 安全与使用说明 (Security & Disclaimer)
 
 本项目是一款面向本地开发与多 Agent 协作的轻量级工作台，在使用前请注意以下边界：
