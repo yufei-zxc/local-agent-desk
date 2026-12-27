@@ -52,6 +52,31 @@
       "action": "tool.use",
       "resource": "read:*.env*",
       "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "shell:*Env:*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "shell:*printenv*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "shell:*service.json*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "shell:*collab.json*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "shell:*opencode.db*",
+      "effect": "deny"
     }
   ]
 }

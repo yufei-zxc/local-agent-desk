@@ -4,7 +4,8 @@
   [string]$Model = "pirten/gpt-6.3-astra",
   [string]$Session = "",
   [switch]$Continue,
-  [switch]$DryRun
+  [switch]$DryRun,
+  [switch]$VerifyEnv
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,8 +20,30 @@ function Format-NativeArg {
   return '"' + $escaped.Replace('"', '\"') + '"'
 }
 
+function Clear-SensitiveChildEnv {
+  param([System.Diagnostics.ProcessStartInfo]$StartInfo)
+
+  $keysToRemove = @()
+  foreach ($key in $StartInfo.EnvironmentVariables.Keys) {
+    $name = [string]$key
+    if ($name -ieq "PIRTEN_API_KEY") { continue }
+    if ($name -match '(?i)(KEY|TOKEN|SECRET|COOKIE|PASS|AUTH)') {
+      $keysToRemove += $name
+    }
+  }
+  foreach ($name in $keysToRemove) {
+    $StartInfo.EnvironmentVariables.Remove($name)
+  }
+}
+
 function Invoke-NativeProcess {
-  param([string]$FileName, [string[]]$ArgumentList, [string]$WorkingDirectory)
+  param(
+    [string]$FileName,
+    [string[]]$ArgumentList,
+    [string]$WorkingDirectory,
+    [switch]$ScrubSensitiveEnv,
+    [hashtable]$ExtraEnv = @{}
+  )
 
   $info = [System.Diagnostics.ProcessStartInfo]::new()
   $info.FileName = $FileName
@@ -28,6 +51,13 @@ function Invoke-NativeProcess {
   $info.UseShellExecute = $false
   $info.RedirectStandardInput = $true
   $info.Arguments = @(foreach ($arg in $ArgumentList) { Format-NativeArg -Value $arg }) -join ' '
+
+  if ($ScrubSensitiveEnv) {
+    Clear-SensitiveChildEnv -StartInfo $info
+  }
+  foreach ($entry in $ExtraEnv.GetEnumerator()) {
+    $info.EnvironmentVariables[[string]$entry.Key] = [string]$entry.Value
+  }
 
   # .NET Framework creates an auto-flushing writer using Console.InputEncoding.
   # Suppress its preamble during Start so that even the first read sees EOF.
@@ -125,6 +155,14 @@ if ($DryRun) {
   exit 0
 }
 
+# 5b. Offline env-scrubbing verification (prints variable names only, zero network calls)
+if ($VerifyEnv) {
+  $nodeExe = (Get-Command node -CommandType Application | Select-Object -First 1).Path
+  $checkCode = 'const names=Object.keys(process.env).filter(k=>/(KEY|TOKEN|SECRET|COOKIE|PASS|AUTH)/i.test(k)).sort();console.log("CHILD_SENSITIVE_ENV_NAMES="+names.join(","));'
+  $verifyExit = Invoke-NativeProcess -FileName $nodeExe -ArgumentList @("-e", $checkCode) -WorkingDirectory $ResolvedTask -ScrubSensitiveEnv
+  exit $verifyExit
+}
+
 # 6. Resolve only a native executable before loading the key.
 $executable = Get-Command opencode -CommandType Application -ErrorAction Ignore |
   Where-Object { $_.Path -and [System.IO.Path]::GetExtension($_.Path) -ieq ".exe" } |
@@ -146,20 +184,77 @@ if (-not $env:PIRTEN_API_KEY) {
   exit 3
 }
 
-# 7. Dispatch real coding task via isolated standalone OpenCode
-$ocArgs = @("run", "--standalone", "--auto", "--model", $Model)
-if ($Session) {
-  $ocArgs += @("-s", $Session)
-} elseif ($Continue) {
-  $ocArgs += @("-c")
-}
-$ocArgs += @("--", $Prompt)
+# 7. Start ephemeral loopback redacting proxy (blocks secrets & anonymizes paths on EVERY request/tool output)
+$ProxyScript = Join-Path $PSScriptRoot "redacting-proxy.mjs"
+$nodeExe = (Get-Command node -CommandType Application | Select-Object -First 1).Path
+$readyFile = Join-Path ([System.IO.Path]::GetTempPath()) ("pirten-proxy-" + [guid]::NewGuid().ToString("N") + ".url")
+$proxyProc = $null
+$exitCode = 1
 
 try {
-  $exitCode = Invoke-NativeProcess -FileName $executable.Path -ArgumentList $ocArgs -WorkingDirectory $ResolvedTask
+  $proxyInfo = [System.Diagnostics.ProcessStartInfo]::new()
+  $proxyInfo.FileName = $nodeExe
+  $proxyInfo.UseShellExecute = $false
+  $proxyInfo.CreateNoWindow = $true
+  $proxyArgs = @($ProxyScript, "--port", "0", "--upstream", "https://api.pirten.com", "--ready-file", $readyFile)
+  if (Test-Path -LiteralPath $CustomWords) {
+    $proxyArgs += @("--words", $CustomWords)
+  }
+  $proxyInfo.Arguments = @(foreach ($arg in $proxyArgs) { Format-NativeArg -Value $arg }) -join ' '
+  $proxyProc = [System.Diagnostics.Process]::Start($proxyInfo)
+
+  $proxyUrl = ""
+  $deadline = (Get-Date).AddSeconds(5)
+  while ((Get-Date) -lt $deadline) {
+    if ($proxyProc.HasExited) { throw "Proxy exited prematurely." }
+    if (Test-Path -LiteralPath $readyFile) {
+      $candidate = (Get-Content -LiteralPath $readyFile -Raw -Encoding utf8).Trim()
+      if ($candidate -match '^http://127\.0\.0\.1:\d+$') {
+        $proxyUrl = $candidate
+        break
+      }
+    }
+    Start-Sleep -Milliseconds 50
+  }
+  if (-not $proxyUrl) { throw "Proxy did not become ready within 5s." }
+
+  $configOverride = (@{
+    providers = @{
+      pirten = @{
+        settings = @{
+          baseURL = "$proxyUrl/v1"
+        }
+      }
+    }
+  } | ConvertTo-Json -Compress -Depth 5)
+
+  # 8. Dispatch real coding task via isolated standalone OpenCode (scrubbed env + loopback proxy)
+  $ocArgs = @("run", "--standalone", "--auto", "--model", $Model)
+  if ($Session) {
+    $ocArgs += @("-s", $Session)
+  } elseif ($Continue) {
+    $ocArgs += @("-c")
+  }
+  $ocArgs += @("--", $Prompt)
+
+  $exitCode = Invoke-NativeProcess `
+    -FileName $executable.Path `
+    -ArgumentList $ocArgs `
+    -WorkingDirectory $ResolvedTask `
+    -ScrubSensitiveEnv `
+    -ExtraEnv @{ OPENCODE_CONFIG_CONTENT = $configOverride }
 } catch {
-  [Console]::Error.WriteLine("DISPATCH_FAILED: Could not run opencode.exe. Check the executable, task directory and arguments.")
+  [Console]::Error.WriteLine("DISPATCH_FAILED: Could not run redacting proxy or opencode.exe. Check the executable, task directory and arguments.")
   exit 1
+} finally {
+  if ($proxyProc -and -not $proxyProc.HasExited) {
+    try { $proxyProc.Kill() } catch {}
+    try { $proxyProc.WaitForExit(1000) | Out-Null } catch {}
+  }
+  if ($proxyProc) { $proxyProc.Dispose() }
+  if (Test-Path -LiteralPath $readyFile) {
+    Remove-Item -LiteralPath $readyFile -Force -ErrorAction SilentlyContinue
+  }
 }
 Write-Output "[REMINDER] Please click Refresh in the Pirten dashboard to check status. Do NOT withdraw qualified/pending sessions unless a leak occurred."
 Write-Output '[QUALITY]  Check turn metrics with: node "$HOME\.pirten-tools\quality-check.mjs" --user <n> --assistant <m> --tools <k> --task "<summary>" --record'
