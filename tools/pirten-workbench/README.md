@@ -1,6 +1,6 @@
-# Pirten OpenCode Workbench
+# 通用外部模型隔离接入套件（OpenCode v2 / Pirten 示例）
 
-一套面向 Windows / OpenCode v2（`v2.5+`）的 **隔离接入、零泄露脱敏预检、自动门禁派单与会话合格率检查** 轻量工具包（零第三方依赖，仅需 Node.js 20+）。
+一套面向 Windows / OpenCode v2（`v2.5+`）的 **通用隔离接入、零泄露脱敏预检、自动门禁派单与会话合格率检查** 轻量工具包（零第三方依赖，仅需 Node.js 20+）。默认以 Pirten 开发者计划为开箱示例，你也可以把模板里的 `baseURL`、`env`、`models` 和 `package` 换成**任意外部 OpenAI 兼容或 Responses 协议端点**（Chat Completions 用 `@opencode/ai/providers/openai-compatible`，Responses `/v1/responses` 用 `@opencode/ai/providers/openai-compatible/responses`）。
 
 > ⚠️ **重要安全声明**：Pirten 开发者计划属于“算力换脱敏编程数据”的合作模式。**绝对不要**将公司代码、闭源生产项目、密钥或个人隐私放进沙盒或发往接口；**也绝对不要**把未脱敏文件发给模型让它“自己脱敏”。本工具包的所有脱敏、扫雷与门禁均在**纯本地、零联网**前提下完成。
 
@@ -9,7 +9,7 @@
 ## 目录结构
 
 ```text
-pirten-opencode-workbench/
+tools/pirten-workbench/
 ├── templates/
 │   └── opencode.jsonc.example   # OpenCode v2 Responses 协议 + 权限隔离模板
 ├── pirten-tools/                # Fail-Closed 脱敏预检 & 4 指标合格率检查（29/29 测试）

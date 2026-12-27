@@ -442,6 +442,79 @@ npm run smoke:single                      # 单文件冒烟
 
 ---
 
+## 12. 可选扩展：隔离接入外部兼容模型（含脱敏预检与自动派单）
+
+除了接入主力成员外，仓库还在 [`tools/pirten-workbench/`](./tools/pirten-workbench/README.md) 附带了一套**通用、零第三方依赖、与主力 `agent-collab` 完全隔离**的外部模型接入套件。
+
+它不仅可以用于 **Pirten 开发者计划**，也可以把模板里的 `baseURL`、`env`、`models` 和 `package` 换成**任意外部 OpenAI 兼容或 Responses 协议接口**（例如自建网关、团队代理或测试平台）。
+
+### 12.1 它解决什么问题
+- **彻底隔离**：独立沙盒目录 + 项目级配置 + `policies` 硬拒绝 `external_directory:*`、`.pirten-bridge`、`.ssh`、`.env*`，绝不污染主力 `config/collab.json` 或本地项目。
+- **纯本地防泄露**：所有脱敏与扫雷均在**本地零联网**完成，严禁把未脱敏代码发给外部模型让它“自己脱敏”。
+- **一键自动门禁**：`dispatch.ps1` 在调用 OpenCode 前强制串联 4 重本地扫描（目录与 Prompt 双重扫雷），任何一项命中直接阻断。
+
+### 12.2 快速上手（Windows PowerShell）
+
+1. **安装 OpenCode（建议 `v2.5+`）**
+   - 国内无 VPN 环境优先使用已验证的 `opencode.exe` 离线副本加入 `PATH`，或使用 `npm install -g @opencode/cli --registry=https://registry.npmmirror.com`（若 `postinstall` 拉取二进制超时，改用离线副本最稳）。
+2. **创建沙盒并复制配置模板**
+   ```powershell
+   mkdir "$HOME\opencode-pirten-sandbox"
+   Copy-Item ".\tools\pirten-workbench\templates\opencode.jsonc.example" "$HOME\opencode-pirten-sandbox\opencode.jsonc"
+   ```
+   - 如需接入其他网关，按需修改其中的 `baseURL`、`env`、`models` 和 `package`（Chat Completions 用 `@opencode/ai/providers/openai-compatible`，Responses `/v1/responses` 用 `@opencode/ai/providers/openai-compatible/responses`）。
+   - 保持 `"warming": false`，避免客户端自动发保活请求。
+3. **本地配置校验（零联网）**
+   ```powershell
+   Set-Location "$HOME\opencode-pirten-sandbox"
+   opencode debug config --standalone
+   ```
+4. **设置环境变量（严禁明文写入配置）**
+   ```powershell
+   # 仅当前窗口
+   $env:PIRTEN_API_KEY = "<你的_API_KEY>"
+
+   # 或写入用户级环境变量供 dispatch.ps1 自动读取
+   [Environment]::SetEnvironmentVariable("PIRTEN_API_KEY", "<你的_API_KEY>", "User")
+   ```
+5. **部署工具目录并执行本地测试**
+   - 将 `tools/pirten-workbench/pirten-tools/` 内容复制到 `$HOME\.pirten-tools\`；
+   - 将 `tools/pirten-workbench/bridge/` 内容复制到 `$HOME\.pirten-bridge\`（如有公司名/项目代号/内网域名，可复制 `custom-terms.example.json` 为 `custom-terms.json`）。
+   ```powershell
+   Push-Location .\tools\pirten-workbench\pirten-tools; npm test; Pop-Location   # 29/29 通过
+   node --test .\tools\pirten-workbench\bridge\test\sanitize.test.mjs            # 4/4 通过
+   node .\tools\pirten-workbench\pirten-tools\preflight.mjs scan .\tools\pirten-workbench
+   ```
+
+### 12.3 日常 4 条高频命令
+
+```powershell
+# 1. 提交/交接/同步前做 Fail-Closed 脱敏预检（命中返回退出码 2，报告零回显原文）
+node "$HOME\.pirten-tools\preflight.mjs" scan "<目标目录或HANDOFF.md>"
+
+# 2. 路径匿名化或安全脱敏复制（不修改源目录，不写明文还原表）
+node "$HOME\.pirten-tools\preflight.mjs" anonymize "<源HANDOFF.md>" "<输出HANDOFF.md>"
+node "$HOME\.pirten-tools\preflight.mjs" sanitize "<源目录>" "<新输出目录>"
+
+# 3. 4 重硬门禁自动派单（先加 -DryRun 做纯本地门禁演练，不发网络请求）
+& "$HOME\.pirten-bridge\dispatch.ps1" `
+  -TaskDir "$HOME\opencode-pirten-sandbox\<任务子目录>" `
+  -Session "<可选：续接原会话ID>" `
+  -Prompt "<真实编程任务描述>" `
+  -DryRun
+
+# 4. 极简 4 指标合格率检查（轮次水位 / 工具调用 / 去重检查 / 刷新防撤回提醒）
+node "$HOME\.pirten-tools\quality-check.mjs" --user 2 --assistant 18 --tools 6 --task "<任务简述>" --record
+```
+
+> **接入 Pirten 等有会话质量评估的平台时请守住 4 条红线**：
+> 1. 严禁单轮测活（勿发 `ping` / `Say OK` / `你好`），第一轮直接开始真实编程任务；
+> 2. 同一会话保持 **用户 ≥ 2 轮** + **助手/工具 15~78 轮**，续接传 `-Session <ID>`；
+> 3. 接近 **78~80 轮** 时先让模型收尾写 `HANDOFF.md` 再开新会话续接；
+> 4. **严禁误点「撤回」**（除非确认泄露敏感信息），每轮结束去后台点「刷新」确认状态。
+
+---
+
 ## 附：目录结构速览
 
 ```
@@ -461,6 +534,7 @@ agent-collab/
 │  └─ store/                 原子 JSON 存储
 ├─ scripts/                  打包、冒烟、令牌与运行脚本
 ├─ tests/                    59 套自动化测试
+├─ tools/pirten-workbench/   可选通用隔离接入套件（预检 + 脱敏 + 派单门禁 + 模板）
 ├─ ops/sentinel/             可选账本哨兵脚本
 ├─ sessions/                 每次协作一个目录（产物 + 账本，已忽略）
 ├─ 启动工作台.vbs/.ps1        本机一键启动

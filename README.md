@@ -74,6 +74,7 @@ agent-collab/
 │  └─ cli.mjs                  命令行入口
 ├─ scripts/                    单文件打包、冒烟测试、令牌管理、诊断与运行脚本
 ├─ tests/                      自动化测试套件（npm test 共 60 套）
+├─ tools/pirten-workbench/     可选隔离接入套件（通用 OpenAI/Responses 沙盒 + 零泄露预检 + 自动门禁派单）
 ├─ ops/sentinel/               可选账本哨兵脚本
 ├─ agent-collab.single.mjs     单文件分发产物（npm run build:single 生成，约 1.69 MB）
 └─ sessions/                   运行期会话目录（已加入 .gitignore，自包含）
@@ -650,15 +651,15 @@ WorkBuddy 是纯 GUI 的 Electron 应用，没有本地 HTTP API。CLI 那条缺
 - **负载公平性是有界衰减，不是泄漏**：`fairness = 1 - 0.1 × load/(load+3)`，罚分上界 `0.1×0.25=0.025`，累计接单数不会把成员压死，也压不过能力差 `0.03`。
 - **企业微信只做群机器人**：没有应用号回执与消息卡片按钮，批准仍需点进面板。
 
-## Pirten OpenCode 隔离套件（`tools/pirten-workbench`）
+## 可选隔离接入套件（`tools/pirten-workbench`）
 
-独立附带一套零第三方依赖的 **OpenCode v2 + Pirten 开发者计划隔离接入与防泄露工具集**（不影响核心 `src/`、`config/` 与 CI）：
+独立附带一套**零第三方依赖、与主力 `agent-collab` 完全解耦**的通用隔离接入工具集（适用于任意外部 OpenAI 兼容或 Responses 协议端点，默认以 OpenCode v2 + Pirten 开发者计划为开箱示例，不影响核心 `src/`、`config/` 与 CI）：
 
-- `templates/opencode.jsonc.example`：OpenCode v2 Responses 协议（`/v1/responses`）、关闭保活请求（`warming: false`）与权限硬隔离模板；
-- `pirten-tools/`：Fail-Closed 自动脱敏预检（`preflight.mjs`，29/29 测试）与 4 指标合格率检查（`quality-check.mjs`）；
-- `bridge/`：本地可逆脱敏桥接（`sanitize.mjs`，4/4 测试）与 4 重自动门禁派单脚本（`dispatch.ps1`）。
+- `templates/opencode.jsonc.example`：OpenCode v2 隔离配置模板（Responses 协议 `/v1/responses`、关闭保活请求 `warming: false`、权限策略硬拒绝外部目录与 `.env*` / `.ssh`）；
+- `pirten-tools/`：Fail-Closed 自动脱敏预检（`preflight.mjs`，29/29 测试，支持 `scan` / `text` / `anonymize` / `sanitize`）与 4 指标合格率检查（`quality-check.mjs`）；
+- `bridge/`：本地可逆脱敏桥接（`sanitize.mjs`，4/4 测试）与 4 重硬门禁自动派单脚本（`dispatch.ps1`，支持 `-DryRun` 本地自检与 `-Session` 续接原会话）。
 
-完整部署与国内无 VPN 使用说明见 [tools/pirten-workbench/README.md](./tools/pirten-workbench/README.md)。
+详细步骤见 [USER-GUIDE.md 第 12 节](./USER-GUIDE.md#12-可选扩展隔离接入外部兼容模型含脱敏预检与自动派单) 与 [tools/pirten-workbench/README.md](./tools/pirten-workbench/README.md)。
 
 ## 安全与使用说明 (Security & Disclaimer)
 
