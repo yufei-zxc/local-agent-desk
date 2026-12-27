@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,10 @@ const BLOCKED_FILES = new Set([
   "collab.json", "opencode.json", "opencode.jsonc", "service.json", "auth.json", "byok-secrets.json",
 ]);
 const BLOCKED_SUFFIX = /\.(?:pem|key|p12|pfx|jks|crt|der|kdbx|db(?:-wal|-shm)?|map\.json)$/i;
-const BLOCKED_NAME = /^(?:id_rsa|id_ed25519)|secret|credential|password|passwd|private[_-]?key|\.bak-|\.sqlite/i;
+const BLOCKED_NAME = /^(?:id_rsa|id_ed25519)|\.bak-|\.sqlite/i;
+const AMBIGUOUS_NAME = /secret|credential|password|passwd|private[_-]?key/i;
+const SOURCE_SUFFIX = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|c|cpp|h|hpp|php|sh|ps1)$/i;
+const CANDIDATE_RULES = new Set(["long-base64-secret", "bearer-token", "blocked-secret-file"]);
 const EXAMPLE_DOMAINS = new Set(["example.com", "example.org", "example.net", "test.local"]);
 
 const TEXT_RULES = [
@@ -25,7 +29,8 @@ const TEXT_RULES = [
   ["huggingface-token", /(?<![\w-])hf_[A-Za-z0-9]{12,}/g],
   ["npm-token", /(?<![\w-])npm_[A-Za-z0-9]{12,}/g],
   ["jwt", /(?<![\w-])eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*/g],
-  ["bearer-token", /\bBearer[ \t]+([A-Za-z0-9._~+/=-]+)/dgi, 1],
+  // An explicit authentication field is hard even when its value is short.
+  ["bearer-token", /(\bauth(?:orization)["'`]?\s*[:=]\s*(?:["'`]\s*)?)?\bBearer[ \t]+([A-Za-z0-9._~+/=-]+)/dgi, 2],
   ["email", /(?<![\p{L}\p{N}.!#$%&'*+/=?^_{}|~-])[\p{L}\p{N}.!#$%&'*+/=?^_{}|~-]+@((?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[\p{L}\p{N}-]+)(?![\p{L}\p{N}-])/giu],
   ["cn-mobile", /(?<!\d)(?:(?:\+?86)[ \t-]?)?1[3-9]\d{9}(?!\d)/g],
   ["long-hex-secret", /(?<![0-9a-f])[0-9a-f]{32,}(?![0-9a-f])/gi],
@@ -136,7 +141,8 @@ function collectHits(text, words) {
       if (rule === "email" && EXAMPLE_DOMAINS.has(match[1].toLowerCase())) continue;
       if (rule === "long-base64-secret" && (match[0].length < 40 || !hasHighEntropy(match[0]))) continue;
       const [start, end] = group ? match.indices[group] : [match.index, match.index + match[0].length];
-      hits.push({ rule, start, end });
+      const candidate = CANDIDATE_RULES.has(rule) && !(rule === "bearer-token" && match[1]);
+      hits.push({ rule, start, end, candidate });
     }
   }
 
@@ -195,7 +201,9 @@ function displayLocation(location, words, hideLeaf = false) {
 }
 
 function textFindings(hits, location) {
-  return hits.map(({ rule, start, end }) => ({ location, rule, preview: `*** (len=${end - start})` }));
+  return hits.map(({ rule, start, end, candidate }) => ({
+    location, rule, preview: `*** (len=${end - start})`, ...(candidate ? { candidate } : {}),
+  }));
 }
 
 export function scanText(text, label = "<input>") {
@@ -212,13 +220,21 @@ function lowerName(name) {
   return process.platform === "win32" ? lower.replace(/[. ]+$/, "") : lower;
 }
 
-function blockedFile(name) {
-  const lower = lowerName(name);
-  if (lower === ".env" || lower.startsWith(".env.")) return "blocked-env-file";
-  if (BLOCKED_FILES.has(lower)) return "blocked-secret-file";
-  if (BLOCKED_SUFFIX.test(lower)) return "blocked-key-ext";
-  if (BLOCKED_NAME.test(lower)) return "blocked-secret-file";
-  return null;
+function blockedFile(...names) {
+  // A hard match on either the requested or canonical name always wins.
+  let candidate;
+  for (const name of names) {
+    const lower = lowerName(name);
+    if (lower.startsWith(".env")) return { rule: "blocked-env-file" };
+    if (BLOCKED_FILES.has(lower)) return { rule: "blocked-secret-file" };
+    if (BLOCKED_SUFFIX.test(lower)) return { rule: "blocked-key-ext" };
+    if (BLOCKED_NAME.test(lower)) return { rule: "blocked-secret-file" };
+    if (AMBIGUOUS_NAME.test(lower)) {
+      if (!SOURCE_SUFFIX.test(lower)) return { rule: "blocked-secret-file" };
+      candidate = { rule: "blocked-secret-file", candidate: true };
+    }
+  }
+  return candidate;
 }
 
 function comparable(file) {
@@ -269,8 +285,8 @@ function checkedPath(full, { allowMissing = false, checkNames = true } = {}) {
       return { rule: "blocked-directory" };
     }
     if (checkNames && stat.isFile()) {
-      const rule = blockedFile(path.basename(full)) ?? blockedFile(path.basename(canonical));
-      if (rule) return { rule };
+      const blocked = blockedFile(path.basename(full), path.basename(canonical));
+      if (blocked) return blocked.candidate ? { ...blocked, stat } : blocked;
     }
     if (!stat.isFile() && !stat.isDirectory()) return { rule: "read-error" };
     return { stat, canonical };
@@ -306,7 +322,7 @@ function decodeText(buffer) {
   }
 }
 
-function readText(file, expected) {
+function readText(file, expected, hash = false) {
   try {
     const before = fs.lstatSync(file, { bigint: true });
     if (before.isSymbolicLink()) return { rule: "blocked-symlink" };
@@ -323,7 +339,10 @@ function readText(file, expected) {
       if (after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs) {
         return { rule: "read-error" };
       }
-      return read.rule ? read : decodeText(read.buffer);
+      if (read.rule) return read;
+      const result = decodeText(read.buffer);
+      if (hash && !result.rule) result.sha256 = createHash("sha256").update(read.buffer).digest("hex");
+      return result;
     } finally {
       fs.closeSync(fd);
     }
@@ -368,33 +387,81 @@ function* walk(full) {
   }
 }
 
-function fileFinding(rule, location, size) {
-  return { rule, location, preview: size === undefined ? "***" : `*** (len=${size} bytes)` };
+function fileFinding(rule, location, size, candidate = false) {
+  const preview = size === undefined ? "***" : `*** (len=${size} bytes)`;
+  return { rule, location, preview, ...(candidate ? { candidate } : {}) };
 }
 
-export function scanTarget(targetPath, words = []) {
+function scanEntry(entry, relative, words, approvals) {
+  const findings = [];
+  const location = displayLocation(relative, words, entry.rule?.startsWith("blocked"));
+  if (entry.rule) {
+    findings.push(fileFinding(entry.rule, location, undefined, entry.candidate));
+    if (!entry.candidate || !approvals?.has(entry.rule)) return findings;
+  }
+
+  // Hash the same bounded, identity-checked bytes that supply the text scan.
+  const read = entry.stat.isFile() ? readText(entry.full, entry.stat, Boolean(approvals)) : null;
+  if (read?.rule) findings.push(fileFinding(read.rule, location, read.size));
+  if (entry.rule && approvals.get(entry.rule) !== read.sha256) return findings;
+
+  const name = entry.relative || path.basename(entry.full);
+  const leafStart = name.lastIndexOf("/") + 1;
+  const nameHits = collectHits(name, words).filter(({ end }) => end > leafStart);
+  for (const finding of textFindings(nameHits, location)) findings.push(finding);
+  if (read && !read.rule) {
+    for (const finding of textFindings(collectHits(read.text, words), location)) findings.push(finding);
+  }
+  if (!read?.sha256 || findings.some(finding => !finding.candidate)) return findings;
+  return findings.filter(finding => approvals.get(finding.rule) !== read.sha256);
+}
+
+export function scanTarget(targetPath, words = [], reviewFile) {
   const target = path.resolve(targetPath);
+  const reviews = loadReviews(reviewFile, target);
   const findings = [];
   for (const entry of walk(target)) {
     const relative = entry.relative || (entry.stat?.isDirectory() ? "." : path.basename(target)) || ".";
-    const location = displayLocation(relative, words, entry.rule?.startsWith("blocked"));
-    if (entry.rule) {
-      findings.push(fileFinding(entry.rule, location));
-      continue;
-    }
-    const name = entry.relative || path.basename(entry.full);
-    const leafStart = name.lastIndexOf("/") + 1;
-    const nameHits = collectHits(name, words).filter(({ end }) => end > leafStart);
-    for (const finding of textFindings(nameHits, location)) findings.push(finding);
-    if (!entry.stat.isFile()) continue;
-    const read = readText(entry.full, entry.stat);
-    if (read.rule) findings.push(fileFinding(read.rule, location, read.size));
-    else for (const finding of textFindings(collectHits(read.text, words), location)) findings.push(finding);
+    for (const finding of scanEntry(entry, relative, words, reviews.get(relative))) findings.push(finding);
   }
   return findings;
 }
 
 class UsageError extends Error {}
+
+function loadReviews(file, target) {
+  const reviews = new Map();
+  if (file === undefined) return reviews;
+  const full = path.resolve(file);
+  const source = checkedPath(target, { checkNames: false });
+  const checked = checkedPath(full, { checkNames: false });
+  if (inside(target, full) || !checked.stat?.isFile() || checked.stat.nlink !== 1n ||
+    (source.canonical && inside(source.canonical, checked.canonical))) {
+    throw new UsageError("--review 必须是扫描目标之外的独立文件");
+  }
+  const read = readText(full, checked.stat);
+  if (read.rule) throw new UsageError("--review 无法安全读取");
+  let parsed;
+  try {
+    parsed = JSON.parse(read.text.replace(/^\uFEFF/, ""));
+  } catch {
+    throw new UsageError("--review 需要有效的 JSON");
+  }
+  const records = Array.isArray(parsed) ? parsed : parsed?.reviews;
+  if (!Array.isArray(records)) throw new UsageError("--review 需要复核记录数组");
+  for (const record of records) {
+    const { path: relative, rule, sha256 } = record ?? {};
+    if (typeof relative !== "string" || relative.includes("..") || /[\\:\0]/.test(relative) ||
+      relative.split("/").some(part => !part || part === ".") || typeof rule !== "string" ||
+      typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) {
+      throw new UsageError("--review 需要精确相对路径、规则和 SHA-256 摘要");
+    }
+    if (!CANDIDATE_RULES.has(rule)) continue;
+    if (!reviews.has(relative)) reviews.set(relative, new Map());
+    reviews.get(relative).set(rule, sha256);
+  }
+  return reviews;
+}
 
 function loadWords(file) {
   if (file === undefined) return [];
@@ -418,8 +485,8 @@ function loadWords(file) {
 
 function reportFindings(findings, heading = "PREFLIGHT_BLOCKED") {
   console.error(`${heading}: ${findings.length} finding(s)`);
-  for (const { rule, location, preview } of findings.slice(0, MAX_REPORTED)) {
-    console.error(`- [${rule}] ${location} :: ${preview}`);
+  for (const { rule, location, preview, candidate } of findings.slice(0, MAX_REPORTED)) {
+    console.error(`- [${rule}]${candidate ? "[candidate]" : ""} ${location} :: ${preview}`);
   }
   if (findings.length > MAX_REPORTED) console.error(`- ${findings.length - MAX_REPORTED} more`);
 }
@@ -449,7 +516,8 @@ function anonymize(src, out, words) {
   out = path.resolve(out);
   if (comparable(src) === comparable(out)) throw new UsageError("源文件和输出文件必须不同");
   const source = checkedPath(src);
-  const input = source.stat?.isFile() ? readText(src, source.stat) : { rule: source.rule ?? "read-error" };
+  if (source.rule) return report([fileFinding(source.rule, "<source>", undefined, source.candidate)]);
+  const input = source.stat.isFile() ? readText(src, source.stat) : { rule: "read-error" };
   if (input.rule) return report([fileFinding(input.rule, "<source>", input.size)]);
 
   const destination = checkedPath(out, { allowMissing: true });
@@ -458,8 +526,8 @@ function anonymize(src, out, words) {
     comparable(source.canonical) === comparable(destination.canonical))) {
     throw new UsageError("源文件和输出文件必须不同");
   }
-  const blocked = destination.rule ?? blockedFile(path.basename(out));
-  if (blocked) return report([fileFinding(blocked, "<output>")]);
+  const blocked = destination.rule ? destination : blockedFile(path.basename(out));
+  if (blocked) return report([fileFinding(blocked.rule, "<output>", undefined, blocked.candidate)]);
 
   const { text, replacements } = anonymizePaths(input.text);
   const residual = textFindings(collectHits(text, words), "<output>");
@@ -522,7 +590,7 @@ function sanitize(src, out, words) {
     const read = entry.rule ? entry : entry.stat.isFile() ? readText(entry.full, entry.stat) : null;
     if (read?.rule) {
       const destinationList = read.rule.startsWith("blocked-") || read.rule === "binary-file" ? skipped : findings;
-      destinationList.push(fileFinding(read.rule, location, read.size));
+      destinationList.push(fileFinding(read.rule, location, read.size, read.candidate));
       continue;
     }
     if (!entry.relative) continue;
@@ -573,6 +641,7 @@ function sanitize(src, out, words) {
 function parseOptions(args) {
   const positional = [];
   let wordsFile;
+  let reviewFile;
   let stdin = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -580,11 +649,13 @@ function parseOptions(args) {
       positional.push(...args.slice(i + 1));
       break;
     }
-    if (arg === "--words") {
-      if (wordsFile !== undefined || !args[i + 1] || args[i + 1].startsWith("--")) {
-        throw new UsageError("--words 需要一个 JSON 文件路径");
+    if (arg === "--words" || arg === "--review") {
+      const existing = arg === "--words" ? wordsFile : reviewFile;
+      if (existing !== undefined || !args[i + 1] || args[i + 1].startsWith("--")) {
+        throw new UsageError(`${arg} 需要一个 JSON 文件路径`);
       }
-      wordsFile = args[++i];
+      if (arg === "--words") wordsFile = args[++i];
+      else reviewFile = args[++i];
     } else if (arg === "--stdin" && !stdin) {
       stdin = true;
     } else if (arg.startsWith("--")) {
@@ -593,24 +664,25 @@ function parseOptions(args) {
       positional.push(arg);
     }
   }
-  return { positional, wordsFile, stdin };
+  return { positional, wordsFile, reviewFile, stdin };
 }
 
 function main() {
   const [cmd, ...args] = process.argv.slice(2);
-  const { positional, wordsFile, stdin } = parseOptions(args);
+  const { positional, wordsFile, reviewFile, stdin } = parseOptions(args);
+  if (reviewFile !== undefined && cmd !== "scan") throw new UsageError("--review 仅适用于 scan");
   const [src, out] = positional;
   const valid = cmd === "text" ? !stdin || positional.length === 0 : !stdin && (
     (cmd === "scan" && Boolean(src) && positional.length === 1) ||
     (["anonymize", "sanitize"].includes(cmd) && Boolean(src && out) && positional.length === 2)
   );
   if (!valid) {
-    throw new UsageError("用法: node preflight.mjs <scan|text|anonymize|sanitize> ... [--words <jsonPath>]");
+    throw new UsageError("用法: node preflight.mjs <scan|text|anonymize|sanitize> ... [--words <jsonPath>]（scan 可加 --review <jsonPath>）");
   }
 
   const words = loadWords(wordsFile);
   if (words.rule) return report([fileFinding(words.rule, "<words>", words.size)]);
-  if (cmd === "scan") return report(scanTarget(src, words));
+  if (cmd === "scan") return report(scanTarget(src, words, reviewFile));
   if (cmd === "anonymize") return anonymize(src, out, words);
   if (cmd === "sanitize") return sanitize(src, out, words);
 

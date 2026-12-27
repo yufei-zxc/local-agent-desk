@@ -12,13 +12,13 @@
 tools/pirten-workbench/
 ├── templates/
 │   └── opencode.jsonc.example   # OpenCode v2 Responses 协议 + 权限隔离模板
-├── pirten-tools/                # Fail-Closed 脱敏预检 & 4 指标合格率检查（29/29 测试）
+├── pirten-tools/                # Fail-Closed 脱敏预检 & 4 指标合格率检查（39 条测试）
 │   ├── preflight.mjs            # scan / text / anonymize / sanitize
 │   ├── quality-check.mjs        # 轮次水位 / 工具调用 / 去重检查 / 状态提醒
 │   ├── package.json
 │   ├── README.md
 │   └── test/tools.test.mjs
-└── bridge/                      # 本地可逆脱敏桥接 & 自动派单门禁（4/4 测试）
+└── bridge/                      # 本地可逆脱敏桥接 & 自动派单门禁（4 条测试）
     ├── sanitize.mjs             # sanitize / audit / audit-text / restore
     ├── dispatch.ps1             # 4 重本地硬门禁 + 独立 standalone 派单脚本
     ├── custom-terms.example.json
@@ -81,15 +81,27 @@ $env:PIRTEN_API_KEY = "<你的_PIRTEN_API_KEY>"
   ```
   加 `-DryRun` 可仅做本地 4 重门禁测试，**不发送任何网络请求**。
 
+`bridge/dispatch.ps1` 已修复 Windows PowerShell 5.1 的双引号拆参和 stdin 写入 BOM 问题。5.1 与 PowerShell 7+ 均直接启动 `PATH` 中的 `opencode.exe`，支持含空格的安装路径，Prompt 作为单个参数传入，stdin 直接发送 EOF。
+
+### 7. 本地复核预检候选（可选）
+
+`scan` 标记为 `[candidate]` 的发现默认仍阻断（退出码 `2`）。确认误报后，可用 `--review <jsonPath>` 指定扫描树外的本地 JSON 文件。记录须精确匹配相对路径、规则和文件原始字节的 SHA-256；改名或改动任意字节即失效。硬阻断项不可放行，复核只对本次 `scan` 生效。[复核格式与规则](pirten-tools/README.md)
+
+```powershell
+node .\pirten-tools\preflight.mjs scan .\snapshot --review .\review.json
+```
+
 ---
 
 ## 运行自动化测试与自扫
 
-```powershell
-# pirten-tools（29 条红队与边界测试）
-Push-Location .\pirten-tools; npm test; Pop-Location
+共 **43 条自动化测试**（pirten-tools 39 条 + bridge 4 条）。
 
-# bridge（4 条脱敏与还原测试）
+```powershell
+# pirten-tools
+npm --prefix .\pirten-tools test
+
+# bridge
 node --test .\bridge\test\sanitize.test.mjs
 
 # 零泄露自扫（期望：PREFLIGHT_OK: 0 findings）

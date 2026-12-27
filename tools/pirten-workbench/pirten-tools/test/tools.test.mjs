@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -54,6 +55,37 @@ function fixtureToken() {
   return "sk-" + "proj-" + "a6Z".repeat(8);
 }
 
+function reviewTree(t) {
+  const folder = workspace(t);
+  const tree = path.join(folder, "tree");
+  const review = path.join(folder, "review.json");
+  function add(relative, body, rule) {
+    const file = path.join(tree, relative);
+    write(file, body);
+    const sha256 = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    return { path: relative, rule, sha256 };
+  }
+  function scan(records, ...args) {
+    write(review, JSON.stringify(records));
+    return preflight("scan", tree, "--review", review, ...args);
+  }
+  return { tree, review, add, scan };
+}
+
+function candidateTree(t) {
+  const fixture = reviewTree(t);
+  const stem = ["modules", "requestSigning", "transport" + "Sessions"].join("/");
+  const comment = ["//", "Bear" + "er", "ca" + "che", "is refreshed"].join(" ");
+  const body = "export const " + "enabled = true;\n";
+  const records = [
+    fixture.add(stem + ".mjs", body, "long-base64-secret"),
+    fixture.add("note.mjs", comment, "bearer-token"),
+    fixture.add("creden" + "tials.mjs", body, "blocked-secret-file"),
+    fixture.add("index.mjs", `import "${stem}.mjs";`, "long-base64-secret"),
+  ];
+  return { ...fixture, records };
+}
+
 function structured(result, code = 0) {
   assert.equal(result.status, code, result.stderr);
   return JSON.parse(result.stdout);
@@ -73,6 +105,129 @@ test("scan blocks every high-risk filename and config path without reading their
   assert.equal(result.status, 2);
   assert.equal(result.stderr.match(/\[blocked-[^\]]+\]/g)?.length, files.length);
   assert.doesNotMatch(result.stderr, /\[sk-key\]/);
+});
+
+test("scan flags ambiguous paths, content and source names as blocking candidates by default", t => {
+  const { tree, records } = candidateTree(t);
+  const result = preflight("scan", tree);
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr.match(/\[candidate\]/g)?.length, records.length);
+  for (const { rule } of records) assert(result.stderr.includes(`[${rule}][candidate]`));
+  assert(!result.stderr.includes(records[0].path));
+  assert(!result.stderr.includes(records[2].path));
+});
+
+test("text keeps the path length boundary and blocks unreviewed code and comment candidates", () => {
+  const reference = ["modules", "requestSigning", "transport" + "Session"].join("/");
+  const identifier = ["getOrCreate", "Normalized", "Hydration", "Boundary", "ForStreaming", "Response"].join("");
+  const text = value => run("preflight.mjs", ["text", "--stdin"], value);
+  assert.equal(text(reference + ".mjs").status, 0);
+  const result = text([reference + "s.mjs", `function ${identifier}() {}`, "// " + "Bear" + "er " + "hea" + "der"].join("\n"));
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr.match(/\[long-base64-secret\]\[candidate\]/g)?.length, 2);
+  assert.match(result.stderr, /\[bearer-token\]\[candidate\]/);
+});
+
+test("scan accepts only the exact reviewed candidates including paths and file bodies", t => {
+  const { records, scan } = candidateTree(t);
+  const result = scan(records);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /PREFLIGHT_OK: 0 findings/);
+  assert.equal(scan(records.slice(1)).status, 2);
+});
+
+test("changing one byte invalidates review even when the candidate itself is unchanged", t => {
+  const { tree, records, scan } = candidateTree(t);
+  const file = path.join(tree, records[1].path);
+  const bytes = fs.readFileSync(file);
+  bytes[bytes.length - 1] ^= 1;
+  write(file, bytes);
+  const result = scan(records);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /\[bearer-token\]\[candidate\]/);
+});
+
+test("review does not follow a rename or transfer to a different rule", t => {
+  const { tree, add, scan } = reviewTree(t);
+  const record = add("before.mjs", "// " + "Bear" + "er " + "ca" + "che", "bearer-token");
+  assert.equal(scan([{ ...record, rule: "long-base64-secret" }]).status, 2);
+  fs.renameSync(path.join(tree, record.path), path.join(tree, "after.mjs"));
+  assert.equal(scan([record]).status, 2);
+});
+
+test("scan rejects in-tree reviews and external aliases to them", t => {
+  const { tree, review, records } = candidateTree(t);
+  const inside = path.join(tree, path.basename(review));
+  write(inside, JSON.stringify(records));
+  const link = path.join(path.dirname(tree), "alias");
+  fs.symlinkSync(tree, link, process.platform === "win32" ? "junction" : "dir");
+  fs.linkSync(inside, review);
+  for (const file of [inside, path.join(link, path.basename(review)), review]) {
+    const result = preflight("scan", tree, "--review", file);
+    assert.equal(result.status, 1);
+    assert(!result.stderr.includes(tree));
+  }
+});
+
+test("review rejects traversal, absolute record paths, invalid JSON and non-scan commands", t => {
+  const { tree, review, records, scan } = candidateTree(t);
+  for (const file of [".." + "/note.mjs", path.resolve(tree, "note.mjs")]) {
+    assert.equal(scan([{ ...records[1], path: file }]).status, 1);
+  }
+  write(review, "[");
+  assert.equal(preflight("scan", tree, "--review", review).status, 1);
+  write(review, JSON.stringify(records));
+  assert.equal(preflight("text", "plain", "--review", review).status, 1);
+  assert.equal(preflight("scan", tree, "--review", review, "--review", review).status, 1);
+});
+
+test("review cannot waive hard content, authentication fields or restricted filenames", t => {
+  const { add, scan } = reviewTree(t);
+  const field = ["Author" + "ization" + ":", "Bear" + "er", "Q7" + "z8"].join(" ");
+  const records = [
+    add("app.mjs", fixtureToken(), "sk-key"),
+    add("request.mjs", field, "bearer-token"),
+    add("request.json", JSON.stringify({ ["Author" + "ization"]: "  " + "Bear" + "er " + "Q7" + "z8" }), "bearer-token"),
+    add("." + "env", "MODE" + "=local", "blocked-env-file"),
+    add("." + "env" + "rc", "", "blocked-secret-file"),
+    add("collab" + ".json", "{}", "blocked-secret-file"),
+    add("byok-" + "secrets.json", "{}", "blocked-secret-file"),
+    add("secret" + ".pem", "", "blocked-secret-file"),
+    add("id_" + "rsa.mjs", "", "blocked-secret-file"),
+  ];
+  const result = scan(records);
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr.match(/^- \[/gm)?.length, records.length);
+  assert.doesNotMatch(result.stderr, /\[candidate\]/);
+  for (const rule of ["sk-key", "bearer-token", "blocked-env-file", "blocked-secret-file", "blocked-key-ext"]) {
+    assert(result.stderr.includes(`[${rule}]`));
+  }
+  assert(!result.stderr.includes(fixtureToken()));
+});
+
+test("a reviewed source filename still requires a complete body scan and retains co-located hard hits", t => {
+  const { add, scan } = reviewTree(t);
+  const file = "creden" + "tials.mjs";
+  const body = ["//", "Bear" + "er", "ca" + "che", fixtureToken()].join(" ");
+  const name = add(file, body, "blocked-secret-file");
+  const result = scan([name, { ...name, rule: "bearer-token" }, { ...name, rule: "sk-key" }]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /\[sk-key\] /);
+  assert.match(result.stderr, /\[bearer-token\]\[candidate\]/);
+  assert(!result.stderr.includes(fixtureToken()));
+});
+
+test("reviewed names do not waive custom words, binary data or the read limit", t => {
+  const { tree, add, scan } = reviewTree(t);
+  const words = path.join(path.dirname(tree), "words.json");
+  const term = "Team" + "[Internal]";
+  write(words, JSON.stringify([term]));
+  const records = [term, Buffer.from([0, 1]), Buffer.alloc(2 * 1024 * 1024 + 1, 32)].map((body, i) =>
+    add("creden" + `tials${i}.mjs`, body, "blocked-secret-file"));
+  const result = scan(records, "--words", words);
+  assert.equal(result.status, 2);
+  for (const rule of ["custom-word", "binary-file", "file-too-large"]) assert(result.stderr.includes(`[${rule}]`));
+  assert(!result.stderr.includes(term));
 });
 
 test("scan blocks high-risk directories at all depths and on direct descendant scans", t => {
@@ -162,9 +317,9 @@ test("text detects prefixed tokens from common providers", () => {
   for (const prefix of ["AKIA", "ASIA"]) expectRule(prefix + "A9".repeat(8), "aws-access-key");
 });
 
-test("text detects JWTs, authorization headers, and URL userinfo for all supported schemes", () => {
+test("text detects JWTs, authentication fields, and URL userinfo for all supported schemes", () => {
   expectRule(["eyJ" + "header", "eyJ" + "claims", "sig" + "nature"].join("."), "jwt");
-  expectRule(["Authorization:", "Bearer", "opaque-" + "value"].join(" "), "bearer-token");
+  expectRule(["Author" + "ization" + ":", "Bear" + "er", "opaque-" + "value"].join(" "), "bearer-token");
   const auth = ["login", ":", "passpart", "@", "example.net"].join("");
   for (const scheme of ["http", "https", "postgres", "postgresql", "mysql", "mongodb", "mongodb+srv", "redis"]) {
     expectRule(scheme + "://" + auth, "url-credentials");
@@ -214,8 +369,8 @@ test("text detects the host username and raw, escaped, slash and URI home paths"
     expectRule(["C:", "uSeRs", who, "work"].join(separator), "local-abs-path");
   }
   expectRule(os.homedir(), "local-abs-path");
-  expectRule(["file://", "", "home", encodeURIComponent(who), "work"].join("/"), "local-abs-path");
-  expectRule(["FiLe://localhost", "C:", "uSeRs", who, "work"].join("/"), "local-abs-path");
+  expectRule(["file:" + "//", "", "home", encodeURIComponent(who), "work"].join("/"), "local-abs-path");
+  expectRule(["FiLe:" + "//localhost", "C:", "uSeRs", who, "work"].join("/"), "local-abs-path");
 });
 
 test("--words accepts literal case-insensitive values and rejects invalid or unavailable files", t => {
