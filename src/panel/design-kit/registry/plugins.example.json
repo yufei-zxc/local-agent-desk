@@ -800,5 +800,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "ip-cidr-subnet-calc",
+        "name":  "IPv4 CIDR 子网速算器",
+        "version":  "1.0.0",
+        "description":  "严格 IPv4/CIDR 解析（含 /0、/31、/32）、32 位双色二进制位带、子网拆分、归属与重叠检测、网段聚合/范围拆解及报告导出。",
+        "icon":  "code",
+        "slot":  "drawer",
+        "entry":  "./plugins/ip-cidr-subnet-calc.mjs",
+        "enabled":  true,
+        "order":  520,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]

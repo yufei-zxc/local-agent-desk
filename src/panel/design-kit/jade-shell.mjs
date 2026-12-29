@@ -43,6 +43,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'regex-cheat-builder': '常用效率',
   'color-scheme-exporter': '常用效率',
   'matrix-calc-lite': '常用效率',
+  'ip-cidr-subnet-calc': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',
