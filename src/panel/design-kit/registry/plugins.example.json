@@ -753,5 +753,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "music-chord-trainer",
+        "name":  "和弦音阶钢琴指位卡",
+        "version":  "1.0.0",
+        "description":  "10 种和弦（含斜线转位）、4 套经典和弦进行、6 种音阶、五度圈 12 调、翡翠山景双八度键盘与默认静音 Web Audio 试听。",
+        "icon":  "sliders",
+        "slot":  "drawer",
+        "entry":  "./plugins/music-chord-trainer.mjs",
+        "enabled":  true,
+        "order":  490,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
