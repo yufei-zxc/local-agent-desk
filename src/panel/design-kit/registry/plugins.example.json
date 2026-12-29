@@ -689,5 +689,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-wordle-zh",
+        "name":  "猜词小憩（双语 Wordle）",
+        "version":  "1.0.0",
+        "description":  "144 词四分类（编程/自然/星海/日常）、20,736 组合穷举双遍判词、原创像素风景、分布条形图与无剧透战绩分享。",
+        "icon":  "type",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-wordle-zh.mjs",
+        "enabled":  true,
+        "order":  450,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]

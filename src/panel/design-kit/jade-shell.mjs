@@ -50,6 +50,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'pixel-art-pad': '休闲小工具',
   'reaction-beat-pad': '休闲小工具',
   'mini-memory-match': '休闲小工具',
+  'mini-wordle-zh': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({
