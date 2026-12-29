@@ -390,5 +390,36 @@
                             "storage:local",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "base64-url-codec",
+        "name":  "编码解码与哈希工具",
+        "version":  "1.0.0",
+        "description":  "UTF-8 Base64/URL-safe、查询参数拆解与反向拼接、Unicode/HTML/Hex 转义、本地 SHA-256/512 指纹比对。",
+        "icon":  "code",
+        "slot":  "drawer",
+        "entry":  "./plugins/base64-url-codec.mjs",
+        "enabled":  true,
+        "order":  260,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "sudoku-lite",
+        "name":  "轻量数独小游戏",
+        "version":  "1.0.0",
+        "description":  "三档共 9 道唯一解题库、候选笔记与一键自动候选、剩余数字角标、冲突高亮、64 步撤回与重开本题。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/sudoku-lite.mjs",
+        "enabled":  true,
+        "order":  270,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
     }
 ]

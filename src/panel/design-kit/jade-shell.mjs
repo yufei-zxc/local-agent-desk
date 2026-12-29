@@ -27,10 +27,12 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'timestamp-cron-kit': '常用效率',
   'markdown-table-craft': '常用效率',
   'quick-diff-viewer': '常用效率',
+  'base64-url-codec': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',
   'breath-focus-timer': '休闲小工具',
+  'sudoku-lite': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({
