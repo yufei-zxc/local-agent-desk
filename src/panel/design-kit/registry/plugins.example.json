@@ -673,5 +673,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "kanban-mini-board",
+        "name":  "极简本地三列看板",
+        "version":  "1.0.0",
+        "description":  "待办/进行中/已完成三列看板、优先级与 WIP 柔性提醒、无障碍跨列按钮、JSON 备份合并、2 套模板与 Markdown 导出。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/kanban-mini-board.mjs",
+        "enabled":  true,
+        "order":  440,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
