@@ -641,5 +641,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "sql-formatter-lite",
+        "name":  "SQL 美化与安全检查",
+        "version":  "1.0.0",
+        "description":  "离线词法美化/压缩 SQL、4 条常用模板、逗号换行偏好、压缩体积徽章、表名提取与缺 WHERE 风险静态体检。",
+        "icon":  "code",
+        "slot":  "drawer",
+        "entry":  "./plugins/sql-formatter-lite.mjs",
+        "enabled":  true,
+        "order":  420,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
