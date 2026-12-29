@@ -14,6 +14,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'gate-preflight-mini': '会话与门禁',
   'session-ruler': '会话与门禁',
   'agent-router-advisor': '会话与门禁',
+  'workbench-static-audit': '会话与门禁',
   'daily-brief': '记忆与导出',
   'context-slimmer': '记忆与导出',
   'handoff-card-builder': '记忆与导出',
@@ -27,6 +28,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'markdown-table-craft': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
+  'mini-minesweeper': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({

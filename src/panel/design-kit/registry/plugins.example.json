@@ -328,5 +328,36 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "workbench-static-audit",
+        "name":  "工作台与文档静态体检",
+        "version":  "1.0.0",
+        "description":  "插件注册表 Schema、前端代码安全 API、Markdown 围栏/死链与提示词索引编号查重体检及评分报告。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/workbench-static-audit.mjs",
+        "enabled":  true,
+        "order":  220,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "mini-minesweeper",
+        "name":  "极简扫雷小游戏",
+        "version":  "1.0.0",
+        "description":  "三档难度、首击必安全、BFS 展开、快速开格、每日一局种子、胜率与最佳用时统计。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-minesweeper.mjs",
+        "enabled":  true,
+        "order":  230,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
     }
 ]
