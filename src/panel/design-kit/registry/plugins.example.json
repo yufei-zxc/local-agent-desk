@@ -737,5 +737,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "matrix-calc-lite",
+        "name":  "轻量矩阵运算器",
+        "version":  "1.0.0",
+        "description":  "1×1–5×5 矩阵加减乘转置、行列式/迹/秩/Frobenius 范数、快速幂 A²/A³、部分主元求逆及 LaTeX/Markdown/TSV 导出。",
+        "icon":  "calculator",
+        "slot":  "drawer",
+        "entry":  "./plugins/matrix-calc-lite.mjs",
+        "enabled":  true,
+        "order":  480,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
