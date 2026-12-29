@@ -563,5 +563,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "pixel-art-pad",
+        "name":  "极简像素画板",
+        "version":  "1.0.0",
+        "description":  "8/16/24 三档像素画布、12 色与自定义取色、镜像对称、翻转旋转、喷水小鲸鱼印章、SVG 同行合并压缩与 Data URI 导出。",
+        "icon":  "palette",
+        "slot":  "drawer",
+        "entry":  "./plugins/pixel-art-pad.mjs",
+        "enabled":  true,
+        "order":  370,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
