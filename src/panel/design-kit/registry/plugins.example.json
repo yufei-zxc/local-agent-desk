@@ -437,5 +437,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "svg-icon-previewer",
+        "name":  "SVG 图标预览与清洗",
+        "version":  "1.0.0",
+        "description":  "白名单安全清洗 SVG 与雪碧图、12 个内置图标、五色描边微调、UTF-8/Base64 Data URI 与合并雪碧图导出。",
+        "icon":  "palette",
+        "slot":  "drawer",
+        "entry":  "./plugins/svg-icon-previewer.mjs",
+        "enabled":  true,
+        "order":  290,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
