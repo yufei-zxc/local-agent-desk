@@ -9,7 +9,8 @@
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, resolve, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   DEFAULT_CREDENTIALS_PATH,
@@ -237,7 +238,9 @@ console.log('\n[9] credentialsInfo 只暴露来源与指纹');
   ok('不含 token', !JSON.stringify(info).includes(GOOD), JSON.stringify(info));
 }
 
-ok('默认凭据路径在项目内', DEFAULT_CREDENTIALS_PATH.includes('agent-collab'), DEFAULT_CREDENTIALS_PATH);
+const PROJECT_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const relCred = relative(PROJECT_ROOT, resolve(DEFAULT_CREDENTIALS_PATH));
+ok('默认凭据路径在项目内', relCred !== '' && !relCred.startsWith('..') && !isAbsolute(relCred), DEFAULT_CREDENTIALS_PATH);
 
 rmSync(TMP, { recursive: true, force: true });
 

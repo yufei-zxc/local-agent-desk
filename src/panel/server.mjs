@@ -100,6 +100,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/workbench-conversations', query: ['limit'], desc: '工作台专用对话用量（只读）：按 conversationId 聚合最近若干会话的 results.json，给出单数、累计产物字节与 first/last 时点，level 为 ok/warm/full（到线建议换新对话）' },
   { method: 'GET', path: '/api/fleet', query: ['limit'], desc: '编队视图数据（只读）：读最近若干会话的 ledger.jsonl，按成员归成泳道，给出每单的开始/结束/状态/耗时。不读 results.json。limit 默认 80，上限 300' },
   { method: 'GET', path: '/api/health', desc: '存活探测：进程号、会话根目录、桌面锁快照' },
+  { method: 'GET', path: '/api/health-snapshot', desc: '本机资源与运行态健康快照（只读）；采集不可用时返回 503 snapshot_unavailable' },
   { method: 'GET', path: '/api/sessions', desc: '会话摘要列表。每条带 job：本面板进程登记过的执行阶段，没有则为 null' },
   { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿、动态 activity（谁分派、谁改了哪些文件、受阻或失败、留言、人工决定）、autoReview（执行通过后自动派审查单的状态，没有要求自动审查时为 null）' },
   { method: 'POST', path: '/api/session/notes', body: ['sessionId', 'text', 'by', 'taskId'], desc: '给会话写一条留言。人和 agent 都能写；署名只是提示，不代表身份。下一位成员接单时会在指令开头看到' },
