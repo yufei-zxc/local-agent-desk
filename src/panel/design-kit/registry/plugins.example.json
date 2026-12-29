@@ -721,5 +721,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "color-scheme-exporter",
+        "name":  "色阶与 Design Token 导出",
+        "version":  "1.0.0",
+        "description":  "11 阶 50–950 品牌色阶（119,988 组合单调验证）、8 组预设、双模式 WCAG 对比度审计、CSS/Tailwind/JSON/SCSS 导出与下载。",
+        "icon":  "palette",
+        "slot":  "drawer",
+        "entry":  "./plugins/color-scheme-exporter.mjs",
+        "enabled":  true,
+        "order":  470,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
