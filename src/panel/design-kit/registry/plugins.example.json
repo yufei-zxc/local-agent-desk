@@ -784,5 +784,21 @@
                             "storage:local",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "focus-ambient-sound",
+        "name":  "专注声景混音器",
+        "version":  "1.0.0",
+        "description":  "纯前端 Web Audio 合成 5 轨白/粉/褐噪与自然氛围、4 套预设、6 个自定义配方导入导出、呼吸反馈及平滑淡出睡眠定时。",
+        "icon":  "sliders",
+        "slot":  "drawer",
+        "entry":  "./plugins/focus-ambient-sound.mjs",
+        "enabled":  true,
+        "order":  510,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
