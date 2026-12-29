@@ -34,6 +34,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'css-gradient-glass': '常用效率',
   'http-status-cheatsheet': '常用效率',
   'uuid-ulid-id-lab': '常用效率',
+  'keyboard-shortcut-deck': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',

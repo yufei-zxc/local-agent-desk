@@ -547,5 +547,21 @@
                             "storage:local",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "keyboard-shortcut-deck",
+        "name":  "跨平台快捷键速查卡",
+        "version":  "1.0.0",
+        "description":  "6 大卡组 72 张双平台快捷键（Windows/macOS 切换）、字面量检索、双平台 Markdown 导出与随机抽考连对练习。",
+        "icon":  "type",
+        "slot":  "drawer",
+        "entry":  "./plugins/keyboard-shortcut-deck.mjs",
+        "enabled":  true,
+        "order":  360,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
