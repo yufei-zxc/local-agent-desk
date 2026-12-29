@@ -44,6 +44,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'mini-snake': '休闲小工具',
   'mini-sokoban': '休闲小工具',
   'pixel-art-pad': '休闲小工具',
+  'reaction-beat-pad': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({

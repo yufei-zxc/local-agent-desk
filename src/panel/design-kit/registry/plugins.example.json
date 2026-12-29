@@ -595,5 +595,20 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "reaction-beat-pad",
+        "name":  "反应测速与节拍器",
+        "version":  "1.0.0",
+        "description":  "五轮反应测速（按下瞬间计时/防抢跑）、四档曲速预设、2/4–4/4 节拍器、Tap Tempo、跟拍准确度与默认静音 Web Audio。",
+        "icon":  "timer",
+        "slot":  "drawer",
+        "entry":  "./plugins/reaction-beat-pad.mjs",
+        "enabled":  true,
+        "order":  390,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
     }
 ]
