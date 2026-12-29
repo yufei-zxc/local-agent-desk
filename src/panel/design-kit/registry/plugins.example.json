@@ -579,5 +579,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "git-command-builder",
+        "name":  "Git 命令安全拼接器",
+        "version":  "1.0.0",
+        "description":  "28 个高频 Git 模板、PowerShell/Bash 严格单引号转义、6 个高风险操作配安全替代一键切换、检查清单与收藏导出 MD。",
+        "icon":  "code",
+        "slot":  "drawer",
+        "entry":  "./plugins/git-command-builder.mjs",
+        "enabled":  true,
+        "order":  380,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
