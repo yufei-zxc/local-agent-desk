@@ -30,11 +30,13 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'base64-url-codec': '常用效率',
   'unit-formula-calc': '常用效率',
   'svg-icon-previewer': '常用效率',
+  'word-counter-readability': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',
   'breath-focus-timer': '休闲小工具',
   'sudoku-lite': '休闲小工具',
+  'mini-snake': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({

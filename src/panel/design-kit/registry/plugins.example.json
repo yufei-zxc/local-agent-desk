@@ -453,5 +453,36 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "word-counter-readability",
+        "name":  "字数与可读性统计",
+        "version":  "1.0.0",
+        "description":  "中英文字数、Token 粗估、三档阅读速度、可读性分级、Markdown 净化、高频实词与长文无损智能分段。",
+        "icon":  "note",
+        "slot":  "drawer",
+        "entry":  "./plugins/word-counter-readability.mjs",
+        "enabled":  true,
+        "order":  300,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "mini-snake",
+        "name":  "极简贪吃蛇小游戏",
+        "version":  "1.0.0",
+        "description":  "三档棋盘与速度、撞墙/穿墙双模式、双步方向缓冲防掉头、每日挑战种子、覆盖率与连吃提示。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-snake.mjs",
+        "enabled":  true,
+        "order":  310,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
     }
 ]
