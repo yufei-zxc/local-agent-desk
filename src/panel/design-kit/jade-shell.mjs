@@ -22,7 +22,9 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'pomodoro-focus': '常用效率',
   'color-palette-studio': '常用效率',
   'prompt-regex-lab': '常用效率',
+  'json-inspector': '常用效率',
   'mini-2048': '休闲小工具',
+  'typing-zen': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({

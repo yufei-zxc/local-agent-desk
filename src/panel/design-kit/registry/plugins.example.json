@@ -265,5 +265,36 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "typing-zen",
+        "name":  "禅意打字暖手器",
+        "version":  "1.0.0",
+        "description":  "中/英/代码/提示词四类题库与自定义句子，支持中文输入法保护、实时 WPM/正确率与最近 10 条纪录。",
+        "icon":  "type",
+        "slot":  "drawer",
+        "entry":  "./plugins/typing-zen.mjs",
+        "enabled":  true,
+        "order":  180,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "json-inspector",
+        "name":  "JSON/YAML 校验查询器",
+        "version":  "1.0.0",
+        "description":  "精确行列中文报错、美化压缩、安全路径查询、TS 类型生成、结构 Diff 与 YAML/扁平化互转。",
+        "icon":  "braces",
+        "slot":  "drawer",
+        "entry":  "./plugins/json-inspector.mjs",
+        "enabled":  true,
+        "order":  190,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
