@@ -832,5 +832,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "md-flashcard-srs",
+        "name":  "拾忆闪卡 SM-2",
+        "version":  "1.0.0",
+        "description":  "经典 SM-2 间隔重复闪卡、3 套示例牌组（18 张）、Markdown 批量导入导出、标签筛选、7 天到期预览与重置进度二次确认。",
+        "icon":  "note",
+        "slot":  "drawer",
+        "entry":  "./plugins/md-flashcard-srs.mjs",
+        "enabled":  true,
+        "order":  540,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
