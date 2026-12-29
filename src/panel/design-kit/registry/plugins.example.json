@@ -516,5 +516,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "uuid-ulid-id-lab",
+        "name":  "ID 生成与口令熵实验室",
+        "version":  "1.0.0",
+        "description":  "本地 Web Crypto UUID v4/v7、ULID、64 位雪花 ID 编解码、无模偏差短 ID、4 词记忆口令与真实词表熵估算。",
+        "icon":  "code",
+        "slot":  "drawer",
+        "entry":  "./plugins/uuid-ulid-id-lab.mjs",
+        "enabled":  true,
+        "order":  340,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
