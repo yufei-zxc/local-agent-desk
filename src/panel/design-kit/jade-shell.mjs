@@ -31,6 +31,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'unit-formula-calc': '常用效率',
   'svg-icon-previewer': '常用效率',
   'word-counter-readability': '常用效率',
+  'css-gradient-glass': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',
