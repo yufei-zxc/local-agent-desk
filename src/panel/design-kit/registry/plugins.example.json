@@ -816,5 +816,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-lights-out",
+        "name":  "熄灯解谜",
+        "version":  "1.0.0",
+        "description":  "3×3/5×5/7×7 灯阵与 GF(2) 最优解求解器、10 关精选图案、每日一题、BigInt 分享码导入导出、自定义摆题与解法全览提示。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-lights-out.mjs",
+        "enabled":  true,
+        "order":  530,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]

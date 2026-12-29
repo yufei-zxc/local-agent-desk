@@ -58,6 +58,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'music-chord-trainer': '休闲小工具',
   'mini-tetris-calm': '休闲小工具',
   'focus-ambient-sound': '休闲小工具',
+  'mini-lights-out': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({
