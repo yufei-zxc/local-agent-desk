@@ -705,5 +705,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "regex-cheat-builder",
+        "name":  "正则积木拼装器",
+        "version":  "1.0.0",
+        "description":  "12 种免手写积木与逐段中文翻译、3 套一键配方、16 条高频模板、JSON 方案导入导出及 JS/Python/grep 片段。",
+        "icon":  "puzzle",
+        "slot":  "drawer",
+        "entry":  "./plugins/regex-cheat-builder.mjs",
+        "enabled":  true,
+        "order":  460,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
