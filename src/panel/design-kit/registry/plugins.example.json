@@ -532,5 +532,20 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-sokoban",
+        "name":  "极简推箱子小游戏",
+        "version":  "1.0.0",
+        "description":  "10 关全部 BFS 最优解回放验证、原创 SVG 小猫与木箱、动态剩余步数提示、角落死锁提醒与 200 步撤回。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-sokoban.mjs",
+        "enabled":  true,
+        "order":  350,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
     }
 ]

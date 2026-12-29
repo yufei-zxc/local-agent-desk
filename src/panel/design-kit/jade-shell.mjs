@@ -40,6 +40,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'breath-focus-timer': '休闲小工具',
   'sudoku-lite': '休闲小工具',
   'mini-snake': '休闲小工具',
+  'mini-sokoban': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({
