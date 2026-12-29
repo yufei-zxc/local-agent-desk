@@ -19,6 +19,7 @@ import { MemberBase, sleep } from './MemberDriver.mjs';
 import { REPORT_PROMPT_LINES } from './driverUtils.mjs';
 import { CdpSession, CdpError, listTargets, pickTarget } from './cdp.mjs';
 import { embeddedAsset } from '../assets.mjs';
+import { extractChatBaseUrl, shouldFinishInlineCapture } from './driver-url-guard.mjs';
 
 const SELECTORS_PATH = fileURLToPath(new URL('./doubao-selectors.json', import.meta.url));
 
@@ -198,7 +199,7 @@ export class DoubaoDriver extends MemberBase {
     if (!id) return { ok: false, reason: 'conversationRef 里没有 conversationId' };
     const cur = await session.url().catch(() => '');
     if (cur.includes(id)) return { ok: true, url: cur, already: true };
-    const base = /^(.*\/chat\/)/.exec(cur)?.[1];
+    const base = extractChatBaseUrl(cur, 'chat');
     if (!base) return { ok: false, reason: `当前页面不像豆包对话页，推不出对话前缀：${String(cur).slice(0, 80)}` };
     const target = base + encodeURIComponent(id);
     let finalUrl = '';
@@ -445,18 +446,24 @@ export class DoubaoDriver extends MemberBase {
         let text;
         try { text = await session.bodyText(); } catch { continue; }
         const working = isWorking(text, sel.chat.workingMarkers);
-        const done = sel.chat.doneMarkers?.some((m) => text.includes(m)) ?? false;
-        delta = text.length > beforeLen ? text.slice(beforeLen) : text;
-        if (done && !working) return { ok: true, text: delta, elapsedMs: Date.now() - t0 };
+        delta = text.length > beforeLen ? text.slice(beforeLen) : '';
         if (!working) {
           if (delta.length === lastLen) stable += 1; else { stable = 0; lastLen = delta.length; }
-          if (stable >= 1 && delta.length > prompt.length + 10) {
-            return { ok: true, text: delta, elapsedMs: Date.now() - t0 };
-          }
         } else {
           stable = 0;
           lastLen = delta.length;
         }
+        const check = shouldFinishInlineCapture({
+          fullText: text,
+          beforeLen,
+          promptLen: prompt.length,
+          working,
+          doneMarkers: sel.chat.doneMarkers ?? [],
+          stableCount: stable,
+          minExtraChars: 10,
+          minStable: 1,
+        });
+        if (check.done) return { ok: true, text: delta, elapsedMs: Date.now() - t0 };
       }
       return { ok: false, reason: `超时（${Math.round(timeoutMs / 1000)}s）未读到完成回复`, text: delta, elapsedMs: Date.now() - t0 };
     } finally {

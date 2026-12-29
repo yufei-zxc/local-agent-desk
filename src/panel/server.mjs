@@ -18,7 +18,8 @@
  */
 import { closeSync, createReadStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentProfileStore, buildAgentRegistry, RegistryError } from '../formation/agent-registry.mjs';
 import { RoleManager, RoleError, CANONICAL_CAPABILITIES, PERMISSION_KEYS, PERMISSION_LABELS, PERMISSION_DESCRIPTIONS } from '../formation/role-manager.mjs';
@@ -34,11 +35,17 @@ import { runMachineChecks } from '../formation/machine-check.mjs';
 import { createAcceptanceSnapshot } from '../formation/acceptance-sandbox.mjs';
 import { computePerformance, suggestMembers, compareTeams, buildAcceptanceReport } from '../formation/stage6.mjs';
 import { waitForResult, normalizeStatus as normalizeDriverStatus } from '../drivers/MemberDriver.mjs';
+import { appendRoomNote } from '../drivers/driverUtils.mjs';
+import { ResourceLockManager, resolveResourceKey, resolveAutoOutputPath, invokeAgent } from '../core/invoke.mjs';
+import { isGuiDriver } from '../shared/driverMeta.mjs';
 import { TASK_STATUS } from '../protocol/task.mjs';
 import { ApprovalStore, APPROVAL_STATUS } from '../controller/approvals.mjs';
 import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
 import { GuiLock, GUI_KINDS, SseHub, JobRegistry, dispatch, forwardEvent, listArtifacts, readArtifactFile, readArtifactRaw, readTaskDiff, rolePreferenceOfTask } from './workbench.mjs';
+import { createStaticAssetCache } from './static-asset-cache.mjs';
+import { createHealthSnapshotProvider } from './health-snapshot.mjs';
+import { redactSensitiveMeta } from '../drivers/driver-url-guard.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
@@ -51,6 +58,7 @@ import {
   roundtable,
   direct,
   quick,
+  groupchat,
   seededRandom,
   makeRoomId,
   DEFAULT_MAX_STEPS,
@@ -60,15 +68,19 @@ import {
   submitAction,
   WorkbenchHttpClient,
   WorkbenchTaskAgent,
+  InvokeRoomAgent,
   QuickAgent,
   JsonlTurnLedger,
   ManualAgent,
   isManualDriver,
   resolveRoomConversation,
 } from '../room/index.mjs';
+import { joinRoomMember } from '../room/engine.mjs';
 import { readFleet } from './fleet.mjs';
 import { readConversationUsage } from './conversations-usage.mjs';
 import { driverLabel } from '../shared/driverMeta.mjs';
+import { readJsonFile, writeJsonAtomic } from '../store/json-store.mjs';
+import { TURN_TIMEOUT_PLACEHOLDER, TURN_FAILED_PLACEHOLDER } from '../room/runner.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 // 会话 id 允许中文：自动生成的 label 会进目录名（如「启动动效v12」「代码审查-1740」）。
@@ -115,6 +127,11 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/formation/snapshots', body: ['sessionId', 'teamId', 'team', 'label', 'reason'], desc: '从模板或给定编队创建单次任务快照（严格校验，失败 422），固化到 sessions/{sessionId}/formation.json；再次创建生成新 revision 并留痕 history' },
   { method: 'GET', path: '/api/formation/engine/roster', query: ['sessionId'], desc: 'V2 任务引擎名册（list_agents 数据源）：成员真实状态/能力/可担任职位 + 职位 + 该会话编队快照（若已生成）' },
   { method: 'POST', path: '/api/formation/engine/ask', body: ['idempotencyKey', 'targetMemberId', 'prompt', 'title', 'context', 'requesterId', 'sessionId', 'targetRoleId', 'timeoutMs', 'maxAttempts', 'parentTaskId', 'requiresApproval', 'waitMs'], desc: 'V2 任务引擎：入队并调度一位成员执行（幂等键去重；入队固化成员/职位权限快照，子任务继承父任务权限边界；成员离线/禁用明确报错；受限二级求助：parentTaskId 计算层级/次数/环路；requiresApproval 进入 waiting_approval；可按 waitMs 同步等待并附结果）' },
+  { method: 'POST', path: '/api/formation/engine/ask-batch', body: ['tasks', 'sessionId', 'requesterId', 'depth', 'parentTaskId', 'idempotencyKey', 'waitMs'], desc: '核心一：向多个成员异步并发派发任务，按通用 resourceKey 自动并发或同资源排队，自动补 outputPath，立即返回 batch taskId（可选 waitMs 同步等到结束）；depth >= 1 直接拒绝' },
+  { method: 'GET', path: '/api/formation/engine/batch-status', query: ['id', 'offset', 'limit', 'waitMs'], desc: '核心一：按 batch taskId 查询批次与各子任务状态（pending/running/succeeded/failed/timeout/unknown）及输出与锁状态' },
+  { method: 'GET', path: '/api/formation/engine/batches', query: ['limit'], desc: '核心一：列出最近的并发任务批次（只读），附带实时资源锁快照' },
+  { method: 'GET', path: '/api/formation/engine/locks', desc: '核心一：查询通用资源锁（resourceKey）快照与状态（idle / locked / unknown）' },
+  { method: 'POST', path: '/api/formation/engine/locks/reset', body: ['resourceKey', 'mode', 'agentId', 'reason'], desc: '核心一：恢复 unknown 态资源锁（mode=probe 只读探活确认空闲恢复，mode=manual 人工显式解锁）' },
   { method: 'GET', path: '/api/formation/engine/tasks', query: ['status', 'sessionId', 'memberId', 'limit'], desc: 'V2 任务引擎：任务列表（持久化在 sessions/.formation/tasks.json）' },
   { method: 'GET', path: '/api/formation/engine/task', query: ['id'], desc: 'V2 任务引擎：单个任务详情（状态、尝试次数、错误、历史）' },
   { method: 'GET', path: '/api/formation/engine/result', query: ['id', 'offset', 'limit'], desc: 'V2 任务引擎：取结果（摘要 + 分页正文 + 全文路径，防止大结果撑爆上下文）' },
@@ -153,11 +170,13 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/formation/dynamic/fail', body: ['requestId', 'by', 'reason'], desc: 'V2.3：异常结束协作并撤销临时授权、保留审计' },
   { method: 'GET', path: '/api/formation/dynamic/audit', query: ['limit'], desc: 'V2.3：动态协作审计事件（只读真实 audit.jsonl）' },
   { method: 'GET', path: '/api/rooms', desc: '会议厅房间列表（只读）：sessions/rooms 下合法房间，按 createdAt 降序；坏目录跳过。不含 internal / driverId，带成员显示名与形式名（format.name）' },
-  { method: 'POST', path: '/api/rooms', body: ['topic', 'format', 'members', 'rounds', 'reviewRounds', 'summarizer', 'passes'], desc: '按会议形式创建一个房间并立即在后台开跑。format 取 /api/room-formats 里的 id，默认 roundtable。圆桌：2–5 人，title 必填，rounds 讨论轮数 1–5，reviewRounds 总结轮数 1–3，summarizer 指定收尾人；直聊（direct）：2–6 人，无主席、无总结轮，passes 每人发言遍数 1–3，title 可留空；狼人杀在面板不可建房（要 6 个独立席位与夜间私密动作）。members 为 [{name, driverId, title?, conversationId?}]，conversationId 填了就整场复用该对话；manual 表示本人席位。会校验成员存在与可用，返回 roomId 与 form' },
+  { method: 'POST', path: '/api/rooms', body: ['topic', 'format', 'members', 'rounds', 'reviewRounds', 'summarizer', 'passes', 'openingMessage'], desc: '按会议形式创建一个房间并立即在后台开跑。format 取 /api/room-formats 里的 id，默认 roundtable。圆桌（roundtable）：2–5 人，title 必填，rounds 讨论轮数 1–5，reviewRounds 总结轮数 1–3，summarizer 指定收尾人；直聊（direct）：2–6 人，无主席、无总结轮，passes 每人发言遍数 1–3，title 可留空；快聊（quick）：2–6 人，发言走快通道 inline-capture，passes 每人发言遍数 1–3；群聊（groupchat）：1–8 人，不限字数，rounds 0–30（0=不限轮数一直聊），由 1 号位发起者先发问题（成员含 caller/manual 自动排 1 号位，可传 openingMessage 直接开场）；狼人杀在面板不可建房。members 为 [{name, driverId, title?, conversationId?}]；caller/manual 表示主控 AI 或本人自控席位。' },
   { method: 'GET', path: '/api/room-formats', desc: '会议形式清单：id / 名称 / 一句话定位 / 说明 / 人数区间 / 表单字段 / 是否可在面板建房（狼人杀 false，附命令行启动命令）' },
-  { method: 'GET', path: '/api/room', query: ['id'], desc: '会议厅房间详情（只读）：只返回 audience=all 的事件，剥掉 internalPatch；participants 不含 driverId；turns 的 driverId 恒为 null。id 非法或越界返回 400，不存在返回 404' },
-  { method: 'GET', path: '/api/room/manual', query: ['id'], desc: '无调试口席位当前待发言题面：返回 pending（actorId/actionId/round/phase/prompt）或 null。只读，不暴露 driverId' },
-  { method: 'POST', path: '/api/room/speak', body: ['roomId', 'actorId', 'actionId', 'content'], desc: '本人席位提交一条发言。必须与当前 pending 的 actionId/actorId 匹配；不接 CDP、不派 workbench 单，直接写房间 manual/action.json' },
+  { method: 'GET', path: '/api/room', query: ['id', 'waitMs', 'waitTurn', 'afterSeq'], desc: '会议厅房间详情（只读）：只返回 audience=all 的事件，剥掉 internalPatch；participants 不含 driverId；turns 的 driverId 恒为 null。支持 waitMs 等待结束或（waitTurn=1）等待轮回发起者席位。id 非法或越界返回 400，不存在返回 404' },
+  { method: 'GET', path: '/api/room/manual', query: ['id'], desc: '无调试口/自控席位当前待发言题面：返回 pending（actorId/actionId/round/phase/prompt）或 null。只读，不暴露 driverId' },
+  { method: 'POST', path: '/api/room/speak', body: ['roomId', 'actorId', 'actionId', 'content', 'action', 'autoPending'], desc: '自控/主控 AI 席位提交一条发言或结束群聊（action=end）。默认校验 actionId/actorId 匹配当前 pending；autoPending=true 时自动匹配当前 pending，写房间 manual/action.json' },
+  { method: 'POST', path: '/api/room/invite', body: ['roomId', 'members'], desc: '向进行中的群聊（groupchat）动态邀请新的 AI 成员加入（1–8 人上限，自动探活并注册席位，触发 member.joined 事件）' },
+  { method: 'POST', path: '/api/room/end', body: ['roomId', 'reason'], desc: '主动优雅结束进行中的房间（主要用于群聊无限续聊场景的随时收尾）' },
   { method: 'POST', path: '/api/room/chair', body: ['roomId', 'content'], desc: '主席（#0）越序插一句话：不排队、不占讨论轮、只认 p0；房间已结束或无主席位时 409' },
   { method: 'POST', path: '/api/dispatch', body: ['objective', 'tasks', 'planId', 'teamId', 'sessionLabel', 'driverId', 'excludeMocks', 'skipDiscussion', 'workspace', 'allowedPaths', 'autoReview'], desc: '派单。请求返回时执行已在后台开始，进度用 /api/job 查。默认不派给模拟成员，演练时传 excludeMocks:false。workspace 是要改的项目目录（绝对路径），allowedPaths 是允许改动的相对路径，两者都可写在单条任务里；任务结束后会记录改了哪些文件。单条任务可以写 role（由哪个位置做：decide、execute、review），位置对应的成员取自所选方案。选了方案且方案有审查成员时，执行全部通过后自动另发一张审查单；传 autoReview:false 关闭' },
   { method: 'POST', path: '/api/decide', body: ['sessionId', 'taskIds', 'decision', 'decidedBy', 'note', 'resume'], desc: '批准或拒绝任务。resume 不是 false 时，等后续跑结束才返回；同一会话已有续跑在执行时返回 409，code 为 resume-in-progress' },
@@ -582,21 +601,24 @@ export function readManualPending(sessionsRoot, id) {
 /** 本人席位提交：只接受当前 pending 的 actionId/actorId，防止旧页面覆盖新一轮。 */
 export function submitManualSpeak(sessionsRoot, input = {}) {
   const roomId = input.roomId;
-  const actorId = input.actorId;
-  const actionId = input.actionId;
+  let actorId = input.actorId;
+  let actionId = input.actionId;
+  const rawAction = String(input.action ?? 'speak').trim().toLowerCase();
   const content = String(input.content ?? '').trim();
-  if (!roomId || !actorId || !actionId) {
+  const isEnd = rawAction === 'end' || content === '/end' || content === '/结束';
+  const autoPending = Boolean(input.autoPending);
+  if (!roomId || (!autoPending && (!actorId || !actionId))) {
     const err = new Error('roomId、actorId、actionId 都必填');
     err.status = 400; err.code = 'bad-manual-action'; err.field = 'roomId';
     throw err;
   }
-  if (!content) {
+  if (!isEnd && !content) {
     const err = new Error('发言内容不能为空');
     err.status = 400; err.code = 'empty-speech'; err.field = 'content';
     throw err;
   }
-  if (content.length > 8000) {
-    const err = new Error('发言内容超过 8000 字');
+  if (content.length > 20000) {
+    const err = new Error('发言内容超过 20000 字');
     err.status = 400; err.code = 'speech-too-long'; err.field = 'content';
     throw err;
   }
@@ -608,15 +630,19 @@ export function submitManualSpeak(sessionsRoot, input = {}) {
     throw err;
   }
   if (!MANUAL_FORMAT_IDS.includes(meta.rulesetId)) {
-    const err = new Error('本人席位只支持圆桌与直聊');
+    const err = new Error('自控/本人席位只支持圆桌、直聊、快聊与群聊');
     err.status = 400; err.code = 'manual-not-supported';
     throw err;
   }
   const pending = roomJsonSafe(join(dir, 'manual', 'pending.json'));
   if (!pending) {
-    const err = new Error('当前没有轮到本人席位，或 pending 已被处理');
+    const err = new Error('当前没有轮到发起者/自控席位，或 pending 已被处理');
     err.status = 409; err.code = 'no-manual-pending';
     throw err;
+  }
+  if (autoPending) {
+    if (!actorId) actorId = pending.actorId;
+    if (!actionId) actionId = pending.actionId;
   }
   if (pending.actionId !== actionId || pending.actorId !== actorId) {
     const err = new Error('这不是当前这一轮的题面，请刷新后再提交');
@@ -630,7 +656,9 @@ export function submitManualSpeak(sessionsRoot, input = {}) {
     writeFileSync(join(manualDir, 'action.json'), `${JSON.stringify({
       actionId,
       actorId,
-      content,
+      action: isEnd ? 'end' : 'speak',
+      content: isEnd ? '' : content,
+      ...(isEnd && input.reason ? { reason: String(input.reason).slice(0, 80) } : {}),
       submittedAt: new Date().toISOString(),
     }, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
   } catch (error) {
@@ -641,7 +669,7 @@ export function submitManualSpeak(sessionsRoot, input = {}) {
     }
     throw error;
   }
-  return { ok: true, actionId, actorId };
+  return { ok: true, actionId, actorId, action: isEnd ? 'end' : 'speak' };
 }
 
 /** 公开事件投影：只保留 audience==='all'，且剥掉 internalPatch。 */
@@ -661,21 +689,46 @@ function publicEvent(e) {
   };
 }
 
-/** 列表：只认目录名合法、有 meta.json 的房间；坏目录跳过，不 500。 */
+/** 列表（带 mtimeMs+size 增量缓存）：只认目录名合法、有 meta.json 的房间；坏目录跳过，不 500。 */
+const _roomSummaryCache = new Map();
+function statSigSafe(p) {
+  try {
+    const st = statSync(p);
+    return st.isFile() ? `${st.mtimeMs}:${st.size}` : '';
+  } catch {
+    return '';
+  }
+}
+
 export function listRooms(sessionsRoot) {
   const root = join(sessionsRoot, 'rooms');
   if (!existsSync(root)) return [];
   let entries = [];
   try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
   const rooms = [];
+  const alive = new Set();
   for (const ent of entries) {
     if (!ent.isDirectory()) continue;
     if (!ROOM_ID_PATTERN.test(ent.name)) continue;
-    const meta = roomJsonSafe(join(root, ent.name, 'meta.json'));
+    const roomDir = join(root, ent.name);
+    const metaPath = join(roomDir, 'meta.json');
+    const evPath = join(roomDir, 'events.jsonl');
+    const metaSig = statSigSafe(metaPath);
+    if (!metaSig) continue;
+    const evSig = statSigSafe(evPath);
+    const sig = `${metaSig}|${evSig}`;
+    const cacheKey = `${root}\0${ent.name}`;
+    alive.add(cacheKey);
+    const cached = _roomSummaryCache.get(cacheKey);
+    if (cached && cached.sig === sig) {
+      rooms.push(cached.summary);
+      continue;
+    }
+    const meta = roomJsonSafe(metaPath);
     if (!meta) continue;
-    const ev = summarizeRoomEvents(join(root, ent.name, 'events.jsonl'));
+    const ev = summarizeRoomEvents(evPath);
     const formMeta = getRoomFormat(meta.rulesetId);
-    rooms.push({
+    const summary = {
       id: ent.name,
       topic: meta.topic ?? null,
       rulesetId: meta.rulesetId ?? null,
@@ -692,7 +745,13 @@ export function listRooms(sessionsRoot) {
       events: ev.count,
       lastType: ev.lastType,
       lastAt: ev.lastAt,
-    });
+    };
+    _roomSummaryCache.set(cacheKey, { sig, summary });
+    rooms.push(summary);
+  }
+  const prefix = `${root}\0`;
+  for (const k of _roomSummaryCache.keys()) {
+    if (k.startsWith(prefix) && !alive.has(k)) _roomSummaryCache.delete(k);
   }
   rooms.sort((a, b) => {
     const ta = a.createdAt ?? 0;
@@ -701,6 +760,142 @@ export function listRooms(sessionsRoot) {
     return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0);
   });
   return rooms;
+}
+
+function clipConclusionText(s, maxLen = 160) {
+  const flat = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return flat.length > maxLen ? `${flat.slice(0, maxLen)}…` : flat;
+}
+
+/**
+ * 公开会议面脱敏：剥离可能夹带的 driverId、本机绝对路径与密钥/令牌。
+ */
+function toSafePublicPath(p, sessionsRoot) {
+  if (!p) return null;
+  const raw = String(p).trim();
+  if (!raw) return null;
+  try {
+    const absRoot = resolve(sessionsRoot);
+    const absP = isAbsolute(raw) ? resolve(raw) : resolve(absRoot, raw);
+    if (absP === absRoot || absP.startsWith(absRoot + sep)) {
+      return relative(absRoot, absP).replace(/\\/g, '/');
+    }
+  } catch { /* ignore */ }
+  return basename(raw.replace(/\\/g, '/')) || null;
+}
+
+function sanitizeSecretsOnly(raw, maxLen = 4000) {
+  if (raw == null) return null;
+  const text = String(raw)
+    .replace(/\bBearer\s+[A-Za-z0-9._-]{8,}/gi, 'Bearer [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/gi, '[REDACTED]')
+    .replace(/\b(api[_-]?key|token|secret|password)\s*[:=]\s*['"]?[^\s'",;}{]+/gi, '$1=[REDACTED]');
+  return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text;
+}
+
+function sanitizeLockSnapshotPublic(locksObj) {
+  const out = {};
+  if (!locksObj || typeof locksObj !== 'object') return out;
+  for (const [k, v] of Object.entries(locksObj)) {
+    out[k] = v && typeof v === 'object'
+      ? {
+          ...v,
+          reason: v.reason ? sanitizePublicRoomMessage(v.reason, { driverIds: [], maxLen: 200 }) : null,
+        }
+      : v;
+  }
+  return out;
+}
+
+export function sanitizePublicRoomMessage(raw, { driverIds = [], maxLen = 240 } = {}) {
+  if (raw == null) return null;
+  let text = String(raw).trim();
+  if (!text) return null;
+  const ids = [...new Set((Array.isArray(driverIds) ? driverIds : []).map((x) => String(x ?? '').trim()).filter((x) => x.length >= 2))]
+    .sort((a, b) => b.length - a.length);
+  for (const id of ids) {
+    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(escaped, 'gi'), '[成员]');
+  }
+  text = text
+    .replace(/\bBearer\s+[A-Za-z0-9._-]{8,}/gi, 'Bearer [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/gi, '[REDACTED]')
+    .replace(/\b(api[_-]?key|token|secret|password)\s*[:=]\s*['"]?[^\s'",;}{]+/gi, '$1=[REDACTED]')
+    .replace(/(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`<>|;]+/g, '[路径已脱敏]')
+    .replace(/\/(?:Users|home|tmp|var|etc|opt)\/[^\s"'`<>|;]+/g, '[路径已脱敏]');
+  return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text;
+}
+
+/**
+ * 从会议室公开事件汇总简明结论（绝不包含 driverId / internal / 绝对路径）。
+ */
+export function buildRoomConclusion(detail, { timeouts = [], failures = [], driverIds = [] } = {}) {
+  const events = Array.isArray(detail?.events) ? detail.events : [];
+  const participants = Array.isArray(detail?.room?.participants) ? detail.room.participants : [];
+  const nameOf = new Map(participants.map((p) => [p.id, p.name || p.id]));
+  const formatId = detail?.room?.rulesetId ?? detail?.room?.format?.id ?? null;
+  const ended = events.some((e) => e.type === 'game.ended');
+  const speeches = events.filter((e) => e.type === 'speech');
+  const isPlaceholder = (content) => {
+    const t = String(content ?? '').trim();
+    return !t || t === TURN_TIMEOUT_PLACEHOLDER || t === TURN_FAILED_PLACEHOLDER;
+  };
+  const validSpeeches = speeches.filter((e) => !isPlaceholder(e.payload?.content));
+  const skippedCount = speeches.length - validSpeeches.length;
+
+  let text = '';
+  let source = 'empty';
+  const reviewSpeeches = validSpeeches.filter((e) => e.phase === 'review');
+  if (formatId === 'roundtable' && ended && reviewSpeeches.length > 0) {
+    const last = reviewSpeeches[reviewSpeeches.length - 1];
+    text = clipConclusionText(last.payload?.content, 500);
+    source = 'review';
+  } else if (validSpeeches.length > 0) {
+    const latestByActor = new Map();
+    for (const e of validSpeeches) {
+      const key = e.actorId ?? 'system';
+      latestByActor.set(key, e);
+    }
+    const bullets = [...latestByActor.entries()].map(([actorId, e]) => {
+      const nm = nameOf.get(actorId) || actorId;
+      return `- ${nm}：${clipConclusionText(e.payload?.content, 160)}`;
+    });
+    text = bullets.join('\n');
+    source = 'synthesis';
+  } else {
+    text = ended ? '会议已结束，但无有效发言。' : '会议进行中，暂无有效发言。';
+  }
+
+  const safeList = (arr) => (Array.isArray(arr) ? arr.map((item) => ({
+    actorId: item?.actorId ?? null,
+    actorName: item?.actorId ? (nameOf.get(item.actorId) || item.actorId) : null,
+    round: item?.round ?? null,
+    phase: item?.phase ?? null,
+    ...(item?.code ? { code: String(item.code).slice(0, 80) } : {}),
+    ...(item?.message ? { message: sanitizePublicRoomMessage(item.message, { driverIds }) } : {}),
+    at: item?.at ?? null,
+  })) : []);
+  const normTimeouts = safeList(timeouts);
+  const normFailures = safeList(failures);
+  const notes = [];
+  if (normTimeouts.length) {
+    notes.push(`超时跳过：${normTimeouts.map((t) => t.actorName || t.actorId || '未知席位').join('、')}`);
+  }
+  if (normFailures.length) {
+    notes.push(`失败跳过：${normFailures.map((f) => `${f.actorName || f.actorId || '未知席位'}${f.code ? `(${f.code})` : ''}`).join('、')}`);
+  }
+  if (notes.length) {
+    text = `${text}\n（${notes.join('；')}）`;
+  }
+
+  return {
+    text,
+    source,
+    validSpeechCount: validSpeeches.length,
+    skippedCount,
+    timeouts: normTimeouts,
+    failures: normFailures,
+  };
 }
 
 /** 详情：公开事件 + 脱敏 meta + turns 元数据。 */
@@ -721,6 +916,9 @@ export function readRoom(sessionsRoot, id) {
     throw err;
   }
   const events = readJsonlSafe(eventsPath).map(publicEvent).filter(Boolean);
+  const metaDriverIds = (Array.isArray(meta.participants) ? meta.participants : [])
+    .map((p) => p?.driverId)
+    .filter(Boolean);
   const turns = readJsonlSafe(join(dir, 'turns.jsonl')).map((t) => ({
     at: t.at ?? null,
     round: t.round ?? null,
@@ -733,10 +931,20 @@ export function readRoom(sessionsRoot, id) {
     accepted: t.accepted ?? false,
     actionType: t.actionType ?? null,
     attempt: t.attempt ?? null,
-    error: t.error ?? null,
+    error: t.error ? sanitizePublicRoomMessage(t.error, { driverIds: metaDriverIds }) : null,
+  }));
+  const runMeta = roomJsonSafe(join(dir, 'run-meta.json'));
+  const timeouts = Array.isArray(runMeta?.timeouts) ? runMeta.timeouts : [];
+  const failures = (Array.isArray(runMeta?.failures) ? runMeta.failures : []).map((f) => ({
+    actorId: f?.actorId ?? null,
+    at: f?.at ?? null,
+    round: f?.round ?? null,
+    phase: f?.phase ?? null,
+    code: f?.code ? String(f.code).slice(0, 80) : null,
+    message: f?.message ? sanitizePublicRoomMessage(f.message, { driverIds: metaDriverIds }) : null,
   }));
   const formMeta = getRoomFormat(meta.rulesetId);
-  return {
+  const detail = {
     room: {
       id,
       topic: meta.topic ?? null,
@@ -760,7 +968,11 @@ export function readRoom(sessionsRoot, id) {
     },
     events,
     turns,
+    timeouts,
+    failures,
   };
+  detail.conclusion = buildRoomConclusion(detail, { timeouts, failures, driverIds: metaDriverIds });
+  return detail;
 }
 
 function sendJson(res, status, payload) {
@@ -804,8 +1016,17 @@ async function readBody(req) {
  * @param {(msg: object) => void} [opts.log]
  */
 export function createPanelServer(opts) {
-  const { controller, sessionsRoot } = opts;
+  const { controller } = opts;
+  const sessionsRoot = resolve(String(opts.sessionsRoot || join(HERE, '..', '..', 'sessions')));
   const log = opts.log ?? (() => {});
+  const staticCache = createStaticAssetCache({
+    maxEntries: 64,
+    maxBytes: 16 * 1024 * 1024,
+    minGzipBytes: 1024,
+    gzipLevel: 6,
+    cacheControl: 'no-cache',
+  });
+  const getHealthSnapshot = createHealthSnapshotProvider();
   /** 同一会话的 resume 串行锁：双击「批准并续跑」不能跑两遍。 */
   const locks = new Map();
   /** 正在续跑的会话目录。与 locks 的区别：locks 让后来的排队，这里让后来的直接 409。 */
@@ -857,19 +1078,48 @@ export function createPanelServer(opts) {
       taskId: task.taskId, title: task.title, brief, outputPath,
       acceptance: { minBytes: 1 }, deadlineMs: task.timeoutMs, requiredCapabilities: [],
     };
-    // V2.2：GUI 成员派单必须与工作台共用全局桌面锁，跨进程互斥
+    // V2.2 + 统一物理资源锁：GUI/有 resourceKey 的成员与 ask_agents / start_room 共享互斥，消除假空闲与抢桌面撞车
+    const card = controller.agentDirectory?.get?.(driver.id) ?? null;
+    const resourceKey = resolveResourceKey(driver, { spec, card });
+    const needGuiLock = GUI_KINDS.has(driver.kind);
+    let resLockHeld = false;
     let guiLockHeld = false;
+    let deliveryUnknown = false;
     const lockSid = `engine:${task.taskId}`;
-    if (GUI_KINDS.has(driver.kind) && lock) {
+    if (resourceKey || (needGuiLock && lock)) {
       const deadline = Date.now() + Math.min(Number(task.timeoutMs) || 60000, 120000);
       for (;;) {
         if (signal?.aborted) throw new EngineError('任务已取消（等待 GUI 锁期间）', { status: 409, code: 'TASK_CANCELLED' });
-        const acq = lock.acquire({ driverId: driver.id, sessionId: lockSid });
-        if (acq.ok) { guiLockHeld = true; break; }
-        if (Date.now() >= deadline) {
-          throw new EngineError(`桌面 GUI 正被 ${acq.blockedBy} 占用（session=${acq.sessionId ?? '-'}），等待超时`, { status: 409, code: 'GUI_LOCK_BUSY' });
+        if (resourceKey && !resLockHeld) {
+          const racq = batchResourceLocks.acquire(resourceKey, { ownerId: task.taskId, driverId: driver.id });
+          if (!racq.ok) {
+            if (racq.code === 'RESOURCE_LOCK_UNKNOWN') {
+              throw new EngineError(racq.message, { status: 409, code: 'RESOURCE_LOCK_UNKNOWN' });
+            }
+            if (Date.now() >= deadline) {
+              throw new EngineError(racq.message || `资源锁 ${resourceKey} 等待超时`, { status: 409, code: 'GUI_LOCK_BUSY' });
+            }
+            await new Promise((r) => setTimeout(r, 150));
+            continue;
+          }
+          resLockHeld = true;
         }
-        await new Promise((r) => setTimeout(r, 150));
+        if (needGuiLock && lock && !guiLockHeld) {
+          const acq = lock.acquire({ driverId: driver.id, sessionId: lockSid });
+          if (!acq.ok) {
+            if (resLockHeld) {
+              try { batchResourceLocks.release(resourceKey, { ownerId: task.taskId, confirmed: true }); } catch { /* ignore */ }
+              resLockHeld = false;
+            }
+            if (Date.now() >= deadline) {
+              throw new EngineError(`桌面 GUI 正被 ${acq.blockedBy} 占用（session=${acq.sessionId ?? '-'}），等待超时`, { status: 409, code: 'GUI_LOCK_BUSY' });
+            }
+            await new Promise((r) => setTimeout(r, 150));
+            continue;
+          }
+          guiLockHeld = true;
+        }
+        break;
       }
     }
     try {
@@ -878,6 +1128,7 @@ export function createPanelServer(opts) {
         handle = await driver.assign(driverTask);
       } catch (e) {
         if (e?.code === 'DELIVERY_UNKNOWN') {
+          deliveryUnknown = true;
           try { markDeliveryUnknown?.('ASSIGN_DELIVERY_UNKNOWN'); } catch { /* ignore */ }
         }
         throw e;
@@ -891,6 +1142,7 @@ export function createPanelServer(opts) {
       });
       // P2-08：GUI 成员超时后无法确认是否已输入/产生副作用，标记 DELIVERY_UNKNOWN，不自动重发 prompt。
       if (GUI_KINDS.has(driver.kind) && (poll?.timeout === true || (signal?.aborted && signal?.reason === 'timeout'))) {
+        deliveryUnknown = true;
         try { markDeliveryUnknown?.(poll?.timeout === true ? 'GUI_POLL_TIMEOUT' : 'GUI_ENGINE_TIMEOUT'); } catch { /* ignore */ }
         throw new EngineError('GUI 成员执行超时，无法确认任务是否已送达或产生副作用', { status: 504, code: 'DELIVERY_UNKNOWN' });
       }
@@ -905,6 +1157,15 @@ export function createPanelServer(opts) {
       return { output, artifacts: [artifactPath], meta: { driverId: driver.id, elapsedMs: poll?.elapsedMs ?? null } };
     } finally {
       if (guiLockHeld) { try { lock.release(lockSid); } catch { /* ignore */ } }
+      if (resLockHeld && resourceKey) {
+        try {
+          batchResourceLocks.release(resourceKey, {
+            ownerId: task.taskId,
+            confirmed: !deliveryUnknown,
+            reason: deliveryUnknown ? 'engine_delivery_unknown' : null,
+          });
+        } catch { /* ignore */ }
+      }
     }
   }
 
@@ -949,6 +1210,255 @@ export function createPanelServer(opts) {
   const driverSpecs = Array.isArray(opts.driverSpecs)
     ? opts.driverSpecs
     : controller.drivers.map((d) => ({ id: d.id, kind: d.kind, cost: d.cost, capabilities: d.capabilities ?? {}, enabled: true }));
+
+  // ---- 核心一：ask_agents 专用并发派发引擎（不改动既有 taskEngine 全局默认 concurrency=1）
+  const batchResourceLocks = new ResourceLockManager({ events: controller.events });
+  // 统一物理桌面锁协调层：双向同步 batchResourceLocks 与全局 GuiLock，彻底消除两套锁脱节与撞车；
+  // 同一进程内多个独立 window:<id> 窗口通过引用计数共享 GuiLock 占位（保住多窗并发契约），
+  // 同时与 ask_agent / 旧工作台 / 跨进程 GuiLock 严格互斥。
+  const guiLockOwners = new Set();
+  const SHARED_RESLOCK_SID = 'reslock:gui-active';
+  const isGuiLockKey = (resourceKey, driverId = null) => {
+    if (driverId) {
+      const d = (controller.drivers ?? []).find((x) => x.id === driverId);
+      const sp = (driverSpecs ?? []).find((x) => x.id === driverId);
+      if (GUI_KINDS.has(d?.kind) || GUI_KINDS.has(sp?.kind)) return true;
+    }
+    return typeof resourceKey === 'string' && /^(?:window|desktop):/i.test(resourceKey);
+  };
+  const coordinatedBatchLocks = {
+    get: (k) => batchResourceLocks.get(k),
+    snapshot: () => batchResourceLocks.snapshot(),
+    acquire(resourceKey, meta = {}) {
+      const racq = batchResourceLocks.acquire(resourceKey, meta);
+      if (!racq.ok) return racq;
+      if (lock && isGuiLockKey(resourceKey, meta.driverId)) {
+        if (guiLockOwners.size === 0) {
+          const gacq = lock.acquire({ driverId: meta.driverId ?? resourceKey, sessionId: SHARED_RESLOCK_SID });
+          if (!gacq.ok) {
+            try { batchResourceLocks.release(resourceKey, { ownerId: meta.ownerId, confirmed: true }); } catch { /* ignore */ }
+            return {
+              ok: false,
+              code: 'RESOURCE_LOCK_BUSY',
+              state: 'locked',
+              resourceKey,
+              ownerId: gacq.sessionId ?? gacq.blockedBy ?? 'gui-lock',
+              message: `桌面 GUI 正被 ${gacq.blockedBy ?? '其他任务'} 占用（session=${gacq.sessionId ?? '-'}）`,
+            };
+          }
+        }
+        guiLockOwners.add(resourceKey);
+      }
+      return racq;
+    },
+    release(resourceKey, meta = {}) {
+      if (guiLockOwners.has(resourceKey)) {
+        guiLockOwners.delete(resourceKey);
+        if (guiLockOwners.size === 0) {
+          try { lock?.release(SHARED_RESLOCK_SID); } catch { /* ignore */ }
+        }
+      }
+      return batchResourceLocks.release(resourceKey, meta);
+    },
+  };
+  const askBatches = new Map();
+  const batchSubtaskIndex = new Map();
+  const batchSubtaskMeta = new Map();
+  const batchIdemIndex = new Map();
+  const askBatchesFile = opts.askBatchesPath ?? join(sessionsRoot, '.formation', 'ask-batches.json');
+
+  function loadPersistedBatches() {
+    try {
+      const saved = readJsonFile(askBatchesFile);
+      const list = Array.isArray(saved?.batches) ? saved.batches : [];
+      for (const b of list) {
+        if (!b || !b.taskId) continue;
+        askBatches.set(b.taskId, b);
+        if (b.idempotencyKey) batchIdemIndex.set(b.idempotencyKey, b.taskId);
+        for (const s of (Array.isArray(b.subtasks) ? b.subtasks : [])) {
+          if (!s?.subtaskId) continue;
+          batchSubtaskIndex.set(s.subtaskId, { batchId: b.taskId, depth: Number(s.depth) || 1, agentId: s.agentId });
+          if (s.outputPath) {
+            const absOut = isAbsolute(s.outputPath) ? resolve(s.outputPath) : resolve(sessionsRoot, s.outputPath);
+            batchSubtaskMeta.set(s.subtaskId, { outputPath: absOut });
+          }
+        }
+      }
+    } catch { /* 损坏或缺失时忽略，不影响启动 */ }
+  }
+
+  function persistBatches() {
+    try {
+      const list = [...askBatches.values()]
+        .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+        .slice(0, 100);
+      writeJsonAtomic(askBatchesFile, { version: 1, batches: list });
+    } catch (e) {
+      log({ at: new Date().toISOString(), action: 'ask-batches-persist-failed', error: e?.message ?? String(e) });
+    }
+  }
+  loadPersistedBatches();
+
+  async function dispatchBatchSubtask(task, { signal, markDeliveryUnknown } = {}) {
+    const driver = (controller.drivers ?? []).find((d) => d.id === task.targetMemberId);
+    const spec = (driverSpecs ?? []).find((d) => d.id === task.targetMemberId);
+    if (!driver) {
+      const why = spec?.enabled === false ? '配置中已禁用' : '未创建对应驱动器（成员未接入或不可用）';
+      throw new EngineError(`成员 ${task.targetMemberId} 当前不可用：${why}`, { status: 503, code: 'MEMBER_OFFLINE' });
+    }
+    const card = controller.agentDirectory?.get?.(driver.id) ?? null;
+    const resourceKey = resolveResourceKey(driver, { spec, card });
+    const meta = batchSubtaskMeta.get(task.taskId) ?? {};
+    const effectiveTimeoutMs = Number(meta.requestedTimeoutMs) > 0 ? Number(meta.requestedTimeoutMs) : task.timeoutMs;
+    const res = await invokeAgent(
+      driver,
+      {
+        agentId: driver.id,
+        taskId: task.taskId,
+        prompt: task.prompt,
+        title: task.title,
+        context: task.context,
+        outputPath: meta.outputPath ?? null,
+        timeoutMs: effectiveTimeoutMs,
+        signal,
+      },
+      {
+        sessionsRoot,
+        sessionId: task.sessionId,
+        resourceKey,
+        locks: coordinatedBatchLocks,
+        lockWaitMs: meta.lockWaitMs ?? Math.min(Number(effectiveTimeoutMs) || 60000, 120000),
+        pollIntervalMs: 40,
+        events: controller.events,
+      },
+    );
+    if (res.status === 'succeeded') {
+      return {
+        output: res.text,
+        artifacts: res.artifacts,
+        meta: { driverId: driver.id, resourceKey, outputPath: res.outputPath, elapsedMs: res.elapsedMs },
+      };
+    }
+    if (res.status === 'timeout') {
+      throw new EngineError(res.error?.message || '任务超时', { status: 408, code: 'TASK_TIMEOUT' });
+    }
+    if (res.status === 'unknown') {
+      try { markDeliveryUnknown?.(res.error?.message || 'timeout_abort_unconfirmed'); } catch { /* ignore */ }
+      throw new EngineError(res.error?.message || '任务超时且未确认停止', { status: 504, code: 'DELIVERY_UNKNOWN' });
+    }
+    throw new EngineError(res.error?.message || '成员执行失败', { status: 502, code: res.error?.code || 'MEMBER_FAILED' });
+  }
+
+  const batchTaskEngine = new TaskEngine({
+    path: opts.batchEnginePath ?? join(sessionsRoot, '.formation', 'ask-agents-tasks.json'),
+    dispatcher: dispatchBatchSubtask,
+    concurrency: Math.max(2, Number(opts.batchConcurrency) || 8),
+    defaultTimeoutMs: opts.engineTimeoutMs ?? 300000,
+    pollIntervalMs: 25,
+    onEvent: (ev) => {
+      try { controller.events?.emit?.({ type: 'ask_agents.task', ...ev }); } catch { /* 隔离事件监听器异常 */ }
+    },
+  });
+
+  function mapBatchSubtaskStatus(rawStatus, errorCode = null) {
+    if (errorCode === 'DELIVERY_UNKNOWN') return 'unknown';
+    if (rawStatus === ENGINE_STATUS.QUEUED || rawStatus === ENGINE_STATUS.WAITING_APPROVAL) return 'pending';
+    if (rawStatus === ENGINE_STATUS.RUNNING) return 'running';
+    if (rawStatus === ENGINE_STATUS.SUCCEEDED) return 'succeeded';
+    if (rawStatus === ENGINE_STATUS.TIMEOUT) return 'timeout';
+    return 'failed';
+  }
+
+  function buildBatchStatusPayload(batch, { offset = 0, limit = 4000, publicView = false, localPath = false } = {}) {
+    const counts = { pending: 0, running: 0, succeeded: 0, failed: 0, timeout: 0, unknown: 0 };
+    const subtasks = batch.subtasks.map((item) => {
+      const live = batchTaskEngine.get(item.subtaskId);
+      const status = live ? mapBatchSubtaskStatus(live.status, live?.error?.code ?? null) : 'failed';
+      counts[status] = (counts[status] ?? 0) + 1;
+      let res = null;
+      if (live) {
+        try { res = batchTaskEngine.getResult(item.subtaskId, { offset, limit }); } catch { res = null; }
+      }
+      const startedMs = live?.startedAt ? Date.parse(live.startedAt) : NaN;
+      const finishedMs = live?.finishedAt ? Date.parse(live.finishedAt) : NaN;
+      const elapsedMs = res?.meta?.elapsedMs
+        ?? (Number.isFinite(startedMs) && Number.isFinite(finishedMs) ? Math.max(0, finishedMs - startedMs) : null);
+      const resourceKey = res?.meta?.resourceKey ?? item.resourceKey ?? null;
+      const lockInfo = resourceKey ? batchResourceLocks.get(resourceKey) : null;
+      const rawOutputPath = res?.meta?.outputPath ?? item.outputPath ?? null;
+      const safeError = live?.error
+        ? {
+            ...live.error,
+            message: sanitizePublicRoomMessage(live.error.message, { driverIds: [], maxLen: 400 }),
+          }
+        : null;
+      return {
+        subtaskId: item.subtaskId,
+        agentId: item.agentId,
+        depth: item.depth,
+        resourceKey,
+        status,
+        abortConfirmed: status !== 'unknown',
+        lockState: lockInfo?.state ?? 'idle',
+        lockReason: lockInfo?.reason
+          ? sanitizePublicRoomMessage(lockInfo.reason, { driverIds: [], maxLen: 200 })
+          : null,
+        outputPath: localPath && !publicView ? rawOutputPath : toSafePublicPath(rawOutputPath, sessionsRoot),
+        output: res?.output
+          ? sanitizePublicRoomMessage(res.output, { driverIds: [], maxLen: limit })
+          : null,
+        summary: res?.summary
+          ? sanitizePublicRoomMessage(res.summary, { driverIds: [], maxLen: 600 })
+          : null,
+        artifacts: (res?.artifacts ?? []).map((a) => toSafePublicPath(a, sessionsRoot)).filter(Boolean),
+        error: safeError,
+        startedAt: live?.startedAt ?? null,
+        finishedAt: live?.finishedAt ?? null,
+        elapsedMs,
+      };
+    });
+    const done = counts.pending === 0 && counts.running === 0;
+    let status = 'pending';
+    if (!done) {
+      status = counts.running > 0 || (counts.succeeded + counts.failed + counts.timeout + counts.unknown) > 0 ? 'running' : 'pending';
+    } else if (counts.succeeded === subtasks.length) {
+      status = 'succeeded';
+    } else if (counts.succeeded > 0) {
+      status = 'partial';
+    } else if (counts.timeout === subtasks.length) {
+      status = 'timeout';
+    } else if (counts.unknown > 0) {
+      status = 'unknown';
+    } else {
+      status = 'failed';
+    }
+    const rawLocks = batchResourceLocks.snapshot();
+    return {
+      ok: true,
+      taskId: batch.taskId,
+      status,
+      done,
+      depth: batch.depth,
+      childDepth: batch.childDepth,
+      requesterId: batch.requesterId,
+      sessionId: batch.sessionId,
+      createdAt: batch.createdAt,
+      counts,
+      subtasks,
+      locks: sanitizeLockSnapshotPublic(rawLocks),
+    };
+  }
+
+  async function waitForBatchDone(batch, waitMs) {
+    const capped = Math.max(0, Math.min(Number(waitMs) || 0, 120000));
+    if (capped <= 0) return;
+    const deadline = Date.now() + capped;
+    while (Date.now() < deadline) {
+      const snap = buildBatchStatusPayload(batch, { limit: 1 });
+      if (snap.done) return;
+      await new Promise((r) => setTimeout(r, Math.min(35, Math.max(10, deadline - Date.now()))));
+    }
+  }
   // V2.2 审批身份（B 方案）：notify.channels 里 enabled 的 feishu 通道启用消息确认码审批
   feishuApprovals = new FeishuApprovalBridge({
     engine: taskEngine,
@@ -1060,19 +1570,26 @@ export function createPanelServer(opts) {
       if (field) err.field = field;
       return err;
     };
-    const topic = String(input?.topic ?? '').trim();
-    if (!topic) throw fail('议题不能为空', 'empty-topic', 'topic');
-    if (topic.length > 2000) throw fail('议题超过 2000 字', 'topic-too-long', 'topic');
-
     // 形式先定下来：人数上下限、必填字段、有没有主席和收尾，全部跟着形式走。
-    // 不写死圆桌，是因为直聊（direct）就是「去掉主席、去掉总结轮」的那一版。
+    // 不写死圆桌，是因为直聊（direct）和群聊（groupchat）都是独立规则集。
     const rawFormat = String(input?.format ?? input?.rulesetId ?? 'roundtable').trim() || 'roundtable';
     const form = getRoomFormat(rawFormat);
     if (!form) throw fail(`不认识的会议形式：${rawFormat}`, 'unknown-format', 'format');
     if (!form.panelCreate) {
       throw fail(`${form.name}不能在面板建房${form.cliNote ? `：${form.cliNote}` : ''}`, 'format-not-creatable', 'format');
     }
-    const ruleset = form.id === 'direct' ? direct : form.id === 'quick' ? quick : roundtable;
+    const ruleset = form.id === 'direct'
+      ? direct
+      : form.id === 'quick'
+        ? quick
+        : form.id === 'groupchat'
+          ? groupchat
+          : roundtable;
+
+    const rawTopic = String(input?.topic ?? '').trim();
+    const topic = rawTopic || (form.id === 'groupchat' ? '自由群聊' : '');
+    if (!topic) throw fail('议题不能为空', 'empty-topic', 'topic');
+    if (topic.length > 2000) throw fail('议题超过 2000 字', 'topic-too-long', 'topic');
 
     const rawMembers = input?.members;
     if (!Array.isArray(rawMembers)) throw fail('members 必须是数组', 'bad-members', 'members');
@@ -1127,7 +1644,16 @@ export function createPanelServer(opts) {
       }
     }
 
-    // 字段按形式取：圆桌读 rounds/reviewRounds，直聊只读 passes。
+    // 群聊若包含 caller/manual 席位，自动把第一位自控席位挪到 1 号位，保证由使用者先抛出问题。
+    if (form.id === 'groupchat') {
+      const firstManualIdx = members.findIndex((m) => isManualDriver(m.driverId));
+      if (firstManualIdx > 0) {
+        const [starter] = members.splice(firstManualIdx, 1);
+        members.unshift(starter);
+      }
+    }
+
+    // 字段按形式取：圆桌读 rounds/reviewRounds，直聊/快聊读 passes，群聊读 rounds（0=不限）。
     let rounds = 2;
     let reviewRounds = 1;
     let passes = 1;
@@ -1140,10 +1666,20 @@ export function createPanelServer(opts) {
       if (!Number.isInteger(reviewRounds) || reviewRounds < 1 || reviewRounds > 3) {
         throw fail('总结轮数必须是 1–3 的整数', 'bad-review-rounds', 'reviewRounds');
       }
-    } else if (form.id === 'direct') {
+    } else if (form.id === 'direct' || form.id === 'quick') {
       passes = Number(input?.passes ?? 1);
       if (!Number.isInteger(passes) || passes < 1 || passes > 3) {
         throw fail('每人发言遍数必须是 1–3 的整数', 'bad-passes', 'passes');
+      }
+    } else if (form.id === 'groupchat') {
+      const hasManualStarter = members.some((m) => isManualDriver(m.driverId));
+      const rawRounds = input?.rounds ?? input?.maxRounds;
+      // 含主控席位默认 0（不限轮数一直聊）；全 AI 自动群聊默认 6 轮（也可显式传 0 无限聊并随时点结束）
+      rounds = rawRounds === undefined || rawRounds === null || rawRounds === ''
+        ? (hasManualStarter ? 0 : 6)
+        : Number(rawRounds);
+      if (!Number.isInteger(rounds) || rounds < 0 || rounds > 30) {
+        throw fail('群聊轮数上限必须是 0–30 的整数（0 表示不限）', 'bad-rounds', 'rounds');
       }
     }
 
@@ -1159,7 +1695,8 @@ export function createPanelServer(opts) {
       }
       const p = probeById.get(m.driverId);
       if (p && p.ok === false) {
-        throw fail(`成员「${m.name}」的执行者当前不可用：${m.driverId}（${String(p.detail ?? '').slice(0, 160)}）`, 'member-unavailable', 'members');
+        const safeDetail = sanitizePublicRoomMessage(p.detail ?? '', { driverIds: [], maxLen: 160 }) ?? '';
+        throw fail(`成员「${m.name}」的执行者当前不可用：${m.driverId}${safeDetail ? `（${safeDetail}）` : ''}`, 'member-unavailable', 'members');
       }
     }
 
@@ -1203,15 +1740,28 @@ export function createPanelServer(opts) {
         }
       }
     }
-    // 配置也按形式写：直聊只认 passes（多发一遍就是补缺口），圆桌才写轮次与收尾人。
+    // 配置也按形式写：直聊/快聊认 passes，群聊认 maxRounds + openingMessage，圆桌认轮次与收尾人。
+    let openingMessage = String(input?.openingMessage ?? '').trim();
+    if (form.id === 'groupchat' && !openingMessage && isManualDriver(members[0]?.driverId) && rawTopic && rawTopic !== '自由群聊' && input?.waitForOpening !== true) {
+      // 主控 AI / 发起者把开场问题直接写在 topic 里时，直接作为 1 号位第 1 句发出，省去二次输入
+      openingMessage = rawTopic;
+    }
     const roomConfig = form.id === 'roundtable'
       ? { seed, discussionRounds: rounds, reviewRounds, ...(summarizer ? { summarizer } : {}) }
-      : { seed, passes };
+      : form.id === 'groupchat'
+        ? { seed, maxRounds: rounds, ...(openingMessage ? { openingMessage } : {}) }
+        : { seed, passes };
+    const knownRoomDriverIds = [
+      ...participants.map((x) => x.driverId),
+      ...(controller.drivers ?? []).map((d) => d.id),
+      ...(driverSpecs ?? []).map((s) => s.id),
+    ].filter(Boolean);
     const runner = new RoomRunner({
       store,
       ruleset,
       agents: new Map(),
       clock,
+      eventBus: controller.events,
       random: seededRandom(seed),
       roomId,
       // 单轮墙钟上限：请求层已经各自带 abort，这里是最后一道「房间必须往下走」的保险
@@ -1224,6 +1774,16 @@ export function createPanelServer(opts) {
         rec.beatKind = beat?.kind ?? null;
         if (beat?.kind === 'turn.timeout') {
           rec.timeouts.push({ actorId: beat.actorId ?? null, at: beat.at ?? null, round: beat.round ?? null, phase: beat.phase ?? null });
+        }
+        if (beat?.kind === 'turn.failed') {
+          rec.failures.push({
+            actorId: beat.actorId ?? null,
+            at: beat.at ?? null,
+            round: beat.round ?? null,
+            phase: beat.phase ?? null,
+            code: beat.code ?? 'agent_failed',
+            message: beat.message ? sanitizePublicRoomMessage(beat.message, { driverIds: knownRoomDriverIds }) : null,
+          });
         }
         log({ at: new Date().toISOString(), action: 'room-beat', roomId, ...beat });
       },
@@ -1247,7 +1807,7 @@ export function createPanelServer(opts) {
     const client = new WorkbenchHttpClient({ baseUrl });
     // 没显式指定对话时，按 driver 复用一条已登记的老对话。
     // 不这么做的话，每轮派单都会在成员的 UI 里新开一个对话：三人三轮的会能开出 9 个
-    // （2026-12-08 那场会就是这样，虞溯看到「千问多开了一堆对话」）。
+    // （2026-12-08 那场会就是这样，成员端多开了一堆新对话）。
     const autoConversation = (driverId) => {
       try {
         const list = controller.conversations?.listConversations?.(driverId)?.conversations ?? [];
@@ -1279,53 +1839,166 @@ export function createPanelServer(opts) {
     for (const { p, conversationId, accountKey, driver } of resolved) {
       let agent;
       if (isManualDriver(p.driverId)) {
-        agent = new ManualAgent({ id: p.id, roomDir, ledger, now: clock });
-      } else if (isQuick) {
-        // 快聊：发言走 inline-capture 快通道，不建 workbench 任务、无产物文件、无机器验收。
+        agent = new ManualAgent({
+          id: p.id,
+          roomDir,
+          ledger,
+          now: clock,
+          ...(form.id === 'groupchat' ? { timeoutMs: 24 * 60 * 60 * 1000 } : {}),
+        });
+      } else {
+        const spec = (driverSpecs ?? []).find((d) => d.id === p.driverId) ?? null;
+        const card = controller.agentDirectory?.get?.(p.driverId) ?? null;
+        const resourceKey = resolveResourceKey(driver, { spec, card });
         const conversationRef = conversationId
           ? { driverId: p.driverId, accountKey: accountKey || p.driverId, conversationId }
           : null;
-        agent = new QuickAgent({
+        // 统一经由核心共享底座 invokeAgent + ResourceLockManager + EventBus 调度发言：
+        // quick 走 inline-capture 快通道，direct/roundtable 走 task 通道并自动补齐 outputPath。
+        const driverTimeoutMs = Number(driver?.timeoutMs ?? spec?.timeoutMs);
+        const stepCapMs = isQuick ? 90_000 : readStepTimeoutMs();
+        const agentTimeoutMs = Number.isFinite(driverTimeoutMs) && driverTimeoutMs > 0
+          ? Math.min(driverTimeoutMs, stepCapMs)
+          : stepCapMs;
+        agent = new InvokeRoomAgent({
           id: p.id,
-          driverId: p.driverId,
           driver,
-          ruleset,
-          ledger,
-          now: clock,
-          conversationRef,
-          captureTimeoutMs: 90_000,
-        });
-      } else {
-        agent = new WorkbenchTaskAgent({
-          id: p.id,
           driverId: p.driverId,
-          client,
           ruleset,
+          sessionsRoot,
+          locks: coordinatedBatchLocks,
+          resourceKey,
+          eventBus: controller.events,
+          mode: isQuick ? 'inline' : 'task',
+          conversationRef,
           ledger,
           now: clock,
-          conversationId,
-          accountKey,
+          timeoutMs: agentTimeoutMs,
         });
       }
       runner.agents.set(p.id, agent);
     }
+    const persistRoomRunMeta = (meta) => {
+      try {
+        mkdirSync(roomDir, { recursive: true });
+        writeFileSync(join(roomDir, 'run-meta.json'), JSON.stringify(meta, null, 2), 'utf8');
+      } catch { /* ignore */ }
+    };
     const job = runner.run({ maxSteps: DEFAULT_MAX_STEPS[form.id] ?? DEFAULT_MAX_STEPS.roundtable })
       .then((result) => {
-        log({ at: new Date().toISOString(), action: 'room-finished', roomId, ...result });
-        return result;
+        const safeFailures = (Array.isArray(result.failures) ? result.failures : []).map((f) => ({
+          actorId: f?.actorId ?? null,
+          at: f?.at ?? null,
+          round: f?.round ?? null,
+          phase: f?.phase ?? null,
+          code: f?.code ? String(f.code).slice(0, 80) : null,
+          message: f?.message ? sanitizePublicRoomMessage(f.message, { driverIds: knownRoomDriverIds }) : null,
+        }));
+        persistRoomRunMeta({
+          finishedAt: new Date().toISOString(),
+          status: result.status,
+          reason: result.reason ?? null,
+          timeouts: Array.isArray(result.timeouts) ? result.timeouts : [],
+          failures: safeFailures,
+          error: null,
+        });
+        try {
+          const finalParticipants = runner.state?.participants ?? participants;
+          const driverMap = runner.state?.internal?.driverMap ?? {};
+          const nameById = new Map(finalParticipants.map((p) => [p.id, p.name || p.id]));
+          const memoryTargets = new Set();
+          for (const p of finalParticipants) {
+            const dId = driverMap[p.id] ?? p.driverId ?? null;
+            const drv = dId ? controller.drivers.find((d) => d.id === dId) : null;
+            if (drv?.memoryFile) memoryTargets.add(drv.memoryFile);
+          }
+          if (memoryTargets.size > 0) {
+            const evs = readJsonlSafe(join(roomDir, 'events.jsonl'));
+            const speeches = evs
+              .filter((e) => e?.type === 'speech')
+              .map((e) => ({
+                actorId: e.actorId,
+                name: nameById.get(e.actorId) || e.actorId || '成员',
+                content: e.payload?.content ?? '',
+                failed: Boolean(e.payload?.failed),
+                timeout: Boolean(e.payload?.timeout),
+              }));
+            for (const mf of memoryTargets) {
+              appendRoomNote(mf, {
+                roomId,
+                topic: runner.state?.topic ?? topic,
+                participants: finalParticipants,
+                speeches,
+                at: Date.now(),
+              });
+            }
+          }
+        } catch { /* 记事本落盘异常隔离，不影响房间收尾 */ }
+        log({ at: new Date().toISOString(), action: 'room-finished', roomId, status: result.status, steps: result.steps, timeouts: result.timeouts?.length ?? 0, failures: safeFailures.length });
+        return { ...result, failures: safeFailures };
       })
       .catch((error) => {
-        log({ at: new Date().toISOString(), action: 'room-run-failed', roomId, error: error?.message ?? String(error), code: error?.code ?? null });
+        const rec = roomRuns.get(roomId);
+        const errMsg = sanitizePublicRoomMessage(error?.message ?? String(error), { driverIds: knownRoomDriverIds });
+        const errCode = error?.code ?? 'room_failed';
+        const timeouts = Array.isArray(rec?.timeouts) ? rec.timeouts.slice() : [];
+        const failures = [
+          ...(Array.isArray(rec?.failures) ? rec.failures : []),
+          { actorId: null, at: clock(), round: runner.state?.round ?? null, phase: runner.state?.phase ?? null, code: errCode, message: errMsg },
+        ];
+        persistRoomRunMeta({
+          finishedAt: new Date().toISOString(),
+          status: 'ended',
+          reason: 'aborted_error',
+          timeouts,
+          failures,
+          error: errMsg,
+        });
+        try {
+          const existingEvents = readJsonlSafe(join(roomDir, 'events.jsonl'));
+          if (!existingEvents.some((e) => e?.type === 'game.ended')) {
+            const endedEvt = {
+              seq: runner.seq,
+              at: clock(),
+              type: 'game.ended',
+              actorId: null,
+              audience: 'all',
+              round: runner.state?.round ?? 0,
+              phase: runner.state?.phase ?? null,
+              payload: { winner: null, reason: 'aborted_error', error: errCode },
+            };
+            runner.seq += 1;
+            store.append(roomId, [endedEvt]);
+            try {
+              controller.events?.emit?.({
+                type: 'room.game.ended',
+                roomId,
+                round: endedEvt.round,
+                seq: endedEvt.seq,
+                phase: endedEvt.phase,
+                actorId: null,
+                at: endedEvt.at,
+                payload: endedEvt.payload,
+              });
+            } catch { /* 隔离 EventBus 异常 */ }
+          }
+        } catch { /* 补写终局失败不遮蔽原始日志 */ }
+        log({ at: new Date().toISOString(), action: 'room-run-failed', roomId, error: errMsg, code: errCode });
       })
       .finally(() => { roomRuns.delete(roomId); });
     roomRuns.set(roomId, {
       runner,
+      roomDir,
+      ledger,
+      clock,
+      form,
       job,
       startedAt: Date.now(),
       lastBeatAt: Date.now(),
       actorId: null,
       beatKind: null,
       timeouts: [],
+      failures: [],
     });
 
     return {
@@ -1337,6 +2010,171 @@ export function createPanelServer(opts) {
       format: { id: form.id, name: form.name, tagline: form.tagline },
       config: roomConfig,
       participants: participants.map((p) => ({ id: p.id, name: p.name, seat: p.seat, persona: p.persona, title: p.title, bound: Boolean(members[p.seat - 1]?.conversationId) })),
+    };
+  }
+
+  /** 向进行中的群聊（groupchat）动态邀请新成员，不中断当前房间。 */
+  async function inviteRoomMembers(input) {
+    const fail = (message, code = 'bad-invite', field = null, status = 400) => {
+      const err = new Error(message);
+      err.status = status;
+      err.code = code;
+      if (field) err.field = field;
+      return err;
+    };
+    const roomId = String(input?.roomId ?? '').trim();
+    if (!roomId) throw fail('roomId 必填', 'bad-room', 'roomId');
+    const rec = roomRuns.get(roomId);
+    if (!rec) throw fail('这个房间没在跑（可能已结束）', 'room-not-running', 'roomId', 409);
+    if (rec.runner.ruleset?.id !== 'groupchat') {
+      throw fail('只有群聊（groupchat）支持中途邀请新成员', 'invite-not-supported', 'roomId', 400);
+    }
+    const rawMembers = Array.isArray(input?.members) ? input.members : (input?.member ? [input.member] : []);
+    if (!rawMembers.length) throw fail('members 至少包含 1 位要邀请的成员', 'empty-members', 'members');
+
+    const state = rec.runner.state;
+    const maxPlayers = rec.runner.ruleset.maxPlayers ?? 8;
+    const existing = Array.isArray(state.participants) ? state.participants : [];
+    if (existing.length + rawMembers.length > maxPlayers) {
+      throw fail(`群聊最多 ${maxPlayers} 人：当前已有 ${existing.length} 人，无法再邀 ${rawMembers.length} 人`, 'room-full', 'members');
+    }
+
+    const usedNames = new Set(existing.map((p) => p.name));
+    const parsed = rawMembers.map((m, i) => {
+      const obj = typeof m === 'string' ? { driverId: m.trim(), name: m.trim() } : (m ?? {});
+      const driverId = String(obj.agentId ?? obj.driverId ?? '').trim();
+      const rawName = String(obj.name ?? '').trim();
+      const name = rawName || driverLabel(driverId) || driverId;
+      const title = String(obj.title ?? '').trim().slice(0, 40);
+      const conversationId = String(obj.conversationId ?? '').trim();
+      if (!driverId) throw fail(`第 ${i + 1} 位受邀成员缺 agentId / driverId`, 'empty-driver', `members[${i}].agentId`);
+      if (!name || name.length > 40) throw fail(`第 ${i + 1} 位受邀成员名字不合法`, 'bad-member-name', `members[${i}].name`);
+      if (usedNames.has(name)) throw fail(`群里已有同名成员：${name}`, 'duplicate-member-name', `members[${i}].name`);
+      usedNames.add(name);
+      return { driverId, name, title, conversationId };
+    });
+
+    const probes = await controller.probeDrivers();
+    const probeById = new Map(probes.map((p) => [p.id, p]));
+    const known = new Set(controller.drivers.map((d) => d.id));
+    for (const m of parsed) {
+      if (isManualDriver(m.driverId)) continue;
+      if (!known.has(m.driverId)) throw fail(`受邀成员不存在或未启用：${m.driverId}`, 'unknown-driver', 'members');
+      const p = probeById.get(m.driverId);
+      if (p && p.ok === false) {
+        const safeDetail = sanitizePublicRoomMessage(p.detail ?? '', { driverIds: [], maxLen: 160 }) ?? '';
+        throw fail(`受邀成员「${m.name}」当前不可用：${m.driverId}${safeDetail ? `（${safeDetail}）` : ''}`, 'member-unavailable', 'members');
+      }
+    }
+
+    let maxSeat = existing.reduce((acc, p) => Math.max(acc, Number(p.seat) || 0), 0);
+    const added = [];
+    const clock = rec.clock ?? (() => Date.now());
+    const stepCapMs = readStepTimeoutMs();
+
+    for (const m of parsed) {
+      maxSeat += 1;
+      const participant = {
+        id: `p${maxSeat}`,
+        name: m.name,
+        seat: maxSeat,
+        persona: `你是 ${m.name}。你只扮演这一个角色，不要替其他成员发言。`,
+        title: m.title,
+        driverId: m.driverId,
+      };
+      let agent;
+      if (isManualDriver(m.driverId)) {
+        agent = new ManualAgent({
+          id: participant.id,
+          roomDir: rec.roomDir,
+          ledger: rec.ledger,
+          now: clock,
+          timeoutMs: 24 * 60 * 60 * 1000,
+        });
+      } else {
+        const driver = controller.drivers.find((d) => d.id === m.driverId) ?? null;
+        const spec = (driverSpecs ?? []).find((d) => d.id === m.driverId) ?? null;
+        const card = controller.agentDirectory?.get?.(m.driverId) ?? null;
+        const resourceKey = resolveResourceKey(driver, { spec, card });
+        const driverTimeoutMs = Number(driver?.timeoutMs ?? spec?.timeoutMs);
+        const agentTimeoutMs = Number.isFinite(driverTimeoutMs) && driverTimeoutMs > 0
+          ? Math.min(driverTimeoutMs, stepCapMs)
+          : stepCapMs;
+        agent = new InvokeRoomAgent({
+          id: participant.id,
+          driver,
+          driverId: m.driverId,
+          ruleset: rec.runner.ruleset,
+          sessionsRoot,
+          locks: coordinatedBatchLocks,
+          resourceKey,
+          eventBus: controller.events,
+          mode: 'task',
+          conversationRef: m.conversationId ? { driverId: m.driverId, accountKey: m.driverId, conversationId: m.conversationId } : null,
+          ledger: rec.ledger,
+          now: clock,
+          timeoutMs: agentTimeoutMs,
+        });
+      }
+      rec.runner.agents.set(participant.id, agent);
+
+      const curOrder = Array.isArray(rec.runner.state.internal?.order) ? rec.runner.state.internal.order.slice() : [];
+      const curDriverMap = { ...(rec.runner.state.internal?.driverMap ?? {}) };
+      curOrder.push(participant.id);
+      curDriverMap[participant.id] = m.driverId;
+
+      const joined = joinRoomMember(
+        rec.runner.state,
+        rec.runner.ruleset,
+        {
+          participant,
+          internalPatch: { order: curOrder, driverMap: curDriverMap },
+          actorId: rec.runner.state.internal?.starterId ?? null,
+        },
+        { now: clock(), seq: rec.runner.seq },
+      );
+      rec.runner.state = joined.state;
+      rec.runner.seq = joined.nextSeq;
+      if (rec.runner.store) rec.runner.store.append(roomId, [joined.event]);
+      try {
+        controller.events?.emit?.({
+          type: 'room.member.joined',
+          roomId,
+          round: joined.event.round ?? 0,
+          seq: joined.event.seq,
+          phase: joined.event.phase ?? null,
+          actorId: joined.event.actorId ?? null,
+          at: joined.event.at,
+          payload: { participant: joined.event.payload.participant },
+        });
+      } catch { /* 隔离 EventBus 异常 */ }
+      added.push({ id: participant.id, name: participant.name, seat: participant.seat });
+    }
+
+    // 同步更新 meta.json 参与者清单，保证列表与详情立即可见新成员
+    try {
+      const metaPath = join(rec.roomDir, 'meta.json');
+      const meta = roomJsonSafe(metaPath);
+      if (meta && Array.isArray(meta.participants)) {
+        const curMap = rec.runner.state.internal?.driverMap ?? {};
+        meta.participants = rec.runner.state.participants.map((p) => ({
+          id: p.id,
+          name: p.name,
+          seat: p.seat,
+          persona: p.persona,
+          title: p.title ?? '',
+          driverId: curMap[p.id] ?? p.driverId ?? null,
+        }));
+        writeJsonAtomic(metaPath, meta);
+      }
+    } catch { /* ignore */ }
+
+    log({ at: new Date().toISOString(), action: 'room-invite', roomId, added: added.map((a) => a.name) });
+    return {
+      ok: true,
+      roomId,
+      added,
+      participants: rec.runner.state.participants.map((p) => ({ id: p.id, name: p.name, seat: p.seat, title: p.title ?? '' })),
     };
   }
 
@@ -1572,8 +2410,21 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       return sendJson(res, 200, await startRoomFromPanel(body, req));
     }
+    if (req.method === 'GET' && pathname === '/api/health-snapshot') {
+      try {
+        const snapshot = await getHealthSnapshot();
+        return sendJson(res, 200, snapshot);
+      } catch {
+        return sendJson(res, 503, { error: 'snapshot_unavailable' });
+      }
+    }
     if (req.method === 'GET' && pathname === '/api/rooms') {
-      return sendJson(res, 200, { rooms: listRooms(sessionsRoot) });
+      const payload = JSON.stringify({ rooms: listRooms(sessionsRoot) });
+      staticCache.sendBuffer(req, res, `api:rooms:${sessionsRoot}`, payload, {
+        contentType: 'application/json; charset=utf-8',
+        cacheControl: 'no-cache',
+      });
+      return;
     }
     if (req.method === 'GET' && pathname === '/api/room-formats') {
       // 形式清单优先读 Core PluginRegistry，页面不写死规则集
@@ -1582,9 +2433,52 @@ export function createPanelServer(opts) {
     }
     if (req.method === 'GET' && pathname === '/api/room') {
       const roomId = String(q.get('id') ?? '');
-      const detail = readRoom(sessionsRoot, roomId);
+      const waitMs = Math.max(0, Math.min(Number(q.get('waitMs')) || 0, 120000));
+      const waitTurn = q.get('waitTurn') === '1' || q.get('waitTurn') === 'true';
+      const afterSeq = Number(q.get('afterSeq') ?? 0) || 0;
+      let detail = readRoom(sessionsRoot, roomId);
+      let manualInfo = readManualPending(sessionsRoot, roomId);
+      if (waitMs > 0) {
+        const deadline = Date.now() + waitMs;
+        while (Date.now() < deadline) {
+          const alreadyEnded = detail.events.some((e) => e.type === 'game.ended');
+          const latestSeq = detail.events.length ? (detail.events[detail.events.length - 1]?.seq ?? 0) : 0;
+          const turnReady = waitTurn && Boolean(manualInfo?.pending) && latestSeq > afterSeq;
+          if (alreadyEnded || !roomRuns.has(roomId) || turnReady) break;
+          await new Promise((r) => setTimeout(r, Math.min(80, Math.max(15, deadline - Date.now()))));
+          detail = readRoom(sessionsRoot, roomId);
+          if (waitTurn) manualInfo = readManualPending(sessionsRoot, roomId);
+        }
+      }
+      detail.manualPending = manualInfo?.pending ?? null;
       // 进程内运行态：页面靠它区分「真在生成」和「早就挂了只是文件还停在 running」
       const live = roomRuns.get(roomId);
+      const roomDriverIds = [
+        ...(controller.drivers ?? []).map((d) => d.id),
+        ...(driverSpecs ?? []).map((s) => s.id),
+      ].filter(Boolean);
+      const timeouts = live
+        ? (Array.isArray(live.timeouts) ? live.timeouts.slice() : [])
+        : (Array.isArray(detail.timeouts) ? detail.timeouts : []);
+      const rawFailures = live
+        ? (Array.isArray(live.failures) ? live.failures.slice() : [])
+        : (Array.isArray(detail.failures) ? detail.failures : []);
+      const failures = rawFailures.map((f) => ({
+        actorId: f?.actorId ?? null,
+        at: f?.at ?? null,
+        round: f?.round ?? null,
+        phase: f?.phase ?? null,
+        code: f?.code ? String(f.code).slice(0, 80) : null,
+        message: f?.message ? sanitizePublicRoomMessage(f.message, { driverIds: roomDriverIds }) : null,
+      }));
+      detail.turns = (Array.isArray(detail.turns) ? detail.turns : []).map((t) => ({
+        ...t,
+        driverId: null,
+        error: t?.error ? sanitizePublicRoomMessage(t.error, { driverIds: roomDriverIds }) : null,
+      }));
+      detail.timeouts = timeouts;
+      detail.failures = failures;
+      detail.conclusion = buildRoomConclusion(detail, { timeouts, failures, driverIds: roomDriverIds });
       detail.run = live
         ? {
           live: true,
@@ -1594,7 +2488,8 @@ export function createPanelServer(opts) {
           idleMs: live.lastBeatAt ? Date.now() - live.lastBeatAt : null,
           actorId: live.actorId ?? null,
           beatKind: live.beatKind ?? null,
-          timeouts: Array.isArray(live.timeouts) ? live.timeouts.slice() : [],
+          timeouts: timeouts.slice(),
+          failures: failures.slice(),
         }
         : { live: false };
       return sendJson(res, 200, detail);
@@ -1621,12 +2516,90 @@ export function createPanelServer(opts) {
       rec.runner.state = result.state;
       rec.runner.seq = result.nextSeq;
       if (rec.runner.store) rec.runner.store.append(roomId, result.events);
-      for (const e of result.events) rec.runner.onEvent(e);
+      for (const e of result.events) {
+        try { rec.runner.onEvent(e); } catch { /* 隔离回调异常 */ }
+        try {
+          controller.events?.emit?.({
+            type: `room.${e.type}`,
+            roomId,
+            round: e.round ?? 0,
+            seq: e.seq,
+            phase: e.phase ?? null,
+            actorId: e.actorId ?? null,
+            at: e.at,
+            payload: e.payload,
+          });
+        } catch { /* 隔离 EventBus 异常 */ }
+      }
       return sendJson(res, 200, { ok: true, roomId, chair, seq: rec.runner.seq });
     }
     if (req.method === 'POST' && pathname === '/api/room/speak') {
       const body = await readBody(req);
       return sendJson(res, 200, submitManualSpeak(sessionsRoot, body));
+    }
+    if (req.method === 'POST' && pathname === '/api/room/invite') {
+      const body = await readBody(req);
+      return sendJson(res, 200, await inviteRoomMembers(body));
+    }
+    if (req.method === 'POST' && pathname === '/api/room/end') {
+      const body = await readBody(req);
+      const roomId = String(body?.roomId ?? '').trim();
+      const reason = String(body?.reason ?? 'groupchatEnded').trim().slice(0, 80) || 'groupchatEnded';
+      if (!roomId) return sendJson(res, 400, { error: 'roomId 必填', code: 'bad-room', field: 'roomId' });
+      const rec = roomRuns.get(roomId);
+      if (!rec) {
+        const detail = readRoom(sessionsRoot, roomId);
+        const alreadyEnded = (detail.events ?? []).some((e) => e.type === 'game.ended');
+        if (alreadyEnded) return sendJson(res, 200, { ok: true, roomId, status: 'ended', alreadyEnded: true });
+        return sendJson(res, 409, { error: '这个房间没在跑', code: 'room-not-running' });
+      }
+      // 若当前正停在 manual/caller pending，优先通过 action.json 正常收尾
+      const pendingInfo = readManualPending(sessionsRoot, roomId);
+      if (pendingInfo?.pending) {
+        try {
+          submitManualSpeak(sessionsRoot, {
+            roomId,
+            actorId: pendingInfo.pending.actorId,
+            actionId: pendingInfo.pending.actionId,
+            action: 'end',
+            reason,
+          });
+          return sendJson(res, 200, { ok: true, roomId, status: 'ending', via: 'manual-action' });
+        } catch { /* 退回直接结束状态机 */ }
+      }
+      // 全 AI 运行中：直接向房间状态机提交终局事件，阻止进入下一轮
+      const endedEvt = {
+        seq: rec.runner.seq,
+        at: Date.now(),
+        type: 'game.ended',
+        actorId: null,
+        audience: 'all',
+        round: rec.runner.state?.round ?? 0,
+        phase: rec.runner.state?.phase ?? null,
+        payload: { winner: null, reason },
+      };
+      rec.runner.state = {
+        ...rec.runner.state,
+        status: 'ended',
+        endedReason: reason,
+        pending: null,
+      };
+      rec.runner.seq += 1;
+      if (rec.runner.store) rec.runner.store.append(roomId, [endedEvt]);
+      try {
+        controller.events?.emit?.({
+          type: 'room.game.ended',
+          roomId,
+          round: endedEvt.round,
+          seq: endedEvt.seq,
+          phase: endedEvt.phase,
+          actorId: null,
+          at: endedEvt.at,
+          payload: endedEvt.payload,
+        });
+      } catch { /* ignore */ }
+      roomRuns.delete(roomId);
+      return sendJson(res, 200, { ok: true, roomId, status: 'ended', via: 'host-end' });
     }
 
     if (req.method === 'GET' && pathname === '/api/workbench-conversations') {
@@ -1884,13 +2857,77 @@ export function createPanelServer(opts) {
     // ---- V2 阶段 3a：任务引擎（MCP 求助闭环后端）---------------------------------
     if (req.method === 'GET' && pathname === '/api/formation/engine/roster') {
       const sessionId = String(q.get('sessionId') ?? '').trim();
+      const compact = q.get('compact') === '1' || q.get('compact') === 'true';
       const view = await formationAgentList();
       let snapshot = null;
       if (sessionId) { try { snapshot = readFormationSnapshot(sessionsRoot, sessionId); } catch { snapshot = null; } }
+      const guiSnap = lock?.snapshot?.() ?? { busy: false };
+      const mappedAgents = view.agents.map((a) => {
+        const driver = (controller.drivers ?? []).find((d) => d.id === a.id) ?? null;
+        const spec = (driverSpecs ?? []).find((d) => d.id === a.id) ?? null;
+        const card = controller.agentDirectory?.get?.(a.id) ?? null;
+        const resourceKey = (driver || spec || card) ? resolveResourceKey(driver, { spec, card }) : null;
+        const rawLockState = resourceKey ? batchResourceLocks.get(resourceKey).state : 'idle';
+        const isGui = GUI_KINDS.has(a.kind) || (resourceKey && /^(?:window|desktop):/i.test(resourceKey));
+        const lockState = rawLockState === 'idle' && guiSnap.busy && isGui ? 'locked' : rawLockState;
+        const rawCost = a.cost ?? driver?.cost ?? spec?.cost;
+        const cost = rawCost !== null && rawCost !== undefined && rawCost !== '' && Number.isFinite(Number(rawCost)) && Number(rawCost) >= 0
+          ? Number(rawCost)
+          : 1;
+        const pool = a.pool ?? spec?.pool ?? driver?.pool ?? (card?.execution?.pool ?? (resourceKey ? 'gui' : 'cli'));
+        const isMock = Boolean(a.isMock || a.kind === 'mock');
+        const safeHealth = a.healthDetail
+          ? sanitizePublicRoomMessage(a.healthDetail, { driverIds: [], maxLen: 160 })
+          : null;
+        if (compact) {
+          return {
+            id: a.id,
+            kind: a.kind,
+            status: a.status,
+            cost,
+            pool,
+            resourceKey,
+            lockState,
+            isMock,
+            ...(isMock ? { testingOnly: true, note: '仅测试用模拟成员' } : {}),
+            ...(safeHealth && a.status !== 'connected' ? { detail: safeHealth } : {}),
+          };
+        }
+        return {
+          id: a.id,
+          name: a.name,
+          kind: a.kind,
+          type: a.type ?? null,
+          status: a.status,
+          statusLabel: a.statusLabel,
+          cost,
+          pool,
+          resourceKey,
+          lockState,
+          isMock,
+          testingOnly: isMock,
+          ...(isMock ? { note: '仅测试用模拟成员，请勿用于真实任务' } : {}),
+          capabilities: a.capabilities,
+          allowedRoles: a.allowedRoles,
+          healthDetail: safeHealth,
+        };
+      });
+      // 真实成员排在 mock 成员之前，避免自主选人时优先选中 mock
+      mappedAgents.sort((a, b) => Number(Boolean(a.isMock)) - Number(Boolean(b.isMock)));
+      const snapOut = snapshot
+        ? { revision: snapshot.revision, captainSlotId: snapshot.captainSlotId, formationName: snapshot.formationName, slots: snapshot.slots.map((s) => ({ slotId: s.slotId, roleId: s.roleId, roleName: s.roleName, memberId: s.memberId, memberName: s.member?.name ?? null, isCaptain: Boolean(s.isCaptain) })) }
+        : null;
+      if (compact) {
+        return sendJson(res, 200, {
+          ok: true,
+          ...(snapOut ? { snapshot: snapOut } : {}),
+          agents: mappedAgents,
+        });
+      }
       return sendJson(res, 200, {
         ok: true,
-        snapshot: snapshot ? { revision: snapshot.revision, captainSlotId: snapshot.captainSlotId, formationName: snapshot.formationName, slots: snapshot.slots.map((s) => ({ slotId: s.slotId, roleId: s.roleId, roleName: s.roleName, memberId: s.memberId, memberName: s.member?.name ?? null, isCaptain: Boolean(s.isCaptain) })) } : null,
-        agents: view.agents.map((a) => ({ id: a.id, name: a.name, kind: a.kind, status: a.status, statusLabel: a.statusLabel, capabilities: a.capabilities, allowedRoles: a.allowedRoles, healthDetail: a.healthDetail })),
+        snapshot: snapOut,
+        agents: mappedAgents,
         roles: roleManager.list().map((r) => ({ id: r.id, name: r.name, preset: Boolean(r.preset), requiredCapabilities: r.requiredCapabilities })),
         modes: listCollabModes(),
         stats: taskEngine.stats(),
@@ -1929,6 +2966,246 @@ export function createPanelServer(opts) {
         return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: taskEngine.get(r.task.taskId), result: { ok: true, ...taskEngine.getResult(r.task.taskId, { limit: body.limit ?? 4000 }) } });
       }
       return sendJson(res, 200, { ok: true, deduplicated: r.deduplicated, task: r.task });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/engine/ask-batch') {
+      const body = await readBody(req);
+      const rawDepth = body.depth === undefined || body.depth === null ? 0 : Number(body.depth);
+      if (!Number.isFinite(rawDepth) || rawDepth < 0) {
+        return sendJson(res, 400, { ok: false, code: 'BAD_DEPTH', error: 'depth 必须是非负整数', field: 'depth' });
+      }
+      let derivedParentDepth = 0;
+      const parentTaskId = body.parentTaskId ? String(body.parentTaskId).trim() : null;
+      if (parentTaskId) {
+        const subRef = batchSubtaskIndex.get(parentTaskId);
+        if (subRef) derivedParentDepth = Math.max(derivedParentDepth, Number(subRef.depth) || 1);
+        else if (askBatches.has(parentTaskId)) derivedParentDepth = Math.max(derivedParentDepth, 1);
+        else {
+          const prevTask = batchTaskEngine.get(parentTaskId) ?? taskEngine.get(parentTaskId);
+          if (prevTask) derivedParentDepth = Math.max(derivedParentDepth, (Number(prevTask.helpDepth) || 0) + 1);
+        }
+      }
+      const effectiveDepth = Math.max(Math.floor(rawDepth), derivedParentDepth);
+      if (effectiveDepth >= 1) {
+        return sendJson(res, 409, {
+          ok: false,
+          code: 'HELP_DEPTH_EXCEEDED',
+          depth: effectiveDepth,
+          error: `求助深度超限（depth=${effectiveDepth}）：仅允许 depth=0 发起并发求助（子任务携带 depth=1），禁止在 depth>=1 时再次调用 ask_agents`,
+        });
+      }
+      const idemKey = body.idempotencyKey ? String(body.idempotencyKey).trim() : null;
+      if (idemKey && batchIdemIndex.has(idemKey)) {
+        const existingBatch = askBatches.get(batchIdemIndex.get(idemKey));
+        if (existingBatch) {
+          return sendJson(res, 200, { ...buildBatchStatusPayload(existingBatch), deduplicated: true });
+        }
+      }
+      if (!Array.isArray(body.tasks) || body.tasks.length === 0) {
+        return sendJson(res, 400, { ok: false, code: 'MISSING_TASKS', error: 'tasks 必须是非空数组', field: 'tasks' });
+      }
+      const sessionId = body.sessionId ? String(body.sessionId).trim().slice(0, 80) : null;
+      const requesterId = body.requesterId ? String(body.requesterId).trim().slice(0, 120) : 'caller';
+      const normalized = [];
+      for (let i = 0; i < body.tasks.length; i += 1) {
+        const item = body.tasks[i];
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          return sendJson(res, 400, { ok: false, code: 'BAD_TASK_ITEM', error: `tasks[${i}] 必须是对象`, field: 'tasks' });
+        }
+        const agentId = String(item.agentId ?? item.targetMemberId ?? '').trim();
+        const prompt = String(item.prompt ?? item.brief ?? '').trim();
+        if (!agentId) return sendJson(res, 400, { ok: false, code: 'MISSING_AGENT_ID', error: `tasks[${i}] 缺少 agentId`, field: 'tasks' });
+        if (!prompt) return sendJson(res, 400, { ok: false, code: 'MISSING_PROMPT', error: `tasks[${i}] 缺少 prompt`, field: 'tasks' });
+        const driver = (controller.drivers ?? []).find((d) => d.id === agentId);
+        const spec = (driverSpecs ?? []).find((d) => d.id === agentId);
+        const card = controller.agentDirectory?.get?.(agentId) ?? null;
+        const resourceKey = (driver || spec || card) ? resolveResourceKey(driver, { spec, card }) : null;
+        const driverTimeoutMs = Number(driver?.timeoutMs ?? spec?.timeoutMs);
+        const itemTimeoutNum = Number(item.timeoutMs);
+        const resolvedTimeoutMs = Number.isFinite(itemTimeoutNum) && itemTimeoutNum > 0
+          ? Math.min(Math.max(100, Math.floor(itemTimeoutNum)), 600_000)
+          : (Number.isFinite(driverTimeoutMs) && driverTimeoutMs > 0
+            ? Math.min(Math.max(100, Math.floor(driverTimeoutMs)), 600_000)
+            : undefined);
+        normalized.push({
+          agentId,
+          prompt,
+          resourceKey,
+          title: item.title ? String(item.title).trim().slice(0, 200) : prompt.slice(0, 60),
+          context: item.context != null ? String(item.context) : undefined,
+          timeoutMs: resolvedTimeoutMs,
+          rawOutputPath: item.outputPath != null ? String(item.outputPath).trim() : null,
+        });
+      }
+
+      const batchId = `batch-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
+      const createdAt = new Date().toISOString();
+      const planned = [];
+      for (let i = 0; i < normalized.length; i += 1) {
+        const item = normalized[i];
+        let outputPath;
+        try {
+          outputPath = resolveAutoOutputPath({
+            sessionsRoot,
+            sessionId: sessionId || batchId,
+            taskId: `${batchId}-s${i + 1}-${item.agentId}`,
+            outputPath: item.rawOutputPath,
+          });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, code: 'BAD_OUTPUT_PATH', error: err.message, field: 'outputPath' });
+        }
+        planned.push({ ...item, outputPath });
+      }
+
+      const subtasks = [];
+      for (let i = 0; i < planned.length; i += 1) {
+        const item = planned[i];
+        const effectiveRequestedMs = item.timeoutMs ?? (opts.engineTimeoutMs ?? 300000);
+        const lockWaitBudget = item.resourceKey ? Math.min(effectiveRequestedMs, 120000) : 0;
+        const r = batchTaskEngine.ask({
+          idempotencyKey: `${batchId}:${i}:${item.agentId}`,
+          requesterId,
+          sessionId: sessionId || batchId,
+          targetMemberId: item.agentId,
+          title: item.title,
+          prompt: item.prompt,
+          context: item.context,
+          // 外层引擎超时预留锁等待 + 10s 余量，彻底消除与 invokeAgent 超时/abort 3s 保护的竞态
+          timeoutMs: effectiveRequestedMs + lockWaitBudget + 10000,
+          maxAttempts: 1,
+        });
+        batchSubtaskMeta.set(r.task.taskId, {
+          outputPath: item.outputPath,
+          requestedTimeoutMs: effectiveRequestedMs,
+          lockWaitMs: lockWaitBudget || Math.min(effectiveRequestedMs, 60000),
+        });
+        batchSubtaskIndex.set(r.task.taskId, { batchId, depth: 1, agentId: item.agentId });
+        subtasks.push({
+          subtaskId: r.task.taskId,
+          agentId: item.agentId,
+          depth: 1,
+          resourceKey: item.resourceKey ?? null,
+          outputPath: toSafePublicPath(item.outputPath, sessionsRoot),
+          status: mapBatchSubtaskStatus(r.task.status),
+        });
+      }
+
+      const batch = {
+        taskId: batchId,
+        idempotencyKey: idemKey ?? null,
+        depth: 0,
+        childDepth: 1,
+        requesterId,
+        sessionId: sessionId || batchId,
+        createdAt,
+        subtasks,
+      };
+      askBatches.set(batchId, batch);
+      if (idemKey) batchIdemIndex.set(idemKey, batchId);
+      persistBatches();
+      log({ at: createdAt, action: 'engine-ask-batch', taskId: batchId, count: subtasks.length, requesterId });
+      if (Number(body.waitMs) > 0) {
+        await waitForBatchDone(batch, body.waitMs);
+        return sendJson(res, 200, { ...buildBatchStatusPayload(batch, { limit: body.limit ?? 4000 }), deduplicated: false });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        deduplicated: false,
+        taskId: batchId,
+        status: subtasks.some((s) => s.status === 'running') ? 'running' : 'pending',
+        done: false,
+        depth: 0,
+        childDepth: 1,
+        requesterId,
+        sessionId: batch.sessionId,
+        createdAt,
+        subtasks,
+      });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/engine/batch-status') {
+      const id = String(q.get('id') ?? q.get('taskId') ?? '').trim();
+      if (!id) return sendJson(res, 400, { ok: false, code: 'MISSING_TASK_ID', error: 'taskId 必填', field: 'id' });
+      const batch = askBatches.get(id);
+      if (!batch) return sendJson(res, 404, { ok: false, code: 'BATCH_NOT_FOUND', error: `并发批次不存在：${id}`, field: 'id' });
+      const waitMs = Number(q.get('waitMs')) || 0;
+      if (waitMs > 0) await waitForBatchDone(batch, waitMs);
+      return sendJson(res, 200, buildBatchStatusPayload(batch, {
+        offset: q.get('offset') ?? 0,
+        limit: q.get('limit') ?? 4000,
+        localPath: q.get('localPath') === '1',
+      }));
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/engine/batches') {
+      const limit = Math.max(1, Math.min(100, Number(q.get('limit')) || 30));
+      const items = [...askBatches.values()]
+        .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+        .slice(0, limit)
+        .map((b) => buildBatchStatusPayload(b, { limit: 600, publicView: true }));
+      return sendJson(res, 200, {
+        ok: true,
+        batches: items,
+        locks: sanitizeLockSnapshotPublic(batchResourceLocks.snapshot()),
+      });
+    }
+    if (req.method === 'GET' && pathname === '/api/formation/engine/locks') {
+      const safeAudit = batchResourceLocks.audit.slice(-50).map((entry) => ({
+        ...entry,
+        ...(entry?.reason ? { reason: sanitizePublicRoomMessage(entry.reason, { driverIds: [], maxLen: 200 }) } : {}),
+        ...(entry?.detail ? { detail: sanitizePublicRoomMessage(entry.detail, { driverIds: [], maxLen: 200 }) } : {}),
+      }));
+      const mergedLocks = sanitizeLockSnapshotPublic(batchResourceLocks.snapshot());
+      const guiSnap = lock?.snapshot?.() ?? { busy: false };
+      if (guiSnap.busy) {
+        const alreadyLocked = Object.values(mergedLocks).some((v) => v?.state === 'locked' && v?.driverId === guiSnap.driverId);
+        if (!alreadyLocked) {
+          const gKey = guiSnap.driverId ? `window:${guiSnap.driverId}` : 'desktop:gui';
+          mergedLocks[gKey] = {
+            resourceKey: gKey,
+            state: 'locked',
+            ownerId: guiSnap.sessionId ?? 'gui-lock',
+            driverId: guiSnap.driverId ?? null,
+            since: guiSnap.busySince ?? null,
+            reason: 'gui-lock',
+            pid: guiSnap.pid ?? null,
+          };
+        }
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        locks: mergedLocks,
+        audit: safeAudit,
+      });
+    }
+    if (req.method === 'POST' && pathname === '/api/formation/engine/locks/reset') {
+      const body = await readBody(req);
+      const resourceKey = String(body.resourceKey ?? '').trim();
+      if (!resourceKey) return sendJson(res, 400, { ok: false, code: 'MISSING_RESOURCE_KEY', error: 'resourceKey 必填', field: 'resourceKey' });
+      const mode = String(body.mode ?? 'manual').trim().toLowerCase();
+      if (mode === 'manual') {
+        const reason = body.reason ? String(body.reason).trim().slice(0, 200) : 'manual-reset';
+        const r = batchResourceLocks.forceReset(resourceKey, { by: 'local-operator', reason });
+        log({ at: new Date().toISOString(), action: 'engine-lock-reset', resourceKey, mode: 'manual', reason });
+        return sendJson(res, 200, { ok: true, mode: 'manual', ...r });
+      }
+      if (mode === 'probe') {
+        const cur = batchResourceLocks.get(resourceKey);
+        const targetId = String(body.agentId ?? cur.driverId ?? '').trim();
+        const driver = targetId ? (controller.drivers ?? []).find((d) => d.id === targetId) : null;
+        if (!driver) {
+          return sendJson(res, 404, { ok: false, code: 'DRIVER_NOT_FOUND', error: `找不到用于探活恢复的成员：${targetId || '(未指定)'}`, field: 'agentId' });
+        }
+        const r = await batchResourceLocks.recoverByHealthProbe(
+          resourceKey,
+          async () => {
+            const h = await driver.health();
+            const idle = h?.ok === true && h?.meta?.working !== true;
+            return { idle, detail: h?.detail ?? (idle ? 'health ok' : 'not idle') };
+          },
+          { by: `health-probe:${driver.id}` },
+        );
+        log({ at: new Date().toISOString(), action: 'engine-lock-reset', resourceKey, mode: 'probe', agentId: driver.id, recovered: r.recovered });
+        return sendJson(res, r.ok ? 200 : 409, { ok: r.ok, mode: 'probe', ...r });
+      }
+      return sendJson(res, 400, { ok: false, code: 'BAD_RESET_MODE', error: 'mode 只能是 manual 或 probe', field: 'mode' });
     }
     if (req.method === 'GET' && pathname === '/api/formation/engine/tasks') {
       return sendJson(res, 200, { ok: true, tasks: taskEngine.list({ status: q.get('status') || undefined, sessionId: q.get('sessionId') || undefined, memberId: q.get('memberId') || undefined, limit: q.get('limit') || undefined }) });
@@ -2368,7 +3645,10 @@ export function createPanelServer(opts) {
 
     if (req.method === 'GET' && pathname === '/api/drivers') {
       const probes = await controller.probeDrivers();
-      return sendJson(res, 200, { drivers: probes });
+      const safeProbes = Array.isArray(probes)
+        ? probes.map((p) => (p && typeof p === 'object' && p.meta ? { ...p, meta: redactSensitiveMeta(p.meta) } : p))
+        : probes;
+      return sendJson(res, 200, { drivers: safeProbes });
     }
     if (req.method === 'GET' && pathname === '/api/agent-cards') {
       return sendJson(res, 200, {
@@ -2614,21 +3894,39 @@ export function createPanelServer(opts) {
 
   async function serveStatic(req, res, url) {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
-    // 静态文件同样做白名单：只允许 panel 目录下的已知文件
-    if (!/^[\w.-]+$/.test(name)) {
+    // 静态文件严格白名单：panel 顶层文件或 design-kit 下受控资源（拒绝任何 .. 穿越）
+    const isTop = /^[\w.-]+$/.test(name);
+    const isKit = /^design-kit\/(?:(?:assets|registry|src|plugins)\/)?[\w.-]+$/.test(name) && !name.includes('..');
+    if (!isTop && !isKit) {
       return sendJson(res, 400, { error: '非法路径' });
     }
     const file = join(HERE, name);
-    const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }[extname(name)] ?? 'application/octet-stream';
+    const type = {
+      '.html': 'text/html; charset=utf-8',
+      '.js': 'text/javascript; charset=utf-8',
+      '.mjs': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.svg': 'image/svg+xml',
+    }[extname(name)] ?? 'application/octet-stream';
     if (!file.startsWith(resolve(HERE)) || !existsSync(file) || !statSync(file).isFile()) {
       // 单文件分发时磁盘上没有 panel 目录，回退内嵌页（白名单校验已在上面做过）
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `未找到 ${name}` });
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
-      return res.end(emb);
+      staticCache.sendBuffer(req, res, `embedded:${name}`, emb, { contentType: type });
+      return;
     }
-    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
-    createReadStream(file).pipe(res);
+    try {
+      await staticCache.sendFile(req, res, file, { contentType: type });
+    } catch (err) {
+      if (err?.code === 'ENOENT' || err?.code === 'EISDIR') {
+        return sendJson(res, 404, { error: `未找到 ${name}` });
+      }
+      if (err?.code === 'ERR_INVALID_PATH') {
+        return sendJson(res, 400, { error: '非法路径' });
+      }
+      throw err;
+    }
   }
 
   // P1-2：动态协作周期推进（在途成员健康轮询/超时/过期）。仅在动态协作已初始化后运行；
@@ -2663,7 +3961,13 @@ export function createPanelServer(opts) {
       return new Promise((ok) => {
         try { if (dynamicTickTimer) clearInterval(dynamicTickTimer); } catch { /* ignore */ }
         try { feishuApprovals?.close(); } catch { /* ignore */ }
+        try { taskEngine?.close(); } catch { /* ignore */ }
+        try { batchTaskEngine?.close(); } catch { /* ignore */ }
+        for (const d of (controller.drivers ?? [])) {
+          try { d?.abortAll?.(); } catch { /* ignore */ }
+        }
         hub.close();
+        staticCache.clear();
         lock.releaseProcess();
         server.close(() => ok());
       });

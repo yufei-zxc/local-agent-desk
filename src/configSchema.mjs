@@ -9,11 +9,15 @@
  */
 
 const DRIVER_KEYS = [
-  '$comment', 'id', 'kind', 'enabled', 'cost', 'capabilities', 'permissionLevel',
+  '$comment', 'id', 'name', 'note', 'kind', 'enabled', 'cost', 'capabilities', 'permissionLevel',
+  'pool', 'resourceKey',                               // 并发池与物理资源锁（null/none=无锁并发）
   'latencyMs', 'faultMode', 'persona',                 // mock
   'selectorsPath', 'autoGrantPermission', 'endpoint',  // doubao / workbuddy-ui
   'cliPath', 'nodePath', 'permissionMode', 'model', 'extraArgs', 'timeoutMs',
   'healthTtlMs', 'probePrompt', 'env',                  // workbuddy-cli
+  'command', 'args', 'healthArgs', 'promptMode', 'outputMode', 'cwd', 'stripAnsi', // generic cli
+  'baseUrl', 'apiKey', 'apiKeyEnv', 'healthTimeoutMs',  // openai-compatible
+  'systemPrompt', 'memoryFile', 'memoryMaxChars', 'temperature', 'maxTokens', 'headers',
 ];
 
 const SCHEMA = {
@@ -34,6 +38,7 @@ const SCHEMA = {
       _keys: DRIVER_KEYS,
       capabilities: { _free: true },
       env: { _free: true },
+      headers: { _free: true },
     },
   },
 };

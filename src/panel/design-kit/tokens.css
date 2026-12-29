@@ -1,0 +1,119 @@
+:root {
+  color-scheme: light;
+  --jade-950: #092F28;
+  --jade-900: #0E4B3C;
+  --jade-800: #135D4B;
+  --jade-600: #258268;
+  --jade-400: #70A993;
+  --jade-200: #C8E1D5;
+  --jade-100: #E2F0E9;
+  --jade-50: #EFF7F2;
+  --gold-700: #896426;
+  --gold-500: #C9A255;
+  --gold-100: #FBF2DB;
+  --ivory: #F4F2EC;
+  --white: #FFFFFF;
+  --charcoal: #232825;
+  --gray-700: #555F59;
+  --gray-600: #68716B;
+  --gray-400: #959D97;
+  --gray-200: #DFE3DD;
+  --gray-100: #ECEEE9;
+  --gray-50: #F7F8F5;
+  --red-700: #B4423D;
+  --red-100: #FDEDEB;
+
+  --surface-canvas: var(--ivory);
+  --surface-card: var(--white);
+  --surface-raised: var(--white);
+  --surface-inset: var(--gray-50);
+  --surface-code: #122E27;
+  --surface-scrim: rgb(20 34 27 / 26%);
+  --text: var(--charcoal);
+  --text-muted: var(--gray-600);
+  --text-on-brand: var(--white);
+  --brand: var(--jade-900);
+  --brand-hover: var(--jade-800);
+  --accent: var(--gold-500);
+  --danger: var(--red-700);
+  --border: var(--gray-200);
+  --divider: var(--gray-100);
+  --outline: rgb(37 130 104 / 30%);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --font-numeric: tabular-nums;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+  --text-hero: clamp(36px, 3.4vw, 46px);
+  --line-height: 1.55;
+  --weight-medium: 500;
+  --weight-bold: 600;
+  --weight-display: 700;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  --shadow-control: 0 1px 2px rgb(32 50 40 / 5%);
+  --shadow-card: 0 2px 4px rgb(46 46 29 / 3%), 0 5px 16px rgb(45 50 35 / 2%);
+  --shadow-hover: 0 5px 18px rgb(35 49 38 / 7%);
+  --shadow-nav: 0 2px 5px rgb(48 46 28 / 4%), 0 7px 24px rgb(42 49 36 / 5%);
+  --shadow-overlay: 0 18px 64px rgb(15 38 28 / 17%);
+  --ease: cubic-bezier(.22, .75, .25, 1);
+  --time-fast: 130ms;
+  --time-base: 180ms;
+  --time-slide: 240ms;
+  --time-breathe: 2.8s;
+  --z-nav: 10;
+  --z-overlay: 20;
+  --z-toast: 30;
+
+  --page-max: 1200px;
+  --page-gutter: 5vw;
+  --nav-height: 68px;
+  --nav-top: 22px;
+  --bento-columns: 3;
+  --bento-gap: 20px;
+  --card-padding: clamp(20px, 1.82vw, 24px);
+  --control-height: 40px;
+  --drawer-width: 430px;
+}
+
+@media (max-width: 1120px) {
+  :root { --page-gutter: 3vw; --bento-gap: 16px; --card-padding: 18px; }
+}
+@media (max-width: 959px) {
+  :root { --bento-columns: 2; --nav-height: 60px; --nav-top: 16px; --text-hero: 34px; }
+}
+@media (max-width: 700px) {
+  :root {
+    --bento-columns: 1;
+    --page-gutter: 14px;
+    --nav-height: 96px;
+    --nav-top: 10px;
+    --text-hero: clamp(24px, 6.8vw, 30px);
+    --bento-gap: 14px;
+    --card-padding: 18px;
+    --radius-xl: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --time-fast: 0s; --time-base: 0s; --time-slide: 0s; --time-breathe: 0s; }
+}

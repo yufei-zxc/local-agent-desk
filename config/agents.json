@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "profiles": {
+    "mock-writer": {
+      "allowedRoles": [
+        "假模型"
+      ],
+      "updatedAt": "2026-12-29T01:41:58.045Z"
+    },
+    "mock-planner": {
+      "allowedRoles": [
+        "假",
+        "模型"
+      ],
+      "updatedAt": "2026-12-29T01:41:59.147Z"
+    }
+  }
+}

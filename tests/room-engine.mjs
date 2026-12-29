@@ -76,7 +76,7 @@ console.log('\n[1] 事件模型：类型白名单、audience 约束、seq 校验
   const r = makeEvent({ seq: 2, at: 5, type: 'role.assigned', payload: {} });
   eq('role.assigned 默认只给主持人', r.audience, 'moderator');
   eq('EVENT_TYPES 冻结', Object.isFrozen(EVENT_TYPES), true);
-  ok('15 类事件齐备（含 room.internal）', EVENT_TYPES.length === 15, `实际 ${EVENT_TYPES.length}`);
+  ok('16 类事件齐备（含 room.internal / member.joined）', EVENT_TYPES.length === 16 && EVENT_TYPES.includes('member.joined'), `实际 ${EVENT_TYPES.length}`);
 }
 
 // ================================================================ [2] 回放校验

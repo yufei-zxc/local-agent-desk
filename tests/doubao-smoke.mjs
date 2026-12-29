@@ -9,12 +9,13 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DoubaoDriver } from '../src/drivers/DoubaoDriver.mjs';
 import { CollabController } from '../src/controller/CollabController.mjs';
 import { Notifier } from '../src/notify/channels.mjs';
 
-const WORK_ROOT = 'D:/agent-collab-test/p1';
+const WORK_ROOT = process.env.AGENT_COLLAB_SMOKE_DIR || join(tmpdir(), 'agent-collab-doubao-smoke');
 const SESSIONS = join(WORK_ROOT, 'sessions');
 
 console.log('=== 豆包真 driver 冒烟 ===\n');

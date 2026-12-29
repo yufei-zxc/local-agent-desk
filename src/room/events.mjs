@@ -21,6 +21,7 @@ export const EVENT_TYPES = Object.freeze([
   'night.result',
   'player.died',
   'role.revealed',
+  'member.joined',
   'game.ended',
   'action.rejected',
 ]);
@@ -41,6 +42,7 @@ const DEFAULT_AUDIENCE = {
   'night.result': 'all',
   'player.died': 'all',
   'role.revealed': 'all',
+  'member.joined': 'all',
   'game.ended': 'all',
   'action.rejected': 'moderator',
 };

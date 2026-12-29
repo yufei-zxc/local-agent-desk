@@ -33,14 +33,16 @@ function clip(text, n = SPEECH_PREVIEW) {
  * 结构性事件（建房/开始/换阶段/身份下发）一律不进历史：
  * 轮次与阶段已经在【当前任务】里写了，重复一遍只会稀释重点。
  */
-function renderHistory(history, viewerId, limit = HISTORY_LIMIT) {
+function renderHistory(history, viewerId, limit = HISTORY_LIMIT, opts = {}) {
+  const previewChars = Number(opts?.previewChars) > 0 ? Number(opts.previewChars) : SPEECH_PREVIEW;
+  const nameOf = opts?.nameOf instanceof Map ? opts.nameOf : null;
   const lines = [];
   for (const e of history) {
     if (!isVisibleTo(e, viewerId)) continue;
-    const who = e.actorId ?? '系统';
+    const who = (nameOf && e.actorId ? nameOf.get(e.actorId) : null) ?? e.actorId ?? '系统';
     switch (e.type) {
       case 'speech':
-        lines.push(`R${e.round} 发言 ${who}：${clip(e.payload?.content)}`);
+        lines.push(`R${e.round} 发言 ${who}：${clip(e.payload?.content, previewChars)}`);
         break;
       case 'vote.cast':
         lines.push(`R${e.round} 投票 ${who}→${e.payload?.targetId ?? '弃票'}`);
@@ -92,7 +94,12 @@ function buildLightPrompt(view, ruleset, me, pending) {
   } else {
     parts.push('当前没有待办动作：等下一轮派单。');
   }
-  parts.push(`最近发言：\n${renderHistory(view.history, view.viewerId, 5)}`);
+  const histLimit = Number(ruleset?.historyLimit) > 0 ? Number(ruleset.historyLimit) : 5;
+  const previewChars = Number(ruleset?.speechPreviewChars) > 0 ? Number(ruleset.speechPreviewChars) : SPEECH_PREVIEW;
+  const nameOf = ruleset?.useDisplayNames
+    ? new Map((view.participants ?? []).map((p) => [p.id, p.name || p.id]))
+    : null;
+  parts.push(`最近发言：\n${renderHistory(view.history, view.viewerId, histLimit, { previewChars, nameOf })}`);
   parts.push('只输出一个 JSON 对象，不要解释、围栏、思考过程。');
   return parts.join('\n');
 }

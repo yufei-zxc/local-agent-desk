@@ -24,6 +24,7 @@ import { MemberBase, sleep } from './MemberDriver.mjs';
 import { CdpSession, CdpError, listTargets, pickTarget } from './cdp.mjs';
 import { buildPrompt, inspectArtifact, isWorking, isDone, checkSelectors } from './driverUtils.mjs';
 import { readTextAsset } from '../assets.mjs';
+import { sanitizeDriverMetaUrl, shouldFinishInlineCapture } from './driver-url-guard.mjs';
 
 const SELECTORS_PATH = fileURLToPath(new URL('./workbuddy-selectors.json', import.meta.url));
 
@@ -195,13 +196,14 @@ export class WorkBuddyDriver extends MemberBase {
           `Boolean(document.querySelector(${JSON.stringify(sel.ui.composer)}))`,
         );
         const url = await session.url();
+        const safeUrl = sanitizeDriverMetaUrl(url);
         if (!hasComposer) {
-          return { ok: false, detail: '已连上页面但未找到输入框（可能停在了非任务页）', meta: { url } };
+          return { ok: false, detail: '已连上页面但未找到输入框（可能停在了非任务页）', meta: { url: safeUrl } };
         }
         return {
           ok: true,
           detail: `${sel.name ?? 'WorkBuddy'} 可驱动`,
-          meta: { url, composer: sel.ui.composer },
+          meta: { url: safeUrl, composer: sel.ui.composer },
         };
       } finally {
         session.close();
@@ -777,19 +779,24 @@ export class WorkBuddyDriver extends MemberBase {
         let text;
         try { text = await session.bodyText(); } catch { continue; }
         const working = isWorking(text, sel.markers?.working);
-        const done = isDone(text, sel.markers?.done);
-        delta = text.length > beforeLen ? text.slice(beforeLen) : text;
-        if (done) return { ok: true, text: delta, elapsedMs: Date.now() - t0 };
+        delta = text.length > beforeLen ? text.slice(beforeLen) : '';
         if (!working) {
           if (delta.length === lastLen) stable += 1; else { stable = 0; lastLen = delta.length; }
-          // 回复已超出提示词回显、且连续两次未变 → 视为完成（避免把半截当结果）
-          if (stable >= 1 && delta.length > prompt.length + 10) {
-            return { ok: true, text: delta, elapsedMs: Date.now() - t0 };
-          }
         } else {
           stable = 0;
           lastLen = delta.length;
         }
+        const check = shouldFinishInlineCapture({
+          fullText: text,
+          beforeLen,
+          promptLen: prompt.length,
+          working,
+          hasDoneInDelta: delta.length > prompt.length && isDone(delta, sel.markers?.done),
+          stableCount: stable,
+          minExtraChars: 10,
+          minStable: 1,
+        });
+        if (check.done) return { ok: true, text: delta, elapsedMs: Date.now() - t0 };
       }
       return { ok: false, reason: `超时（${Math.round(timeoutMs / 1000)}s）未读到完成回复`, text: delta, elapsedMs: Date.now() - t0 };
     } finally {

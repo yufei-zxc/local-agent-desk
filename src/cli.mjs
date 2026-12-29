@@ -19,7 +19,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDrivers } from './drivers/factory.mjs';
 import { CollabController } from './controller/CollabController.mjs';
@@ -28,19 +28,28 @@ import { ApprovalStore } from './controller/approvals.mjs';
 import { normalizeRequirements } from './controller/router.mjs';
 import { Notifier } from './notify/channels.mjs';
 import { createPanelServer } from './panel/server.mjs';
+import { startMcpServer } from './mcp/mcp-server.mjs';
 import { validateConfig, formatConfigErrors } from './configSchema.mjs';
 import { embeddedAsset } from './assets.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(HERE, '..');
+// 单文件产物位于项目根目录或任意分发目录，本身就是根；源码模式 src/cli.mjs 需上退一级
+const IS_SINGLE = Boolean(globalThis.__COLLAB_ASSETS__);
+const ROOT = IS_SINGLE ? HERE : resolve(HERE, '..');
 
 function loadConfig() {
-  // 配置来源优先级：环境变量 AGENT_COLLAB_CONFIG > 项目内 config > cwd config > 内嵌默认（单文件分发）
+  // 配置来源优先级：环境变量 AGENT_COLLAB_CONFIG > 项目/cwd config/collab.json > 项目/cwd config/collab.example.json > 内嵌默认（单文件分发）
+  const envConfig = String(process.env.AGENT_COLLAB_CONFIG ?? '').trim();
+  const envSessions = String(process.env.AGENT_COLLAB_SESSIONS ?? '').trim();
   const candidates = [
-    process.env.AGENT_COLLAB_CONFIG,
+    envConfig,
     join(ROOT, 'config', 'collab.json'),
     join(process.cwd(), 'config', 'collab.json'),
   ].filter(Boolean);
+  const exampleCandidates = [
+    join(ROOT, 'config', 'collab.example.json'),
+    join(process.cwd(), 'config', 'collab.example.json'),
+  ];
   let rawText = null;
   let configDir = join(ROOT, 'config');
   let embedded = false;
@@ -48,8 +57,18 @@ function loadConfig() {
     if (existsSync(p)) { rawText = readFileSync(p, 'utf8'); configDir = dirname(resolve(p)); break; }
   }
   if (rawText == null) {
+    for (const p of exampleCandidates) {
+      if (existsSync(p)) {
+        rawText = readFileSync(p, 'utf8');
+        configDir = dirname(resolve(p));
+        console.warn(`[agent-collab] 未找到 config/collab.json，当前使用示例配置 ${p}。如需自定义，请复制为 config/collab.json 或设置 AGENT_COLLAB_CONFIG。`);
+        break;
+      }
+    }
+  }
+  if (rawText == null) {
     rawText = embeddedAsset('config/collab.json');
-    if (rawText == null) throw new Error(`找不到配置：${candidates.join(' / ')}，且无内嵌默认`);
+    if (rawText == null) throw new Error(`找不到配置：${candidates.join(' / ')}，且无示例配置或内嵌默认`);
     configDir = ROOT;
     embedded = true;
   }
@@ -57,19 +76,24 @@ function loadConfig() {
   // 未知键静默忽略是踩过的坑（键名写错=配置没生效但没人知道），这里直接报错带行号
   const errs = validateConfig(raw, rawText);
   if (errs.length) throw new Error(`配置 schema 校验失败：\n${formatConfigErrors(errs)}`);
+  const rawSessions = raw.sessionsRoot;
+  // 内嵌配置来自 config/collab.json（默认相对 config/ 的 ../sessions）；单文件无外部配置时
+  // configDir 就是产物所在目录，须将默认 ../sessions 收敛到同级 ./sessions，避免向上逃逸到父目录/根目录
+  const defaultSessions = embedded
+    ? resolve(configDir, !rawSessions || rawSessions === '../sessions' ? './sessions' : rawSessions)
+    : resolve(configDir, rawSessions ?? '../sessions');
   return {
     ...raw,
     // 配置目录要带出来：方案/团队预设落在 config/presets.json，与 collab.json 同处，
     // 单文件分发时 configDir 就是产物所在目录，不会写到用户 cwd 里去。
     configDir,
-    sessionsRoot: process.env.AGENT_COLLAB_SESSIONS
-      ?? resolve(configDir, raw.sessionsRoot ?? (embedded ? './sessions' : '../sessions')),
+    sessionsRoot: envSessions ? resolve(envSessions) : defaultSessions,
     panel: { port: 7788, host: '127.0.0.1', ...(raw.panel ?? {}) },
   };
 }
 
 function buildController(config, { verbose = true } = {}) {
-  const { drivers, skipped } = createDrivers(config.drivers);
+  const { drivers, skipped } = createDrivers(config.drivers, { baseDir: config.configDir });
   if (skipped.length && verbose) {
     console.log('已跳过成员：');
     for (const s of skipped) console.log(`  - ${s.id}：${s.reason}`);
@@ -127,7 +151,7 @@ const MOCK_TASKS = [
 const APPROVAL_TASK = {
   taskId: 'task-archive',
   title: '归档并清理临时目录',
-  brief: '把 D:/agent-collab-test 下的中间产物归档到 archive 子目录并删除原文件。',
+  brief: '把 <workspace>/tmp-demo 下的中间产物归档到 archive 子目录并删除原文件。',
   requiredCapabilities: ['file-write'],
   permissionNeeded: 'irreversible',
   acceptance: { minBytes: 40, mustContain: ['归档'] },
@@ -522,6 +546,90 @@ async function cmdPanel(flags) {
   await new Promise(() => {}); // 常驻，由 Ctrl+C 结束
 }
 
+async function cmdMcp(flags) {
+  const mode = flags.full ? 'full' : (String(process.env.AGENT_COLLAB_MCP_MODE ?? '').trim() || 'minimal');
+  const explicitUrl = String(flags['panel-url'] ?? process.env.AGENT_COLLAB_PANEL_URL ?? '').trim();
+  if (explicitUrl) {
+    startMcpServer({ panelUrl: explicitUrl, mode });
+    return;
+  }
+  if (flags['no-panel'] || flags.proxy) {
+    startMcpServer({ mode });
+    return;
+  }
+
+  const config = loadConfig();
+  let reuseUrl = null;
+  const envSessions = String(process.env.AGENT_COLLAB_SESSIONS ?? '').trim();
+  const reuseRoots = [];
+  const addReuseRoot = (p) => {
+    if (!p) return;
+    const abs = resolve(p);
+    if (!reuseRoots.includes(abs)) reuseRoots.push(abs);
+  };
+  addReuseRoot(config.sessionsRoot);
+  if (envSessions && !isAbsolute(envSessions)) {
+    addReuseRoot(resolve(ROOT, envSessions));
+  }
+  if (!envSessions) {
+    addReuseRoot(resolve(ROOT, 'sessions'));
+  }
+  for (const candidateRoot of reuseRoots) {
+    try {
+      const portFile = join(candidateRoot, '.panel-port.json');
+      if (!existsSync(portFile)) continue;
+      const saved = JSON.parse(readFileSync(portFile, 'utf8'));
+      const port = Number(saved?.port);
+      const url = saved?.url ? String(saved.url).replace(/\/+$/, '') : (Number.isFinite(port) && port > 0 ? `http://127.0.0.1:${port}` : null);
+      if (!url) continue;
+      const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1500) });
+      if (!res.ok) continue;
+      const health = await res.json().catch(() => null);
+      const rawHealthRoot = health?.sessionsRoot ? String(health.sessionsRoot).trim() : '';
+      const healthRoot = rawHealthRoot
+        ? (isAbsolute(rawHealthRoot) ? resolve(rawHealthRoot) : resolve(ROOT, rawHealthRoot))
+        : null;
+      if (health?.ok && healthRoot && healthRoot === candidateRoot) {
+        reuseUrl = url;
+        break;
+      }
+    } catch { /* 无法复用则尝试下一候选或内嵌启动面板 */ }
+  }
+
+  if (reuseUrl) {
+    console.error(`[mcp] 复用已运行面板（mode=${mode}）`);
+    startMcpServer({ panelUrl: reuseUrl, mode });
+    return;
+  }
+
+  const requestedPort = flags.port !== undefined && flags.port !== true ? Number(flags.port) : 0;
+  const listenPort = Number.isFinite(requestedPort) && requestedPort >= 0 ? requestedPort : 0;
+  const { controller } = buildController(config, { verbose: false });
+  const panel = createPanelServer({
+    controller,
+    sessionsRoot: config.sessionsRoot,
+    presetsPath: join(config.configDir ?? join(ROOT, 'config'), 'presets.json'),
+    configDir: config.configDir ?? join(ROOT, 'config'),
+    driverSpecs: config.drivers,
+    notifyChannels: config.notify?.channels ?? [],
+    log: (entry) => {
+      if (!entry || entry.action === 'dispatch') return;
+      console.error(`[mcp-panel] ${entry.action ?? 'event'} ${entry.error ?? ''}`.trim());
+    },
+  });
+  const info = await panel.listen(listenPort, '127.0.0.1');
+  console.error(`[mcp] 已内嵌启动轻量面板（port=${info.port}, mode=${mode}）`);
+  const closePanel = async () => {
+    try { await panel.close(); } catch { /* ignore */ }
+  };
+  const srv = startMcpServer({ panelUrl: info.url, mode, onClose: closePanel });
+  const onSig = () => {
+    void srv.close().finally(() => process.exit(0));
+  };
+  process.once('SIGINT', onSig);
+  process.once('SIGTERM', onSig);
+}
+
 async function cmdDemo(argv) {
   const { flags } = parseFlags(argv);
   const config = loadConfig();
@@ -610,6 +718,9 @@ switch (cmd) {
   case 'panel':
     await cmdPanel(flags);
     break;
+  case 'mcp':
+    await cmdMcp(flags);
+    break;
   case 'demo':
     await cmdDemo(rest);
     break;
@@ -631,6 +742,7 @@ switch (cmd) {
   node src/cli.mjs conversations switch --account <旧账号>    标记旧账号已切走：epoch+1，旧会话失效
   node src/cli.mjs conversations register --account <账号> --driver <driverId> --id <conversationId> [--title 标题]
   node src/cli.mjs panel  [--port 7788]             启动协作面板
+  node src/cli.mjs mcp    [--port 0] [--full] [--panel-url URL]  启动最小 MCP STDIO 入口
   node src/cli.mjs demo   [--port 7788]             完整演示（跑链路 + 开面板）`);
     break;
 }

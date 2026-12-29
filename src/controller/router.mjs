@@ -117,6 +117,7 @@ export function rankCandidates(opts) {
     excludeKinds = [],
     excludeDriverIds = [],
     preferDriverId = null,
+    allowMock = false,
     circuitOf = () => null,
   } = opts;
 
@@ -206,7 +207,10 @@ export function rankCandidates(opts) {
     const fairness = 1 - FAIRNESS_MAX_PENALTY * (load / (load + FAIRNESS_HALF_LOAD));
     const availability = healthFactor * headroom * fairness;
 
-    const cost = Number.isFinite(Number(driver.cost)) && Number(driver.cost) > 0 ? Number(driver.cost) : 1;
+    const rawCost = driver.cost;
+    const cost = rawCost !== null && rawCost !== undefined && rawCost !== '' && Number.isFinite(Number(rawCost)) && Number(rawCost) >= 0
+      ? Number(rawCost)
+      : 1;
 
     candidates.push({ driver, caps, fit, availability, healthFactor, headroom, fairness, load, inFlight, cost, health });
   }
@@ -215,20 +219,34 @@ export function rankCandidates(opts) {
     return { picked: null, ranked: [], rejected, weights, maxConcurrent };
   }
 
-  const minCost = Math.min(...candidates.map((c) => c.cost));
+  // 防 mock 误派：当同时存在真实成员与 mock 成员、且调用方未显式 prefer 某个 mock 时，
+  // 真实成员的成本基准与默认排序一律优先于 mock，避免 mock 因低 cost 抢走真实任务。
+  const prefer = preferDriverId ? String(preferDriverId) : null;
+  const realCandidates = candidates.filter((c) => c.driver.kind !== 'mock');
+  const preferIsMock = Boolean(prefer && candidates.some((c) => String(c.driver.id) === prefer && c.driver.kind === 'mock'));
+  const demoteMocks = allowMock !== true && realCandidates.length > 0 && !preferIsMock;
+  const costPool = demoteMocks ? realCandidates : candidates;
+
+  const minCost = Math.min(...costPool.map((c) => c.cost));
   for (const c of candidates) {
-    c.costScore = minCost / c.cost;
+    c.costScore = minCost === 0
+      ? (c.cost === 0 ? 1 : 1 / (1 + c.cost))
+      : Math.min(1, minCost / Math.max(c.cost, 1e-9));
     c.score = weights.fit * c.fit + weights.availability * c.availability + weights.cost * c.costScore;
   }
 
   // 指定成员只改排序，不绕硬约束：它仍须通过能力、探活、并发三道关，
   // 过不了的成员压根不在 candidates 里，这里自然选不上它。
-  const prefer = preferDriverId ? String(preferDriverId) : null;
   candidates.sort((a, b) => {
     if (prefer) {
       const ap = String(a.driver.id) === prefer ? 1 : 0;
       const bp = String(b.driver.id) === prefer ? 1 : 0;
       if (ap !== bp) return bp - ap;
+    }
+    if (demoteMocks) {
+      const am = a.driver.kind === 'mock' ? 1 : 0;
+      const bm = b.driver.kind === 'mock' ? 1 : 0;
+      if (am !== bm) return am - bm;
     }
     return b.score - a.score
       || a.cost - b.cost

@@ -2,7 +2,7 @@
  * config schema 校验测试：未知键报错带行号、自由键表跳过、真实配置必须过。
  * 跑法：node tests/config-schema.mjs
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateConfig, keyLocations, formatConfigErrors } from '../src/configSchema.mjs';
@@ -57,9 +57,14 @@ const clean = {
 ok(validateConfig(clean, JSON.stringify(clean, null, 2)).length === 0, '全合法键集零误报（含禁用/注释/自由 env）');
 
 console.log('\n[3] 真实配置必须过');
-const realText = readFileSync(join(ROOT, 'config', 'collab.json'), 'utf8');
-const realErrs = validateConfig(JSON.parse(realText), realText);
-ok(realErrs.length === 0, `config/collab.json 零未知键（实际 ${realErrs.length}）`);
+const realConfigPath = join(ROOT, 'config', 'collab.json');
+if (existsSync(realConfigPath)) {
+  const realText = readFileSync(realConfigPath, 'utf8');
+  const realErrs = validateConfig(JSON.parse(realText), realText);
+  ok(realErrs.length === 0, `config/collab.json 零未知键（实际 ${realErrs.length}）`);
+} else {
+  console.log('  - 跳过：当前仓库无 config/collab.json（脱敏发布库）');
+}
 
 console.log('\n[4] keyLocations 路径与行号');
 const loc = keyLocations(rawText);

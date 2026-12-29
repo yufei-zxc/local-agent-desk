@@ -133,6 +133,30 @@ function reduce(state, event) {
       }
       break;
     }
+    case 'member.joined': {
+      const m = payload.participant;
+      if (m && !participantOf(next, m.id)) {
+        next.participants.push({
+          id: m.id,
+          name: m.name,
+          seat: m.seat,
+          persona: m.persona ?? '',
+          title: m.title ?? '',
+          roleId: null,
+          team: null,
+          alive: true,
+          private: {},
+        });
+      }
+      if (payload.internalPatch) {
+        next.internal = { ...next.internal, ...payload.internalPatch };
+        const map = payload.internalPatch.driverMap;
+        if (map) {
+          next.participants = next.participants.map((p) => ({ ...p, driverId: map[p.id] ?? p.driverId ?? null }));
+        }
+      }
+      break;
+    }
     case 'game.ended': {
       next.status = 'ended';
       next.winner = payload.winner ?? null;
@@ -277,6 +301,34 @@ export function viewFor(state, ruleset, viewerId) {
     private: priv,
     pending: state.pending,
   };
+}
+
+export function joinRoomMember(state, ruleset, { participant, internalPatch = null, actorId = null }, { now, seq }) {
+  if (state.status !== 'running') {
+    throw new RoomEngineError('房间已结束，不能再邀请新成员', 'room-ended');
+  }
+  const event = makeEvent({
+    seq,
+    at: now,
+    type: 'member.joined',
+    actorId,
+    audience: 'all',
+    round: state.round,
+    phase: state.phase,
+    payload: {
+      participant: {
+        id: participant.id,
+        name: participant.name,
+        seat: participant.seat,
+        persona: participant.persona ?? '',
+        title: participant.title ?? '',
+      },
+      ...(internalPatch ? { internalPatch } : {}),
+    },
+  });
+  let next = reduce(state, event);
+  if (ruleset?.rehydrate) next = ruleset.rehydrate(next);
+  return { state: next, event, nextSeq: seq + 1 };
 }
 
 export { RoomEventError };

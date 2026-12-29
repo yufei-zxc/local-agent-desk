@@ -27,6 +27,7 @@ export { RoomRunner, ScriptedAgent, FunctionAgent } from './runner.mjs';
 export { roundtable } from './rulesets/roundtable.mjs';
 export { direct } from './rulesets/direct.mjs';
 export { quick } from './rulesets/quick.mjs';
+export { groupchat } from './rulesets/groupchat.mjs';
 export { werewolf } from './rulesets/werewolf.mjs';
 export { ROOM_FORMATS, getRoomFormat, creatableFormats } from './formats.mjs';
 export {
@@ -38,6 +39,7 @@ export {
   JOB_POLL_MS,
 } from './workbenchClient.mjs';
 export { WorkbenchTaskAgent, JsonlTurnLedger } from './taskAgent.mjs';
+export { InvokeRoomAgent } from './invokeAgent.mjs';
 export { QuickAgent } from './quickAgent.mjs';
 export { resolveRoomConversation } from './conversationResolve.mjs';
 export { ManualAgent } from './manualAgent.mjs';
@@ -47,16 +49,19 @@ export const RULESETS = {
   roundtable: null,
   direct: null,
   quick: null,
+  groupchat: null,
   werewolf: null,
 };
 
 import { roundtable as _roundtable } from './rulesets/roundtable.mjs';
 import { direct as _direct } from './rulesets/direct.mjs';
 import { quick as _quick } from './rulesets/quick.mjs';
+import { groupchat as _groupchat } from './rulesets/groupchat.mjs';
 import { werewolf as _werewolf } from './rulesets/werewolf.mjs';
 RULESETS.roundtable = _roundtable;
 RULESETS.direct = _direct;
 RULESETS.quick = _quick;
+RULESETS.groupchat = _groupchat;
 RULESETS.werewolf = _werewolf;
 
 /**

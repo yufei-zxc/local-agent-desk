@@ -51,6 +51,7 @@ export class ManualAgent {
     if (!id) throw new Error('ManualAgent 缺 id');
     if (!roomDir) throw new Error('ManualAgent 缺 roomDir');
     this.id = id;
+    this.isManual = true;
     this.roomDir = roomDir;
     this.ledger = ledger;
     this.pollMs = pollMs;
@@ -108,8 +109,10 @@ export class ManualAgent {
       }
       if (action?.actionId !== actionId || action?.actorId !== this.id) continue;
 
+      const rawType = String(action.action ?? 'speak').trim().toLowerCase();
       const content = String(action.content ?? '').trim();
-      if (!content) continue;
+      const isEnd = rawType === 'end' || content === '/end' || content === '/结束';
+      if (!isEnd && !content) continue;
 
       removeIfExists(this.actionPath);
       removeIfExists(this.pendingPath);
@@ -124,11 +127,12 @@ export class ManualAgent {
           sessionId: null,
           taskId: null,
           accepted: true,
-          actionType: 'speak',
+          actionType: isEnd ? 'end' : 'speak',
           attempt: 1,
           error: null,
         });
       }
+      if (isEnd) return { action: 'end', reason: action.reason ?? 'groupchatEnded' };
       return { action: 'speak', content };
     }
   }

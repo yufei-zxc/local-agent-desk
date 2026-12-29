@@ -35,6 +35,10 @@
   .detail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 13px; }
   input, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
 </style>
+<script>try{const t=localStorage.getItem('agent-collab-theme');if(t)document.documentElement.dataset.theme=t;}catch{}</script>
+<link rel="stylesheet" href="/design-kit/tokens.css">
+<link rel="stylesheet" href="/design-kit/jade-theme.css">
+<script type="module" src="/design-kit/jade-shell.mjs"></script>
 </head>
 <body>
 <header>
@@ -44,7 +48,13 @@
     <button data-view="perf">成员表现</button>
     <button data-view="report">整体验收报告</button>
   </nav>
-  <a href="/formation-center.html">← 编队中心</a>
+  <div class="jade-nav-group" role="navigation" aria-label="主导航" style="margin-left:auto">
+    <a href="/room.html?edit=1">会议厅</a>
+    <a href="/fleet.html">编队与任务</a>
+    <a href="/formation-center.html">配队中心</a>
+    <a href="/">总览工作台</a>
+  </div>
+  <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
 </header>
 <main>
   <section id="view-wf" class="view active">

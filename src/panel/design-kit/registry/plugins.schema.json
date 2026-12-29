@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "工作台插件注册表",
+  "description": "id 在整个数组中必须唯一，由 loadRegistry 执行跨记录检查。",
+  "type": "array",
+  "maxItems": 256,
+  "uniqueItems": true,
+  "items": { "$ref": "#/$defs/plugin" },
+  "$defs": {
+    "slug": {
+      "type": "string", "minLength": 1, "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "text": {
+      "type": "string", "minLength": 1,
+      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "version", "description", "icon", "slot", "entry", "enabled", "order", "permissions"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "name": { "$ref": "#/$defs/text", "maxLength": 40 },
+        "version": { "type": "string", "maxLength": 32, "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$" },
+        "description": { "$ref": "#/$defs/text", "maxLength": 160 },
+        "icon": { "$ref": "#/$defs/slug" },
+        "slot": { "enum": ["drawer", "bento", "header"] },
+        "entry": { "type": "string", "maxLength": 192, "pattern": "^(?:\\./)?(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.m?js$" },
+        "enabled": { "type": "boolean" },
+        "order": { "type": "integer", "minimum": 0, "maximum": 9999 },
+        "permissions": {
+          "type": "array", "uniqueItems": true, "maxItems": 3,
+          "items": { "enum": ["storage:local", "clipboard:write", "ui:toast"] }
+        }
+      }
+    }
+  }
+}

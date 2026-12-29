@@ -49,7 +49,7 @@ const PLAIN_TASK = {
 const IRREVERSIBLE_TASK = {
   taskId: 'task-wipe',
   title: '清理并归档临时目录',
-  brief: '把 D:/agent-collab-test 归档到 archive 后删除原文件。',
+  brief: '把 <workspace>/tmp-demo 归档到 archive 后删除原文件。',
   requiredCapabilities: ['file-write'],
   permissionNeeded: 'irreversible',
   acceptance: { minBytes: 30, mustContain: ['归档'] },

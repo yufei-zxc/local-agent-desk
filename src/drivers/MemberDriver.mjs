@@ -27,9 +27,15 @@ export class MemberBase {
     if (!spec || !spec.id) throw new Error('driver 必须有 id');
     this.id = spec.id;
     this.kind = spec.kind ?? 'unknown';
+    if (typeof spec.name === 'string' && spec.name.trim()) this.name = spec.name.trim();
+    if (spec.pool === 'gui' || spec.pool === 'cli') this.pool = spec.pool;
+    if (Object.prototype.hasOwnProperty.call(spec, 'resourceKey')) this.resourceKey = spec.resourceKey;
     this.capabilities = spec.capabilities ?? [];
     this.permissionLevel = spec.permissionLevel ?? 'write';
-    this.cost = Number.isFinite(Number(spec.cost)) && Number(spec.cost) > 0 ? Number(spec.cost) : 1;
+    const rawCost = spec.cost;
+    this.cost = rawCost !== null && rawCost !== undefined && rawCost !== '' && Number.isFinite(Number(rawCost)) && Number(rawCost) >= 0
+      ? Number(rawCost)
+      : 1;
     /** @type {Map<string, object>} */
     this._jobs = new Map();
   }
@@ -49,7 +55,19 @@ export class MemberBase {
    * 默认不支持——QuickAgent 会据此把该席跳过，不影响走任务通道的形式。
    */
   // eslint-disable-next-line no-unused-vars
-  async inlineCapture(opts) { return { ok: false, reason: `${this.id} 不支持 inline-capture` }; }
+  async inlineCapture(opts) {
+    return { ok: false, unsupported: true, code: 'INLINE_UNSUPPORTED', reason: `${this.id} 不支持 inline-capture` };
+  }
+}
+
+/**
+ * 判断驱动是否真实实现了 inlineCapture（排除 MemberBase 默认兜底实现）。
+ * @param {unknown} driver
+ * @returns {boolean}
+ */
+export function supportsInlineCapture(driver) {
+  if (!driver || typeof driver.inlineCapture !== 'function') return false;
+  return driver.inlineCapture !== MemberBase.prototype.inlineCapture;
 }
 
 const REQUIRED = ['health', 'assign', 'readResult', 'abort'];
@@ -100,14 +118,42 @@ export function toTaskStatus(driverStatus) {
 export async function waitForResult(driver, handle, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? 10 * 60 * 1000;
   const intervalMs = opts.intervalMs ?? 500;
+  const signal = opts.signal ?? null;
   const started = Date.now();
   let last = null;
 
+  const abortedResult = () => ({
+    status: 'failed',
+    aborted: true,
+    timeout: signal?.reason === 'timeout',
+    message: signal?.reason === 'timeout' ? `轮询超时（${Math.round(timeoutMs / 1000)}s）` : '任务已中止',
+    last,
+  });
+
+  const waitTick = (ms) => new Promise((resolve) => {
+    if (signal?.aborted) { resolve(); return; }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (signal) {
+        try { signal.removeEventListener('abort', finish); } catch { /* ignore */ }
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    if (signal) signal.addEventListener('abort', finish, { once: true });
+  });
+
   while (Date.now() - started < timeoutMs) {
+    if (signal?.aborted) return abortedResult();
     last = await driver.readResult(handle);
     if (opts.onTick) opts.onTick(last, Date.now() - started);
     if (normalizeStatus(last?.status) !== 'running') return last;
-    await sleep(intervalMs);
+    if (signal?.aborted) return abortedResult();
+    await waitTick(intervalMs);
+    if (signal?.aborted) return abortedResult();
   }
   return {
     status: 'failed',

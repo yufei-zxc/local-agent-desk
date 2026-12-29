@@ -4,11 +4,14 @@
  * 层与层的解耦点就在这：controller 只拿到符合 MemberDriver 契约的对象，
  * 具体是 mock 还是豆包，由这里按 kind 决定。新增成员只需在此注册一行。
  */
+import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MockDriver } from './MockDriver.mjs';
 import { DoubaoDriver } from './DoubaoDriver.mjs';
 import { WorkBuddyDriver } from './WorkBuddyDriver.mjs';
 import { WorkBuddyCliDriver } from './WorkBuddyCliDriver.mjs';
+import { OpenAICompatibleDriver } from './OpenAICompatibleDriver.mjs';
+import { GenericCliDriver } from './GenericCliDriver.mjs';
 import { assertDriver } from './MemberDriver.mjs';
 import { defaultRegistry } from '../core/pluginRegistry.mjs';
 
@@ -49,6 +52,18 @@ const BUILTIN_DRIVERS = [
     }),
     manifest: { protocol: 'cdp', builtin: true },
   },
+  // 通用 OpenAI 兼容 HTTP 驱动（DeepSeek / Ollama / OpenRouter / vLLM / LM Studio），零依赖。
+  {
+    kind: 'openai-compatible',
+    create: (spec) => new OpenAICompatibleDriver(spec),
+    manifest: { protocol: 'http-openai', builtin: true },
+  },
+  // 通用 CLI 子进程驱动（无厂商绑定，默认非 GUI 并发池）。
+  {
+    kind: 'cli',
+    create: (spec) => new GenericCliDriver(spec),
+    manifest: { protocol: 'cli', builtin: true },
+  },
 ];
 
 /** 将全部内置驱动注册到指定 PluginRegistry（默认已注册到 defaultRegistry）。 */
@@ -68,10 +83,10 @@ export function registerDriverPlugin(plugin, registry = defaultRegistry) {
 
 /**
  * @param {Array<object>} specs 配置里的 drivers 数组
- * @param {{registry?: import('../core/pluginRegistry.mjs').PluginRegistry}} [opts]
+ * @param {{registry?: import('../core/pluginRegistry.mjs').PluginRegistry, baseDir?: string|null}} [opts]
  * @returns {{drivers: Array, skipped: Array<{id: string, reason: string}>}}
  */
-export function createDrivers(specs = [], { registry = defaultRegistry } = {}) {
+export function createDrivers(specs = [], { registry = defaultRegistry, baseDir = null } = {}) {
   const drivers = [];
   const skipped = [];
   for (const spec of specs) {
@@ -84,9 +99,12 @@ export function createDrivers(specs = [], { registry = defaultRegistry } = {}) {
       skipped.push({ id: spec.id ?? '(未命名)', reason: `未知 kind：${spec.kind}` });
       continue;
     }
+    const resolvedSpec = baseDir && typeof spec.memoryFile === 'string' && spec.memoryFile.trim() && !isAbsolute(spec.memoryFile.trim())
+      ? { ...spec, memoryFile: resolve(baseDir, spec.memoryFile.trim()) }
+      : spec;
     let driver;
     try {
-      driver = plugin.create(spec);
+      driver = plugin.create(resolvedSpec);
     } catch (error) {
       skipped.push({ id: spec.id ?? '(未命名)', reason: `实例化失败：${error.message}` });
       continue;
@@ -101,4 +119,4 @@ export function createDrivers(specs = [], { registry = defaultRegistry } = {}) {
   return { drivers, skipped };
 }
 
-export { MockDriver, DoubaoDriver, WorkBuddyDriver, WorkBuddyCliDriver };
+export { MockDriver, DoubaoDriver, WorkBuddyDriver, WorkBuddyCliDriver, OpenAICompatibleDriver, GenericCliDriver };

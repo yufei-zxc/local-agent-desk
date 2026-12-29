@@ -10,6 +10,19 @@ import { join } from 'node:path';
 import { driverLabel } from '../shared/driverMeta.mjs';
 
 /** 成员显示名。配置里没有的 driver 原样显示 id，不猜中文名。 */
+function sanitizeFleetText(raw, maxLen = 140) {
+  if (raw == null) return null;
+  let text = String(raw).trim();
+  if (!text) return null;
+  text = text
+    .replace(/\bBearer\s+[A-Za-z0-9._-]{8,}/gi, 'Bearer [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/gi, '[REDACTED]')
+    .replace(/\b(api[_-]?key|token|secret|password)\s*[:=]\s*['"]?[^\s'",;}{]+/gi, '$1=[REDACTED]')
+    .replace(/(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`<>|;]+/g, '[路径已脱敏]')
+    .replace(/\/(?:Users|home|tmp|var|etc|opt)\/[^\s"'`<>|;]+/g, '[路径已脱敏]');
+  return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text;
+}
+
 const DRIVER_LABELS = {
   doubao: '豆包',
   'workbuddy-ui': 'WorkBuddy',
@@ -128,7 +141,7 @@ export function readFleet(sessionsRoot, { limit = 80, labelOf = null } = {}) {
       task.end = at;
       task.status = statusOf(e);
       task.ms = Number.isFinite(e.wallMs) ? e.wallMs : (task.start ? at - task.start : null);
-      task.verdict = e.verdict ?? e.reason ?? e.detail ?? null;
+      task.verdict = sanitizeFleetText(e.verdict ?? e.reason ?? e.detail ?? null, 140);
     }
 
     sessions.push({
@@ -140,6 +153,63 @@ export function readFleet(sessionsRoot, { limit = 80, labelOf = null } = {}) {
     });
     for (const task of byTask.values()) tasks.push(task);
   }
+
+  // 合并 ask_agents 与 ask_agent（ft-*）持久化任务（不改动原 ledger 泳道语义，重启后 /api/fleet 看全全部任务）
+  const seenEngineTaskIds = new Set(tasks.map((x) => x.taskId));
+  const engineFiles = [
+    { file: join(sessionsRoot, '.formation', 'ask-agents-tasks.json'), defaultSid: '_ask_agents' },
+    { file: join(sessionsRoot, '.formation', 'tasks.json'), defaultSid: '_formation_engine' },
+  ];
+  const askSessions = new Map();
+  for (const { file, defaultSid } of engineFiles) {
+    if (!existsSync(file)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'));
+      const rawTasks = Array.isArray(parsed?.tasks) ? parsed.tasks : [];
+      const tailTasks = rawTasks.slice(-(safeLimit * 3));
+      for (const t of tailTasks) {
+        if (!t || !t.taskId || seenEngineTaskIds.has(t.taskId)) continue;
+        seenEngineTaskIds.add(t.taskId);
+        const start = Date.parse(t.startedAt ?? t.createdAt);
+        if (!Number.isFinite(start)) continue;
+        const end = t.finishedAt ? Date.parse(t.finishedAt) : null;
+        const safeEnd = Number.isFinite(end) ? end : null;
+        let status = 'pending';
+        if (t.status === 'succeeded') status = 'done';
+        else if (t.status === 'running') status = 'running';
+        else if (t.status === 'queued' || t.status === 'waiting_approval') status = 'pending';
+        else if (t.error?.code === 'DELIVERY_UNKNOWN') status = 'blocked';
+        else status = 'failed';
+        const sid = t.sessionId ? String(t.sessionId) : defaultSid;
+        tasks.push({
+          taskId: t.taskId,
+          sessionId: sid,
+          sessionLabel: String(t.title ?? sid).trim() || sid,
+          driverId: t.targetMemberId ?? null,
+          start,
+          end: safeEnd,
+          status,
+          ms: (safeEnd !== null ? Math.max(0, safeEnd - start) : null),
+          verdict: sanitizeFleetText(t.error?.message ?? t.result?.summary ?? null, 140),
+        });
+        const prev = askSessions.get(sid);
+        if (!prev) {
+          askSessions.set(sid, {
+            sessionId: sid,
+            label: String(t.title ?? sid).trim() || sid,
+            startedAt: start,
+            endedAt: safeEnd,
+            taskCount: 1,
+          });
+        } else {
+          prev.startedAt = Math.min(prev.startedAt, start);
+          if (safeEnd !== null) prev.endedAt = prev.endedAt === null ? safeEnd : Math.max(prev.endedAt, safeEnd);
+          prev.taskCount += 1;
+        }
+      }
+    } catch { /* 存储缺失或损坏时不影响原有账本视图 */ }
+  }
+  for (const s of askSessions.values()) sessions.push(s);
 
   const times = tasks.flatMap((t) => [t.start, t.end ?? t.start]).filter(Number.isFinite);
   const from = times.length ? Math.min(...times) : null;
@@ -190,6 +260,6 @@ function parseDirTime(name) {
   if (!m) return null;
   const [, d, hms] = m;
   const iso = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}T${hms.slice(0, 2)}:${hms.slice(2, 4)}:${hms.slice(4, 6)}.${hms.slice(6, 9)}`;
-  const at = Date.parse(`${iso}+08:00`);
+  const at = Date.parse(`${iso}Z`);
   return Number.isFinite(at) ? at : null;
 }

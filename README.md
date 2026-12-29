@@ -1,10 +1,38 @@
 # agent-collab
 
-> **第一次用请读 [`USER-GUIDE.md`](./USER-GUIDE.md)**：这是什么、两条上手路线、三个成员怎么启动、界面怎么用、常见问题、分享给别人要改哪几处路径。不需要懂代码。
-> **接手开发请读 [`HANDOVER-TO-DOUBAO.md`](./HANDOVER-TO-DOUBAO.md)**：当前真实状态、60 秒上手命令、待办优先级与验收标准、禁区清单、已踩过的坑。
-> 需要历史背景与完整风险清单再读 [`HANDOVER.md`](./HANDOVER.md)。
+[![CI](https://github.com/yufei-zxc/agent-collab/actions/workflows/ci.yml/badge.svg)](https://github.com/yufei-zxc/agent-collab/actions/workflows/ci.yml)
 
-把「讨论结论」变成「可验收的真任务」。当前进度：**P0 探针 → P1 统一接口 + Mock 全链路 → P2 能力路由 + 人工批准闸门 → P3 协作面板 + 企业微信通知 → 真实成员接通（豆包 + WorkBuddy UI + 千问办公 UI，均通过真机验证）→ P0-A 会话锁定 + P0-B 跨成员择优真机验证 → V2 权限/质量/验收补齐 → V2.3 Agent 自主求助与动态编队（生产灰度 + 真实三 Agent 闭环 + P1 9/9 完成；邀请与审批通知走企业微信机器人，飞书通道已禁用）**。5 个成员可用；核心命题按「链路 + 配置择优」口径已验证（2/5 成员为 mock），稳态「便宜干粗活」存在反例，见 [`docs/P0B-VERIFICATION.md`](./docs/P0B-VERIFICATION.md) 与 [`docs/REVIEW-RESPONSE-20261204.md`](./docs/REVIEW-RESPONSE-20261204.md)。最新状态与验收结论见 [`docs/工作台项目进度.md`](./docs/工作台项目进度.md) 及 [`docs/V2.3/final-acceptance-report.md`](./docs/V2.3/final-acceptance-report.md)（分支 `v2.3-dynamic`，V2.3 代码最终提交 `331301b`，当前 HEAD 见 `git log`，未 push）。
+把「讨论结论」变成「可验收的真任务」——零运行时依赖的本地多 Agent 协作工作台。
+
+> **第一次用请读 [`USER-GUIDE.md`](./USER-GUIDE.md)**：上手路线、客户端调试端口启动、面板操作与常见问题，不需要懂代码。
+
+## 快速开始（Quick Start）
+
+前置要求：**Node.js ≥ 22**（零运行时依赖，无需 `npm install`）。
+
+### 路线 1：Mock 快速体验（推荐，30 秒跑通，无需任何桌面客户端）
+
+```bash
+# 方式 A：单文件分发（约 1.69 MB，拷到任何目录都能跑）
+node agent-collab.single.mjs panel
+
+# 方式 B：从源码运行（无 config/collab.json 时自动回退使用 config/collab.example.json）
+cp config/collab.example.json config/collab.json   # 可选：想自定义成员与权重时再复制
+node src/cli.mjs demo
+```
+
+浏览器打开 `http://127.0.0.1:7788/` 即可查看完整面板与协作链路。也可直接跑 `node src/cli.mjs mock --no-discussion` 在命令行体验派单与机器验收。
+
+### 路线 2：接入本地桌面 CDP 成员（Windows）
+
+若本机已安装豆包 / WorkBuddy / 千问办公桌面客户端，可分别以 `--remote-debugging-port` 启动（豆包 `9222`、WorkBuddy `9223`、千问办公 `9225`），运行 `node src/cli.mjs drivers` 确认成员在线后再执行 `node src/cli.mjs panel`。详见 [`USER-GUIDE.md`](./USER-GUIDE.md#4-三个成员的启动方式关键)。
+
+## 当前能力概览
+
+- **核心链路**：统一 `MemberDriver` 契约 + 三因子能力路由 + 机器产物验收 + 指纹绑定人工批准 + 桌面串行锁 + 企业微信机器人通知（飞书通道代码保留、默认禁用）。
+- **轻量扩展底座（`src/core/`）**：进程内 `EventBus`、`PluginRegistry`（4 类插槽：`driver` / `ruleset` / `notify` / `verifier`）及只读深冻结 `AgentCard` 目录（自动发现 `config/agents/*.card.json`，提供零 CDP 探活接口 `GET /api/agent-cards` 与 `GET /api/plugins`）。
+- **协作子模块**：动态编队与自主求助（`src/formation/`）、多 Agent 圆桌/直聊/快聊会议厅（`src/room/`）、MCP Stdio Server（`src/mcp/`）、统一原子 JSON 存储（`src/store/`）。
+- **60 套自动化测试**：零依赖直接运行 `npm test`。
 
 ## 边界
 
@@ -24,65 +52,31 @@
 
 ```
 agent-collab/
-├─ config/collab.json          成员（能力表 + 成本）与路由权重（改这里，不改代码）
+├─ config/
+│  ├─ collab.example.json      成员（能力表 + 成本）与路由权重示例（无 collab.json 时自动回退）
+│  ├─ agents/*.card.json       本地只读 AgentCard 工牌声明
+│  └─ presets.json / teams.json / roles.json / v23.json
 ├─ src/
-│  ├─ protocol/
-│  │  ├─ task.mjs              任务协议：outputPath 绝对路径 + 越界拦截 + 能力需求归一化
-│  │  └─ verifier.mjs          验收器：存在/体积/关键词/正则/JSON 键
-│  ├─ drivers/
-│  │  ├─ MemberDriver.mjs      四方法契约 + 契约校验 + 统一轮询
-│  │  ├─ MockDriver.mjs        真写文件的模拟成员（含故障注入）
-│  │  ├─ DoubaoDriver.mjs      CDP 驱动豆包「工作 + 本地电脑」
-│  │  ├─ WorkBuddyCliDriver.mjs 内置 codebuddy CLI（-p 非交互，需注入凭据）
-│  │  ├─ WorkBuddyDriver.mjs   CDP 驱动 WorkBuddy（带未校准闸门，回退用）
-│  │  ├─ credentials.mjs       凭据解析：env > 文件，令牌只以指纹外露
-│  │  ├─ driverUtils.mjs       指令拼接 / 产物检查 / 干活判定（driver 公共纯函数）
-│  │  ├─ cdp.mjs               极简 CDP 客户端（零依赖）
-│  │  ├─ doubao-selectors.json 选择器外置，UI 改版只改这里
-│  │  ├─ workbuddy-selectors.json  同上，含校准步骤说明
-│  │  ├─ qwenwork-selectors.json   千问办公选择器，URL 会话锁
-│  │  └─ factory.mjs           按 kind 实例化成员
-│  ├─ controller/
-│  │  ├─ CollabController.mjs  讨论→拆解→路由→执行→验收→汇总→通知，含 resume
-│  │  ├─ router.mjs            三因子路由（纯函数，可单测、可解释）
-│  │  └─ approvals.mjs         批准队列（指纹绑定 + 原子落盘）
-│  ├─ notify/channels.mjs      json / console / wecom 三种通道（带失败降级）
-│  ├─ panel/
-│  │  ├─ server.mjs            面板后端：零依赖 HTTP，接口清单见 GET /api，含目录穿越防护
-│  │  ├─ workbench.mjs         派单入口、桌面锁、事件流、后台任务登记
-│  │  ├─ presets.mjs           方案 / 团队预设与就绪门槛
-│  │  ├─ agentTasks.mjs        助手自己的任务拆解与进度
-│  │  ├─ activity.mjs          任务动态：快照、差分、进度摘要
-│  │  ├─ autoReview.mjs        执行通过后自动派审查单：审查单内容、派与不派的判断、桌面被占用时重试
-│  │  └─ index.html            单页面板（派单 / 看板 / 待审批 / 会话详情 / 方案）
-│  ├─ debateBridge.mjs         复用 dsh-debate core（不做任何编排）
-│  ├─ configSchema.mjs         配置 schema 校验：未知键报错带行号
+│  ├─ core/                    轻量底座：EventBus、PluginRegistry（4 插槽）、只读 AgentCard
+│  ├─ protocol/                任务协议（绝对路径 + 越界拦截）与机器验收器
+│  ├─ drivers/                 MemberDriver 契约、Mock / OpenAI 兼容 / Doubao / WorkBuddy / QwenWork / CLI 驱动与选择器
+│  ├─ controller/              CollabController、三因子路由、审批队列、调度器、熔断器、会话注册表
+│  ├─ formation/               动态编队、自主求助、工作流与机器验收沙箱
+│  ├─ room/                    多 Agent 会议厅引擎与规则集（roundtable / direct / quick / werewolf）
+│  ├─ mcp/                     MCP Stdio Server
+│  ├─ notify/                  通知通道（console / json / wecom / wecom-cli / 飞书审批桥）
+│  ├─ panel/                   零依赖 HTTP/SSE 面板后端与前端页面（index / room / fleet / formation-center / workflow）
+│  ├─ store/                   统一原子 JSON 存储（含损坏锁保护）
+│  ├─ shared/                  共享元数据与辅助函数
+│  ├─ debateBridge.mjs         可选复用 dsh-debate core（缺失自动退化内置 mock）
+│  ├─ configSchema.mjs         配置 schema 校验（未知键报错带行号）
 │  ├─ assets.mjs               内嵌资产读取（单文件回退）
 │  └─ cli.mjs                  命令行入口
-├─ tests/
-│  ├─ mock-e2e.mjs             21 项 P1 全链路 + 失败路径
-│  ├─ p2-routing-approval.mjs  29 项 P2 路由打分 + 批准闸门
-│  ├─ p3-panel-notify.mjs      54 项 P3 面板接口 + 并发锁 + 通知降级
-│  ├─ workbuddy-driver.mjs     50 项 成员契约 + 校准闸门 + 路由淘汰 + 会话锁定
-│  ├─ workbuddy-cli-driver.mjs 87 项 CLI 参数拼装 + 输出解析 + 中止/超时 + 路由淘汰
-│  ├─ credentials.mjs          60 项 凭据优先级 + 多键解析 + 不泄露 token
-│  ├─ config-schema.mjs        12 项 未知键带行号 + 自由键表 + 真实配置零误报
-│  ├─ ledger-cost.mjs          14 项 成本账本三字段 + 批准不能覆盖验收
-│  └─ cli-run.mjs              17 项 run 入口 + 批准续跑 + env 覆盖 + core 退化
-│  ├─ panel-ops.mjs            34 项 手动熔断、就绪门槛、派单自动生成进度
-│  ├─ activity.mjs             95 项 任务动态：契约、快照差分、摘要、挂钩、接口、命令行
-│  └─ auto-review.mjs          64 项 任务归位置、执行通过后自动派审查单（判断、审查单内容、面板整条链路）
-├─ scripts/
-│  ├─ agent-tasks.mjs          把任务拆解与进度推到面板
-│  ├─ activity.mjs             查看任务动态、写留言
-│  ├─ probe-ui.mjs             通用 CDP 界面探测器（给没有选择器的 Electron 应用用）
-│  ├─ diagnose-wb.mjs          WorkBuddy 成员诊断（构建产物/凭据/命令表/探活/端口）
-│  ├─ set-token.mjs            凭据写入/查看/清除（不回显，不落 shell 历史）
-│  ├─ verify-workbuddy-real.mjs 真任务验证（探活→派单→验收，一条命令）
-│  ├─ build-single.mjs         单文件打包（esbuild，构建期依赖）
-│  └─ _single-smoke.mjs        单文件五组冒烟（只读 + mock，不派真 GUI）
-├─ agent-collab.single.mjs     单文件分发产物（build:single 生成）
-└─ sessions/                   每次协作一个目录（自包含）
+├─ scripts/                    单文件打包、冒烟测试、令牌管理、诊断与运行脚本
+├─ tests/                      自动化测试套件（npm test 共 60 套）
+├─ ops/sentinel/               可选账本哨兵脚本
+├─ agent-collab.single.mjs     单文件分发产物（npm run build:single 生成，约 1.69 MB）
+└─ sessions/                   运行期会话目录（已加入 .gitignore，自包含）
 ```
 
 ## 用法
@@ -113,9 +107,9 @@ node tests/mock-e2e.mjs               # P1：21 项
 node tests/p2-routing-approval.mjs    # P2：29 项
 node tests/p3-panel-notify.mjs        # P3：54 项
 
-npm test                              # 1167 项验收（26 个测试文件）
+npm test                              # 全量验收（60 套测试套件）
 npm run build:single                  # 产出单文件 agent-collab.single.mjs（需 esbuild）
-npm run smoke:single                  # 单文件五组冒烟（含空目录内嵌回退）
+npm run smoke:single                  # 单文件六组冒烟（含空目录内嵌回退、fleet 与工牌校验）
 ```
 
 会话产物：
@@ -135,8 +129,8 @@ sessions/<时间戳>-<标签>/
 
 ## 单文件分发
 
-`agent-collab.single.mjs`（仓库根，约 197 KB）把全部源码与四份资产
-（`config/collab.json`、两份 selectors、`panel/index.html`）打成一个 ESM 文件，
+`agent-collab.single.mjs`（仓库根，约 1.69 MB）把全部源码与内嵌资产
+（`config/collab.json`、`config/agents/*.card.json`、三份 selectors、`panel/{index,room,fleet,formation,formation-center,workflow}.html`）打成一个 ESM 文件，
 拷到任何有 Node ≥22 的机器即可跑，**不需要仓库其余文件**：
 
 ```bash
@@ -297,7 +291,7 @@ POST|DELETE /api/gates/confirm          确认或取消确认一条就绪门槛�
 | 产物抽屉 | 点看板卡片：验收明细、成员回复原文（CLI 驱动取解析正文、UI 驱动取页面尾部，最多 4000 字，只展示不参与验收）、上下游任务跳转、这条任务的动态时间线、「正文 / 改动 diff」两个标签（Markdown 渲染、git HEAD 统一 diff，非 git 明确说无基线）、派单当时冻结的路由算式 |
 | 顶栏 | 连接模式（SSE 实时 / 轮询兜底）+ 桌面占用横幅（成员、会话、起始时间） |
 
-页面结构以 `docs/WORKBENCH-UI-DESIGN.md`（v3）为准。两处与设计稿的差异：中栏顶部的「任务执行」进度区默认收起成一行；「新建协作」与「方案 / 团队」占满内容区、不叠在看板上。
+主面板采用双态响应式布局：未选会话时显示带状态筛选与搜索的总览墙（`全部` / `需关注` / `运行中` / `已通过`，空记录目录自动沉底）；选中会话后进入侧栏 + 看板 + 详情工作台（有待审批时自动展开完整审批区）。顶栏提供成员工牌弹层（`#card-pop`）、只读底座/插件面板（`/api/plugins`）与子页面导航（会议厅 / 编队 / 配队中心 / 工作流）。
 
 新增接口：
 
@@ -314,11 +308,9 @@ GET  /api/artifact?id=&taskId=     越界 403 / 二进制 415 / >256KB 截断带
 
 `outputPath` 口径：表单收文件名 / 相对子路径，服务端落 `sessions/<id>/artifacts/`；绝对路径必须在会话目录内否则 400（任务协议硬约束）。
 
-真机验收与失败修复记录见 `docs/S1-REPORT.md`。
-
 ### 任务动态（进度共享）
 
-让正在执行的成员知道：这个会话里之前谁做了什么、改了哪些文件、还剩什么没做。设计与风险见 `docs/工作台优化与任务动态方案-20261206.md` 第 2 节。
+让正在执行的成员知道：这个会话里之前谁做了什么、改了哪些文件、还剩什么没做。
 
 **怎么用。** 派单时可以填两个可选字段，整张单填一次，或写在单条任务里：
 
@@ -362,7 +354,7 @@ node scripts/activity.mjs note <会话号> --text "开关默认关闭，不要�
 
 ### 任务归位置与执行后自动派审查
 
-一张单里的任务可以各归各的位置，执行通过后由面板另派一张审查单。设计与取舍见 `docs/工作台优化与任务动态方案-20261206.md` 第 1 节第 6 条和第 2.3 节第四节。
+一张单里的任务可以各归各的位置，执行通过后由面板另派一张审查单。
 
 **怎么用。** 派单时选一个方案，再给每条任务选「位置」（裁决 / 执行 / 审查），不选按执行算。方案的任务模板里也能写位置。
 
@@ -425,6 +417,40 @@ webhook 地址只从 `WECOM_WEBHOOK_URL` 环境变量或配置读，不写进代
   调用方也能从返回值拿到具体原因——否则「通知发了」就是一句谎话。
   消息按 UTF-8 字节截断到 3800 字节以内（企微 markdown 上限 4096），并保证不切出半个汉字。
 
+## 接入 Ollama / DeepSeek 等 OpenAI 兼容模型
+
+内置零依赖的 `openai-compatible` 驱动（纯 Node 22 内置 `fetch`），支持 DeepSeek、Ollama、OpenRouter、vLLM、LM Studio 等任意兼容 `/v1/models` 与 `/v1/chat/completions` 的接口，**不占用真人桌面锁**。
+
+在 `config/collab.json` 的 `drivers` 数组中按需加入（**不要在配置文件里提交真实 API Key**）：
+
+```json
+[
+  {
+    "id": "ollama-local",
+    "kind": "openai-compatible",
+    "baseUrl": "http://127.0.0.1:11434",
+    "model": "qwen2.5:7b",
+    "cost": 1,
+    "capabilities": { "text": 0.85, "file-write": 0.8 }
+  },
+  {
+    "id": "deepseek",
+    "kind": "openai-compatible",
+    "baseUrl": "https://api.deepseek.com/v1",
+    "apiKeyEnv": "DEEPSEEK_API_KEY",
+    "model": "deepseek-chat",
+    "timeoutMs": 60000,
+    "cost": 1.5,
+    "capabilities": { "text": 0.95, "file-write": 0.92, "analysis": 0.95 }
+  }
+]
+```
+
+说明：
+- 本地服务（如 Ollama / LM Studio / vLLM）可省略 `apiKey` / `apiKeyEnv`，请求不会附带 `Authorization` 头。
+- 云端服务通过环境变量注入密钥（例如启动前设置 `DEEPSEEK_API_KEY`），驱动在日志与错误信息中仅输出 sha256 前 8 位指纹，绝不回显明文 Key。
+- `health()` 探活仅请求 `GET /models`（短超时，默认 `5000ms`），**零 Token 消耗**；`baseUrl` 会自动规范化，避免重复拼接 `/v1`。
+
 ## 加一个新成员
 
 只需实现四个方法，控制器不用改一行：
@@ -473,7 +499,7 @@ MockDriver 会**真的把文件写到 outputPath**。如果它只返回「done�
 桌面版把**完整的 CLI 打在安装包里**（2026-12-04 实测发现，版本 2.176.0）：
 
 ```
-C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy
+C:/Users/<user>/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy
 ```
 
 它支持 `-p/--print`、`--output-format json`、`--permission-mode`、`--add-dir`、`--model`，
@@ -499,7 +525,7 @@ C:/Users/Lenovo/AppData/Local/Programs/WorkBuddy/resources/app.asar.unpacked/cli
 一条命令看清当前状态（只读，不启动任何东西）：
 
 ```bash
-npm run wb:diagnose        # 或双击 wb-diagnose.cmd
+npm run wb:diagnose
 ```
 
 **启用分三步，全程不需要界面。**
@@ -563,16 +589,11 @@ WorkBuddy 是纯 GUI 的 Electron 应用，没有本地 HTTP API。CLI 那条缺
 
 ```bash
 # 1. 右键托盘图标退出 WorkBuddy（不是关窗口：单实例锁会让新参数静默失效），
-#    然后双击 wb-debug-restart.cmd —— 它会先确认进程真的退干净了，再带端口启动，并自检端口。
+#    然后运行 wb-restart-with-cdp.cmd —— 它会先确认进程真的退干净了，再带端口启动，并自检端口。
 #    端口通了会打印 [OK]，没通会说明是被单实例锁丢了参数。
-
-# 2. 校准选择器（应用起来后）
-node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png
 ```
 
-`probe-ui.mjs` 是通用探测器，对任何 Electron 应用都能用：它列出 targets、
-页面里的可编辑元素、带 `data-testid` 的元素、有名字的按钮，并按关键词给出建议选择器。
-把确认后的值填进 `workbuddy-selectors.json` 的 `ui.*` 与 `markers.*`，
+如需在客户端改版后更新选择器，可使用任意 CDP 调试工具检查页面真实 DOM，把确认后的值填进 `workbuddy-selectors.json` 的 `ui.*` 与 `markers.*`，
 把 `_status` 改成 `calibrated`，再把 `config/collab.json` 里 `workbuddy-ui` 的 `enabled` 改成 `true`。
 
 调试端口的安全含义：任何本机进程都能通过它控制该应用界面。用完可以改回不带参数启动。
@@ -586,7 +607,7 @@ node scripts/probe-ui.mjs --port 9223 --shot probe-workbuddy.png
 **启动**：`Launcher.exe` 不会把调试参数转给主进程，必须直接启动版本目录里的 `QwenWorkCN.exe`：
 
 ```powershell
-D:\应用\软件\QwenWorkCN\2.4.4-26120201\QwenWorkCN.exe --remote-debugging-port=9225
+<QwenWorkCN安装目录>\2.4.4-26120201\QwenWorkCN.exe --remote-debugging-port=9225
 ```
 
 日常用 `qw-restart-with-cdp.cmd`（会先清进程、再带端口启动并自检），桌面上也放了「千问办公（工作台）」快捷方式，指向同一条命令。
@@ -623,8 +644,27 @@ D:\应用\软件\QwenWorkCN\2.4.4-26120201\QwenWorkCN.exe --remote-debugging-por
 - **讨论退化是 mock**：没装 dsh-debate 的机器上讨论桥退化为内置 mock 终稿，标注 `fallback:'builtin-mock'`；`allowBuiltinMock:false` 可关闭。
 - **成本是相对指数而非真实计费**：`cost` 只用于排序，不代表实际花费。
 - **成本账本是 proxy 口径**：账本 `driverCost / wallMs / desktopMs` 三字段中 cost 为相对指数；`desktopMs` 只计 GUI 附着成员占真人桌面的时长，mock 与 CLI 子进程记 0。
-- **稳态负载可能把粗活推给贵成员**：公平性因子 `1/(1+已接单数)` 在当前权重下可压过成本因子（实测反例见 `docs/P0B-VERIFICATION.md` §3.1）；权重调整待拍板。
+- **稳态负载可能把粗活推给贵成员**：公平性因子 `1/(1+已接单数)` 在当前权重下可压过成本因子；权重可根据需要自行在配置里调整。
 - **面板无鉴权**：只监听回环地址，靠「本机可信」这一假设。要放局域网必须先加鉴权。
 - **面板主链路 SSE 实时（S1）**：`/api/stream` 推账本/阶段/会话事件 + 15s ping；5s 轮询仅作 SSE 断开兜底，页面不可见时自动停拉。
-- **负载公平性是有界衰减，不是泄漏**：`fairness = 1 - 0.1 × load/(load+3)`，罚分上界 0.1×0.25=0.025，累计接单数不会把成员压死，也压不过能力差 0.03；2026-12-04 已修，旧结论作废（见 `docs/S1-REPORT.md` §3.5 注）。
+- **负载公平性是有界衰减，不是泄漏**：`fairness = 1 - 0.1 × load/(load+3)`，罚分上界 `0.1×0.25=0.025`，累计接单数不会把成员压死，也压不过能力差 `0.03`。
 - **企业微信只做群机器人**：没有应用号回执与消息卡片按钮，批准仍需点进面板。
+
+## 安全与使用说明 (Security & Disclaimer)
+
+本项目是一款面向本地开发与多 Agent 协作的轻量级工作台，在使用前请注意以下边界：
+
+- **本地优先**：服务默认仅建议在本地回环地址（`127.0.0.1`）运行，**请勿直接暴露至公网**。如需远程访问，请自行配置反向代理与鉴权机制。
+- **凭据隔离**：项目不包含任何内置 API Key 或第三方账号信息。请通过本地配置文件或环境变量注入密钥，并确保不要将包含真实凭据的文件提交至代码仓库。
+- **执行风险**：多 Agent 协同可能涉及本地文件读写、命令行调用或外部接口请求。请在受控环境中运行，并对关键操作保留人工确认。因不当配置或越权调用导致的数据丢失或安全问题，由使用者自行承担。
+
+## 开源协议 (License)
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-a78bfa.svg)](./LICENSE)
+
+本项目采用 **[MIT + NO CLAUDE (MITNC-1.0)](./LICENSE)** 协议发布。
+
+- **允许**：个人、社区及其他组织在保留版权声明的前提下，自由使用、复制、修改、合并、发布与分发本项目代码。
+- **限制**：依据 `MITNC-1.0` 条款，明确排除 Anthropic 及 Claude 相关产品/服务对本项目的授权使用。
+
+完整条款请查阅根目录下的 [LICENSE](./LICENSE) 文件。

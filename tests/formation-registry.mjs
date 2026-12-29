@@ -4,7 +4,7 @@
  * 隔离测试：tmp 目录落盘 + 内存 MockDriver，不碰项目 config、不发真实消息。
  * 跑法：node tests/formation-registry.mjs
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockDriver } from '../src/drivers/MockDriver.mjs';
@@ -180,12 +180,17 @@ console.log('\n[4] 面板 HTTP：/api/formation/agents 与 /api/formation/roles'
 
 console.log('\n[5] 真实 collab.json：成员 ID 与能力不被改写（只读核对）');
 {
-  const rawText = readFileSync(new URL('../config/collab.json', import.meta.url), 'utf8');
-  const raw = JSON.parse(rawText);
-  const agents = buildAgentRegistry({ driverSpecs: raw.drivers, probes: [] });
-  ok('成员 ID 与 collab.json 完全一致', JSON.stringify(agents.map((a) => a.id)) === JSON.stringify(raw.drivers.map((d) => d.id)));
-  ok('未探活时一律 offline/disabled，不冒充在线', agents.every((a) => a.status === (a.enabled ? 'offline' : 'disabled')));
-  ok('能力逐字段与配置一致', agents.every((a, i) => JSON.stringify(a.capabilities) === JSON.stringify(raw.drivers[i].capabilities ?? {})));
+  const realConfigUrl = new URL('../config/collab.json', import.meta.url);
+  if (existsSync(realConfigUrl)) {
+    const rawText = readFileSync(realConfigUrl, 'utf8');
+    const raw = JSON.parse(rawText);
+    const agents = buildAgentRegistry({ driverSpecs: raw.drivers, probes: [] });
+    ok('成员 ID 与 collab.json 完全一致', JSON.stringify(agents.map((a) => a.id)) === JSON.stringify(raw.drivers.map((d) => d.id)));
+    ok('未探活时一律 offline/disabled，不冒充在线', agents.every((a) => a.status === (a.enabled ? 'offline' : 'disabled')));
+    ok('能力逐字段与配置一致', agents.every((a, i) => JSON.stringify(a.capabilities) === JSON.stringify(raw.drivers[i].capabilities ?? {})));
+  } else {
+    console.log('  - 跳过：当前仓库无 config/collab.json（脱敏发布库）');
+  }
 }
 
 for (let i = 0; i < 20; i += 1) {

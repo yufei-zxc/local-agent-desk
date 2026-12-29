@@ -271,7 +271,7 @@ export class CollabController {
       tasks,
       limits: this.schedulerLimits,
       preview: (task, ctx = {}) => {
-        const d = this.previewRoute(task, input.excludeKinds, preferOf(task), ctx.busyDriverIds ?? []);
+        const d = this.previewRoute(task, input.excludeKinds, preferOf(task), ctx.busyDriverIds ?? [], { allowMock: input.allowMock === true });
         return { driverId: d.picked?.driver?.id ?? null, pool: poolOfDriver(d.picked?.driver) ?? 'cli' };
       },
       execute: (task, ctx) => this.#executeOne(task, session, ledger, {
@@ -574,7 +574,7 @@ export class CollabController {
     // 指定成员：整张单共用一个成员编号；也可以按任务给（参数是任务，返回成员编号或 null），
     // 这样任务可以单独写「由哪个位置做」。指定只影响排序，能力、探活、并发三道硬约束照常生效。
     const prefer = typeof input.driverId === 'function' ? input.driverId(task) : input.driverId;
-    const decision = this.#route(task, input.excludeKinds, prefer);
+    const decision = this.#route(task, input.excludeKinds, prefer, { allowMock: input.allowMock === true });
     if (!decision.picked) {
       const detail = decision.rejected.map((r) => `${r.driverId}: ${r.reason}`).join('；');
       ledger({
@@ -760,7 +760,7 @@ export class CollabController {
    * 硬约束（缺能力/能力不足/探活失败/并发满）先行淘汰，分数只在合格者之间排序。
    * 打分逻辑在 router.mjs，这里只负责把运行时状态喂进去并记负载。
    */
-  #route(task, excludeKinds = [], preferDriverId = null) {
+  #route(task, excludeKinds = [], preferDriverId = null, { allowMock = false } = {}) {
     const decision = rankCandidates({
       task,
       drivers: this.drivers,
@@ -770,6 +770,7 @@ export class CollabController {
       policy: this.routePolicy,
       excludeKinds,
       preferDriverId,
+      allowMock,
       circuitOf: (id) => this.circuit.stateOf(id),
     });
     if (decision.picked) {
@@ -780,7 +781,7 @@ export class CollabController {
   }
 
   /** 只做打分不派单，供 CLI/面板预览「这次会派给谁」。 */
-  previewRoute(task, excludeKinds = [], preferDriverId = null, excludeDriverIds = []) {
+  previewRoute(task, excludeKinds = [], preferDriverId = null, excludeDriverIds = [], { allowMock = false } = {}) {
     return rankCandidates({
       task,
       drivers: this.drivers,
@@ -791,6 +792,7 @@ export class CollabController {
       excludeKinds,
       excludeDriverIds,
       preferDriverId,
+      allowMock,
       circuitOf: (id) => this.circuit.stateOf(id),
     });
   }

@@ -6,11 +6,11 @@
  */
 
 /** 规则集默认步数上限：硬保险，不是目标值。 */
-export const DEFAULT_MAX_STEPS = { roundtable: 50, direct: 50, quick: 50, werewolf: 200 };
+export const DEFAULT_MAX_STEPS = { roundtable: 50, direct: 50, quick: 50, groupchat: 2000, werewolf: 200 };
 
-/** 无调试口席位的驱动别名。只允许圆桌/直聊/快聊；狼人杀有夜间私密动作，不走本人席位。 */
-export const MANUAL_DRIVER_IDS = Object.freeze(['manual', 'self', 'human']);
-export const MANUAL_FORMAT_IDS = Object.freeze(['roundtable', 'direct', 'quick']);
+/** 无调试口 / 调用方自控席位的驱动别名（含主 AI 调用方 caller）。只允许圆桌/直聊/快聊/群聊；狼人杀不走。 */
+export const MANUAL_DRIVER_IDS = Object.freeze(['manual', 'self', 'human', 'caller']);
+export const MANUAL_FORMAT_IDS = Object.freeze(['roundtable', 'direct', 'quick', 'groupchat']);
 export const isManualDriver = (driverId) => MANUAL_DRIVER_IDS.includes(driverId);
 
 /**

@@ -80,7 +80,7 @@
   .snap-card { cursor: pointer; }
   .snap-card:hover { border-color: var(--accent); }
 
-   { cursor: grab; user-select: none; color: var(--muted); font-size: 14px; padding: 0 3px; }
+  .drag-handle { cursor: grab; user-select: none; color: var(--muted); font-size: 14px; padding: 0 3px; }
   .drag-handle:active { cursor: grabbing; }
   .slot-card.dragover { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(88,166,255,.35) inset; }
   .slot-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -104,10 +104,17 @@
   .cap-pick.on { color: var(--text); border-color: var(--accent); }
 
   </style>
+<script>try{const t=localStorage.getItem('agent-collab-theme');if(t)document.documentElement.dataset.theme=t;}catch{}</script>
+<link rel="stylesheet" href="/design-kit/tokens.css">
+<link rel="stylesheet" href="/design-kit/jade-theme.css">
+<script type="module" src="/design-kit/jade-shell.mjs"></script>
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">V2 <span>编队中心</span></div>
+  <div class="brand-wrap" style="display:flex;align-items:center;gap:10px">
+    <span class="brand-mark" aria-hidden="true" style="width:32px;height:32px;display:inline-grid;place-items:center;font-weight:700;font-size:14px">F</span>
+    <div class="brand">配队中心 <span class="muted small" style="font-weight:500;color:var(--text-muted)">V2</span></div>
+  </div>
   <nav id="nav">
     <button data-view="center" class="active">编队中心</button>
     <button data-view="members">成员仓库</button>
@@ -116,7 +123,14 @@
     <button data-view="dynamic">动态协作</button>
     <button data-view="records">编队记录</button>
   </nav>
-  <span id="health">加载中…</span>
+  <span id="health" style="margin-left:auto;font-size:12px;color:var(--text-muted)">加载中…</span>
+  <div class="jade-nav-group" role="navigation" aria-label="主导航">
+    <a href="/room.html?edit=1">会议厅</a>
+    <a href="/fleet.html">编队与任务</a>
+    <a href="/formation-center.html" aria-current="page">配队中心</a>
+    <a href="/">总览工作台</a>
+  </div>
+  <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
 </header>
 
 <main>

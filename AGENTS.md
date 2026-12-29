@@ -5,14 +5,14 @@
 ## 备份：放 `.dsh\备份\`，不在项目里留 `.bak`
 
 - 改任何文件前先备份，但**不要**再写 `同目录 .bak-MMDD-HHMM`。
-- 目标根：`C:\Users\Lenovo\.dsh\备份\`
+- 目标根：`C:\Users\<user>\.dsh\备份\`
   - 源码 / 脚本 / 单文件产物 → `06-代码\`
   - 配置（`config/collab.json`、`package.json`） → `05-配置\`
   - 文档 / 报告 → `07-其他\`
 - 命名：`YYYY-MM-DD_HHmm_原文件名`，前缀是**搬进去**的时间；整包/目录备份用 `YYYY-MM-DD_HHmm_包名.zip`。
 - 搬完**全量重建索引**，不要手改 `备份\索引.md`：
-  `node C:\Users\Lenovo\.dsh\whale-work\tmp\rebuild-backup-index.mjs`
-- 完整规则：`C:\Users\Lenovo\.dsh\whale-work\rules\备份.md`（只搬不删、唯一真源、索引全量重建）。
+  `node C:\Users\<user>\.dsh\whale-work\tmp\rebuild-backup-index.mjs`
+- 完整规则：`C:\Users\<user>\.dsh\whale-work\rules\备份.md`（只搬不删、唯一真源、索引全量重建）。
 - 例：`备份\06-代码\2026-12-06_2315_agent-collab-backups-1206.zip`，里面按原相对路径存了 123 份历史快照。
 
 ## 其它硬约束（沿用用户级规则）
@@ -22,3 +22,4 @@
 - 每次报账写五样：改了什么 / 风险 / 测试数 / 回滚命令 / 生效边界。
 - 一次只动目标范围，顺手发现的问题单列，不夹带。
 - 没有证据就说没有，「我猜」和「实测」分开标；结论在前，细节在后。
+- 代码审查与缺陷分诊一律先读取并遵守 ./REVIEW_RULES.md。

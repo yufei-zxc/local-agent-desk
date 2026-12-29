@@ -9,6 +9,7 @@
 import { roundtable } from './rulesets/roundtable.mjs';
 import { direct } from './rulesets/direct.mjs';
 import { quick } from './rulesets/quick.mjs';
+import { groupchat } from './rulesets/groupchat.mjs';
 import { werewolf } from './rulesets/werewolf.mjs';
 import { defaultRegistry } from '../core/pluginRegistry.mjs';
 
@@ -64,6 +65,21 @@ export const ROOM_FORMATS = [
     ],
   },
   {
+    id: groupchat.id,
+    name: groupchat.name,
+    tagline: '自由群聊，发起 AI 先提问，可随时邀人一直聊',
+    desc: '1–8 人自由群聊：不限话题、不限字数、聊完一轮自然接着聊。由 1 号位发起 AI 先抛问题，并可随时动态邀请其他在线 AI 加入群聊，直到主动结束或达到设定轮数。',
+    minPlayers: groupchat.minPlayers,
+    maxPlayers: groupchat.maxPlayers,
+    manualSeat: true,
+    chair: false,
+    requiresTitle: false,
+    panelCreate: true,
+    fields: [
+      { key: 'rounds', label: '轮数上限（0=不限一直聊）', type: 'int', min: 0, max: 30, step: 1, default: 0, hint: '填 0 可一直聊到手动结束；无主控席位纯 AI 自动聊时默认按 6 轮或按此处设定执行' },
+    ],
+  },
+  {
     id: werewolf.id,
     name: werewolf.name,
     tagline: '6 人局，夜间私密动作',
@@ -80,7 +96,7 @@ export const ROOM_FORMATS = [
   },
 ];
 
-const BUILTIN_RULESET_MAP = { roundtable, direct, quick, werewolf };
+const BUILTIN_RULESET_MAP = { roundtable, direct, quick, groupchat, werewolf };
 
 /** 将内置会议规则集注册到 Core PluginRegistry（RulesetPlugin 插槽）。 */
 export function registerBuiltinRulesets(registry = defaultRegistry) {

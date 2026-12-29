@@ -345,7 +345,7 @@ try {
   }
 
   $url = "http://127.0.0.1:$port"
-  $openUrl = "$url/?boot=$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
+  $openUrl = "$url/room.html?edit=1&boot=$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
 
   if ($WriteUrl) {
     if (-not (Write-TargetUrl $openUrl)) { exit 1 }

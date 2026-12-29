@@ -16,13 +16,28 @@ import { fileURLToPath } from 'node:url';
 
 const SERVER_INFO = { name: 'agent-collab-workspace', version: '0.2.0' };
 const DEFAULT_PROTOCOL = '2025-03-26';
-const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const IS_SINGLE = Boolean(globalThis.__COLLAB_ASSETS__);
+const PROJECT_ROOT = IS_SINGLE ? HERE : resolve(HERE, '..', '..');
 
-// 工作台面板地址：优先环境变量，其次 sessions/.panel-port.json，最后默认 7788（阶段 3 起 MCP 工具都转发给面板执行）
+export const CORE_TOOL_NAMES = Object.freeze([
+  'list_agents',
+  'ask_agents',
+  'get_task_status',
+  'start_room',
+  'get_room_status',
+]);
+
+let configuredPanelUrl = null;
+
+// 工作台面板地址：显式参数 > 环境变量 > sessions/.panel-port.json > 默认 7788
 function panelBase() {
-  if (process.env.AGENT_COLLAB_PANEL_URL) return String(process.env.AGENT_COLLAB_PANEL_URL).replace(/\/+$/, '');
+  if (configuredPanelUrl) return configuredPanelUrl;
+  const envUrl = String(process.env.AGENT_COLLAB_PANEL_URL ?? '').trim();
+  if (envUrl) return envUrl.replace(/\/+$/, '');
   try {
-    const sessionsRoot = process.env.AGENT_COLLAB_SESSIONS || join(PROJECT_ROOT, 'sessions');
+    const envSessions = String(process.env.AGENT_COLLAB_SESSIONS ?? '').trim();
+    const sessionsRoot = envSessions || join(PROJECT_ROOT, 'sessions');
     const f = join(sessionsRoot, '.panel-port.json');
     if (existsSync(f)) {
       const raw = JSON.parse(readFileSync(f, 'utf8'));
@@ -45,7 +60,17 @@ async function panelRequest(method, path, body, timeoutMs = 15000) {
       signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
     });
   } catch (e) {
-    return { ok: false, status: 0, data: { error: 'PANEL_UNREACHABLE', message: `工作台面板不可达（${panelBase()}）：${e?.message || e}。请确认面板已启动。` } };
+    const base = panelBase();
+    let portHint = '7799';
+    try { portHint = new URL(base).port || '7799'; } catch { /* ignore */ }
+    return {
+      ok: false,
+      status: 0,
+      data: {
+        error: 'PANEL_UNREACHABLE',
+        message: `工作台面板（端口 ${portHint}）未启动或不可达：${e?.message || e}。请先运行 scripts/start-workbench-7799.ps1 或执行 node agent-collab.single.mjs panel --port ${portHint} 后重试。`,
+      },
+    };
   }
   let data = null;
   try { data = await res.json(); } catch { /* 非 JSON */ }
@@ -54,9 +79,10 @@ async function panelRequest(method, path, body, timeoutMs = 15000) {
 
 // 调用审计日志：每次工具调用落一行 JSON，用于机械核对「客户端拿到的结果」与「服务端发出的结果」一致（P0-1）。
 // 测试可通过 AGENT_COLLAB_MCP_AUDIT_LOG 指向临时文件，避免污染生产审计日志；未设置时保持原默认路径。
-const AUDIT_LOG = process.env.AGENT_COLLAB_MCP_AUDIT_LOG
-  ? resolve(process.env.AGENT_COLLAB_MCP_AUDIT_LOG)
-  : resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'logs', 'mcp-calls.jsonl');
+const envAuditLog = String(process.env.AGENT_COLLAB_MCP_AUDIT_LOG ?? '').trim();
+const AUDIT_LOG = envAuditLog
+  ? resolve(envAuditLog)
+  : join(PROJECT_ROOT, 'logs', 'mcp-calls.jsonl');
 
 function audit(entry) {
   try {
@@ -81,6 +107,127 @@ function replyError(id, code, message) {
 
 const TOOL_DEFS = [
   {
+    name: 'list_agents',
+    description:
+      '查看在线成员的 cost、pool、resourceKey、lockState、isMock 与能力。何时该用：自主决定把任务派给便宜/免费或空闲成员、或开会前确认可用成员（无需等用户点名；真实任务请勿选择 isMock: true 成员）。何时不用：单步问答、计算、已知概念。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: '可选：任务会话 id；提供时额外返回该会话的编队快照' },
+      },
+      required: [],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'ask_agents',
+    description:
+      '向一个或多个成员并发派发独立子任务（自动生成 outputPath，遵守物理锁，depth=1 防递归）。何时该用（无需等用户点名）：独立子任务并行提速、省成本交给低 cost/免费真实成员（勿选 isMock: true 成员）、或做独立交叉核对。何时不用：一步能答的简单问题/计算/已知概念。传 waitMs 自动等待带回结果；不传立即返回 taskId。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tasks: {
+          type: 'array',
+          description: '必填：并发派发的子任务列表',
+          items: {
+            type: 'object',
+            properties: {
+              agentId: { type: 'string', description: '必填：目标中立 Agent 标识（来自 list_agents）' },
+              prompt: { type: 'string', description: '必填：子任务说明' },
+              title: { type: 'string', description: '可选：子任务标题' },
+              context: { type: 'string', description: '可选：任务背景与约束' },
+              timeoutMs: { type: 'number', description: '可选：单子任务超时毫秒数' },
+              outputPath: { type: 'string', description: '可选：产物路径，不传则自动生成' },
+            },
+            required: ['agentId', 'prompt'],
+          },
+        },
+        waitMs: { type: 'number', description: '可选：最多等待毫秒数（上限 120000）；传 >0 时完成后自动带回全部子任务结果，不传则立即异步返回 taskId' },
+        sessionId: { type: 'string', description: '可选：所属会话 id（用于产物归档目录）' },
+        requesterId: { type: 'string', description: '可选：调用方标识，默认 caller' },
+        depth: { type: 'number', description: '可选：当前求助深度，初次调用为 0；depth >= 1 将直接拒绝' },
+        parentTaskId: { type: 'string', description: '可选：来源父任务/子任务 id（用于识别嵌套求助深度）' },
+        idempotencyKey: { type: 'string', description: '可选：批次幂等键' },
+      },
+      required: ['tasks'],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'get_task_status',
+    description:
+      '查询 ask_agents 批次 taskId 的子任务状态（pending/running/succeeded/failed/timeout/unknown）、lockState、outputPath 与输出，支持 waitMs 等待完成。何时该用：异步派单后取回结果。何时不用：尚无 taskId 时。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: '必填：ask_agents 返回的批次 taskId' },
+        waitMs: { type: 'number', description: '可选：最多等待毫秒数（上限 120000），若未完成则等至完成或超时' },
+        offset: { type: 'number', description: '可选：输出分页起始偏移，默认 0' },
+        limit: { type: 'number', description: '可选：每个子任务输出最大字符数，默认 4000' },
+      },
+      required: ['taskId'],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'start_room',
+    description:
+      '发起多 Agent 会议室（direct / roundtable / quick / groupchat）或在已有群聊中继续发话/结束。群聊（format="groupchat"）支持 2–8 人自由对话、不限字数不限轮数：把主控 AI 自己加入 members（agentId="caller"）即可先抛问题开场，后续再次调用 start_room 传 roomId + message（配 waitMs）即可持续一问一答，传 action="end" 结束群聊；也可全选 AI 成员由 1 号位先提问自动多轮互聊。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roomId: { type: 'string', description: '可选：已有群聊 roomId；传了则表示往该群聊发下一句（message）或结束（action="end"），不新建房间' },
+        message: { type: 'string', description: '可选：与 roomId 搭配，向进行中的群聊发送下一条发言/提问（不限长度）' },
+        action: { type: 'string', description: '可选：与 roomId 搭配，speak（默认发下一句）、invite（拉其他在线 AI 进群，配 members）或 end（结束群聊）' },
+        topic: { type: 'string', description: '新建房间时的议题或群聊开场问题（groupchat 可留空，或直接写第一个问题自动发出）' },
+        openingMessage: { type: 'string', description: '可选：groupchat 建房时由 1 号位发起者直接发出的开场问题' },
+        format: { type: 'string', description: '可选：会议形式 direct（默认）/ roundtable / quick / groupchat（自由群聊）' },
+        members: {
+          type: 'array',
+          description: '新建房间必填：参与成员列表（groupchat 2–8 人，其他 2–6 人），每项可为 { agentId, name?, title?, chair? } 或 agentId 字符串；agentId="caller" 表示由发起调用的 AI 自己占位发问',
+          items: {
+            oneOf: [
+              { type: 'string' },
+              {
+                type: 'object',
+                properties: {
+                  agentId: { type: 'string', description: '执行者成员 id（兼容 driverId；caller/manual 表示发起方自控席位）' },
+                  driverId: { type: 'string', description: '同 agentId' },
+                  name: { type: 'string', description: '可选：展示名，默认同 agentId' },
+                  title: { type: 'string', description: '可选：圆桌职位名' },
+                  chair: { type: 'boolean', description: '可选：是否为圆桌主席' },
+                  conversationId: { type: 'string', description: '可选：绑定会话 id' },
+                },
+              },
+            ],
+          },
+        },
+        passes: { type: 'number', description: '可选：direct/quick 每人发言遍数（1–3，默认 1）' },
+        rounds: { type: 'number', description: '可选：roundtable 讨论轮数（1–5）；groupchat 轮数上限（0–30，0=不限一直聊，含 caller 时默认 0，全 AI 时默认 6）' },
+        reviewRounds: { type: 'number', description: '可选：roundtable 总结轮数（1–3，默认 1）' },
+        summarizer: { type: 'string', description: '可选：roundtable 收尾人名字或座位号' },
+        waitMs: { type: 'number', description: '可选：最多等待毫秒数（上限 120000），groupchat 会等到本轮其他 AI 回复完轮回你时直接返回新发言' },
+        seed: { type: 'number', description: '可选：随机种子' },
+      },
+      required: [],
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'get_room_status',
+    description:
+      '按 roomId 查询会议室状态、简明结论（conclusion）、发言记录及脱敏后的 timeouts/failures，支持 waitMs 等到散会。何时该用：start_room 后获取讨论结论。何时不用：尚无 roomId 时。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roomId: { type: 'string', description: '必填：start_room 返回的 roomId' },
+        waitMs: { type: 'number', description: '可选：最多等待毫秒数（上限 120000），若未结束则等至结束或超时' },
+      },
+      required: ['roomId'],
+      additionalProperties: true,
+    },
+  },
+  {
     name: 'hello_workspace',
     description:
       '测试工具：返回工作台名称、当前时间、测试成功标识和一个每次调用都不同的随机测试码。不执行任何文件或系统修改。',
@@ -92,19 +239,6 @@ const TOOL_DEFS = [
           type: 'number',
           description: '可选：人为延迟毫秒数（用于探测客户端工具超时上限），上限 120000',
         },
-      },
-      required: [],
-      additionalProperties: true,
-    },
-  },
-  {
-    name: 'list_agents',
-    description:
-      '查询当前可用的协作成员、职位，以及（可选）某会话已固化的编队快照（队长/各职位槽成员）。状态为实时探活结果，离线/禁用会如实列出。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        sessionId: { type: 'string', description: '可选：任务会话 id；提供时额外返回该会话的编队快照' },
       },
       required: [],
       additionalProperties: true,
@@ -124,7 +258,7 @@ const TOOL_DEFS = [
         title: { type: 'string', description: '任务标题（简短）' },
         prompt: { type: 'string', description: '必填：完整任务说明' },
         context: { type: 'string', description: '任务背景、约束、已有进展（成员会收到完整背景）' },
-        requesterId: { type: 'string', description: '求助方标识，默认 doubao-captain' },
+        requesterId: { type: 'string', description: '求助方标识，默认 caller' },
         timeoutMs: { type: 'number', description: '执行超时毫秒数，默认 300000' },
         waitMs: { type: 'number', description: '可选：同步等待毫秒数；不传则立即返回 taskId' },
         parentTaskId: { type: 'string', description: '可选：父任务 id（受限二级求助：受最大层级/次数/环路限制）' },
@@ -274,7 +408,12 @@ function textResult(obj, isError = false) {
   };
 }
 
-async function callTool(name, args = {}) {
+const SKIPPED_SPEECH_PLACEHOLDERS = new Set([
+  '（本席未响应，已跳过）',
+  '（超时未响应，本席跳过）',
+]);
+
+async function callTool(name, args = {}, { mode = 'full' } = {}) {
   if (name === 'hello_workspace') {
     const testId = randomUUID().slice(0, 8);
     const delay = Math.min(Math.max(Number(args.delay_ms) || 0, 0), 120_000);
@@ -294,7 +433,10 @@ async function callTool(name, args = {}) {
 
   audit({ event: 'call', tool: name, args });
   if (name === 'list_agents') {
-    const qs = args.sessionId ? `?sessionId=${encodeURIComponent(String(args.sessionId))}` : '';
+    const params = new URLSearchParams();
+    if (args.sessionId) params.set('sessionId', String(args.sessionId));
+    if (mode === 'minimal' && !args.includeMeta) params.set('compact', '1');
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const r = await panelRequest('GET', `/api/formation/engine/roster${qs}`);
     audit({ event: 'result', tool: name, status: r.status, ok: r.ok });
     return textResult(r.data, !r.ok);
@@ -320,7 +462,7 @@ async function callTool(name, args = {}) {
       title: args.title ? String(args.title) : undefined,
       prompt: String(args.prompt),
       context: args.context != null ? String(args.context) : undefined,
-      requesterId: args.requesterId ? String(args.requesterId) : 'doubao-captain',
+      requesterId: args.requesterId ? String(args.requesterId) : 'caller',
       timeoutMs: args.timeoutMs,
       waitMs: args.waitMs,
       parentTaskId: args.parentTaskId ? String(args.parentTaskId) : undefined,
@@ -344,9 +486,263 @@ async function callTool(name, args = {}) {
   if (name === 'cancel_task') {
     const id = args.taskId || args.id;
     if (!id) return textResult({ ok: false, error: 'taskId 必填' }, true);
-    const r = await panelRequest('POST', '/api/formation/engine/cancel', { id: String(id), by: args.by ? String(args.by) : 'doubao-captain' });
+    const r = await panelRequest('POST', '/api/formation/engine/cancel', { id: String(id), by: args.by ? String(args.by) : 'caller' });
     audit({ event: 'result', tool: name, status: r.status, ok: r.ok, taskId: String(id) });
     return textResult(r.data, !r.ok);
+  }
+  if (name === 'ask_agents') {
+    const depth = args.depth === undefined || args.depth === null ? 0 : Number(args.depth);
+    if (!Number.isFinite(depth) || depth < 0) {
+      return textResult({ ok: false, code: 'BAD_DEPTH', error: 'depth 必须是非负整数' }, true);
+    }
+    if (Math.floor(depth) >= 1) {
+      const rejected = {
+        ok: false,
+        code: 'HELP_DEPTH_EXCEEDED',
+        depth: Math.floor(depth),
+        error: `求助深度超限（depth=${Math.floor(depth)}）：仅允许 depth=0 发起并发求助（子任务携带 depth=1），禁止递归调用 ask_agents`,
+      };
+      audit({ event: 'result', tool: name, status: 409, ok: false, code: rejected.code, depth: rejected.depth });
+      return textResult(rejected, true);
+    }
+    if (!Array.isArray(args.tasks) || args.tasks.length === 0) {
+      return textResult({ ok: false, code: 'MISSING_TASKS', error: 'tasks 必须是非空数组' }, true);
+    }
+    const waitMs = Math.max(0, Math.min(Number(args.waitMs) || 0, 120000));
+    const body = {
+      tasks: args.tasks,
+      sessionId: args.sessionId ? String(args.sessionId) : undefined,
+      requesterId: args.requesterId ? String(args.requesterId) : 'caller',
+      depth: Math.floor(depth),
+      parentTaskId: args.parentTaskId ? String(args.parentTaskId) : undefined,
+      idempotencyKey: args.idempotencyKey ? String(args.idempotencyKey) : undefined,
+      ...(waitMs > 0 ? { waitMs } : {}),
+    };
+    const r = await panelRequest('POST', '/api/formation/engine/ask-batch', body, waitMs > 0 ? waitMs + 15000 : 15000);
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, taskId: r.data?.taskId ?? null, count: Array.isArray(args.tasks) ? args.tasks.length : 0 });
+    return textResult(r.data, !r.ok);
+  }
+  if (name === 'get_task_status') {
+    const id = args.taskId || args.id;
+    if (!id) return textResult({ ok: false, code: 'MISSING_TASK_ID', error: 'taskId 必填' }, true);
+    const waitMs = Math.max(0, Math.min(Number(args.waitMs) || 0, 120000));
+    const params = new URLSearchParams({ id: String(id) });
+    if (args.offset !== undefined) params.set('offset', String(args.offset));
+    if (args.limit !== undefined) params.set('limit', String(args.limit));
+    if (waitMs > 0) params.set('waitMs', String(waitMs));
+    // minimal 5 件套默认仅返回脱敏相对产物标识；仅 --full 本地兼容模式显式请求本机路径
+    if (mode === 'full') params.set('localPath', '1');
+    const r = await panelRequest('GET', `/api/formation/engine/batch-status?${params.toString()}`, undefined, waitMs > 0 ? waitMs + 15000 : 15000);
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, taskId: String(id) });
+    return textResult(r.data, !r.ok);
+  }
+  if (name === 'start_room') {
+    const existingRoomId = String(args.roomId ?? '').trim();
+    if (existingRoomId) {
+      const act = String(args.action ?? 'speak').trim().toLowerCase();
+      const message = String(args.message ?? args.content ?? args.topic ?? '').trim();
+      const isEnd = act === 'end' || message === '/end' || message === '/结束';
+      if (isEnd) {
+        const er = await panelRequest('POST', '/api/room/end', { roomId: existingRoomId, reason: 'endedByCaller' }, 15000);
+        audit({ event: 'result', tool: name, status: er.status, ok: er.ok, roomId: existingRoomId, action: 'end' });
+        return textResult(er.data, !er.ok);
+      }
+      let inviteResult = null;
+      if (act === 'invite') {
+        const inviteMembers = Array.isArray(args.members) ? args.members : (args.member ? [args.member] : []);
+        if (!inviteMembers.length) {
+          return textResult({ ok: false, code: 'MISSING_MEMBERS', error: 'invite 必须提供 members（至少 1 位要邀请的 AI，例如 [{"agentId":"opencode-chat","name":"轻聊搭子"}]）' }, true);
+        }
+        const ir = await panelRequest('POST', '/api/room/invite', { roomId: existingRoomId, members: inviteMembers }, 20000);
+        audit({ event: 'result', tool: name, status: ir.status, ok: ir.ok, roomId: existingRoomId, action: 'invite', count: inviteMembers.length });
+        if (!ir.ok) return textResult(ir.data, true);
+        inviteResult = ir.data;
+        if (!message) return textResult(inviteResult, false);
+      }
+      if (!message) {
+        return textResult({ ok: false, code: 'MISSING_MESSAGE', error: '续聊时必须传 message（要发送的内容），或传 action="invite" 邀人、action="end" 结束群聊' }, true);
+      }
+      const before = await panelRequest('GET', `/api/room?id=${encodeURIComponent(existingRoomId)}`, undefined, 15000);
+      if (!before.ok) return textResult(before.data, true);
+      const prevEvents = Array.isArray(before.data?.events) ? before.data.events : [];
+      const afterSeq = prevEvents.length ? (prevEvents[prevEvents.length - 1]?.seq ?? 0) : 0;
+      const sr = await panelRequest('POST', '/api/room/speak', {
+        roomId: existingRoomId,
+        content: message,
+        autoPending: true,
+      }, 15000);
+      if (!sr.ok) {
+        audit({ event: 'result', tool: name, status: sr.status, ok: false, roomId: existingRoomId, action: 'speak' });
+        return textResult(sr.data, true);
+      }
+      const waitMs = args.waitMs === undefined ? 60000 : Math.max(0, Math.min(Number(args.waitMs) || 0, 120000));
+      if (waitMs <= 0) {
+        audit({ event: 'result', tool: name, status: 200, ok: true, roomId: existingRoomId, action: 'speak' });
+        return textResult({ ok: true, roomId: existingRoomId, submitted: true, status: 'running' }, false);
+      }
+      const qs = new URLSearchParams({ id: existingRoomId, waitMs: String(waitMs), waitTurn: '1', afterSeq: String(afterSeq + 1) });
+      const polled = await panelRequest('GET', `/api/room?${qs.toString()}`, undefined, waitMs + 15000);
+      if (!polled.ok) return textResult(polled.data, true);
+      const detail = polled.data ?? {};
+      const events = Array.isArray(detail.events) ? detail.events : [];
+      const participants = Array.isArray(detail.room?.participants) ? detail.room.participants : [];
+      const nameOf = new Map(participants.map((p) => [p.id, p.name]));
+      const ended = events.some((e) => e.type === 'game.ended');
+      const newSpeeches = events
+        .filter((e) => e.type === 'speech' && (e.seq ?? 0) > afterSeq)
+        .map((e) => ({
+          seq: e.seq,
+          round: e.round ?? 0,
+          actorId: e.actorId ?? null,
+          actorName: e.actorId ? (nameOf.get(e.actorId) ?? e.actorId) : null,
+          content: e.payload?.content ?? '',
+        }));
+      audit({ event: 'result', tool: name, status: 200, ok: true, roomId: existingRoomId, action: 'speak', newSpeeches: newSpeeches.length });
+      return textResult({
+        ok: true,
+        roomId: existingRoomId,
+        ...(inviteResult ? { invited: inviteResult.added } : {}),
+        status: ended ? 'ended' : (detail.run?.live ? 'running' : 'stopped'),
+        done: ended,
+        waitingForCaller: Boolean(detail.manualPending),
+        round: events.length ? (events[events.length - 1]?.round ?? 0) : 0,
+        newSpeeches,
+      }, false);
+    }
+
+    const format = String(args.format ?? 'direct').trim() || 'direct';
+    const topic = String(args.topic ?? '').trim() || (format === 'groupchat' ? '自由群聊' : '');
+    if (!topic) return textResult({ ok: false, code: 'MISSING_TOPIC', error: 'topic 必填' }, true);
+    const minMembers = format === 'groupchat' ? 1 : 2;
+    if (!Array.isArray(args.members) || args.members.length < minMembers) {
+      return textResult({ ok: false, code: 'BAD_MEMBERS', error: `members 必须是至少包含 ${minMembers} 位成员的数组` }, true);
+    }
+    const members = args.members.map((m, idx) => {
+      if (typeof m === 'string') {
+        const id = m.trim();
+        return {
+          name: id || `成员${idx + 1}`,
+          driverId: id,
+          title: format === 'roundtable' ? `成员${idx + 1}` : '',
+        };
+      }
+      const driverId = String(m?.agentId ?? m?.driverId ?? '').trim();
+      const name = String(m?.name ?? driverId).trim() || `成员${idx + 1}`;
+      const title = m?.title != null && String(m.title).trim()
+        ? String(m.title).trim()
+        : (format === 'roundtable' ? (m?.chair ? '主席' : `成员${idx + 1}`) : '');
+      return {
+        name,
+        driverId,
+        title,
+        ...(m?.chair ? { chair: true } : {}),
+        ...(m?.conversationId ? { conversationId: String(m.conversationId) } : {}),
+      };
+    });
+    const body = {
+      topic,
+      format,
+      members,
+      ...(args.openingMessage !== undefined ? { openingMessage: String(args.openingMessage) } : {}),
+      ...(args.passes !== undefined ? { passes: Number(args.passes) } : {}),
+      ...(args.rounds !== undefined ? { rounds: Number(args.rounds) } : {}),
+      ...(args.reviewRounds !== undefined ? { reviewRounds: Number(args.reviewRounds) } : {}),
+      ...(args.summarizer !== undefined ? { summarizer: args.summarizer } : {}),
+      ...(args.seed !== undefined ? { seed: Number(args.seed) } : {}),
+    };
+    const r = await panelRequest('POST', '/api/rooms', body, 20000);
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, roomId: r.data?.roomId ?? null, format });
+    if (!r.ok) return textResult(r.data, true);
+    const waitMs = Math.max(0, Math.min(Number(args.waitMs) || 0, 120000));
+    if (waitMs > 0 && r.data?.roomId) {
+      const qs = new URLSearchParams({ id: r.data.roomId, waitMs: String(waitMs), ...(format === 'groupchat' ? { waitTurn: '1', afterSeq: '4' } : {}) });
+      const polled = await panelRequest('GET', `/api/room?${qs.toString()}`, undefined, waitMs + 15000);
+      if (polled.ok) {
+        const detail = polled.data ?? {};
+        const events = Array.isArray(detail.events) ? detail.events : [];
+        const participants = Array.isArray(detail.room?.participants) ? detail.room.participants : [];
+        const nameOf = new Map(participants.map((p) => [p.id, p.name]));
+        const ended = events.some((e) => e.type === 'game.ended');
+        const speeches = events
+          .filter((e) => e.type === 'speech')
+          .map((e) => ({
+            seq: e.seq,
+            round: e.round ?? 0,
+            actorId: e.actorId ?? null,
+            actorName: e.actorId ? (nameOf.get(e.actorId) ?? e.actorId) : null,
+            content: e.payload?.content ?? '',
+          }));
+        return textResult({
+          ok: true,
+          ...r.data,
+          status: ended ? 'ended' : (detail.run?.live ? 'running' : 'stopped'),
+          done: ended,
+          waitingForCaller: Boolean(detail.manualPending),
+          speeches,
+        }, false);
+      }
+    }
+    return textResult({ ok: true, status: 'running', ...r.data }, false);
+  }
+  if (name === 'get_room_status') {
+    const roomId = String(args.roomId ?? args.id ?? '').trim();
+    if (!roomId) return textResult({ ok: false, code: 'MISSING_ROOM_ID', error: 'roomId 必填' }, true);
+    const waitMs = Math.max(0, Math.min(Number(args.waitMs) || 0, 120000));
+    const qs = new URLSearchParams({ id: roomId });
+    if (waitMs > 0) qs.set('waitMs', String(waitMs));
+    if (args.waitTurn === true || args.waitTurn === 1 || args.waitTurn === '1') qs.set('waitTurn', '1');
+    if (args.afterSeq !== undefined && Number(args.afterSeq) > 0) qs.set('afterSeq', String(Number(args.afterSeq)));
+    const r = await panelRequest('GET', `/api/room?${qs.toString()}`, undefined, waitMs > 0 ? waitMs + 15000 : 15000);
+    audit({ event: 'result', tool: name, status: r.status, ok: r.ok, roomId });
+    if (!r.ok) return textResult(r.data, true);
+    const detail = r.data ?? {};
+    const events = Array.isArray(detail.events) ? detail.events : [];
+    const participants = Array.isArray(detail.room?.participants) ? detail.room.participants : [];
+    const nameOf = new Map(participants.map((p) => [p.id, p.name]));
+    const endedEvent = [...events].reverse().find((e) => e.type === 'game.ended') ?? null;
+    const latest = events.length ? events[events.length - 1] : null;
+    const speeches = events
+      .filter((e) => {
+        if (e.type !== 'speech') return false;
+        if (e.payload?.failed === true || e.payload?.timeout === true) return false;
+        const c = String(e.payload?.content ?? '').trim();
+        if (!c || SKIPPED_SPEECH_PLACEHOLDERS.has(c)) return false;
+        return true;
+      })
+      .map((e) => ({
+        seq: e.seq,
+        round: e.round ?? 0,
+        phase: e.phase ?? null,
+        actorId: e.actorId ?? null,
+        actorName: e.actorId ? (nameOf.get(e.actorId) ?? e.actorId) : null,
+        content: e.payload?.content ?? '',
+        at: e.at ?? null,
+      }));
+    const done = Boolean(endedEvent);
+    const conclusionObj = detail.conclusion && typeof detail.conclusion === 'object' ? detail.conclusion : null;
+    const timeouts = Array.isArray(detail.timeouts) ? detail.timeouts : (Array.isArray(detail.run?.timeouts) ? detail.run.timeouts : []);
+    const failures = Array.isArray(detail.failures) ? detail.failures : (Array.isArray(detail.run?.failures) ? detail.run.failures : []);
+    return textResult({
+      ok: true,
+      roomId: detail.room?.id ?? roomId,
+      topic: detail.room?.topic ?? null,
+      format: detail.room?.format ?? null,
+      status: done ? 'ended' : (detail.run?.live ? 'running' : 'stopped'),
+      done,
+      waitingForCaller: Boolean(detail.manualPending),
+      endedReason: endedEvent?.payload?.reason ?? null,
+      conclusion: conclusionObj?.text ?? '',
+      conclusionMeta: conclusionObj,
+      timeouts,
+      failures,
+      round: latest?.round ?? 0,
+      latestSeq: latest?.seq ?? 0,
+      speechCount: speeches.length,
+      speeches,
+      participants,
+      run: detail.run ?? { live: false },
+      events,
+    }, false);
   }
 
   if (name === 'request_help') {
@@ -408,7 +804,7 @@ async function callTool(name, args = {}) {
     if (typeof args.accepted !== 'boolean') return textResult({ ok: false, error: 'accepted 必须是 true 或 false' }, true);
     const r = await panelRequest('POST', '/api/formation/dynamic/verify-subtask', {
       subtaskId: String(args.subtaskId), accepted: args.accepted,
-      by: args.by ? String(args.by) : 'doubao-captain', reason: args.reason ? String(args.reason) : undefined, evidence: args.evidence ?? undefined,
+      by: args.by ? String(args.by) : 'caller', reason: args.reason ? String(args.reason) : undefined, evidence: args.evidence ?? undefined,
     });
     audit({ event: 'result', tool: name, status: r.status, ok: r.ok, subtaskId: String(args.subtaskId) });
     return textResult(r.data, !r.ok);
@@ -416,7 +812,7 @@ async function callTool(name, args = {}) {
   if (name === 'cancel_dynamic_collab') {
     if (!args.requestId) return textResult({ ok: false, error: 'requestId 必填' }, true);
     const r = await panelRequest('POST', '/api/formation/dynamic/cancel', {
-      requestId: String(args.requestId), by: args.by ? String(args.by) : 'doubao-captain', reason: args.reason ? String(args.reason) : undefined,
+      requestId: String(args.requestId), by: args.by ? String(args.by) : 'caller', reason: args.reason ? String(args.reason) : undefined,
       inFlight: args.inFlight ? String(args.inFlight) : undefined,
     });
     audit({ event: 'result', tool: name, status: r.status, ok: r.ok, requestId: String(args.requestId) });
@@ -424,10 +820,10 @@ async function callTool(name, args = {}) {
   }
 
   audit({ event: 'unknown_tool', tool: String(name) });
-  return textResult(`未知工具：${name}（可用：hello_workspace / list_agents / ask_agent / get_result / cancel_task / request_help / dynamic_status / respond_invitation / dispatch_dynamic_subtask / verify_dynamic_subtask / cancel_dynamic_collab）`, true);
+  return textResult(`未知工具：${name}（可用：hello_workspace / list_agents / ask_agent / get_result / cancel_task / ask_agents / get_task_status / start_room / get_room_status / request_help / dynamic_status / respond_invitation / dispatch_dynamic_subtask / verify_dynamic_subtask / cancel_dynamic_collab）`, true);
 }
 
-async function handle(msg) {
+async function handle(msg, activeTools, mode = 'full') {
   const { id, method, params } = msg;
   const isNotification = id === undefined || id === null;
 
@@ -448,7 +844,7 @@ async function handle(msg) {
       reply(id, {});
       return;
     case 'tools/list':
-      reply(id, { tools: TOOL_DEFS });
+      reply(id, { tools: activeTools });
       return;
     case 'tools/call': {
       const { name, arguments: args } = params || {};
@@ -456,7 +852,7 @@ async function handle(msg) {
         reply(id, textResult('缺少工具名 name', true));
         return;
       }
-      const res = await callTool(name, args || {});
+      const res = await callTool(name, args || {}, { mode });
       reply(id, res);
       return;
     }
@@ -472,40 +868,68 @@ async function handle(msg) {
   }
 }
 
-let buf = '';
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', (line) => {
-  const t = line.trim();
-  if (!t) return;
-  // 容忍 Content-Length 头
-  if (/^content-length:/i.test(t)) {
-    buf = '';
-    return;
-  }
-  if (/^content-type:/i.test(t)) return;
-  let text = t;
-  if (!text.startsWith('{')) {
-    buf += t;
-    text = buf;
-  }
-  let msg;
-  try {
-    msg = JSON.parse(text);
-  } catch {
-    return; // 可能是分片的头，等下一行
-  }
-  buf = '';
-  if (Array.isArray(msg)) {
-    for (const m of msg) {
-      if (m && m.jsonrpc && m.method) Promise.resolve(handle(m)).catch((e) => {
-        if (m.id !== undefined) replyError(m.id, -32603, String(e?.message || e));
-      });
+export function startMcpServer({ panelUrl = null, mode = 'full', onClose = null } = {}) {
+  configuredPanelUrl = panelUrl ? String(panelUrl).replace(/\/+$/, '') : null;
+  const coreSet = new Set(CORE_TOOL_NAMES);
+  const activeTools = mode === 'minimal'
+    ? TOOL_DEFS.filter((t) => coreSet.has(t.name))
+    : TOOL_DEFS;
+  let closing = false;
+  let buf = '';
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const finishClose = async () => {
+    if (closing) return;
+    closing = true;
+    try { rl.close(); } catch { /* ignore */ }
+    if (typeof onClose === 'function') {
+      try { await onClose(); } catch { /* ignore */ }
     }
-    return;
-  }
-  if (!msg || msg.jsonrpc !== '2.0' || !msg.method) return;
-  Promise.resolve(handle(msg)).catch((e) => {
-    if (msg.id !== undefined && msg.id !== null) replyError(msg.id, -32603, String(e?.message || e));
+  };
+  rl.on('line', (line) => {
+    const t = line.trim();
+    if (!t) return;
+    // 容忍 Content-Length 头
+    if (/^content-length:/i.test(t)) {
+      buf = '';
+      return;
+    }
+    if (/^content-type:/i.test(t)) return;
+    let text = t;
+    if (!text.startsWith('{')) {
+      buf += t;
+      text = buf;
+    }
+    let msg;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return; // 可能是分片的头，等下一行
+    }
+    buf = '';
+    if (Array.isArray(msg)) {
+      for (const m of msg) {
+        if (m && m.jsonrpc && m.method) Promise.resolve(handle(m, activeTools, mode)).catch((e) => {
+          if (m.id !== undefined) replyError(m.id, -32603, String(e?.message || e));
+        });
+      }
+      return;
+    }
+    if (!msg || msg.jsonrpc !== '2.0' || !msg.method) return;
+    Promise.resolve(handle(msg, activeTools, mode)).catch((e) => {
+      if (msg.id !== undefined && msg.id !== null) replyError(msg.id, -32603, String(e?.message || e));
+    });
   });
-});
-rl.on('close', () => process.exit(0));
+  rl.on('close', () => {
+    void finishClose().finally(() => process.exit(0));
+  });
+  return { close: finishClose };
+}
+
+const isDirectMain = !IS_SINGLE
+  && Boolean(process.argv[1])
+  && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isDirectMain) {
+  const mode = process.env.AGENT_COLLAB_MCP_MODE
+    || (process.argv.includes('--minimal') ? 'minimal' : 'full');
+  startMcpServer({ mode });
+}

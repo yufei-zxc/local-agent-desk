@@ -1,0 +1,206 @@
+[
+    {
+        "id":  "prompt-note",
+        "name":  "提示词便签",
+        "version":  "1.0.0",
+        "description":  "记录并复制常用提示词",
+        "icon":  "note",
+        "slot":  "drawer",
+        "entry":  "./plugins/prompt-note.mjs",
+        "enabled":  true,
+        "order":  10,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "quota-calculator",
+        "name":  "额度速算器",
+        "version":  "1.0.0",
+        "description":  "快速估算剩余可用额度",
+        "icon":  "calculator",
+        "slot":  "drawer",
+        "entry":  "./plugins/quota-calculator.mjs",
+        "enabled":  true,
+        "order":  20,
+        "permissions":  [
+                            "storage:local"
+                        ]
+    },
+    {
+        "id":  "status-checklist",
+        "name":  "状态自检清单",
+        "version":  "1.0.0",
+        "description":  "逐项检查工作台就绪状态",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/status-checklist.mjs",
+        "enabled":  true,
+        "order":  30,
+        "permissions":  [
+                            "storage:local"
+                        ]
+    },
+    {
+        "id":  "prompt-diff",
+        "name":  "提示词版本对比器",
+        "version":  "1.0.0",
+        "description":  "并排或逐行对比提示词，检查变量变化，保存并回滚本地版本快照。",
+        "icon":  "diff",
+        "slot":  "drawer",
+        "entry":  "./plugins/prompt-diff.mjs",
+        "enabled":  true,
+        "order":  40,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "daily-brief",
+        "name":  "每日简报与记忆压缩",
+        "version":  "1.0.0",
+        "description":  "在本地将聊天与工作流水提炼为四段每日简报，预估 SHARED_MEMORY.md 热记忆行数并保留近 14 天快照。",
+        "icon":  "note",
+        "slot":  "drawer",
+        "entry":  "./plugins/daily-brief.mjs",
+        "enabled":  true,
+        "order":  50,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "gate-preflight-mini",
+        "name":  "门禁与脱敏预检",
+        "version":  "1.0.0",
+        "description":  "在派发前本地检查提示词风险、验收与服务退出约束，预览并复制脱敏文本。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/gate-preflight-mini.mjs",
+        "enabled":  true,
+        "order":  60,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "slash-commands",
+        "name":  "快捷斜杠指令",
+        "version":  "1.0.0",
+        "description":  "检索和管理常用斜杠指令，填写模板变量，预览并复制完整指令。",
+        "icon":  "note",
+        "slot":  "drawer",
+        "entry":  "./plugins/slash-commands.mjs",
+        "enabled":  true,
+        "order":  70,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "session-ruler",
+        "name":  "会话轮次标尺",
+        "version":  "1.0.0",
+        "description":  "本地登记会话轮次，标记水位、并发超限与交接时机，一键复制门禁自检行。",
+        "icon":  "calculator",
+        "slot":  "drawer",
+        "entry":  "./plugins/session-ruler.mjs",
+        "enabled":  true,
+        "order":  80,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "context-slimmer",
+        "name":  "上下文 Token 减肥",
+        "version":  "1.0.0",
+        "description":  "在本地去重、清理上下文，估算 Token 并按权重与预算打包 Markdown。",
+        "icon":  "note",
+        "slot":  "drawer",
+        "entry":  "./plugins/context-slimmer.mjs",
+        "enabled":  true,
+        "order":  90,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "handoff-card-builder",
+        "name":  "交接卡生成器",
+        "version":  "1.0.0",
+        "description":  "在长会话交接时生成 HANDOFF.md 和新会话接续提示词，最多保留 10 份本地快照。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/handoff-card-builder.mjs",
+        "enabled":  true,
+        "order":  100,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "room-transcript-export",
+        "name":  "会议记录导出",
+        "version":  "1.0.0",
+        "description":  "按发言人和关键词筛选会议上下文，导出 Markdown 纪要、发言摘要、纯文本实录或离线 HTML 阅读卡。",
+        "icon":  "note",
+        "slot":  "drawer",
+        "entry":  "./plugins/room-transcript-export.mjs",
+        "enabled":  true,
+        "order":  110,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "agent-router-advisor",
+        "name":  "分工路由参谋",
+        "version":  "1.0.0",
+        "description":  "根据任务、预算、隐私和并发占用，在本地推荐协作角色与执行规范，生成可复制的派单建议卡。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/agent-router-advisor.mjs",
+        "enabled":  true,
+        "order":  120,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "pc-health-check",
+        "name":  "每日电脑与记忆体检",
+        "version":  "1.0.0",
+        "description":  "检查 PPVPN、CPU、磁盘与共享记忆，查看自动串门额度，复制报告并保存最近 14 天的体检摘要。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/pc-health-check.mjs",
+        "enabled":  true,
+        "order":  130,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    }
+]

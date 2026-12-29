@@ -57,3 +57,7 @@ _foreign/
 *.pem
 *.p12
 *.pfx
+config/*-notes.md
+config/*-memory.md
+shared-memory/
+*-延迟启动.vbs

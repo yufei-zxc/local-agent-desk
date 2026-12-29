@@ -546,7 +546,7 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
   let gui = false;
   let guiDriver = null;
   for (const task of tasks) {
-    const decision = controller.previewRoute(task, excludeKinds, preferOf(task));
+    const decision = controller.previewRoute(task, excludeKinds, preferOf(task), [], { allowMock: body.excludeMocks === false });
     const kind = decision.picked?.driver?.kind;
     if (kind && GUI_KINDS.has(kind)) { gui = true; guiDriver = decision.picked.driver.id; break; }
     if (!decision.picked) {
@@ -672,6 +672,7 @@ export function dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agent
       skipDiscussion: body.skipDiscussion ?? true,
       approveIrreversible: false,
       excludeKinds,
+      allowMock: body.excludeMocks === false,
       // 有任务写了位置或显式指定成员时按任务分别指定成员，否则沿用整张单指定一个成员的做法
       driverId: anyPreference ? preferOf : preferDriverId,
       ...(runHooks ? { hooks: runHooks } : {}),

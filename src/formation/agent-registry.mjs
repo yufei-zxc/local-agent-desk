@@ -33,6 +33,8 @@ const KIND_META = {
   doubao: { type: 'desktop-client', typeLabel: '桌面客户端', iface: 'GUI（CDP 调试端口）' },
   workbuddy: { type: 'desktop-client', typeLabel: '桌面客户端', iface: 'GUI（CDP 调试端口）' },
   'workbuddy-cli': { type: 'api-agent', typeLabel: 'CLI / API Agent', iface: 'CLI（workbuddy-cli）' },
+  'openai-compatible': { type: 'api-agent', typeLabel: 'HTTP API Agent', iface: 'HTTP（OpenAI 兼容）' },
+  cli: { type: 'cli-agent', typeLabel: 'CLI Agent', iface: 'CLI 子进程' },
   dsh: { type: 'desktop-client', typeLabel: '桌面客户端', iface: 'GUI（CDP 调试端口）' },
   qwenwork: { type: 'desktop-client', typeLabel: '桌面客户端', iface: 'GUI（CDP 调试端口）' },
 };
@@ -191,12 +193,16 @@ export function buildAgentRegistry({ driverSpecs = [], probes = [], profileStore
     }
     // 离线/异常/禁用的成员没有「工作状态」可言，不给 idle（那会让人误以为空闲可派单）
 
+    const isMock = spec.kind === 'mock';
     agents.push({
       id: spec.id,
       name: profile.displayName || spec.name || spec.persona || spec.id,
       kind: spec.kind ?? null,
       type: meta.type,
       typeLabel: meta.typeLabel,
+      isMock,
+      testingOnly: isMock,
+      ...(isMock ? { note: '仅测试用模拟成员，请勿用于真实任务' } : {}),
       interface: profile.interfaceNote || meta.iface,
       enabled,
       status,
@@ -208,6 +214,14 @@ export function buildAgentRegistry({ driverSpecs = [], probes = [], profileStore
       weaknesses: profile.weaknesses || null,
       // 结构化能力：直接来自 collab.json 的 capabilities（键=能力，值=等级 0..1）
       capabilities: spec.capabilities && typeof spec.capabilities === 'object' ? { ...spec.capabilities } : {},
+      cost: (() => {
+        const rawCost = spec.cost;
+        return rawCost !== null && rawCost !== undefined && rawCost !== '' && Number.isFinite(Number(rawCost)) && Number(rawCost) >= 0
+          ? Number(rawCost)
+          : 1;
+      })(),
+      pool: spec.pool === 'gui' || spec.pool === 'cli' ? spec.pool : null,
+      resourceKey: Object.prototype.hasOwnProperty.call(spec, 'resourceKey') ? spec.resourceKey : undefined,
       allowedRoles: Array.isArray(profile.allowedRoles) ? profile.allowedRoles : null,
       currentLoad: inFlight,
       totalAssigned: loadCount,

@@ -312,23 +312,15 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   .modal-actions { display: flex; gap: 10px; align-items: center; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 12px; }
   .modal-actions .msg { margin-right: auto; color: var(--muted); font-size: 12px; }
   .modal-actions .msg.bad { color: var(--bad-text); }
-  /* 会议形式：一行三张卡，选中的是 accent 边 + 淡底；面板建不了的形式带「命令行」标并置灰 */
+  /* 会议形式：已升级为 room-format-picker 2×2 等高四宫格（支持深浅双色与方向键导航） */
   .format-label { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
-  #new-formats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
-  /* 窄屏（手机/半屏窗口）三列会挤成一条条，改成竖排 */
-  @media (max-width: 560px) { #new-formats { grid-template-columns: 1fr; } }
-  .format-card {
-    display: grid; gap: 2px; text-align: left; padding: 9px 10px; cursor: pointer;
-    background: var(--panel-2); color: var(--text); font: 12px/1.45 var(--font-ui);
-    border: 1px solid var(--line-2); border-radius: 8px;
-    transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
-  }
-  .format-card strong { font-size: 13px; }
-  .format-card small { color: var(--muted); font-size: 11px; }
-  .format-card .fc-badge { justify-self: start; margin-top: 2px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); font-size: 10px; }
-  .format-card[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
-  .format-card:disabled { opacity: .6; cursor: not-allowed; }
+  #new-formats { display: block; margin-bottom: 10px; }
+  #new-formats .rfp { padding: 0; background: transparent; }
+  #new-formats .rfp__heading, #new-formats .rfp__lead { display: none; }
+  #new-formats .rfp__card { min-height: 7.4rem; }
+  #new-formats .rfp__detail { margin-top: 8px; padding: 10px 12px; }
   .format-desc { margin: 0 0 12px; color: var(--dim); font-size: 11.5px; line-height: 1.6; }
+  .format-desc:empty { display: none; margin: 0; }
   .field-hint { display: block; margin-top: 3px; color: var(--dim); font-size: 11px; font-style: normal; }
   /* 直聊没有收尾人，收尾那列整体收起 */
   #new-members.no-sum .m-sum { display: none; }
@@ -450,13 +442,32 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
     box-shadow: var(--shadow-card);
   }
   #timeline { scroll-behavior: smooth; }
-  /* 本次产物：时间线下方的常驻条。max-height 挡住「一轮九份发言」把时间线挤没的情况。 */
+  /* 本次产物：默认折叠为单行标题条，避免挤占上方时间线滚动空间。 */
   .room-art {
-    flex: none; max-height: 34%; overflow: auto;
+    flex: none; max-height: 36px; overflow: hidden;
     border-top: 1px solid var(--line); background: var(--panel-2);
-    padding: 10px 14px;
+    padding: 0;
   }
-  .room-art h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .room-art.is-open { max-height: min(28vh, 240px); display: flex; flex-direction: column; }
+  .room-art-toggle {
+    width: 100%; display: flex; align-items: center; gap: 8px;
+    padding: 8px 14px; border: 0; background: transparent;
+    color: var(--muted); font: 600 12px var(--font-ui);
+    cursor: pointer; text-align: left; flex: none;
+    transition: background 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .room-art-toggle:hover { background: var(--hover); color: var(--fg); }
+  .room-art-toggle .art-chevron {
+    margin-left: auto; font-size: 11px; color: var(--dim);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .room-art.is-open .room-art-toggle .art-chevron { transform: rotate(90deg); }
+  .room-art-body {
+    display: none; padding: 0 14px 10px; overflow: auto; min-height: 0;
+    border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  }
+  .room-art.is-open .room-art-body { display: block; padding-top: 6px; }
+  .room-art h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
   .room-art ul { list-style: none; margin: 0; padding: 0; }
   .room-art li {
     display: grid; grid-template-columns: minmax(88px, auto) minmax(0, 1fr) auto auto auto;
@@ -465,8 +476,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   .room-art li .nm { color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .room-art li a { color: var(--accent-text, var(--accent)); text-decoration: none; white-space: nowrap; }
   .room-art li a:hover { text-decoration: underline; }
-  @media (max-width: 900px) { .room-art { max-height: 26%; } .room-art li { grid-template-columns: minmax(72px, auto) minmax(0, 1fr) auto auto; } .room-art li .fp { display: none; } }
-  .manual { background: linear-gradient(180deg, rgba(255,255,255,.025), transparent 100px), var(--manual-bg); }
+  @media (max-width: 900px) { .room-art.is-open { max-height: 24vh; } .room-art li { grid-template-columns: minmax(72px, auto) minmax(0, 1fr) auto auto; } .room-art li .fp { display: none; } }
+  .manual { max-height: 28vh; overflow: auto; background: linear-gradient(180deg, rgba(255,255,255,.025), transparent 100px), var(--manual-bg); }
   .manual-prompt { border-radius: 8px; }
   .manual textarea:focus { box-shadow: 0 0 0 3px var(--accent-soft); }
   .modal { box-shadow: var(--shadow-pop); }
@@ -698,14 +709,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   @keyframes modal-in   { from { opacity: 0; transform: translate3d(0, 8px, 0) scale(.98); } to { opacity: 1; transform: none; } }
   @keyframes theme-veil { from { opacity: .42; } to { opacity: 0; } }
 
-  /* ---- 首屏入场：顶栏 + 左右两栏 ---- */
-  body > header { animation: ui-enter var(--dur-slow) var(--ease-out) 0ms both; }
-  #stage > aside.pane  { animation: ui-enter var(--dur-slow) var(--ease-out) calc(var(--dur-fast) * .5) both; }
-  #stage > section.pane { animation: ui-enter var(--dur-slow) var(--ease-out) var(--dur-fast) both; }
-  #stage > section.pane > .roombrief:not([hidden]),
-  #stage > section.pane > .seats:not([hidden]) {
-    animation: ui-enter var(--dur-base) var(--ease-out) calc(var(--dur-fast) * 1.5) both;
-  }
+  /* ---- 首屏与切回页面直接稳态渲染，避免整栏错峰入场造成返回卡顿 ---- */
 
   /* ---- 增量微入：只给差分标记过的新节点 ---- */
   .room.is-new, .ev.is-new { animation: item-in var(--dur-base) var(--ease-out) both; }
@@ -732,6 +736,28 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   #create-mask:not([hidden]) .modal { animation: modal-in var(--dur-base) var(--ease-out) both; }
 
   /* ---- 主题切换遮罩 ---- */
+  /* ---- 独立群聊轻量模块 ---- */
+  .room-tabs { display: flex; gap: 6px; margin-left: auto; }
+  .room-tab { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 2px 9px; font-size: 11px; cursor: pointer; }
+  .room-tab[aria-pressed="true"] { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .gc-bar { padding: 10px 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 7%, var(--card)); flex: none; display: flex; flex-direction: column; gap: 8px; }
+  .gc-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+  .gc-bar-row .gc-tag { font-weight: 600; color: var(--accent); }
+  .gc-bar-row .gc-id { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }
+  .gc-bar-row .btn { padding: 4px 10px; font-size: 12px; }
+  .gc-preview { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 210px; overflow: auto; font-family: ui-monospace, Consolas, monospace; }
+  .gc-invite-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 4px; border-top: 1px dashed var(--line); }
+  .gc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .gc-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; cursor: pointer; user-select: none; background: var(--bg); color: var(--text); }
+  .gc-chip input { margin: 0; }
+  .gc-chip.disabled { opacity: .45; cursor: not-allowed; }
+  #gc-mask { position: fixed; inset: 0; z-index: 55; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  #gc-mask[hidden] { display: none; }
+  #gc-mask .modal { width: min(520px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  #gc-mask .modal h2 { margin: 0; font-size: 16px; }
+  #gc-mask label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+  #gc-mask input[type="text"] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+  #gc-mask .hint { font-size: 11px; color: var(--muted); }
   html.theme-in::after {
     content: ''; position: fixed; inset: 0; z-index: 60; pointer-events: none;
     background: var(--bg);
@@ -766,6 +792,14 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   }
   .ev.chair { border-left: 2px solid rgba(240, 198, 116, .5); }
 </style>
+<link rel="stylesheet" href="/design-kit/tokens.css">
+<link rel="stylesheet" href="/design-kit/jade-theme.css">
+<script type="module" src="/design-kit/jade-shell.mjs"></script>
+<script type="module">
+import { mountFormatPicker } from '/design-kit/src/format-picker.mjs';
+import { DEFAULT_FORMATS } from '/design-kit/src/format-catalog.mjs';
+window.RoomFormatPicker = { mountFormatPicker, DEFAULT_FORMATS };
+</script>
 </head>
 <body>
 
@@ -779,9 +813,15 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
     <span class="pill idle" id="conn">连接中…</span>
   </div>
   <nav class="head-actions" aria-label="会议厅操作">
+    <div class="jade-nav-group" role="navigation" aria-label="主导航">
+      <a href="/room.html?edit=1" aria-current="page">会议厅</a>
+      <a href="/fleet.html">编队与任务</a>
+      <a href="/">总览工作台</a>
+    </div>
     <button class="btn" id="theme-btn" type="button" title="切换界面配色">配色：暖灰</button>
-    <button class="btn primary" id="create-room" type="button">＋ 创建房间</button>
-    <a href="/">返回工作台</a>
+    <button class="btn primary" id="open-groupchat" type="button" hidden title="新建一个轻量 AI 自由群聊房间并生成一键复制进群指令">💬 开群聊</button>
+    <button class="btn" id="create-room" type="button" hidden>＋ 创建房间</button>
+    <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
   </nav>
 </header>
 
@@ -789,7 +829,12 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
 
 <div id="stage">
   <aside class="pane">
-    <div class="pane-head">房间 <span class="count" id="room-count">0</span></div>
+    <div class="pane-head">房间 <span class="count" id="room-count">0</span>
+      <span class="room-tabs" role="group" aria-label="房间筛选">
+        <button class="room-tab" id="tab-all" type="button" aria-pressed="true">全部</button>
+        <button class="room-tab" id="tab-gc" type="button" aria-pressed="false">群聊 <span id="gc-count">0</span></button>
+      </span>
+    </div>
     <div class="pane-body" id="rooms"><div class="empty">加载中…</div></div>
   </aside>
 
@@ -802,13 +847,34 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
         <span class="pill" id="brief-status"></span>
         <span id="brief-round"></span>
         <span id="brief-seats"></span>
+        <button class="btn" id="end-room-btn" type="button" hidden style="margin-left:auto;padding:3px 10px;font-size:12px">结束群聊</button>
       </div>
+      <div id="brief-conclusion" hidden style="margin-top:8px;padding:8px 10px;border-left:3px solid var(--ok);background:rgba(45,212,191,.07);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:180px;overflow:auto;"></div>
+      <div id="brief-faults" hidden style="margin-top:6px;padding:6px 10px;border-left:3px solid var(--warn);background:rgba(232,184,98,.08);font-size:12px;color:var(--warn);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:140px;overflow:auto;"></div>
     </div>
     <div class="chair-bar" id="chair-bar" hidden>
       <span class="cb-tag">♛ 主席插话</span>
       <input id="chair-text" maxlength="2000" placeholder="主席随时能插一句，不占讨论轮，说完其他人接着走">
       <button id="chair-send" type="button">插话</button>
       <span class="msg" id="chair-msg"></span>
+    </div>
+    <div class="gc-bar" id="gc-bar" hidden>
+      <div class="gc-bar-row">
+        <span class="gc-tag">💬 AI 群聊入口</span>
+        <span class="gc-id" id="gc-bar-id"></span>
+        <button class="btn primary" id="gc-copy-btn" type="button">📋 一键复制发给 AI</button>
+        <button class="btn" id="gc-preview-toggle" type="button">预览文案</button>
+        <button class="btn" id="gc-invite-toggle" type="button">＋ 邀请 AI</button>
+        <span class="msg" id="gc-bar-msg"></span>
+      </div>
+      <pre class="gc-preview" id="gc-preview" hidden></pre>
+      <div class="gc-invite-row" id="gc-invite-box" hidden>
+        <span style="font-size:12px;color:var(--muted)">选择要拉进群的在线 AI：</span>
+        <select id="gc-invite-select" style="background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px"></select>
+        <input id="gc-invite-name" type="text" maxlength="40" placeholder="群内昵称（可选）" style="background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;width:130px">
+        <button class="btn primary" id="gc-invite-submit" type="button">拉进群</button>
+        <span class="msg" id="gc-invite-msg"></span>
+      </div>
     </div>
     <div class="seats" id="seats" hidden></div>
     <div class="manual" id="manual" hidden>
@@ -818,13 +884,15 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
         <span class="pill">本人席位 · 不接调试口</span>
       </div>
       <pre class="manual-prompt" id="manual-prompt"></pre>
-      <textarea id="manual-text" maxlength="8000" placeholder="在这里读题、写下你的发言，然后提交。"></textarea>
+      <textarea id="manual-text" maxlength="20000" placeholder="在这里写下你的问题或发言，Ctrl+Enter 可快捷提交。"></textarea>
       <div class="manual-actions">
         <button id="manual-submit" type="button">提交发言</button>
+        <button id="manual-end" type="button" hidden style="background:transparent;border:1px solid var(--line);color:var(--muted)">结束群聊</button>
         <span class="msg" id="manual-msg"></span>
       </div>
     </div>
     <div class="pane-body" id="timeline"><div class="empty">从左侧选一个房间。</div></div>
+    <button type="button" id="follow-bottom-btn" hidden style="position:sticky;bottom:14px;align-self:flex-end;margin:-44px 16px 14px 0;z-index:8;padding:7px 14px;border-radius:999px;border:1px solid #0E4B3C;background:#0E4B3C;color:#fff;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 4px 14px rgb(14 75 60 / 24%)">↓ 回到底部</button>
     <!-- 会议的产物出口：会议产物不进面板 results，所以这里自己按 turn 的 sessionId 查 /api/artifacts -->
     <div class="room-art" id="room-art" hidden></div>
   </section>
@@ -848,12 +916,46 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
   </div>
 </div>
 
+<div id="gc-mask" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="gc-modal-title">
+    <h2 id="gc-modal-title">💬 快速开一个 AI 群聊</h2>
+    <div class="hint">建好后会生成一段「一键复制进群指令」，粘给第一个 AI（例如虞溯），它就会先抛问题开聊，还能在群里随时邀请其他 AI 加入。</div>
+    <label>
+      <span>第一个进群的发起 AI 名字（1 号位 · caller）</span>
+      <input id="gc-starter-name" type="text" maxlength="40" value="虞溯" placeholder="例如：虞溯">
+    </label>
+    <label>
+      <span>群聊名称 / 备注（可选，留空为「自由群聊」）</span>
+      <input id="gc-topic" type="text" maxlength="200" placeholder="留空即可，进群后由发起 AI 自己抛问题">
+    </label>
+    <div>
+      <div style="font-size:12px;color:var(--muted)">先拉进群的其他 AI（可选；也可先不选，让发起 AI 进群后自己邀请）</div>
+      <div class="gc-chips" id="gc-initial-chips"><span class="hint">读取在线 AI 中…</span></div>
+    </div>
+    <div class="modal-actions">
+      <span class="msg" id="gc-modal-msg"></span>
+      <button class="btn" id="gc-cancel" type="button">取消</button>
+      <button class="btn primary" id="gc-submit" type="button">创建群聊并生成邀请</button>
+    </div>
+  </div>
+</div>
+
 <script>
 'use strict';
 // 公开时间线只读；轮到自己（manual 席位）时出现发言框。
 // 建房、加成员、设议题都在本页完成；房间在面板进程里后台推进。
 const $ = (id) => document.getElementById(id);
+// 默认只读视图：隐藏建房、手动发言和主席插话；如需兼容旧调试可带 ?edit=1 或 ?mode=edit
+const ROOM_EDIT_MODE = (() => {
+  try {
+    const q = new URLSearchParams(location.search);
+    return q.get('edit') === '1' || q.get('mode') === 'edit';
+  } catch { return false; }
+})();
+if (ROOM_EDIT_MODE && $('create-room')) $('create-room').hidden = false;
+if (ROOM_EDIT_MODE && $('open-groupchat')) $('open-groupchat').hidden = false;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeCls = (s) => String(s ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
 const fmtTime = (ms) => {
   if (!ms) return '-';
   const d = new Date(ms);
@@ -865,8 +967,8 @@ const PHASE_LABELS = {
   opening: '开场',
   discussion: '讨论',
   review: '总结',
-  talk: '直聊发言',
-  'talk.end': '本遍说完',
+  talk: '自由发言',
+  'talk.end': '本轮说完',
   'round.end': '本轮结束',
   'review.end': '总结结束',
 };
@@ -878,14 +980,21 @@ const DRIVER_LABELS = {
   'qwenwork-ui': '千问办公',
   'doubao': '豆包',
   'dsh': 'DSH',
+  'gemini-chat': 'Gemini',
+  'opencode-chat': '轻聊搭子',
   'mock-planner': 'x1',
   'mock-writer': 'x2',
-  'manual': '本人',
+  'caller': '主控 AI',
+  'manual': '发起者',
 };
 const driverLabel = (d) => `${DRIVER_LABELS[d.id] ?? d.id}（${d.id}）${d.ok === false ? ' · 不可用' : ''}`;
 const defaultName = (id) => DRIVER_LABELS[id] ?? id;
 
 let current = null;
+let currentRulesetId = null;
+let currentRoomDetail = null;
+let roomFilter = 'all';         // 'all' | 'groupchat'
+let allRoomsCache = [];
 let currentNames = new Map();
 let timer = null;
 let inFlight = false;
@@ -1072,13 +1181,21 @@ async function apiPost(path, body) {
 }
 
 function renderRooms(rooms) {
-  $('room-count').textContent = rooms.length;
+  allRoomsCache = Array.isArray(rooms) ? rooms : [];
+  const gcRooms = allRoomsCache.filter((r) => r.rulesetId === 'groupchat');
+  const shown = roomFilter === 'groupchat' ? gcRooms : allRoomsCache;
+  $('room-count').textContent = shown.length;
+  if ($('gc-count')) $('gc-count').textContent = gcRooms.length;
+  $('tab-all')?.setAttribute('aria-pressed', roomFilter === 'all' ? 'true' : 'false');
+  $('tab-gc')?.setAttribute('aria-pressed', roomFilter === 'groupchat' ? 'true' : 'false');
   const box = $('rooms');
-  if (!rooms.length) {
-    box.innerHTML = '<div class="empty">还没有房间。<br>点右上角「＋ 创建房间」开始。</div>';
+  if (!shown.length) {
+    box.innerHTML = roomFilter === 'groupchat'
+      ? '<div class="empty">还没有群聊房间。<br>点右上角「💬 开群聊」快速建一个。</div>'
+      : '<div class="empty">还没有房间。<br>点右上角「💬 开群聊」或「＋ 创建房间」开始。</div>';
     return;
   }
-  box.innerHTML = rooms.map((r) => `
+  box.innerHTML = shown.map((r) => `
     <div class="room${r.id === current ? ' active' : ''}" data-id="${esc(r.id)}" role="button" tabindex="0" aria-current="${r.id === current ? 'true' : 'false'}">
       <div class="topic">${esc(r.topic ?? r.id)}</div>
       <div class="meta">
@@ -1116,6 +1233,8 @@ function eventBody(e, nm) {
       return `<div class="body">${esc(nm(p.id ?? e.actorId) || '?')} 出局（${esc(p.cause ?? '-')}）</div>`;
     case 'role.revealed':
       return `<div class="body dim">${esc((p.assignments ?? []).map((a) => `${nm(a.id)}=${a.roleId}`).join('、'))}</div>`;
+    case 'member.joined':
+      return `<div class="body dim">新成员 ${esc(p.participant?.name ?? '?')}（#${esc(p.participant?.seat ?? '?')}）加入了群聊</div>`;
     case 'game.ended':
       return `<div class="body">胜方：${esc(p.winner ?? '无')}；原因：${esc(p.reason ?? '-')}</div>`;
     default:
@@ -1189,15 +1308,86 @@ function bytesText(n) {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }
 
+let lastArtSig = '';
+let lastTlRoomId = null;
+let lastTlSig = '';
+let lastTlCount = 0;
+let tlRafId = 0;
+let tlFollowBottom = true;
+let tlProgrammaticScroll = false;
+const FOLLOW_THRESHOLD_PX = 40;
+
+function updateFollowUi() {
+  const btn = $('follow-bottom-btn');
+  if (btn) btn.hidden = tlFollowBottom;
+}
+
+function bindTimelineFollow() {
+  const box = $('timeline');
+  const btn = $('follow-bottom-btn');
+  if (!box || box.dataset.followBound === '1') return;
+  box.dataset.followBound = '1';
+  box.addEventListener('scroll', () => {
+    if (tlProgrammaticScroll) return;
+    const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
+    const nextFollow = dist <= FOLLOW_THRESHOLD_PX;
+    if (nextFollow !== tlFollowBottom) {
+      tlFollowBottom = nextFollow;
+      updateFollowUi();
+    }
+  }, { passive: true });
+  btn?.addEventListener('click', () => {
+    tlFollowBottom = true;
+    tlProgrammaticScroll = true;
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => { tlProgrammaticScroll = false; });
+    updateFollowUi();
+  });
+}
+
+function scrollTimelineIfFollowing(box) {
+  if (!tlFollowBottom) return;
+  tlProgrammaticScroll = true;
+  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(() => { tlProgrammaticScroll = false; });
+}
+
+function buildEventHtml(e, i, total, isChair, nm) {
+  return `
+    <div class="ev ${safeCls(e.type)}${isChair(e.actorId) ? ' chair' : ''}${i === total - 1 ? ' current' : ''}">
+      <div class="seq">#${esc(e.seq ?? '-')}</div>
+      <div>
+        <div class="head">
+          <span class="type">${esc(e.type)}</span>
+          ${e.actorId ? `<span class="who${isChair(e.actorId) ? ' chair' : ''}">${isChair(e.actorId) ? '♛ ' : ''}${esc(nm(e.actorId))}</span>` : ''}
+          <span class="when">${fmtTime(e.at)}</span>
+        </div>
+        ${eventBody(e, nm)}
+      </div>
+    </div>`;
+}
+
 async function renderRoomArtifacts(turns, roomId, nm) {
   const host = $('room-art');
   if (!host) return;
   // 同一席位跑过多轮，产物只认它最近那一轮的会话
   const latest = new Map();
   for (const t of turns) if (t?.sessionId) latest.set(t.sessionId, t);
-  if (!latest.size) { host.hidden = true; host.innerHTML = ''; return; }
+  if (!latest.size) { lastArtSig = ''; host.hidden = true; host.innerHTML = ''; return; }
+  const artSig = `${roomId}|${[...latest.values()].map(t => `${t.sessionId}:${t.round ?? ''}`).join(',')}`;
+  if (artSig === lastArtSig && !host.hidden) return;
+  lastArtSig = artSig;
   host.hidden = false;
-  host.innerHTML = '<h4>本次产物</h4><div class="sub">读取中…</div>';
+  host.classList.remove('is-open');
+  const setArtContent = (metaText, bodyHtml) => {
+    host.innerHTML = `<button type="button" class="room-art-toggle" aria-expanded="false"><span>本次产物</span>${metaText ? `<span class="fp">${metaText}</span>` : ''}<span class="art-chevron" aria-hidden="true">▸</span></button><div class="room-art-body">${bodyHtml}</div>`;
+    const btn = host.querySelector('.room-art-toggle');
+    btn?.addEventListener('click', () => {
+      const open = host.classList.toggle('is-open');
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  };
+  setArtContent('读取中…', '<div class="sub">读取中…</div>');
   const rows = [];
   for (const t of latest.values()) {
     let files = [];
@@ -1208,16 +1398,19 @@ async function renderRoomArtifacts(turns, roomId, nm) {
       rows.push(`<li>
         <span class="nm">${esc(nm(t.actorId) || t.actorId)} · 第 ${esc(t.round ?? '?')} 轮</span>
         <span class="mono" title="${esc(t.sessionId)}">${esc(f.name)}</span>
-        <a href="${href}${inline ? '" target="_blank" rel="noopener">查看' : '&download=1" download>下载'}</a>
+        <a href="${esc(href)}${inline ? '" target="_blank" rel="noopener">查看' : '&download=1" download>下载'}</a>
         <a href="/#session=${encodeURIComponent(t.sessionId)}" title="在面板里打开这个席位会话">在面板看</a>
         <span class="fp">${bytesText(f.size)}</span>
       </li>`);
     }
   }
   if (roomId !== current) return;   // 期间切了房间，别把旧清单画上去
-  host.innerHTML = rows.length
-    ? `<h4>本次产物 <span class="fp">${rows.length} 个文件</span></h4><ul>${rows.join('')}</ul>`
-    : '<h4>本次产物</h4><div class="sub">各席位这次没有落盘文件（可能只在回复里交了结论，没写文件）。</div>';
+  setArtContent(
+    rows.length ? `${rows.length} 个文件` : '暂无文件',
+    rows.length
+      ? `<ul>${rows.join('')}</ul>`
+      : '<div class="sub">各席位这次没有落盘文件（可能只在回复里交了结论，没写文件）。</div>',
+  );
 }
 
 function renderRoom(detail) {
@@ -1231,16 +1424,37 @@ function renderRoom(detail) {
   seatsSig = seatsSignature();
   markSeats($('seats'), room.id);
   $('brief-topic').textContent = room.topic ?? room.id;
+  currentRulesetId = room.rulesetId ?? null;
+  currentRoomDetail = detail;
   $('brief-ruleset').textContent = room.format?.name ?? room.rulesetId ?? '-';
   $('brief-ruleset').title = room.format?.tagline ?? '';
   const ended = events.some((e) => e.type === 'game.ended');
   const last = events.length ? events[events.length - 1] : null;
   $('brief-status').textContent = ended ? '已结束' : '进行中';
   $('brief-status').className = `pill ${ended ? 'ok' : 'warn'}`;
+  const endRoomBtn = $('end-room-btn');
+  if (endRoomBtn) {
+    endRoomBtn.hidden = !(ROOM_EDIT_MODE && !ended && room.rulesetId === 'groupchat');
+    endRoomBtn.disabled = false;
+  }
+  const gcBar = $('gc-bar');
+  if (gcBar) {
+    const showGcBar = ROOM_EDIT_MODE && !ended && room.rulesetId === 'groupchat';
+    gcBar.hidden = !showGcBar;
+    if (showGcBar) {
+      $('gc-bar-id').textContent = room.id;
+      $('gc-preview').textContent = buildGroupchatInviteText(room);
+    } else {
+      $('gc-preview').hidden = true;
+      $('gc-invite-box').hidden = true;
+    }
+  }
   const rounds = room.config ?? {};
   const plan = rounds.discussionRounds
     ? `（讨论 ${rounds.discussionRounds} 轮 + 一人总结 ${rounds.reviewRounds ?? 0} 轮）`
-    : (rounds.passes ? `（直聊 · 每人 ${rounds.passes} 遍，一人一段）` : '');
+    : room.rulesetId === 'groupchat'
+      ? (rounds.maxRounds > 0 ? `（群聊 · 最多 ${rounds.maxRounds} 轮，不限字数）` : '（群聊 · 不限轮数与字数）')
+      : (rounds.passes ? `（直聊 · 每人 ${rounds.passes} 遍，一人一段）` : '');
   $('brief-round').textContent = last
     ? `第 ${last.round ?? '-'} 轮 · ${phaseLabel(last.phase)}${plan}`
     : plan;
@@ -1249,13 +1463,29 @@ function renderRoom(detail) {
   $('brief-seats').innerHTML = (room.participants ?? []).map((p) => (p.seat === 0
     ? `<span class="seat-chair" title="主席：不排进讨论轮，可随时插话">♛ ${esc(p.name || p.id)}</span>`
     : `#${esc(p.seat)} ${esc(p.name || p.id)}`)).join('、');
+  const conclBox = $('brief-conclusion');
+  if (conclBox) {
+    const conclText = detail.conclusion?.text ? String(detail.conclusion.text).trim() : '';
+    conclBox.hidden = !conclText;
+    conclBox.textContent = conclText ? `结论：${conclText}` : '';
+  }
+  const faultBox = $('brief-faults');
+  if (faultBox) {
+    const ts = Array.isArray(detail.timeouts) ? detail.timeouts : [];
+    const fs = Array.isArray(detail.failures) ? detail.failures : [];
+    const parts = [];
+    if (ts.length) parts.push(`超时跳过 ${ts.length} 席：${ts.map((t) => nm(t.actorId) || t.actorId || '未知').join('、')}`);
+    if (fs.length) parts.push(`失败跳过 ${fs.length} 席：${fs.map((f) => `${nm(f.actorId) || f.actorId || '未知'}${f.code ? `(${f.code})` : ''}`).join('、')}`);
+    faultBox.hidden = parts.length === 0;
+    faultBox.textContent = parts.join('；');
+  }
   $('ev-count').textContent = events.length;
 
-  // 主席插话：房间有主席才露出来；已结束就别让人白写
+  // 主席插话：仅编辑模式下且房间有主席才露出来；只读模式保持隐藏
   const chair = (room.participants ?? []).find((p) => p.seat === 0) ?? null;
   chairSeatId = chair?.id ?? null;
   const bar = $('chair-bar');
-  if (chair) {
+  if (ROOM_EDIT_MODE && chair) {
     bar.hidden = false;
     $('chair-send').disabled = ended;
     $('chair-send').title = ended ? '房间已结束，插不了话' : '插一句话，不占讨论轮';
@@ -1264,27 +1494,62 @@ function renderRoom(detail) {
     bar.hidden = true;
   }
 
+  bindTimelineFollow();
   const box = $('timeline');
   if (!events.length) {
+    lastTlRoomId = room.id;
+    lastTlSig = `${room.id}:0`;
+    lastTlCount = 0;
     box.innerHTML = '<div class="empty">这个房间还没有公开事件。</div>';
     const artHost = $('room-art');
-    if (artHost) { artHost.hidden = true; artHost.innerHTML = ''; }
+    if (artHost) { lastArtSig = ''; artHost.hidden = true; artHost.innerHTML = ''; }
     return;
   }
   const isChair = (id) => id === 'p0';
-  box.innerHTML = `<div class="tl">${events.map((e, i) => `
-    <div class="ev ${esc(e.type)}${isChair(e.actorId) ? ' chair' : ''}${i === events.length - 1 ? ' current' : ''}">
-      <div class="seq">#${esc(e.seq ?? '-')}</div>
-      <div>
-        <div class="head">
-          <span class="type">${esc(e.type)}</span>
-          ${e.actorId ? `<span class="who${isChair(e.actorId) ? ' chair' : ''}">${isChair(e.actorId) ? '♛ ' : ''}${esc(nm(e.actorId))}</span>` : ''}
-          <span class="when">${fmtTime(e.at)}</span>
-        </div>
-        ${eventBody(e, nm)}
-      </div>
-    </div>`).join('')}</div>`;
-  markEvents(box, events, room.id);
+  const lastEv = events[events.length - 1];
+  const tlSig = `${room.id}:${events.length}:${lastEv?.seq ?? ''}:${lastEv?.type ?? ''}:${String(lastEv?.text ?? lastEv?.content ?? '').length}`;
+  if (room.id === lastTlRoomId && tlSig === lastTlSig) {
+    renderRoomArtifacts(turns ?? [], room.id, nm).catch(() => {});
+    void turns;
+    return;
+  }
+
+  const canAppend = room.id === lastTlRoomId && events.length > lastTlCount && lastTlCount > 0 && box.querySelector('.tl');
+  const prevCount = lastTlCount;
+  const switchedRoom = room.id !== lastTlRoomId;
+  lastTlRoomId = room.id;
+  lastTlSig = tlSig;
+  lastTlCount = events.length;
+  if (switchedRoom) {
+    tlFollowBottom = true;
+    updateFollowUi();
+  }
+
+  if (tlRafId) cancelAnimationFrame(tlRafId);
+  tlRafId = requestAnimationFrame(() => {
+    tlRafId = 0;
+    if (canAppend) {
+      const tlEl = box.querySelector('.tl');
+      if (tlEl) {
+        tlEl.querySelector('.ev.current')?.classList.remove('current');
+        const temp = document.createElement('div');
+        temp.innerHTML = events.slice(prevCount).map((e, idx) => buildEventHtml(e, prevCount + idx, events.length, isChair, nm)).join('');
+        const frag = document.createDocumentFragment();
+        while (temp.firstChild) frag.appendChild(temp.firstChild);
+        tlEl.appendChild(frag);
+        markEvents(box, events, room.id);
+        scrollTimelineIfFollowing(box);
+        return;
+      }
+    }
+    box.innerHTML = `<div class="tl">${events.map((e, i) => buildEventHtml(e, i, events.length, isChair, nm)).join('')}</div>`;
+    markEvents(box, events, room.id);
+    if (switchedRoom) {
+      scrollTimelineIfFollowing(box);
+    } else {
+      scrollTimelineIfFollowing(box);
+    }
+  });
   // 会议产物出口：独立于面板角标，也不等 results
   renderRoomArtifacts(turns ?? [], room.id, nm).catch(() => {
     const host = $('room-art');
@@ -1295,6 +1560,12 @@ function renderRoom(detail) {
 
 async function loadManual(id) {
   const panel = $('manual');
+  if (!ROOM_EDIT_MODE) {
+    manualPending = null;
+    manualShownActionId = null;
+    if (panel) panel.hidden = true;
+    return;
+  }
   try {
     const data = await api(`/api/room/manual?id=${encodeURIComponent(id)}`);
     if (id !== current) return;   // 期间已切到别的房间
@@ -1314,12 +1585,15 @@ async function loadManual(id) {
     $('manual-actor').textContent = currentNames.get(p.actorId) || p.actorId || '-';
     $('manual-round').textContent = `第 ${p.round ?? '-'} 轮 · ${phaseLabel(p.phase)}`;
     $('manual-prompt').textContent = p.prompt ?? '';
+    const endBtn = $('manual-end');
+    if (endBtn) endBtn.hidden = currentRulesetId !== 'groupchat';
     // 同一轮刷新不要清掉用户正在写的内容；换轮才重置
     if (manualShownActionId !== p.actionId) {
       manualShownActionId = p.actionId;
       $('manual-text').value = '';
       $('manual-msg').textContent = '';
       $('manual-submit').disabled = false;
+      if (endBtn) endBtn.disabled = false;
     }
   } catch (error) {
     // 旧面板或房间已结束时只是没有手动席位，不打断公开时间线
@@ -1358,6 +1632,188 @@ async function submitManual() {
     btn.disabled = false;
     msg.textContent = `提交失败：${error.message}`;
     msg.className = 'msg bad';
+  }
+}
+
+function buildGroupchatInviteText(room) {
+  const parts = Array.isArray(room?.participants) ? room.participants : [];
+  const starter = parts.find((p) => Number(p.seat) === 1)?.name || '发起者';
+  const memberNames = parts.map((p) => p.name || p.id).join('、') || starter;
+  const needInviteHint = parts.length < 2
+    ? '当前群里只有你，先用下面第 2 步邀请 1 位或多位在线 AI 进群，再发第一句开场问题（也可以 invite 和 message 一次传完）。'
+    : '请先由你抛出第一个问题或话题开启群聊，之后大家你问我答、互相接梗，可以一直聊。';
+  return [
+    `请你加入本地 agent-collab 群聊房间（roomId: "${room.id}"），你是 1 号位发起者「${starter}」。`,
+    `当前群内成员（${parts.length} 人）：${memberNames}。`,
+    `群聊规则：自由聊天、不限话题和字数、不限轮数。${needInviteHint}`,
+    '',
+    '请直接调用 MCP 工具 start_room（不用新建房间，带 roomId 操作当前群）：',
+    `1) 发第一句 / 继续发言：start_room({ "roomId": "${room.id}", "message": "你的问题或下一句发言", "waitMs": 90000 })`,
+    `2) 随时邀请其他 AI 进群（先用 list_agents 查在线 agentId，如 gemini-chat / opencode-chat / doubao / workbuddy-ui）：`,
+    `   start_room({ "roomId": "${room.id}", "action": "invite", "members": [{ "agentId": "gemini-chat", "name": "Gemini" }] })`,
+    `   （若带 message 可一步完成「邀人 + 发言」）`,
+    `3) 聊够了结束群聊：start_room({ "roomId": "${room.id}", "action": "end" })`,
+  ].join('\n');
+}
+
+async function copyTextSafe(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* fallback below */ }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let okCopy = false;
+  try { okCopy = document.execCommand('copy'); } catch { okCopy = false; }
+  ta.remove();
+  return okCopy;
+}
+
+async function openGroupchatModal() {
+  $('gc-mask').hidden = false;
+  $('gc-topic').value = '';
+  $('gc-modal-msg').textContent = '读取在线 AI…';
+  $('gc-modal-msg').className = 'msg';
+  $('gc-submit').disabled = true;
+  const chips = $('gc-initial-chips');
+  chips.innerHTML = '<span class="hint">读取在线 AI 中…</span>';
+  try {
+    const data = await api('/api/drivers');
+    createDrivers = data.drivers ?? [];
+    const usable = createDrivers.filter((d) => d.ok !== false && d.kind !== 'mock');
+    const mocks = createDrivers.filter((d) => d.ok !== false && d.kind === 'mock');
+    const list = [...usable, ...mocks];
+    if (!list.length) {
+      chips.innerHTML = '<span class="hint">当前暂无在线 AI，可先建 1 人空群再稍后邀请。</span>';
+    } else {
+      chips.innerHTML = list.map((d) => {
+        const checked = d.id === 'gemini-chat' ? ' checked' : '';
+        return `<label class="gc-chip"><input type="checkbox" value="${esc(d.id)}" data-name="${esc(defaultName(d.id))}"${checked}> ${esc(defaultName(d.id))} <small style="color:var(--muted)">(${esc(d.id)})</small></label>`;
+      }).join('');
+    }
+    $('gc-modal-msg').textContent = `已就绪 ${usable.length} 个真实 AI；可先勾 0–7 个，进群后也能随时邀请。`;
+  } catch (error) {
+    chips.innerHTML = `<span class="hint">读取失败（${esc(error.message)}），可先建空群。</span>`;
+    $('gc-modal-msg').textContent = '';
+  } finally {
+    $('gc-submit').disabled = false;
+  }
+  setTimeout(() => $('gc-starter-name').focus(), 30);
+}
+
+function closeGroupchatModal() {
+  $('gc-mask').hidden = true;
+}
+
+async function submitGroupchatCreate() {
+  const starterName = $('gc-starter-name').value.trim() || '虞溯';
+  const topic = $('gc-topic').value.trim() || '自由群聊';
+  const checked = [...$('gc-initial-chips').querySelectorAll('input[type="checkbox"]:checked')];
+  const members = [
+    { name: starterName, driverId: 'caller', title: '' },
+    ...checked.map((el) => ({ name: el.dataset.name || el.value, driverId: el.value, title: '' })),
+  ];
+  const msg = $('gc-modal-msg');
+  const btn = $('gc-submit');
+  btn.disabled = true;
+  msg.className = 'msg';
+  msg.textContent = '创建群聊中…';
+  try {
+    const data = await apiPost('/api/rooms', {
+      topic,
+      format: 'groupchat',
+      rounds: 0,
+      waitForOpening: true,
+      members,
+    });
+    closeGroupchatModal();
+    roomFilter = 'groupchat';
+    current = data.roomId;
+    await refresh();
+    const inviteText = buildGroupchatInviteText({ id: data.roomId, participants: data.participants });
+    const copied = await copyTextSafe(inviteText);
+    showBanner(
+      copied
+        ? `群聊 ${data.roomId} 已开好，并已自动复制「进群指令」到剪贴板！直接粘贴发给 ${starterName} 即可开聊。`
+        : `群聊 ${data.roomId} 已开好！点上方「📋 一键复制发给 AI」发给 ${starterName} 即可开聊。`,
+      'ok',
+    );
+  } catch (error) {
+    msg.textContent = `创建失败：${error.message}`;
+    msg.className = 'msg bad';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function openInlineInviteBox() {
+  const box = $('gc-invite-box');
+  if (!box) return;
+  box.hidden = !box.hidden;
+  if (box.hidden) return;
+  const sel = $('gc-invite-select');
+  const msg = $('gc-invite-msg');
+  msg.textContent = '读取在线 AI…';
+  msg.className = 'msg';
+  try {
+    const data = await api('/api/drivers');
+    createDrivers = data.drivers ?? [];
+    const usable = createDrivers.filter((d) => d.ok !== false);
+    sel.innerHTML = usable.length
+      ? usable.map((d) => `<option value="${esc(d.id)}">${esc(driverLabel(d))}</option>`).join('')
+      : '<option value="" disabled selected>暂无可用在线 AI</option>';
+    msg.textContent = '';
+  } catch (error) {
+    msg.textContent = `读取失败：${error.message}`;
+    msg.className = 'msg bad';
+  }
+}
+
+async function submitInlineInvite() {
+  if (!current) return;
+  const driverId = $('gc-invite-select')?.value;
+  if (!driverId) return;
+  const customName = $('gc-invite-name')?.value.trim();
+  const name = customName || defaultName(driverId);
+  const msg = $('gc-invite-msg');
+  const btn = $('gc-invite-submit');
+  btn.disabled = true;
+  msg.className = 'msg';
+  msg.textContent = '邀请中…';
+  try {
+    await apiPost('/api/room/invite', { roomId: current, members: [{ agentId: driverId, name }] });
+    $('gc-invite-name').value = '';
+    msg.textContent = `已邀请 ${name} 加入群聊！`;
+    await loadRoom(current);
+    await loadRooms();
+  } catch (error) {
+    msg.textContent = `邀请失败：${error.message}`;
+    msg.className = 'msg bad';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function endCurrentGroupchat() {
+  if (!current) return;
+  const endBtn = $('end-room-btn');
+  const manualEndBtn = $('manual-end');
+  if (endBtn) endBtn.disabled = true;
+  if (manualEndBtn) manualEndBtn.disabled = true;
+  try {
+    await apiPost('/api/room/end', { roomId: current, reason: 'groupchatEnded' });
+    showBanner('群聊已结束。', 'ok');
+    await loadRoom(current);
+  } catch (error) {
+    if (endBtn) endBtn.disabled = false;
+    if (manualEndBtn) manualEndBtn.disabled = false;
+    showBanner(`结束群聊失败：${error.message}`, 'warn');
   }
 }
 
@@ -1441,6 +1897,7 @@ function driverById(id) {
 
 function fillDriverSelect(select, selected) {
   const options = createDrivers.map((d) => `<option value="${esc(d.id)}"${d.ok === false ? ' disabled' : ''}>${esc(driverLabel(d))}</option>`);
+  options.push('<option value="caller">主控 AI / 发起者（caller）</option>');
   options.push('<option value="manual">本人席位（manual）</option>');
   select.innerHTML = options.join('');
   select.value = selected || (createDrivers.find((d) => d.ok !== false)?.id ?? 'manual');
@@ -1499,7 +1956,7 @@ async function fillConvSelect(row) {
   const driverId = row.querySelector('.m-driver').value;
   const keep = conv.value;
   conv.innerHTML = '<option value="">不绑定（每轮新建）</option>';
-  if (!driverId || driverId === 'manual') return;
+  if (!driverId || driverId === 'manual' || driverId === 'caller' || driverId === 'self' || driverId === 'human') return;
   const manualOpt = () => {
     const opt = document.createElement('option');
     opt.value = '__manual__';
@@ -1542,19 +1999,74 @@ function currentFormatMeta() {
     ?? FORMAT_FALLBACK[0];
 }
 
-/** 形式卡片：选中的 aria-checked=true；面板建不了的（狼人杀）置灰并挂「命令行」标。 */
+let formatPickerInstance = null;
+let formatPickerSig = '';
+const FORMAT_BADGE_MAP = {
+  roundtable: { badge: '要结论', summary: '有主席、多轮讨论、专人收尾' },
+  direct: { badge: '各抒己见', summary: '每人说一段，说完就散' },
+  quick: { badge: '低延迟短聊', summary: '走快通道，适合高频互聊/串门' },
+  groupchat: { badge: '随时加人', summary: '自由发言，可中途拉新成员' },
+  werewolf: { badge: '命令行专用', summary: '夜间私密动作，支持 6–12 人局' },
+};
+
+/** 形式卡片：复用 GPT-6.3 构建的 room-format-picker（2×2 等高四宫格 + CLI 下沉 + ✓ 徽标 + 方向键导航）。 */
 function renderFormats() {
+  const host = $('new-formats');
+  if (!host) return;
   const list = createFormats.length ? createFormats : FORMAT_FALLBACK;
-  $('new-formats').innerHTML = list.map((f) => `
-    <button class="format-card" type="button" role="radio" data-id="${esc(f.id)}"
-      aria-checked="${f.id === createFormat}" ${f.panelCreate === false ? 'disabled' : ''}
-      title="${esc(f.panelCreate === false ? (f.cliNote ?? '') : (f.desc ?? ''))}">
-      <strong>${esc(f.name)}</strong>
-      <small>${esc(f.tagline ?? '')}</small>
-      <small>${esc(f.minPlayers)}–${esc(f.maxPlayers)} 人</small>
-      ${f.panelCreate === false ? '<span class="fc-badge">命令行</span>' : ''}
+  if (window.RoomFormatPicker?.mountFormatPicker) {
+    const sig = list.map((f) => `${f.id}:${f.panelCreate !== false}`).join('|');
+    if (formatPickerInstance && formatPickerSig === sig && host.querySelector('.rfp')) {
+      if (formatPickerInstance.getValue() !== createFormat) formatPickerInstance.setValue(createFormat);
+      const descEl = $('new-format-desc');
+      if (descEl) descEl.textContent = '';
+      return;
+    }
+    const mapped = list.map((f) => {
+      const meta = FORMAT_BADGE_MAP[f.id] ?? {};
+      const isCli = f.panelCreate === false;
+      return {
+        id: f.id,
+        name: f.name,
+        badge: meta.badge ?? (isCli ? '命令行专用' : '会议'),
+        summary: meta.summary ?? f.tagline ?? f.desc ?? '',
+        desc: isCli ? (f.cliNote ?? f.desc ?? '') : (f.desc ?? meta.summary ?? ''),
+        minPlayers: Number(f.minPlayers) || 1,
+        maxPlayers: Number(f.maxPlayers) || Math.max(Number(f.minPlayers) || 1, 2),
+        runner: isCli ? 'cli' : 'web',
+      };
+    });
+    if (formatPickerInstance) {
+      try { formatPickerInstance.dispose(); } catch {}
+      formatPickerInstance = null;
+    }
+    formatPickerSig = sig;
+    formatPickerInstance = window.RoomFormatPicker.mountFormatPicker(host, {
+      formats: mapped,
+      value: createFormat,
+      showPresets: false,
+      onChange: (fmt) => {
+        if (fmt?.id && fmt.id !== createFormat) selectFormat(fmt.id);
+      },
+      onCliClick: (fmt) => {
+        const msg = $('create-msg');
+        if (msg) {
+          msg.className = 'msg';
+          msg.textContent = fmt.desc || `${fmt.name} 仅支持命令行启动`;
+        }
+      },
+    });
+    const descEl = $('new-format-desc');
+    if (descEl) descEl.textContent = '';
+    return;
+  }
+  // 模块尚未加载完成时的简洁兜底
+  host.innerHTML = list.map((f) => `
+    <button class="btn" type="button" role="radio" data-id="${esc(f.id)}"
+      aria-checked="${f.id === createFormat}" ${f.panelCreate === false ? 'disabled' : ''}>
+      ${esc(f.name)}
     </button>`).join('');
-  [...$('new-formats').querySelectorAll('.format-card')].forEach((btn) => {
+  [...host.querySelectorAll('button[role="radio"]')].forEach((btn) => {
     btn.addEventListener('click', () => selectFormat(btn.dataset.id));
   });
 }
@@ -1579,16 +2091,24 @@ function selectFormat(id) {
   createFormat = id;
   const f = currentFormatMeta();
   renderFormats();
-  $('new-format-desc').textContent = f.desc ?? '';
+  if (!formatPickerInstance) $('new-format-desc').textContent = f.desc ?? '';
   $('new-members-label').textContent = `成员（${f.minPlayers}–${f.maxPlayers} 人）`;
   $('new-members-hint').textContent = f.chair
     ? '「绑定」可让整场会复用同一个对话；不勾收尾人选时默认最后一位收尾'
-    : '直聊没有主席、也没有收尾人；职位可留空，只用来标注谁负责什么';
+    : f.id === 'groupchat'
+      ? '群聊 2–8 人自由聊，不限字数；1 号位先抛问题（选 caller 由主控 AI 接力发问，或全选 AI 成员由 1 号位先提问）'
+      : '直聊没有主席、也没有收尾人；职位可留空，只用来标注谁负责什么';
+  const topicBox = $('new-topic');
+  if (topicBox) {
+    topicBox.placeholder = f.id === 'groupchat'
+      ? '可填开场问题（如填了，开房后直接作为 1 号位第一句发出；留空则进群后再抛问题）'
+      : '这次要讨论的难题是什么？写清背景、约束和希望得到的结论。';
+  }
   $('new-members').classList.toggle('no-sum', !f.chair);
   // 主席行：圆桌才有。切到直聊要摘掉，切回来重新插到最前面。
   if (f.chair) {
     if (!chairRow || !chairRow.isConnected) {
-      chairRow = addMemberRow({ driverId: 'manual', name: '虞溯', title: '主席' }, { locked: true });
+      chairRow = addMemberRow({ driverId: 'manual', name: 'Host', title: '主席' }, { locked: true });
       $('new-members').prepend(chairRow);
     }
   } else if (chairRow) {
@@ -1691,7 +2211,7 @@ async function submitCreate() {
     })
     : -1;
   const summarizer = sumIdx >= 0 ? sumIdx + 1 : undefined;
-  if (!topic) { msg.textContent = '议题不能为空。'; msg.className = 'msg bad'; return; }
+  if (!topic && f.id !== 'groupchat') { msg.textContent = '议题不能为空。'; msg.className = 'msg bad'; return; }
   if (members.length < f.minPlayers || members.length > f.maxPlayers) {
     msg.textContent = `${f.name}成员必须是 ${f.minPlayers}–${f.maxPlayers} 人：现在 ${members.length} 人。`;
     msg.className = 'msg bad';
@@ -1727,7 +2247,36 @@ async function submitCreate() {
   }
 }
 
-$('create-room').addEventListener('click', openCreate);
+$('create-room').addEventListener('click', () => { if (ROOM_EDIT_MODE) openCreate(); });
+$('open-groupchat')?.addEventListener('click', () => { if (ROOM_EDIT_MODE) openGroupchatModal(); });
+$('gc-cancel')?.addEventListener('click', closeGroupchatModal);
+$('gc-submit')?.addEventListener('click', submitGroupchatCreate);
+$('gc-mask')?.addEventListener('click', (ev) => { if (ev.target === $('gc-mask')) closeGroupchatModal(); });
+$('tab-all')?.addEventListener('click', () => { roomFilter = 'all'; renderRooms(allRoomsCache); });
+$('tab-gc')?.addEventListener('click', () => { roomFilter = 'groupchat'; renderRooms(allRoomsCache); });
+$('gc-copy-btn')?.addEventListener('click', async () => {
+  const text = $('gc-preview')?.textContent || (currentRoomDetail?.room ? buildGroupchatInviteText(currentRoomDetail.room) : '');
+  if (!text) return;
+  const okCopy = await copyTextSafe(text);
+  const btn = $('gc-copy-btn');
+  const msg = $('gc-bar-msg');
+  if (okCopy) {
+    btn.textContent = '✓ 已复制，快去发给 AI';
+    if (msg) { msg.textContent = '已复制进群指令'; msg.className = 'msg'; }
+    setTimeout(() => { btn.textContent = '📋 一键复制发给 AI'; }, 2200);
+  } else if (msg) {
+    msg.textContent = '复制失败，请点「预览文案」手动复制';
+    msg.className = 'msg bad';
+  }
+});
+$('gc-preview-toggle')?.addEventListener('click', () => {
+  const pre = $('gc-preview');
+  if (!pre) return;
+  pre.hidden = !pre.hidden;
+  $('gc-preview-toggle').textContent = pre.hidden ? '预览文案' : '收起文案';
+});
+$('gc-invite-toggle')?.addEventListener('click', openInlineInviteBox);
+$('gc-invite-submit')?.addEventListener('click', submitInlineInvite);
 $('create-cancel').addEventListener('click', closeCreate);
 $('create-submit').addEventListener('click', submitCreate);
 $('load-convs').addEventListener('click', async () => {
@@ -1752,7 +2301,12 @@ $('add-member').addEventListener('click', () => {
   addMemberRow({ driverId: pick, name: rows ? `成员${rows + 1}` : defaultName(pick) });
 });
 $('create-mask').addEventListener('click', (ev) => { if (ev.target === $('create-mask')) closeCreate(); });
-document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('create-mask').hidden) closeCreate(); });
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    if (!$('create-mask').hidden) closeCreate();
+    if ($('gc-mask') && !$('gc-mask').hidden) closeGroupchatModal();
+  }
+});
 
 $('rooms').addEventListener('click', (ev) => {
   const row = ev.target.closest('.room');
@@ -1778,6 +2332,14 @@ $('rooms').addEventListener('keydown', (ev) => {
 });
 
 $('manual-submit').addEventListener('click', submitManual);
+$('manual-end')?.addEventListener('click', endCurrentGroupchat);
+$('end-room-btn')?.addEventListener('click', endCurrentGroupchat);
+$('manual-text')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+    e.preventDefault();
+    submitManual();
+  }
+});
 
 $('chair-send').addEventListener('click', submitChair);
 $('chair-text').addEventListener('keydown', (e) => {
