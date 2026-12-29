@@ -610,5 +610,36 @@
                             "storage:local",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-memory-match",
+        "name":  "翻牌记忆配对",
+        "version":  "1.0.0",
+        "description":  "12 个原创 SVG 图标（createElementNS 逐节点构建）、三档网格、每日种子、2s 开局速览与星级效率评级。",
+        "icon":  "puzzle",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-memory-match.mjs",
+        "enabled":  true,
+        "order":  400,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "semver-changelog-kit",
+        "name":  "SemVer 与变更日志",
+        "version":  "1.0.0",
+        "description":  "SemVer 2.0.0 校验、8 档升级预览、范围匹配与排序、最高匹配徽章、单条 Conventional Commit 拼装与中文 CHANGELOG 生成。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/semver-changelog-kit.mjs",
+        "enabled":  true,
+        "order":  410,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
