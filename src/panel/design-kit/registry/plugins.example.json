@@ -421,5 +421,21 @@
                             "storage:local",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "unit-formula-calc",
+        "name":  "安全算式与单位换算",
+        "version":  "1.0.0",
+        "description":  "手写调度场安全算式求值器（零 eval）、6 条快捷模板、7 组 28 个单位换算、对照行一键复制与历史恢复。",
+        "icon":  "calculator",
+        "slot":  "drawer",
+        "entry":  "./plugins/unit-formula-calc.mjs",
+        "enabled":  true,
+        "order":  280,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
