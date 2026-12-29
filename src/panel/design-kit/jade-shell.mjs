@@ -20,6 +20,8 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'room-transcript-export': '记忆与导出',
   'pc-health-check': '常用效率',
   'pomodoro-focus': '常用效率',
+  'color-palette-studio': '常用效率',
+  'prompt-regex-lab': '常用效率',
   'mini-2048': '休闲小工具',
 });
 

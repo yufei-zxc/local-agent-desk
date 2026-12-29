@@ -233,5 +233,37 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "color-palette-studio",
+        "name":  "配色板与对比度检查",
+        "version":  "1.0.0",
+        "description":  "WCAG 2.1 对比度计算、可读文字色推荐、4 种色盲模拟预览、5 种和谐方案与 CSS/AI 色调一键导出。",
+        "icon":  "palette",
+        "slot":  "drawer",
+        "entry":  "./plugins/color-palette-studio.mjs",
+        "enabled":  true,
+        "order":  160,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "prompt-regex-lab",
+        "name":  "正则与变量调试器",
+        "version":  "1.0.0",
+        "description":  "安全高亮匹配、回溯风险拦截、提示词变量提取与实时试填、JS/Python 正则片段一键导出。",
+        "icon":  "code",
+        "slot":  "drawer",
+        "entry":  "./plugins/prompt-regex-lab.mjs",
+        "enabled":  true,
+        "order":  170,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
