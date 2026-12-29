@@ -202,5 +202,36 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-2048",
+        "name":  "解压 2048 小游戏",
+        "version":  "1.0.0",
+        "description":  "等 AI 跑任务时轻松一局：四向合并、5 步撤回、每日一局种子、最大方块纪录与浅深双主题。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-2048.mjs",
+        "enabled":  true,
+        "order":  140,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "pomodoro-focus",
+        "name":  "番茄专注节奏器",
+        "version":  "1.0.0",
+        "description":  "25/5/15 防漂移倒计时、任务标签、4 轮长休、常用任务快捷芯片与今日 Markdown 小报导出。",
+        "icon":  "timer",
+        "slot":  "drawer",
+        "entry":  "./plugins/pomodoro-focus.mjs",
+        "enabled":  true,
+        "order":  150,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]

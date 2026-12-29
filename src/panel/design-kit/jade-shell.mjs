@@ -4,7 +4,7 @@ const STATE_KEY = 'jade-workbench-registry-v1';
 const TREE_KEY = 'jade-workbench-tree-v1';
 const DATA_PREFIX = 'jade-workbench-plugin-data-v1:';
 
-const CATEGORY_ORDER = Object.freeze(['常用效率', '会话与门禁', '记忆与导出', '其他']);
+const CATEGORY_ORDER = Object.freeze(['常用效率', '会话与门禁', '记忆与导出', '休闲小工具', '其他']);
 const PLUGIN_CATEGORIES = Object.freeze({
   'prompt-note': '常用效率',
   'quota-calculator': '常用效率',
@@ -19,6 +19,8 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'handoff-card-builder': '记忆与导出',
   'room-transcript-export': '记忆与导出',
   'pc-health-check': '常用效率',
+  'pomodoro-focus': '常用效率',
+  'mini-2048': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({
