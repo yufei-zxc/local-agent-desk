@@ -38,6 +38,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'git-command-builder': '常用效率',
   'semver-changelog-kit': '常用效率',
   'sql-formatter-lite': '常用效率',
+  'csv-json-workbench': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',

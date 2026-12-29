@@ -657,5 +657,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "csv-json-workbench",
+        "name":  "CSV/TSV 与 JSON 互转",
+        "version":  "1.0.0",
+        "description":  "RFC 4180 解析、公式注入防护、重复表头避让、列统计、字面量筛选排序、整行去重与 Markdown/SQL 安全预览。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/csv-json-workbench.mjs",
+        "enabled":  true,
+        "order":  430,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
