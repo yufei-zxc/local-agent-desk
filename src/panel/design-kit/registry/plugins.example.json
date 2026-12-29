@@ -500,5 +500,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "http-status-cheatsheet",
+        "name":  "HTTP 状态与头速查",
+        "version":  "1.0.0",
+        "description":  "148 条离线权威数据（56 状态码、37 头字段、31 MIME、24 端口），字面量检索、收藏导出 MD 与本地 curl 调试模板。",
+        "icon":  "search",
+        "slot":  "drawer",
+        "entry":  "./plugins/http-status-cheatsheet.mjs",
+        "enabled":  true,
+        "order":  330,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
