@@ -23,6 +23,8 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'color-palette-studio': '常用效率',
   'prompt-regex-lab': '常用效率',
   'json-inspector': '常用效率',
+  'timestamp-cron-kit': '常用效率',
+  'markdown-table-craft': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
 });

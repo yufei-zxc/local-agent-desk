@@ -296,5 +296,37 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "timestamp-cron-kit",
+        "name":  "时间戳与 Cron 速算",
+        "version":  "1.0.0",
+        "description":  "秒/毫秒自动识别、多时区对比、时间差值、快捷锚点、5 段 Cron 中文预览与字节/时长换算。",
+        "icon":  "timer",
+        "slot":  "drawer",
+        "entry":  "./plugins/timestamp-cron-kit.mjs",
+        "enabled":  true,
+        "order":  200,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
+    },
+    {
+        "id":  "markdown-table-craft",
+        "name":  "Markdown 表格工坊",
+        "version":  "1.0.0",
+        "description":  "可视化增删行列、左右居中对齐、按列排序、行列转置，与 CSV/TSV/JSON/HTML 安全互转。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/markdown-table-craft.mjs",
+        "enabled":  true,
+        "order":  210,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
