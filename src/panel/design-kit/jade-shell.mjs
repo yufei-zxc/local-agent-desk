@@ -55,6 +55,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'mini-memory-match': '休闲小工具',
   'mini-wordle-zh': '休闲小工具',
   'music-chord-trainer': '休闲小工具',
+  'mini-tetris-calm': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({

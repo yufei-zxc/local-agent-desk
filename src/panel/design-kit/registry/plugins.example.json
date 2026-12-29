@@ -769,5 +769,20 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-tetris-calm",
+        "name":  "禅意方块",
+        "version":  "1.0.0",
+        "description":  "原创七种玉片与并蒂开莲连锁消除、10×20 棋盘、7-Bag、墙踢、幽灵落点、Hold/Next、classic/zen 双模式及统计摘要。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-tetris-calm.mjs",
+        "enabled":  true,
+        "order":  500,
+        "permissions":  [
+                            "storage:local",
+                            "ui:toast"
+                        ]
     }
 ]
