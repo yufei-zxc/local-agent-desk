@@ -864,5 +864,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "log-viewer-filter",
+        "name":  "本地日志分析器",
+        "version":  "1.0.0",
+        "description":  "NDJSON/文本/堆栈解析、有界 NFA 安全正则防 ReDoS、级别/时间窗/来源/星标筛选、热点模式归并与三格式脱敏导出。",
+        "icon":  "search",
+        "slot":  "drawer",
+        "entry":  "./plugins/log-viewer-filter.mjs",
+        "enabled":  true,
+        "order":  560,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
