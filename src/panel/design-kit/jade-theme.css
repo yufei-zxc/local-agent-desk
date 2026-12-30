@@ -605,6 +605,62 @@ body#fleet-page main,
 .jade-tree-memory { --grp-ink: #1C6B6E; --grp-bg: #E2F1F0; }
 .jade-tree-grid { --grp-ink: var(--gray-700); --grp-bg: var(--gray-100); }
 
+.jade-tree-group-head {
+  display: flex;
+  align-items: center;
+  padding-right: 12px;
+}
+
+.jade-drawer .jade-tree-group-head .jade-tree-group-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.jade-drawer .jade-grp-switch {
+  width: 34px;
+  min-width: 34px;
+  height: 20px;
+}
+
+.jade-drawer .jade-grp-switch::after {
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+}
+
+.jade-drawer .jade-grp-switch.is-on::after {
+  transform: translateX(14px);
+}
+
+.jade-drawer .jade-grp-switch.is-mixed {
+  background: color-mix(in srgb, var(--jade-900) 55%, #CFD6D1) !important;
+}
+
+.jade-toast.has-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.jade-drawer .jade-toast-action {
+  border: 0 !important;
+  border-radius: 999px !important;
+  padding: 2px 9px !important;
+  background: rgb(255 255 255 / 18%) !important;
+  color: #FFFFFF !important;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jade-drawer .jade-toast-action:hover {
+  background: rgb(255 255 255 / 30%) !important;
+}
+
 .jade-drawer .jade-tree-group-btn {
   display: flex;
   align-items: center;

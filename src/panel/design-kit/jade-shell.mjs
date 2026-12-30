@@ -312,7 +312,7 @@ function syncChildren(parent, nodes) {
   });
 }
 
-function showToast(host, text) {
+function showToast(host, text, action) {
   let toast = host.querySelector('.jade-toast');
   if (!toast) {
     toast = makeEl('div', 'jade-toast');
@@ -320,10 +320,21 @@ function showToast(host, text) {
     toast.setAttribute('aria-live', 'polite');
     host.append(toast);
   }
-  toast.textContent = text;
+  toast.replaceChildren(makeEl('span', '', text));
+  toast.classList.toggle('has-action', Boolean(action));
+  if (action && typeof action.onClick === 'function') {
+    const btn = makeEl('button', 'jade-toast-action', action.label || '撤回');
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      clearTimeout(showToast._t);
+      toast.hidden = true;
+      action.onClick();
+    });
+    toast.append(btn);
+  }
   toast.hidden = false;
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => { toast.hidden = true; }, 2000);
+  showToast._t = setTimeout(() => { toast.hidden = true; }, action ? 5000 : 2000);
 }
 
 async function safeCopy(host, text) {
@@ -480,11 +491,19 @@ async function initJadeShell() {
   modeGroup.append(singleBtn, multiBtn);
 
   const bulkGroup = makeEl('div', 'jade-tree-bulk');
-  const expandAllBtn = makeEl('button', 'jade-tree-bulk-btn', '全部展开');
+  const enableAllBtn = makeEl('button', 'jade-tree-bulk-btn', '全开');
+  enableAllBtn.type = 'button';
+  enableAllBtn.title = '一键启用当前筛选范围的全部插件';
+  const disableAllBtn = makeEl('button', 'jade-tree-bulk-btn', '全关');
+  disableAllBtn.type = 'button';
+  disableAllBtn.title = '一键停用当前筛选范围的全部插件';
+  const expandAllBtn = makeEl('button', 'jade-tree-bulk-btn', '展开');
   expandAllBtn.type = 'button';
-  const collapseAllBtn = makeEl('button', 'jade-tree-bulk-btn', '全部收起');
+  expandAllBtn.title = '展开全部可见分类';
+  const collapseAllBtn = makeEl('button', 'jade-tree-bulk-btn', '收起');
   collapseAllBtn.type = 'button';
-  bulkGroup.append(expandAllBtn, collapseAllBtn);
+  collapseAllBtn.title = '收起全部可见分类与插件';
+  bulkGroup.append(enableAllBtn, disableAllBtn, expandAllBtn, collapseAllBtn);
   toolRow.append(modeGroup, bulkGroup);
   toolbar.append(searchWrap, chipBar, toolRow);
 
@@ -780,9 +799,36 @@ async function initJadeShell() {
     quickDock.replaceChildren(...sections);
   }
 
+  function bulkSetEnabled(targetIds, nextEnabled, label) {
+    const idSet = new Set(targetIds);
+    const prevSnapshot = registry.map(p => ({ id: p.id, enabled: p.enabled }));
+    let changed = 0;
+    registry = registry.map(p => {
+      if (!idSet.has(p.id) || p.enabled === nextEnabled) return p;
+      changed++;
+      return { ...p, enabled: nextEnabled };
+    });
+    if (!changed) return;
+    if (!nextEnabled) {
+      for (const id of idSet) disposePlugin(id);
+    }
+    persistRegistry();
+    render();
+    showToast(drawer, `${nextEnabled ? '已启用' : '已停用'}${label} ${changed} 项`, {
+      label: '撤回',
+      onClick: () => {
+        const restore = new Map(prevSnapshot.map(s => [s.id, s.enabled]));
+        registry = registry.map(p => ({ ...p, enabled: restore.get(p.id) ?? p.enabled }));
+        persistRegistry();
+        render();
+      },
+    });
+  }
+
   function makeGroupNode(name) {
     const meta = CATEGORY_META[name] || CATEGORY_META['其他'];
     const card = makeEl('section', `jade-tree-group jade-tree-${meta.tone}`);
+    const headRow = makeEl('div', 'jade-tree-group-head');
     const trigger = makeEl('button', 'jade-tree-group-btn');
     trigger.type = 'button';
     const safeId = `jade-grp-${groupNodes.size}`;
@@ -807,8 +853,21 @@ async function initJadeShell() {
       render();
     });
 
-    card.append(trigger, panel);
-    return { card, trigger, panel, title, count, enabled };
+    const grpSwitch = makeEl('button', 'jade-switch jade-grp-switch');
+    grpSwitch.type = 'button';
+    grpSwitch.setAttribute('role', 'switch');
+    grpSwitch.title = `一键切换「${name}」全部插件`;
+    grpSwitch.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const group = groupByCategory(registry).find(g => g.name === name);
+      if (!group || !group.plugins.length) return;
+      const turnOn = group.enabledCount === 0;
+      bulkSetEnabled(group.plugins.map(p => p.id), turnOn, `「${name}」`);
+    });
+
+    headRow.append(trigger, grpSwitch);
+    card.append(headRow, panel);
+    return { card, trigger, panel, title, count, enabled, grpSwitch };
   }
 
   function makeRowNode(plugin) {
@@ -920,6 +979,9 @@ async function initJadeShell() {
     const tokens = tokenizeQuery(query);
     const groups = visibleGroups();
     const matchTotal = groups.reduce((s, g) => s + g.plugins.length, 0);
+    const visibleEnabled = groups.reduce((s, g) => s + g.enabledCount, 0);
+    enableAllBtn.disabled = matchTotal === 0 || visibleEnabled === matchTotal;
+    disableAllBtn.disabled = matchTotal === 0 || visibleEnabled === 0;
     expandAllBtn.disabled = groups.length === 0 || groups.every(g => view.groups.has(g.name));
     collapseAllBtn.disabled = groups.length === 0 || !groups.some(g => view.groups.has(g.name) || g.plugins.some(p => view.plugins.has(p.id)));
 
@@ -946,6 +1008,12 @@ async function initJadeShell() {
       highlightText(gNode.title, group.name, tokens);
       gNode.count.textContent = String(group.plugins.length);
       gNode.enabled.textContent = `${group.enabledCount} 启用`;
+      const allOn = group.enabledCount === group.plugins.length && group.plugins.length > 0;
+      const someOn = group.enabledCount > 0 && !allOn;
+      gNode.grpSwitch.classList.toggle('is-on', group.enabledCount > 0);
+      gNode.grpSwitch.classList.toggle('is-mixed', someOn);
+      gNode.grpSwitch.setAttribute('aria-checked', String(group.enabledCount > 0));
+      gNode.grpSwitch.setAttribute('aria-label', `${group.enabledCount > 0 ? '一键停用' : '一键启用'}「${group.name}」全部 ${group.plugins.length} 项`);
 
       // 按需渲染：仅在分类展开时同步子行 DOM，保持 71+ 插件下开抽屉极速响应
       if (isOpen) {
@@ -1071,6 +1139,18 @@ async function initJadeShell() {
     accordion = false;
     persistTreePrefs();
     render();
+  });
+
+  enableAllBtn.addEventListener('click', () => {
+    const ids = visibleGroups().flatMap(g => g.plugins.map(p => p.id));
+    const label = activeFilter === 'all' && !query ? '全部' : '当前筛选';
+    bulkSetEnabled(ids, true, label);
+  });
+
+  disableAllBtn.addEventListener('click', () => {
+    const ids = visibleGroups().flatMap(g => g.plugins.map(p => p.id));
+    const label = activeFilter === 'all' && !query ? '全部' : '当前筛选';
+    bulkSetEnabled(ids, false, label);
   });
 
   expandAllBtn.addEventListener('click', () => {
