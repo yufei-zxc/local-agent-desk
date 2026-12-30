@@ -896,5 +896,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "svg-wave-divider",
+        "name":  "SVG 波浪分割线",
+        "version":  "1.0.0",
+        "description":  "4 种参数化闭合几何风格、5 套配色与最多 5 层不撞色渐变、Hero 无缝预览、SVG/CSS/HTML/React JSX 四格式导出与 8 条配方备份导入。",
+        "icon":  "palette",
+        "slot":  "drawer",
+        "entry":  "./plugins/svg-wave-divider.mjs",
+        "enabled":  true,
+        "order":  580,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
