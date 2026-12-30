@@ -21,7 +21,7 @@ export function createWorkbenchCoreHub({
     listTools: ({ permissionLevel } = {}) => hub.list({ permission: permissionLevel }),
     describeTool: (id) => hub.describe(id),
     invokeTool: (id, fnName, args, opts = {}) =>
-      hub.invoke(id, fnName, args, { callerPermission: opts.permissionLevel }),
+      hub.invoke(id, fnName, Array.isArray(args) ? args : (args && typeof args === 'object' ? [args] : []), { callerPermission: opts.permissionLevel }),
   };
   const mcp = registerCoreToolsOnMcp({
     hub: mcpHubBridge,
