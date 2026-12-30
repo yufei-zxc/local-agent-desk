@@ -1125,23 +1125,26 @@ async function initJadeShell() {
 
 function initThemeToggle() {
   const THEME_KEY = 'agent-collab-theme';
+  const normalizeTheme = (val) => (val === 'obsidian' || val === 'dark') ? 'obsidian' : 'paper';
   const readTheme = () => {
     try { return globalThis.localStorage?.getItem(THEME_KEY) || ''; } catch { return ''; }
   };
-  const applyTheme = (themeId) => {
-    document.documentElement.dataset.theme = themeId;
-    try { globalThis.localStorage?.setItem(THEME_KEY, themeId); } catch {}
+  const applyTheme = (themeId, { persist = true } = {}) => {
+    const normalized = normalizeTheme(themeId);
+    document.documentElement.dataset.theme = normalized;
+    if (persist) {
+      try { globalThis.localStorage?.setItem(THEME_KEY, normalized); } catch {}
+    }
     document.querySelectorAll('.jade-theme-toggle').forEach(btn => {
-      const isDark = themeId === 'obsidian';
+      const isDark = normalized === 'obsidian';
       btn.textContent = isDark ? '☀️ 浅色' : '🌙 深色';
       btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
       btn.title = isDark ? '切换为暖灰浅色模式' : '切换为曜石黑护眼深色模式';
     });
   };
   const saved = readTheme();
-  if (saved === 'obsidian' || saved === 'paper') {
-    document.documentElement.dataset.theme = saved;
-  }
+  const initial = saved ? normalizeTheme(saved) : (document.documentElement.dataset.theme === 'obsidian' ? 'obsidian' : 'paper');
+  document.documentElement.dataset.theme = initial;
   const triggers = Array.from(document.querySelectorAll('[data-jade-plugins]'));
   if (triggers.length && !document.querySelector('.jade-theme-toggle')) {
     const first = triggers[0];
@@ -1153,7 +1156,17 @@ function initThemeToggle() {
       applyTheme(next);
     });
     first.parentElement?.insertBefore(toggleBtn, first);
-    applyTheme(document.documentElement.dataset.theme === 'obsidian' ? 'obsidian' : (saved === 'paper' ? 'paper' : 'paper'));
+    applyTheme(initial, { persist: saved !== initial });
+  } else {
+    applyTheme(initial, { persist: saved !== initial });
+  }
+  if (!initThemeToggle._bound) {
+    initThemeToggle._bound = true;
+    window.addEventListener('storage', ev => {
+      if (ev.key === THEME_KEY && ev.newValue) {
+        applyTheme(ev.newValue, { persist: false });
+      }
+    });
   }
 }
 

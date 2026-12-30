@@ -44,6 +44,14 @@ import { normalizeTask } from '../protocol/task.mjs';
 import { embeddedAsset } from '../assets.mjs';
 import { GuiLock, GUI_KINDS, SseHub, JobRegistry, dispatch, forwardEvent, listArtifacts, readArtifactFile, readArtifactRaw, readTaskDiff, rolePreferenceOfTask } from './workbench.mjs';
 import { createStaticAssetCache } from './static-asset-cache.mjs';
+import {
+  createSessionIndexCache,
+  createDirListCache,
+  listPendingApprovalsFast,
+  parsePagination,
+  applyPagination,
+  sendJsonOptimized,
+} from './panel-perf-cache.mjs';
 import { createHealthSnapshotProvider } from './health-snapshot.mjs';
 import { redactSensitiveMeta } from '../drivers/driver-url-guard.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
@@ -495,30 +503,23 @@ export function syncProgressFromLedger(agentTasks, sessionId, entry) {
   return true;
 }
 
-export function listSessions(sessionsRoot) {
-  if (!existsSync(sessionsRoot)) return [];
-  return readdirSync(sessionsRoot, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && ID_PATTERN.test(d.name))
-    .map((d) => join(sessionsRoot, d.name))
-    .map(summarizeSession)
+const _sessionIndexCache = createSessionIndexCache({
+  summarizeSession,
+  idPattern: ID_PATTERN,
+  ttlMs: 2000,
+  maxRoots: 16,
+});
+
+export function listSessions(sessionsRoot, opts) {
+  return _sessionIndexCache
+    .list(sessionsRoot, opts)
     .sort((a, b) => String(b.startedAt ?? '').localeCompare(String(a.startedAt ?? '')));
 }
 
-/** 跨会话待审批队列：面板首屏就是这一坨。 */
+/** 跨会话待审批队列：复用索引缓存，仅对 pendingApprovals > 0 的会话读取审批存储。 */
 export function listPendingApprovals(sessionsRoot) {
-  const out = [];
-  for (const s of listSessions(sessionsRoot)) {
-    const store = new ApprovalStore(s.dir);
-    for (const a of store.pending()) {
-      out.push({
-        sessionId: s.id,
-        sessionDir: s.dir,
-        objective: s.objective,
-        ...a,
-      });
-    }
-  }
-  return out.sort((a, b) => String(a.requestedAt ?? '').localeCompare(String(b.requestedAt ?? '')));
+  const { pending } = listPendingApprovalsFast(listSessions(sessionsRoot), (s) => new ApprovalStore(s.dir).pending());
+  return pending.sort((a, b) => String(a.requestedAt ?? '').localeCompare(String(b.requestedAt ?? '')));
 }
 
 // ------------------------------------------------------------------ HTTP 工具
@@ -701,66 +702,71 @@ function statSigSafe(p) {
   }
 }
 
-export function listRooms(sessionsRoot) {
-  const root = join(sessionsRoot, 'rooms');
-  if (!existsSync(root)) return [];
-  let entries = [];
-  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
-  const rooms = [];
-  const alive = new Set();
-  for (const ent of entries) {
-    if (!ent.isDirectory()) continue;
-    if (!ROOM_ID_PATTERN.test(ent.name)) continue;
-    const roomDir = join(root, ent.name);
-    const metaPath = join(roomDir, 'meta.json');
-    const evPath = join(roomDir, 'events.jsonl');
-    const metaSig = statSigSafe(metaPath);
-    if (!metaSig) continue;
-    const evSig = statSigSafe(evPath);
-    const sig = `${metaSig}|${evSig}`;
-    const cacheKey = `${root}\0${ent.name}`;
-    alive.add(cacheKey);
-    const cached = _roomSummaryCache.get(cacheKey);
-    if (cached && cached.sig === sig) {
-      rooms.push(cached.summary);
-      continue;
+const _roomDirCache = createDirListCache({
+  ttlMs: 2000,
+  maxRoots: 16,
+  readDir(root) {
+    let entries = [];
+    try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
+    const rooms = [];
+    const alive = new Set();
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      if (!ROOM_ID_PATTERN.test(ent.name)) continue;
+      const roomDir = join(root, ent.name);
+      const metaPath = join(roomDir, 'meta.json');
+      const evPath = join(roomDir, 'events.jsonl');
+      const metaSig = statSigSafe(metaPath);
+      if (!metaSig) continue;
+      const evSig = statSigSafe(evPath);
+      const sig = `${metaSig}|${evSig}`;
+      const cacheKey = `${root}\0${ent.name}`;
+      alive.add(cacheKey);
+      const cached = _roomSummaryCache.get(cacheKey);
+      if (cached && cached.sig === sig) {
+        rooms.push(cached.summary);
+        continue;
+      }
+      const meta = roomJsonSafe(metaPath);
+      if (!meta) continue;
+      const ev = summarizeRoomEvents(evPath);
+      const formMeta = getRoomFormat(meta.rulesetId);
+      const summary = {
+        id: ent.name,
+        topic: meta.topic ?? null,
+        rulesetId: meta.rulesetId ?? null,
+        format: formMeta
+          ? { id: formMeta.id, name: formMeta.name, tagline: formMeta.tagline }
+          : { id: meta.rulesetId ?? null, name: meta.rulesetId ?? null, tagline: null },
+        createdAt: meta.createdAt ?? null,
+        participants: Array.isArray(meta.participants) ? meta.participants.length : 0,
+        participantNames: Array.isArray(meta.participants)
+          ? meta.participants.map((p) => p?.name ?? p?.id ?? null).filter(Boolean)
+          : [],
+        events: ev.count,
+        lastType: ev.lastType,
+        lastAt: ev.lastAt,
+      };
+      _roomSummaryCache.set(cacheKey, { sig, summary });
+      rooms.push(summary);
     }
-    const meta = roomJsonSafe(metaPath);
-    if (!meta) continue;
-    const ev = summarizeRoomEvents(evPath);
-    const formMeta = getRoomFormat(meta.rulesetId);
-    const summary = {
-      id: ent.name,
-      topic: meta.topic ?? null,
-      rulesetId: meta.rulesetId ?? null,
-      // 形式名：列表要能一眼看出这是圆桌还是直聊，不用点进详情；旧房间查不到时退回 id
-      format: formMeta
-        ? { id: formMeta.id, name: formMeta.name, tagline: formMeta.tagline }
-        : { id: meta.rulesetId ?? null, name: meta.rulesetId ?? null, tagline: null },
-      createdAt: meta.createdAt ?? null,
-      participants: Array.isArray(meta.participants) ? meta.participants.length : 0,
-      // 只暴露座位显示名，不暴露 driverId
-      participantNames: Array.isArray(meta.participants)
-        ? meta.participants.map((p) => p?.name ?? p?.id ?? null).filter(Boolean)
-        : [],
-      events: ev.count,
-      lastType: ev.lastType,
-      lastAt: ev.lastAt,
-    };
-    _roomSummaryCache.set(cacheKey, { sig, summary });
-    rooms.push(summary);
-  }
-  const prefix = `${root}\0`;
-  for (const k of _roomSummaryCache.keys()) {
-    if (k.startsWith(prefix) && !alive.has(k)) _roomSummaryCache.delete(k);
-  }
-  rooms.sort((a, b) => {
-    const ta = a.createdAt ?? 0;
-    const tb = b.createdAt ?? 0;
-    if (tb !== ta) return tb - ta;
-    return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0);
-  });
-  return rooms;
+    const prefix = `${root}\0`;
+    for (const k of _roomSummaryCache.keys()) {
+      if (k.startsWith(prefix) && !alive.has(k)) _roomSummaryCache.delete(k);
+    }
+    rooms.sort((a, b) => {
+      const ta = a.createdAt ?? 0;
+      const tb = b.createdAt ?? 0;
+      if (tb !== ta) return tb - ta;
+      return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0);
+    });
+    return rooms;
+  },
+});
+
+export function listRooms(sessionsRoot, opts) {
+  const root = join(sessionsRoot, 'rooms');
+  return _roomDirCache.list(root, opts);
 }
 
 function clipConclusionText(s, maxLen = 160) {
@@ -2420,12 +2426,11 @@ export function createPanelServer(opts) {
       }
     }
     if (req.method === 'GET' && pathname === '/api/rooms') {
-      const payload = JSON.stringify({ rooms: listRooms(sessionsRoot) });
-      staticCache.sendBuffer(req, res, `api:rooms:${sessionsRoot}`, payload, {
-        contentType: 'application/json; charset=utf-8',
+      return sendJsonOptimized(req, res, 200, { rooms: listRooms(sessionsRoot) }, {
         cacheControl: 'no-cache',
+        etag: true,
+        gzipMinBytes: 1024,
       });
-      return;
     }
     if (req.method === 'GET' && pathname === '/api/room-formats') {
       // 形式清单优先读 Core PluginRegistry，页面不写死规则集
@@ -3632,16 +3637,35 @@ export function createPanelServer(opts) {
     }
 
     if (req.method === 'GET' && pathname === '/api/sessions') {
-      const sessions = listSessions(sessionsRoot).map((s) => ({
+      const all = listSessions(sessionsRoot).map((s) => ({
         ...s,
         // 文件推不出的「现在是否在跑」由执行登记补上；登记只在本次面板进程内有效
         job: jobs.get(s.id) ? { phase: jobs.get(s.id).phase, pendingApprovals: jobs.get(s.id).pendingApprovals } : null,
       }));
-      return sendJson(res, 200, { sessions });
+      const page = parsePagination(url);
+      if (page.paginated) {
+        const sliced = applyPagination(all, page);
+        return sendJsonOptimized(req, res, 200, {
+          sessions: sliced.items,
+          total: sliced.total,
+          offset: sliced.offset,
+          limit: sliced.limit,
+          hasMore: sliced.hasMore,
+        }, { cacheControl: 'no-cache', etag: true, gzipMinBytes: 1024 });
+      }
+      return sendJsonOptimized(req, res, 200, { sessions: all }, {
+        cacheControl: 'no-cache',
+        etag: true,
+        gzipMinBytes: 1024,
+      });
     }
 
     if (req.method === 'GET' && pathname === '/api/approvals') {
-      return sendJson(res, 200, { pending: listPendingApprovals(sessionsRoot) });
+      return sendJsonOptimized(req, res, 200, { pending: listPendingApprovals(sessionsRoot) }, {
+        cacheControl: 'no-cache',
+        etag: true,
+        gzipMinBytes: 1024,
+      });
     }
 
     if (req.method === 'GET' && pathname === '/api/drivers') {

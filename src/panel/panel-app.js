@@ -540,19 +540,18 @@ document.addEventListener('animationend', (ev) => {
 });
 
 function applyTheme(id) {
-  const theme = THEMES.find((t) => t.id === id) ?? THEMES[0];
-  document.documentElement.dataset.theme = theme.id;
-  try { localStorage.setItem('agent-collab-theme', theme.id); } catch { /* 隐身模式忽略 */ }
+  const normalized = (id === 'obsidian' || id === 'dark') ? 'obsidian' : 'paper';
+  document.documentElement.dataset.theme = normalized;
+  try { localStorage.setItem('agent-collab-theme', normalized); } catch { /* 隐身模式忽略 */ }
   const btn = $('theme-btn');
-  if (btn) btn.textContent = `配色：${theme.label}`;
+  if (btn) btn.textContent = normalized === 'obsidian' ? '配色：深色' : '配色：浅色';
   if (themeVeilArmed) playThemeVeil();
 }
-applyTheme(document.documentElement.dataset.theme || 'dark');
+applyTheme(document.documentElement.dataset.theme || 'paper');
 themeVeilArmed = true;
 $('theme-btn').addEventListener('click', () => {
-  const now = document.documentElement.dataset.theme || 'dark';
-  const idx = THEMES.findIndex((t) => t.id === now);
-  applyTheme(THEMES[(idx + 1) % THEMES.length].id);
+  const cur = document.documentElement.dataset.theme === 'obsidian' ? 'obsidian' : 'paper';
+  applyTheme(cur === 'obsidian' ? 'paper' : 'obsidian');
 });
 // 账本和批准记录都是 ISO/UTC 串，直接显示会让人对不上本地时间
 const fmtTime = (iso) => {
@@ -842,8 +841,12 @@ function renderRoute(d) {
  * 数据换代之后旧批次立刻停手，避免旧列表盖掉新列表。
  */
 let sessionRenderGen = 0;
-const SESSION_FIRST_BATCH = 30;
+const SESSION_FIRST_BATCH = 48;
 const SESSION_CHUNK = 24;
+let sessionsExpanded = false;
+let lastSessionRenderSig = '';
+let lastSseActivityAt = 0;
+const _sessionDisplayCache = new WeakMap();
 let allSessions = [];
 let sessionFilter = 'all';
 let sessionQuery = '';
@@ -874,6 +877,23 @@ function fmtShortTime(iso) {
   if (Number.isNaN(d.getTime())) return '';
   const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function sessionFieldSig(s) {
+  const c = s?.counts || {};
+  return `${s?.id ?? ''}|${s?.objective ?? ''}|${s?.startedAt ?? ''}|${c.total ?? 0},${c.accepted ?? 0},${c.pending ?? 0},${c.blocked ?? 0},${c.failed ?? 0}|${s?.pendingApprovals ?? 0}|${s?.hasSummary ? 1 : 0}|${s?.running ? 1 : 0}`;
+}
+function getSessionDisplayCached(s) {
+  if (!s || typeof s !== 'object') {
+    const info = parseSessionDisplay(s);
+    return { info, hay: `${info.title} ${info.metaLabel} ${s?.objective || ''} ${s?.id || ''}`.toLowerCase() };
+  }
+  const sig = sessionFieldSig(s);
+  const hit = _sessionDisplayCache.get(s);
+  if (hit && hit.sig === sig) return hit;
+  const info = parseSessionDisplay(s);
+  const rec = { sig, info, hay: `${info.title} ${info.metaLabel} ${s.objective || ''} ${s.id || ''}`.toLowerCase() };
+  _sessionDisplayCache.set(s, rec);
+  return rec;
 }
 function parseSessionDisplay(s) {
   const id = String(s?.id || '');
@@ -964,7 +984,7 @@ function syncStageClasses() {
 
 function sessionRowHtml(s) {
   const c = s.counts || {};
-  const info = parseSessionDisplay(s);
+  const info = getSessionDisplayCached(s).info;
   const pills = [];
   if (s.pendingApprovals) pills.push(`<span class="pill warn">待批 ${s.pendingApprovals}</span>`);
   if (c.accepted) pills.push(`<span class="pill ok">通过 ${c.accepted}/${c.total ?? c.accepted}</span>`);
@@ -1021,27 +1041,26 @@ function updateSessionFilterCounts() {
 function renderSessions() {
   syncStageClasses();
   updateSessionFilterCounts();
-  const gen = ++sessionRenderGen;
   $('session-count').textContent = allSessions.length;
   const box = $('sessions');
   if (!allSessions.length) {
+    lastSessionRenderSig = '__empty__';
     box.innerHTML = '<div class="empty">还没有会话。点右上角「新建协作」派一单，或跑 <code>node src/cli.mjs demo</code>。</div>';
     return;
   }
-  const q = sessionQuery.trim().toLowerCase();
+  const tokens = sessionQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   let list = allSessions.filter((s) => {
     if (sessionFilter === 'attn' && !isSessionAttn(s)) return false;
     if (sessionFilter === 'run' && !isSessionRunning(s)) return false;
     if (sessionFilter === 'ok' && !isSessionOkOnly(s)) return false;
-    if (q) {
-      const info = parseSessionDisplay(s);
-      const hay = `${info.title} ${info.metaLabel} ${s.objective || ''} ${s.id || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+    if (tokens.length) {
+      const { hay } = getSessionDisplayCached(s);
+      for (const tok of tokens) { if (!hay.includes(tok)) return false; }
     }
     return true;
   });
   // 未选会话时三段排序：需关注 → 已通过 → 空记录目录（目录沉底不扰视）
-  if (!current && sessionFilter === 'all' && !q) {
+  if (!current && sessionFilter === 'all' && !tokens.length) {
     const attn = [], okList = [], sysList = [];
     for (const s of list) {
       if (isEmptySystemDir(s)) sysList.push(s);
@@ -1051,21 +1070,52 @@ function renderSessions() {
     list = attn.concat(okList, sysList);
   }
   if (!list.length) {
+    const emptySig = `__nomatch__|${sessionFilter}|${sessionQuery}`;
+    if (lastSessionRenderSig === emptySig) return;
+    lastSessionRenderSig = emptySig;
     box.innerHTML = '<div class="empty">没有匹配的会话。试试清空搜索或切换筛选条件。</div>';
     return;
   }
-  const first = list.slice(0, SESSION_FIRST_BATCH);
-  box.innerHTML = first.map(sessionRowHtml).join('');
+  // 首屏限渲染前 48 张卡片（展开态保留全量；当前选中项超出上限时保留可见）
+  let visible = list;
+  let remaining = 0;
+  if (!sessionsExpanded && !tokens.length && list.length > SESSION_FIRST_BATCH) {
+    visible = list.slice(0, SESSION_FIRST_BATCH);
+    if (current && !visible.some((s) => s.id === current)) {
+      const sel = list.find((s) => s.id === current);
+      if (sel) visible = visible.concat(sel);
+    }
+    remaining = Math.max(0, list.length - visible.length);
+  }
+  // 渲染签名短路：列表顺序、关键状态与视图筛选完全一致时 0 次 DOM 写入
+  const parts = [`${sessionFilter}|${sessionQuery}|${current ?? ''}|${sessionsExpanded ? 1 : 0}|${remaining}|${list.length}`];
+  for (const s of visible) {
+    const c = s.counts || {};
+    parts.push(`${s.id}:${c.accepted ?? 0},${c.failed ?? 0},${c.blocked ?? 0},${c.pending ?? 0},${s.pendingApprovals ?? 0},${s.running ? 1 : 0}`);
+  }
+  const nextSig = parts.join(';');
+  if (nextSig === lastSessionRenderSig) return;
+  lastSessionRenderSig = nextSig;
+
+  const gen = ++sessionRenderGen;
+  const moreBtnHtml = (sessionsExpanded && list.length > SESSION_FIRST_BATCH && !tokens.length)
+    ? `<div class="sessions-more-wrap"><button type="button" class="sessions-more-btn" data-sessions-toggle="collapse">收起部分（保留前 ${SESSION_FIRST_BATCH} 条）</button></div>`
+    : (remaining > 0 ? `<div class="sessions-more-wrap"><button type="button" class="sessions-more-btn" data-sessions-toggle="expand">显示更多（剩余 ${remaining} 条）</button></div>` : '');
+  const first = visible.slice(0, SESSION_FIRST_BATCH);
+  box.innerHTML = first.map(sessionRowHtml).join('') + (first.length >= visible.length ? moreBtnHtml : '');
   let i = first.length;
-  const finish = () => markNew(box, '.session', (el) => el.dataset.id, seenIds.sessions, MOTION_BUDGET.session);
-  if (i >= list.length) { finish(); return; }
+  const finish = () => {
+    if (first.length < visible.length && moreBtnHtml) box.insertAdjacentHTML('beforeend', moreBtnHtml);
+    markNew(box, '.session', (el) => el.dataset.id, seenIds.sessions, MOTION_BUDGET.session);
+  };
+  if (i >= visible.length) { finish(); return; }
   const pump = () => {
     if (gen !== sessionRenderGen) return;
-    if (i >= list.length) { finish(); return; }
-    const batch = list.slice(i, i + SESSION_CHUNK);
+    if (i >= visible.length) { finish(); return; }
+    const batch = visible.slice(i, i + SESSION_CHUNK);
     i += SESSION_CHUNK;
     box.insertAdjacentHTML('beforeend', batch.map(sessionRowHtml).join(''));
-    if (i < list.length) requestAnimationFrame(pump);
+    if (i < visible.length) requestAnimationFrame(pump);
     else finish();
   };
   requestAnimationFrame(pump);
@@ -1088,9 +1138,10 @@ $('session-search')?.addEventListener('input', (ev) => {
   sessionQuery = ev.target.value || '';
   if ($('session-search-clear')) $('session-search-clear').hidden = !sessionQuery;
   clearTimeout(sessionSearchTimer);
-  sessionSearchTimer = setTimeout(renderSessions, 80);
+  sessionSearchTimer = setTimeout(renderSessions, 120);
 });
 $('session-search-clear')?.addEventListener('click', () => {
+  clearTimeout(sessionSearchTimer);
   sessionQuery = '';
   if ($('session-search')) { $('session-search').value = ''; $('session-search').focus(); }
   renderSessions();
@@ -1122,6 +1173,12 @@ $('btn-toggle-board')?.addEventListener('click', () => {
 syncStageClasses();
 
 $('sessions').addEventListener('click', (ev) => {
+  const moreBtn = ev.target.closest('button[data-sessions-toggle]');
+  if (moreBtn) {
+    sessionsExpanded = moreBtn.dataset.sessionsToggle === 'expand';
+    renderSessions();
+    return;
+  }
   const row = ev.target.closest('.session');
   if (!row) return;
   current = row.dataset.id;
@@ -3104,10 +3161,12 @@ function connectSSE() {
   }
   es.onopen = () => { connMode = 'sse'; renderConn(); esFailures = 0; };
   es.addEventListener('ledger.append', (e) => {
+    lastSseActivityAt = Date.now();
     try { const d = JSON.parse(e.data); putLive(d.sessionId, d.entry); } catch { /* 坏帧忽略 */ }
     scheduleRefresh();
   });
   es.addEventListener('job.phase', (e) => {
+    lastSseActivityAt = Date.now();
     try {
       const d = JSON.parse(e.data);
       if (d.lock) { lockInfo = d.lock; renderBanner(); }
@@ -3115,8 +3174,8 @@ function connectSSE() {
     } catch { /* 坏帧忽略 */ }
     scheduleRefresh();
   });
-  es.addEventListener('session.updated', () => scheduleRefresh());
-  es.addEventListener('agentTasks.updated', () => { loadAgentTasks(); });
+  es.addEventListener('session.updated', () => { lastSseActivityAt = Date.now(); scheduleRefresh(); });
+  es.addEventListener('agentTasks.updated', () => { lastSseActivityAt = Date.now(); loadAgentTasks(); });
   // 手动熔断、自动熔断、门槛确认之后服务端会发这两种事件；成员走零探活 /api/agent-cards 秒刷
   es.addEventListener('drivers.changed', () => { loadDrivers({ probe: false }).catch(() => {}); });
   es.addEventListener('presets.changed', () => { loadGates(planDraft?.id).catch(() => {}); });
@@ -3791,9 +3850,15 @@ async function refreshAll(opts = {}) {
   const probe = Boolean(opts && opts.probe);
   boot.step(1, '正在连接工作台…');
   try {
-    // 先拿服务端绑定，再渲染成员胶囊 —— 否则「绑」按钮会先按 localStorage 旧值画一次再跳变
-    await loadMemberBindings();
-    await Promise.all([loadApprovals(), loadSessions(), loadDrivers({ probe }), loadLock(), loadAgentTasks()]);
+    // 成员绑定与核心只读请求并行发起，避免串行阻塞首屏
+    const bindingsPromise = loadMemberBindings();
+    await Promise.all([
+      loadApprovals(),
+      loadSessions(),
+      bindingsPromise.then(() => loadDrivers({ probe })),
+      loadLock(),
+      loadAgentTasks(),
+    ]);
     if (current) await loadDetail();
     else detailData = null;
     renderBoard();
@@ -3833,9 +3898,18 @@ refreshAll()
   // SSE 必须等遮罩彻底清场后再建连：onopen 后服务端 250ms 防抖会推一次全量刷新，
   // 那一次渲染（148 行 + 详情）正好压在 Act3 的 460ms 退场窗口里 —— 这排是「整段不流畅」的主因。
   .finally(() => { boot.finish(); applyHash(); motion.whenReady(connectSSE); loadPresets(); });
-// 5s 轮询兜底：SSE 在线时只走零探活 /api/agent-cards（顺带更新 lockInfo）与任务进度，避免无效打扰 CDP。
+// 5s 轮询兜底：SSE 在线且近 4.5s 内刚有推送时跳过重复轮询；切回可见页时防抖补刷一次。
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !busy) scheduleRefresh();
+});
 timer = setInterval(() => {
   if (busy || document.visibilityState !== 'visible') return;
-  if (connMode === 'sse') { loadDrivers({ probe: false }).catch(() => {}); loadLock().then(renderBanner).catch(() => {}); loadAgentTasks().catch(() => {}); }
-  else refreshAll({ probe: false });
+  if (connMode === 'sse') {
+    if (Date.now() - lastSseActivityAt < 4500) return;
+    loadDrivers({ probe: false }).catch(() => {});
+    loadLock().then(renderBanner).catch(() => {});
+    loadAgentTasks().catch(() => {});
+  } else {
+    refreshAll({ probe: false });
+  }
 }, 5000);

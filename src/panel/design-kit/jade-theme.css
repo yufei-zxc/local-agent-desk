@@ -440,12 +440,15 @@ body#fleet-page main,
   stroke-linejoin: round;
 }
 
-.jade-tree-input {
+.jade-tree-input,
+:root[data-theme="obsidian"] .jade-tree-input {
   flex: 1;
   min-width: 0;
   height: 100%;
-  border: 0;
-  background: transparent;
+  border: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
   color: var(--text);
   font-family: inherit;
   font-size: 12.5px;
@@ -1378,10 +1381,6 @@ body > header input, body > header select, main input[type="text"], main input[t
 
 @media (max-width: 600px) {
   .jade-drawer .jade-wide-btn { display: none !important; }
-  .jade-drawer.is-wide .jade-chip-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
 }
 
 @media (max-width: 480px) {
@@ -1408,34 +1407,26 @@ body > header input, body > header select, main input[type="text"], main input[t
 
 .jade-chip-bar {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 2px 1px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.jade-chip-bar::-webkit-scrollbar { display: none; }
-
-.jade-drawer.is-wide .jade-chip-bar {
   flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
   overflow-x: visible;
+  padding: 2px 0;
 }
 
 .jade-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex: none;
-  height: 27px;
-  padding: 0 10px;
+  height: 25px;
+  padding: 0 9px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--white);
   color: var(--gray-700);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;

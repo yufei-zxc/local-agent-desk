@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>会议厅 · 公开时间线</title>
 <script>
-// 先落主题再绘制，避免刷新时闪一下默认色
-try { document.documentElement.dataset.theme = localStorage.getItem('agent-collab-theme') || 'dark'; } catch {}
+// 先落统一主题再绘制，避免切换页面时闪变（仅规范为 obsidian / paper）
+try { var _t = localStorage.getItem('agent-collab-theme'); document.documentElement.dataset.theme = (_t === 'obsidian' || _t === 'dark') ? 'obsidian' : 'paper'; } catch { document.documentElement.dataset.theme = 'paper'; }
 </script>
 <style>
   :root {
@@ -794,6 +794,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('agent-colla
 </style>
 <link rel="stylesheet" href="/design-kit/tokens.css">
 <link rel="stylesheet" href="/design-kit/jade-theme.css">
+<link rel="stylesheet" href="/design-kit/wb-perf-overrides.css">
 <script type="module" src="/design-kit/jade-shell.mjs"></script>
 <script type="module">
 import { mountFormatPicker } from '/design-kit/src/format-picker.mjs';
@@ -1128,18 +1129,18 @@ document.addEventListener('animationend', (ev) => {
 });
 
 function applyTheme(id) {
-  const theme = THEMES.find((t) => t.id === id) ?? THEMES[0];
-  document.documentElement.dataset.theme = theme.id;
-  try { localStorage.setItem('agent-collab-theme', theme.id); } catch { /* 隐身模式忽略 */ }
-  $('theme-btn').textContent = `配色：${theme.label}`;
+  const normalized = (id === 'obsidian' || id === 'dark') ? 'obsidian' : 'paper';
+  document.documentElement.dataset.theme = normalized;
+  try { localStorage.setItem('agent-collab-theme', normalized); } catch { /* 隐身模式忽略 */ }
+  const btn = $('theme-btn');
+  if (btn) btn.textContent = normalized === 'obsidian' ? '配色：深色' : '配色：浅色';
   if (themeVeilArmed) playThemeVeil();
 }
-applyTheme(document.documentElement.dataset.theme || 'dark');
+applyTheme(document.documentElement.dataset.theme || 'paper');
 themeVeilArmed = true;
 $('theme-btn').addEventListener('click', () => {
-  const now = document.documentElement.dataset.theme || 'dark';
-  const idx = THEMES.findIndex((t) => t.id === now);
-  applyTheme(THEMES[(idx + 1) % THEMES.length].id);
+  const cur = document.documentElement.dataset.theme === 'obsidian' ? 'obsidian' : 'paper';
+  applyTheme(cur === 'obsidian' ? 'paper' : 'obsidian');
 });
 
 function showBanner(text, kind = '') {

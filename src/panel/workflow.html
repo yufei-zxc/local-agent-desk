@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>工作流看板 · Agent 工作台</title>
+<script>try{var _t=localStorage.getItem('agent-collab-theme');document.documentElement.dataset.theme=(_t==='obsidian'||_t==='dark')?'obsidian':'paper';}catch{document.documentElement.dataset.theme='paper';}</script>
 <style>
   :root { --bg:#0e1116; --panel:#161b22; --panel2:#1c232d; --line:#2a333f; --text:#e6edf3; --muted:#8b98a5; --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --bad:#f85149; }
   * { box-sizing: border-box; }
@@ -35,7 +36,6 @@
   .detail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 13px; }
   input, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
 </style>
-<script>try{const t=localStorage.getItem('agent-collab-theme');if(t)document.documentElement.dataset.theme=t;}catch{}</script>
 <link rel="stylesheet" href="/design-kit/tokens.css">
 <link rel="stylesheet" href="/design-kit/jade-theme.css">
 <script type="module" src="/design-kit/jade-shell.mjs"></script>

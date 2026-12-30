@@ -1,0 +1,124 @@
+/* Append after jade-theme.css. Without :has(), leave card containment alone. */
+@supports (content-visibility: auto) and selector(:has(*)) {
+  .session {
+    contain-intrinsic-size: auto 88px;
+  }
+
+  .room {
+    contain-intrinsic-size: auto 96px;
+  }
+
+  .tcard,
+  :where(#agent-run-card .atasks > *) {
+    contain-intrinsic-size: auto 120px;
+  }
+
+  .ev {
+    contain-intrinsic-size: auto 84px;
+  }
+
+  /* auto itself implies paint containment. Exclude both the overlay host and
+     every containing card. Mark custom/virtual overlays before they open. */
+  :is(.session, .room, .tcard, .ev, #agent-run-card .atasks > *):not(
+    [data-perf-overflow], dialog, [popover], [aria-haspopup], [data-tooltip], [data-tip],
+    [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"],
+    .modal, .popup, .popover, .dropdown, .menu, .tooltip,
+    :has(
+      [data-perf-overflow], dialog, [popover], [aria-haspopup], [data-tooltip], [data-tip],
+      [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"],
+      .modal, .popup, .popover, .dropdown, .menu, .tooltip
+    )
+  ) {
+    content-visibility: auto;
+
+    /* Explicit opt-in only for audited, self-contained leaf cards. */
+    &[data-perf-leaf] {
+      contain: layout style;
+    }
+  }
+}
+
+.sessions-more-wrap:not([hidden]) {
+  display: flex;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  /* Reserve room for the 2px focus outline and its 3px offset. */
+  padding: 8px 6px 12px;
+}
+
+.sessions-more-btn {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 18px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+@media (max-width: 375px) {
+  .sessions-more-btn {
+    width: 100%;
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+}
+
+[data-theme="paper"] .sessions-more-btn,
+.paper .sessions-more-btn {
+  background-color: #f1f8f5;
+  border-color: #96bcb1;
+  color: #155a49;
+}
+
+[data-theme="obsidian"] .sessions-more-btn,
+.obsidian .sessions-more-btn {
+  background-color: #172e2a;
+  border-color: #497e70;
+  color: #a7efd7;
+}
+
+.sessions-more-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .sessions-more-btn:hover {
+    border-color: currentColor;
+    transform: translateY(-1px);
+  }
+}
+
+:is(.session, .room, .tcard, .ev, .sessions-more-btn),
+.session:hover,
+.tcard:hover,
+.room:hover,
+.ev:hover,
+.sessions-more-btn:hover,
+#agent-run-card .atasks > *,
+#agent-run-card .atasks > :hover {
+  transition: transform 140ms ease-out, opacity 140ms ease-out, border-color 140ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.session, .room, .tcard, .ev, .sessions-more-btn),
+  :is(.session, .room, .tcard, .ev, .sessions-more-btn):hover,
+  #agent-run-card .atasks > *,
+  #agent-run-card .atasks > :hover {
+    transition: none;
+    animation: none;
+  }
+
+  .sessions-more-btn:hover {
+    transform: none;
+  }
+}

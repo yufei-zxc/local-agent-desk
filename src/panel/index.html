@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agent-collab · 协作面板</title>
 <script>
-try { document.documentElement.dataset.theme = localStorage.getItem('agent-collab-theme') || 'dark'; } catch {}
+try { var _t = localStorage.getItem('agent-collab-theme'); document.documentElement.dataset.theme = (_t === 'obsidian' || _t === 'dark') ? 'obsidian' : 'paper'; } catch { document.documentElement.dataset.theme = 'paper'; }
 </script>
 <link rel="stylesheet" href="/panel-styles.css">
 <link rel="stylesheet" href="/design-kit/tokens.css">
 <link rel="stylesheet" href="/design-kit/jade-theme.css">
+<link rel="stylesheet" href="/design-kit/wb-perf-overrides.css">
 <script type="module" src="/design-kit/jade-shell.mjs"></script>
 </head>
 <body>
