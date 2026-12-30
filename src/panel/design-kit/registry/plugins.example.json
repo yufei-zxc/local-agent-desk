@@ -848,5 +848,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "flexbox-grid-playground",
+        "name":  "Flex / Grid 排版工坊",
+        "version":  "1.0.0",
+        "description":  "严格白名单 CSS Flexbox / Grid 实时画布、6 套高频预设、子项独立调节、30 步撤销重做及 CSS/Tailwind/独立 HTML 导出。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/flexbox-grid-playground.mjs",
+        "enabled":  true,
+        "order":  550,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
