@@ -912,5 +912,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "jwt-decode-inspector",
+        "name":  "本地令牌解析与体检",
+        "version":  "1.0.0",
+        "description":  "纯离线 Base64URL 三段解码、声明体检（alg:none/过期/时长）、UTC 与本地时间切换、双份声明对比、隐私掩码与卸载擦除。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/jwt-decode-inspector.mjs",
+        "enabled":  true,
+        "order":  590,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
