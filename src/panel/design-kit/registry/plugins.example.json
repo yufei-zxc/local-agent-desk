@@ -960,5 +960,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "curl-fetch-converter",
+        "name":  "curl 多语言安全转换器",
+        "version":  "1.0.0",
+        "description":  "手写词法解析 curl（16 KB 上限），离线转换 JS fetch / PowerShell / Python urllib / Go net/http / 规范 curl，敏感头默认掩码与强制脱敏 MD 工单摘要。",
+        "icon":  "code",
+        "slot":  "drawer",
+        "entry":  "./plugins/curl-fetch-converter.mjs",
+        "enabled":  true,
+        "order":  620,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]

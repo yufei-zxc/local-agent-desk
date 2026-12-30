@@ -50,6 +50,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'svg-wave-divider': '常用效率',
   'jwt-decode-inspector': '常用效率',
   'env-dotenv-auditor': '常用效率',
+  'curl-fetch-converter': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',
