@@ -28,10 +28,6 @@ const iconStyles = Object.entries(paths).map(([name, d]) => {
 
 const hills = art(1600, 760, `
 <defs>
-  <filter id="ink" x="-5%" y="-5%" width="110%" height="110%">
-    <feTurbulence type="fractalNoise" baseFrequency=".037 .065" numOctaves="4" result="noise"/>
-    <feDisplacementMap in="SourceGraphic" in2="noise" scale="20" xChannelSelector="R" yChannelSelector="G"/>
-  </filter>
   <linearGradient id="mist" x2="0" y2="1">
     <stop stop-color="#527c72"/><stop offset=".52" stop-color="#91aa96" stop-opacity=".64"/>
     <stop offset="1" stop-color="#d6dbba" stop-opacity="0"/>
@@ -66,7 +62,7 @@ const hills = art(1600, 760, `
   <use href="#bird" transform="translate(1216 231) scale(.53)"/>
   <use href="#bird" transform="translate(1262 207) rotate(7) scale(.73)"/>
 </g>
-<g filter="url(#ink)">
+<g>
   <g fill="url(#mist)" opacity=".39">
     <path d="M-10 160L39 138 77 162 97 146 152 216 206 195 236 222 261 218 303 250 335 244 396 299 425 278 456 315 562 285 680 368V489H-10Z"/>
     <path d="M1620 180L1550 208 1492 192 1459 254 1410 270 1380 264 1340 323 1312 298 1232 346 1180 320 1140 349 1020 401V525H1620Z"/>
@@ -101,7 +97,7 @@ const hills = art(1600, 760, `
   <path opacity=".4" d="M-71 3H52L0 6 41 9H-28L12 6Z"/>
 </g>
 <g fill="#345e51" opacity=".79">
-  <path filter="url(#ink)" d="M-10 524L98 580 143 644 217 659 290 729 425 778H-10ZM1620 545L1549 592 1499 673 1429 699 1281 785H1620Z"/>
+  <path d="M-10 524L98 580 143 644 217 659 290 729 425 778H-10ZM1620 545L1549 592 1499 673 1429 699 1281 785H1620Z"/>
   <use href="#forest" transform="translate(-24 519) rotate(31) scale(1.42 1.8)"/>
   <use href="#forest" transform="translate(88 598) rotate(33) scale(1.1 1.4)"/>
   <use href="#forest" transform="translate(159 653) rotate(15) scale(.67)"/>
@@ -136,8 +132,8 @@ const bamboo = art(500, 365, `
   </g>
 </g>`);
 
-function grain(frequency, opacity, octaves = 3) {
-  return art(220, 220, `<filter id="n"><feTurbulence baseFrequency="${frequency}" numOctaves="${octaves}" type="fractalNoise" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><path fill="#aaa" d="M0 0h220v220H0Z" opacity="${opacity}" filter="url(#n)"/>`);
+function grain() {
+  return 'none';
 }
 const paper = grain('.76', .32);
 const wood = grain('.009 .31', .56);

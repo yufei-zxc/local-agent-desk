@@ -122,7 +122,7 @@ const dark = `
   --mj-art:.62; --mj-wash:#41695442; --mj-shadow:#0005;`;
 
 function stylesheet() {
-  const grain = image(`<filter id="f"><feTurbulence type="fractalNoise" baseFrequency=".7" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#f)" opacity=".32"/>`, 164, 164);
+  const grain = 'none';
   return `
 .mj-app {${light}}
 @media (prefers-color-scheme:dark) { .mj-app {${dark}} }

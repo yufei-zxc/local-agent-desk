@@ -882,6 +882,7 @@ body#fleet-page main,
   flex-direction: column;
   gap: 8px;
   font-size: 13px;
+  contain: layout style;
 }
 
 .jade-drawer .jade-plugin-mount .icon {

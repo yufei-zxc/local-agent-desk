@@ -86,6 +86,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'kanban-mini-board': '效率与计算',
   'matrix-calc-lite': '效率与计算',
   'ip-cidr-subnet-calc': '效率与计算',
+  'workbench-idea-spark': '效率与计算',
   // 休闲与小游戏 (20)
   'mini-2048': '休闲与小游戏',
   'typing-zen': '休闲与小游戏',
@@ -344,7 +345,7 @@ function isReducedMotion() {
   }
 }
 
-function makePluginApi(plugin, host) {
+function makePluginApi(plugin, host, getContextFn) {
   const key = DATA_PREFIX + plugin.id;
   const manifest = Object.freeze({ ...plugin, permissions: Object.freeze([...plugin.permissions]) });
   return {
@@ -362,6 +363,9 @@ function makePluginApi(plugin, host) {
     },
     toast(msg) {
       showToast(host, msg);
+    },
+    getContext() {
+      return typeof getContextFn === 'function' ? getContextFn() : { registry: [], recentIds: [], pinnedIds: [] };
     },
   };
 }
@@ -662,7 +666,11 @@ async function initJadeShell() {
         return;
       }
       try {
-        const result = mod.mount(host, makePluginApi(plugin, drawer));
+        const result = mod.mount(host, makePluginApi(plugin, drawer, () => ({
+          registry: registry.map(p => ({ id: p.id, name: p.name, icon: p.icon, enabled: p.enabled, order: p.order, category: categoryOf(p) })),
+          recentIds: [...recentIds],
+          pinnedIds: [...pinnedIds],
+        })));
         const dispose = typeof result === 'function'
           ? result
           : (typeof result?.dispose === 'function' ? () => result.dispose() : null);

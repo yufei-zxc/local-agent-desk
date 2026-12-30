@@ -225,7 +225,6 @@ const css = `
   inset: 2%;
   width: 96%;
   height: 96%;
-  filter: drop-shadow(0 0 6px #ff5f525c);
   animation: ms-breathe 1.8s ease-in-out infinite;
 }
 @keyframes ms-breathe { 50% { transform: scale(.9); opacity: .87; } }

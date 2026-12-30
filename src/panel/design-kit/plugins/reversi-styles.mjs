@@ -1,9 +1,6 @@
 const sheets = new WeakMap();
 const landscape = new URL('./jade-landscape.svg', import.meta.url).href;
-const grain = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180">
-  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".81" numOctaves="3" stitchTiles="stitch"/></filter>
-  <path filter="url(#grain)" opacity=".6" d="M0 0h180v180H0z"/>
-</svg>`);
+const grain = 'none';
 
 const styles = `
 .rj {
@@ -21,15 +18,15 @@ const styles = `
 }
 .rj::before, .rj::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
 .rj::before { background: url("${landscape}") center bottom / 100% 100% no-repeat; }
-.rj::after { background: url("${grain}"); opacity: .24; mix-blend-mode: multiply; }
+.rj::after { content: none; }
 .rj[data-theme=dark] {
   color-scheme: dark; --ink: #eee8d7; --muted: #aec2b6; --jade: #91dcc2; --viridian: #237765;
   --paper: #0d1d1d; --surface: #182e2cf5; --stroke: #c4b58144; --gold: #caa96d;
   --pale: #265246; --hair: #c7d8c234; --shadow: 0 6px 22px #0002;
   background: radial-gradient(ellipse at 50% 15%, #203532, transparent 70%), var(--paper);
 }
-.rj[data-theme=dark]::before { opacity: .54; filter: saturate(.83) brightness(.5); }
-.rj[data-theme=dark]::after { mix-blend-mode: screen; opacity: .1; }
+.rj[data-theme=dark]::before { opacity: .5; }
+.rj[data-theme=dark]::after { content: none; }
 .rj, .rj *, .rj *::before, .rj *::after { box-sizing: border-box; }
 .rj [hidden] { display: none !important; }
 .rj button, .rj select { appearance: none; margin: 0; border: 0; padding: 0; border-radius: 0; background: none; color: inherit; font: inherit; cursor: pointer; }

@@ -40,7 +40,7 @@ function landscape() {
   `);
 }
 
-const grain = svg('0 0 150 150', `<filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"/></filter><rect width="100%" height="100%" filter="url(#paper)" opacity=".095"/>`);
+const grain = 'none';
 const flower = svg('0 0 24 24', `<g stroke="#fffef1" stroke-width="1.8" stroke-linejoin="round" fill="#fffef1" fill-opacity=".16"><path d="M12 20Q1 20 1 8q11 1 11 12ZM12 20q11 0 11-12-11 1-11 12Z"/><path d="M12 20Q4 12 12 2q8 10 0 18Z"/></g>`);
 const mountains = landscape();
 

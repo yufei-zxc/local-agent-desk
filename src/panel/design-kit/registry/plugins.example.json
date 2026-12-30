@@ -1120,5 +1120,21 @@
       "clipboard:write",
       "ui:toast"
     ]
+  },
+  {
+    "id": "workbench-idea-spark",
+    "name": "工作台灵感引擎",
+    "version": "1.0.0",
+    "description": "48 条原创灵感 + 上下文动态建议（奇思妙想、优化建议、自查 Bug、多 Agent 并发）、定时静默启发、完整收藏/采纳/忽略/备注档案与 MD/JSON 导入导出。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/workbench-idea-spark.mjs",
+    "enabled": true,
+    "order": 720,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
   }
 ]
