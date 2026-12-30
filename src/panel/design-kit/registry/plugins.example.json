@@ -1072,5 +1072,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-maze-jade",
+        "name":  "墨竹迷宫",
+        "version":  "1.0.0",
+        "description":  "11/19/27 迭代生成（长廊回溯/多岔 Prim）、A* 最短寻路、薄雾探索、每日一迷、M{size}-{B|P}-{seed} 分享码、双版可打印 SVG 与探索率复盘。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-maze-jade.mjs",
+        "enabled":  true,
+        "order":  690,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]

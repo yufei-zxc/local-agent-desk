@@ -74,6 +74,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'mini-nonogram-jade': '休闲小工具',
   'mini-klotski-jade': '休闲小工具',
   'mini-reversi-jade': '休闲小工具',
+  'mini-maze-jade': '休闲小工具',
 });
 
 const ICON_PATHS = Object.freeze({
