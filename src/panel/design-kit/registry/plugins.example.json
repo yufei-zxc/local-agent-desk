@@ -880,5 +880,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-gomoku-zen",
+        "name":  "禅意五子棋",
+        "version":  "1.0.0",
+        "description":  "15×15 宣纸/翡翠玉 SVG 棋盘、人机三档启发式 AI（含即胜/必防与提示）、双人同屏、悔棋、棋谱导入导出及无损复盘步进。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-gomoku-zen.mjs",
+        "enabled":  true,
+        "order":  570,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
