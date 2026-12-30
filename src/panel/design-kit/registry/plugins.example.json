@@ -1056,5 +1056,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "svg-qr-matrix-lab",
+        "name":  "离线二维码生成器",
+        "version":  "1.0.0",
+        "description":  "ISO/IEC 18004 V1–V6 UTF-8、GF(256) RS 纠错（24 布局全校验）、BCH 格式与 8 掩码择优、文本/Wi-Fi/极简名片、SVG/PNG/CSS Data URI 导出与卸载擦除。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/svg-qr-matrix-lab.mjs",
+        "enabled":  true,
+        "order":  680,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
