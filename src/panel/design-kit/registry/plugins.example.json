@@ -928,5 +928,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "env-dotenv-auditor",
+        "name":  ".env 校验与脱敏器",
+        "version":  "1.0.0",
+        "description":  "本地 .env 严格解析（512 KB/2000 行）、模板比对、键名筛选、安全 .env.example 生成、缺失键补齐草稿与零原值 MD/JSON 报告。",
+        "icon":  "checklist",
+        "slot":  "drawer",
+        "entry":  "./plugins/env-dotenv-auditor.mjs",
+        "enabled":  true,
+        "order":  600,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
