@@ -1090,6 +1090,22 @@
     ]
   },
   {
+    "id": "svg-badge-shield-lab",
+    "name": "README 状态徽标工坊",
+    "version": "1.0.0",
+    "description": "离线 SVG 徽标与合集条带（最多 8 枚）生成器：4 套风格、6 套配色、8 枚图标、中英文精确估宽、Markdown Data URI 复制与撤销清空。",
+    "icon": "palette",
+    "slot": "drawer",
+    "entry": "./plugins/svg-badge-shield-lab.mjs",
+    "enabled": true,
+    "order": 700,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
     "id": "unicode-escape-inspector",
     "name": "Unicode 与隐形字符检测",
     "version": "1.0.0",
