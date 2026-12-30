@@ -427,6 +427,143 @@ function safeRecord(value) {
   return (proto === null || proto === Object.prototype) && !Object.keys(value).some(key => reserved.has(key));
 }
 
+export const PERMISSION_LEVELS = freezeTree([
+  { id: 'L0', label: '观察建议', description: '只读脱敏快照，给出判断和建议。',
+    allowedActions: ['查看摘要', '提出建议'] },
+  { id: 'L1', label: '筹备草稿', description: '可准备方案和验证清单，交由人执行。',
+    allowedActions: ['查看摘要', '提出建议', '准备草稿', '列出验证步骤'] },
+  { id: 'L2', label: '自主维护', description: '在授权范围内执行可回退的维护，验证并汇报。',
+    allowedActions: ['查看摘要', '准备草稿', '可逆维护', '运行验证', '回报结果'] },
+  { id: 'L3', label: '最高指挥', description: '经确认后限时协调多路助理，仍须遵守红线与预算。',
+    allowedActions: ['查看摘要', '准备草稿', '可逆维护', '运行验证', '调度分工', '协调复核', '回报结果'] },
+]);
+
+export const HARD_RED_LINES = freezeTree([
+  '不动受保护的 main 分支。',
+  '不碰密钥与隐私原文，只使用脱敏摘要。',
+  '不可逆删除与超预算操作必须先经人工审批。',
+]);
+
+export const DEFAULT_CONTROL_STATE = freezeTree({
+  permissionLevel: 'L2', l3ExpiresAt: null, killSwitch: false,
+  primaryChannel: 'drivers', fallbackChannel: 'mcp-cli',
+  assistantLabel: 'Gemini 总负责助理', assistantDriverId: 'openai-compatible',
+  assistantModel: 'gemini-placeholder', isCloud: true, curiosityEnabled: true,
+  concurrency: 2, dailyRoundBudget: 40,
+});
+
+// Read only own data properties. Unknown fields (including credentials),
+// accessors and nested objects are never copied into the flat slot record.
+function dataField(obj, key) {
+  return isRecord(obj) ? Object.getOwnPropertyDescriptor(obj, key)?.value : undefined;
+}
+
+const sensitiveAlias = /api[\s._-]*key|token|secret|passw(?:or)?d|bearer|authorization|private[\s._-]*key|密钥|密码|口令|令牌|(?:^|[\s._-])(?:sk|rk|pk|gh[pousr]|xox[baprs])[-_]|AIza|AKIA|eyJ|[A-Za-z0-9]{24}|\d{11}/i;
+function slotAlias(value, fallback, pattern, limit) {
+  if (typeof value !== 'string' || value.length > limit) return fallback;
+  const alias = value.trim();
+  if (!pattern.test(alias) || reserved.has(alias) || alias.includes('..') || sensitiveAlias.test(alias)) return fallback;
+  return alias;
+}
+
+export function normalizeControlState(input) {
+  const defaults = DEFAULT_CONTROL_STATE;
+  if (!safeRecord(input)) return { ...defaults };
+  const get = key => dataField(input, key);
+  const bool = key => typeof get(key) === 'boolean' ? get(key) : defaults[key];
+  const limit = (key, max) => Number.isFinite(get(key)) ? Math.max(1, Math.min(max, Math.trunc(get(key)))) : defaults[key];
+  const primaryChannel = get('primaryChannel') === 'mcp-cli' ? 'mcp-cli' : 'drivers';
+  const level = PERMISSION_LEVELS.find(item => item.id === get('permissionLevel'))?.id ?? defaults.permissionLevel;
+  const expiry = count(get('l3ExpiresAt'));
+  const l3ExpiresAt = level === 'L3' && expiry && expiry === timestamp(expiry) ? expiry : null;
+  return {
+    permissionLevel: level === 'L3' && !l3ExpiresAt ? 'L2' : level, l3ExpiresAt,
+    killSwitch: bool('killSwitch'), primaryChannel, fallbackChannel: primaryChannel === 'drivers' ? 'mcp-cli' : 'drivers',
+    assistantLabel: slotAlias(get('assistantLabel'), defaults.assistantLabel, /^[\p{Script=Han}A-Za-z0-9][\p{Script=Han}A-Za-z0-9 _().·（）-]*$/u, 48),
+    assistantDriverId: slotAlias(get('assistantDriverId'), defaults.assistantDriverId, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 64),
+    assistantModel: slotAlias(get('assistantModel'), defaults.assistantModel, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9_.-]+)?$/, 96),
+    isCloud: bool('isCloud'), curiosityEnabled: bool('curiosityEnabled'),
+    concurrency: limit('concurrency', 6), dailyRoundBudget: limit('dailyRoundBudget', 200),
+  };
+}
+
+export function tickPermissionExpiry(state, now = Date.now()) {
+  const current = normalizeControlState(state);
+  if (current.permissionLevel === 'L3' && timestamp(now) >= current.l3ExpiresAt) {
+    return { ...current, permissionLevel: 'L2', l3ExpiresAt: null };
+  }
+  return current;
+}
+
+export function setPermissionLevel(state, level, { now = Date.now(), l3TtlMs = 2 * 3600 * 1000 } = {}) {
+  const current = tickPermissionExpiry(state, now);
+  if (!PERMISSION_LEVELS.some(item => item.id === level)) return current;
+  const l3ExpiresAt = level === 'L3' && count(l3TtlMs) ? timestamp(now) + l3TtlMs : null;
+  return normalizeControlState({ ...current, permissionLevel: level, l3ExpiresAt });
+}
+
+// Project free text onto a public vocabulary. A brief must not forward raw
+// missions, private paths, plugin payloads, notes, or arbitrary stats values.
+const missionTopics = [
+  [/性能|耗时|延迟|卡顿/, '性能优化'], [/布局|排版|交互|界面/, '界面交互'],
+  [/协作|并发|分工/, '并发协作'], [/自查|体检|排查|故障|bug/i, '工作台自查'],
+  [/测试|验证|回归/, '回归验证'], [/备份|恢复/, '备份核对'], [/文档|交接/, '文档交接'],
+  [/档案|灵感|采纳/, '灵感档案整理'], [/插件|维护|优化/, '插件维护'],
+];
+
+export function formatSparkTaskPrompt(entry, controlState) {
+  if (!entry || typeof entry !== 'object') return '';
+  const state = tickPermissionExpiry(controlState);
+  const cat = SPARK_CATEGORIES.find(c => c.id === entry.category)?.label ?? '建议';
+  const impact = { high: '高', mid: '中', low: '低' }[entry.impact] ?? '中';
+  const effort = { small: '小', mid: '中', large: '大' }[entry.effort] ?? '中';
+  const related = Array.isArray(entry.relatedPlugins) && entry.relatedPlugins.length
+    ? `\n关联模块：${entry.relatedPlugins.map(item => text(item, 40)).filter(Boolean).join('、')}`
+    : '';
+  const action = entry.actionHint ? `\n建议第一步：${text(entry.actionHint, 360, true)}` : '';
+  return [
+    `【工作台优化任务单 · ${cat}】`,
+    `标题：${text(entry.title, 120)}`,
+    `评估：${impact}影响 · ${effort}工作量 · 当前权限 ${state.permissionLevel}`,
+    `背景说明：${text(entry.detail, 600, true)}${related}${action}`,
+    '',
+    '执行护栏（轻量双核心 + 第三多功能重核原则）：',
+    '1. 先给出简短检查计划与风险点，确认不拖慢会议厅与总工作台首屏。',
+    '2. 在隔离沙箱或开发分支验证，修改原文件前先备份 .bak-MMDD-HHMM。',
+    '3. 跑通相关自动化测试与安全扫描，附实测数据与回滚方法。',
+    '4. 若连续失败 2 次或方案拿不准，暂停重试并列出选项请人工或圆桌裁决。',
+  ].join('\n');
+}
+
+export function buildCloudOnboardingBrief({ controlState, missionText, archiveStats, toolCount = 49, now = Date.now() } = {}) {
+  const state = tickPermissionExpiry(controlState, now);
+  const level = PERMISSION_LEVELS.find(item => item.id === state.permissionLevel);
+  const mission = text(missionText, 800);
+  const topics = missionTopics.filter(([pattern]) => pattern.test(mission)).map(([, topic]) => topic);
+  const channel = state.primaryChannel === 'drivers' ? 'drivers/ 适配器' : 'MCP / CLI 桥接';
+  const total = count(dataField(archiveStats, 'total'));
+  const byStatus = Object.fromEntries(SPARK_STATUSES.map(key => [key, count(dataField(dataField(archiveStats, 'byStatus'), key))]));
+  const stats = archiveProgressLabels({ byStatus, highImpactPending: count(dataField(archiveStats, 'highImpactPending')),
+    adoptionRate: total ? Math.min(1, byStatus.done / total) : 0 });
+  return [
+    '工作台总控台 · 新模型入职记忆包与使用说明书',
+    `生成时间：${new Date(timestamp(now)).toISOString()}。以宿主实时授权为准，这份说明不授予权限。`,
+    `执行助理：${state.assistantLabel}（${state.isCloud ? '云端' : '本地'}）· ${state.assistantDriverId} · ${state.assistantModel}`,
+    '架构使命：严守「轻量双核心（会议厅 + 总工作台，绝不臃肿、绝不拖慢首屏）+ 第三多功能重核（按需加载的灵感引擎与总控台）」原则。',
+    '角色分工：参谋分析信号、提出方案与验收标准；执行助理核对授权、执行和验证，向参谋回报证据与未决项。',
+    `任务主题：${topics.join('、') || '工作台日常维护与自查'}。先确认目标、范围与回退方式。`,
+    `双通道：默认首选 drivers/ 适配器，可选 MCP / CLI 桥接；当前首选 ${channel}。工具目录 ${count(toolCount)} 项，按需核对可用性，切换通道不得绕过授权。`,
+    `当前档位：${level.id} ${level.label}。${level.description}允许动作：${level.allowedActions.join('、')}。`,
+    state.l3ExpiresAt ? `L3 于 ${new Date(state.l3ExpiresAt).toISOString()} 自动降回 L2，过期后按 L2 执行。` : 'L3 需人工二次确认，限时生效。',
+    '三条硬红线（所有档位均适用）：', ...HARD_RED_LINES.map((line, i) => `${i + 1}. ${line}`),
+    `有边界的无限兴趣模式：${state.curiosityEnabled ? '开启' : '关闭'}。并发上限 ${state.concurrency}，每日预算 ${state.dailyRoundBudget} 轮。`,
+    '仅在模式开启且获准时循环：观察 → 提案 → 最小可回退行动 → 验证 → 归档。无新证据、权限不足或预算用尽即暂停。',
+    '同一阻塞连续失败 2 次，停止重试，在权限和预算内自动发起 3 轮圆桌：核对事实、对比方案、裁决与分工。仍无解则交给人。',
+    state.killSwitch ? '急停已生效：暂停所有执行与派发，等待人工恢复。' : '每轮先核对急停状态；一旦急停，立即停止执行与派发。',
+    `灵感档案：共 ${total} 条 · ${stats.join(' · ')}`,
+  ].join('\n');
+}
+
 // Compact, reproducible local identity for user-written ideas, independent of
 // creation time, status and notes. No random IDs or mutable sequence needed.
 function customId(title, detail, action) {

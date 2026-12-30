@@ -3,35 +3,47 @@ import {
   createSparkArchive, addSparkEntry, addCustomSpark, updateSparkNote, updateSparkStatus,
   generateSpark, summarizeWorkbench, runQuickDiagnostics, filterArchive, summarizeArchiveStats, archiveProgressLabels,
   serializeArchive, deserializeArchive, mergeSparkArchives, exportArchiveMarkdown, exportArchiveJson,
+  DEFAULT_CONTROL_STATE, PERMISSION_LEVELS, HARD_RED_LINES, normalizeControlState, setPermissionLevel,
+  tickPermissionExpiry, buildCloudOnboardingBrief, formatSparkTaskPrompt,
 } from './spark-core.mjs';
 import { acquireSparkStyles } from './spark-styles.mjs';
 
 export const STORAGE_KEY = 'workbench-idea-spark.archive.v1';
+export const CONTROL_STORAGE_KEY = 'workbench-idea-spark.control.v1';
 const documentStores = new WeakMap();
 
-// One ordered write queue per document, including writes still in flight when
-// a panel is closed and immediately reopened. Failed tiers can be read-only.
-function storageFor(doc, api) {
-  if (!documentStores.has(doc)) documentStores.set(doc, { tail: Promise.resolve(), pending: 0 });
-  const cache = documentStores.get(doc);
+function decodeControls(raw) {
+  try {
+    if (typeof raw === 'string') raw = raw.length <= 4096 ? JSON.parse(raw) : null;
+    return normalizeControlState(raw);
+  } catch { return normalizeControlState(); }
+}
+
+// Separate, ordered queues per document and key: an archive import can never
+// change the assistant, grant L3 or release an emergency stop.
+function storageFor(doc, api, key = STORAGE_KEY, decode = deserializeArchive, encode = serializeArchive) {
+  if (!documentStores.has(doc)) documentStores.set(doc, new Map());
+  const stores = documentStores.get(doc);
+  if (!stores.has(key)) stores.set(key, { tail: Promise.resolve(), pending: 0 });
+  const cache = stores.get(key);
   const tiers = [() => api.storage, () => doc.defaultView?.localStorage ?? globalThis.localStorage];
   const unavailable = new Set();
   async function read() {
-    if (cache.pending || cache.tier === tiers.length) return deserializeArchive(cache.raw);
+    if (cache.pending || cache.tier === tiers.length) return decode(cache.raw);
     for (let i = cache.tier ?? 0; i < tiers.length; i++) {
       try {
         const store = tiers[i](), get = store?.get ?? store?.getItem;
         if (typeof get !== 'function') { unavailable.add(i); continue; }
-        const raw = await get.call(store, STORAGE_KEY);
-        if (raw != null && raw !== '') return deserializeArchive(raw);
+        const raw = await get.call(store, key);
+        if (raw != null && raw !== '') return decode(raw);
       } catch {
         unavailable.add(i);
       }
     }
-    return deserializeArchive(cache.raw);
+    return decode(cache.raw);
   }
-  function write(archive) {
-    const raw = serializeArchive(archive);
+  function write(value) {
+    const raw = encode(value);
     cache.raw = raw;
     cache.pending++;
     cache.tail = cache.tail.then(async () => {
@@ -41,7 +53,7 @@ function storageFor(doc, api) {
         try {
           const store = tiers[i](), set = store?.set ?? store?.setItem;
           if (typeof set !== 'function') continue;
-          if (await set.call(store, STORAGE_KEY, raw) === false) continue;
+          if (await set.call(store, key, raw) === false) continue;
           cache.tier = i;
           return;
         } catch { /* quota, unavailable origin or host storage rejection */ }
@@ -79,6 +91,8 @@ const paths = {
   plug: 'M9 7V3m6 4V3M5 7h14M7 7v4a5 5 0 0 0 10 0V7m-5 9v5',
   note: 'M12 4H4v16h16v-8M10 14l1-4 8-8 3 3-8 8Z',
   bolt: 'M13 2 4 13h7l-1 9 10-12h-8Z',
+  station: 'M4 4h16v12H4ZM8 20h8m-4-4v4M8 8l2 2-2 2m5 0h3',
+  copy: 'M9 9h12v12H9ZM5 15H3V3h12v2',
 };
 
 function dom(doc) {
@@ -170,12 +184,233 @@ function download(doc, data, extension) {
   }
 }
 
+function createControlPanel(doc, api, { node, icon, button, select }, getBriefContext, onChange) {
+  const storage = storageFor(doc, api, CONTROL_STORAGE_KEY, decodeControls,
+    state => JSON.stringify(normalizeControlState(state)));
+  const edited = new Set();
+  let state = DEFAULT_CONTROL_STATE, loaded = false, disposed = false, slotDirty = false;
+  let expiryTimer = null, copyRequest = 0;
+  const element = node('section', 'wis-box wis-console');
+  element.setAttribute('aria-label', '总控台与助理插槽');
+  const head = node('div', 'wis-line wis-console-head');
+  const body = node('div', 'wis-console-body');
+  body.hidden = true;
+  const fold = button('总控台', 'station', () => {
+    body.hidden = !body.hidden;
+    fold.setAttribute('aria-expanded', String(!body.hidden));
+    confirm.hidden = true;
+  }, 'wis-flat wis-fold');
+  fold.appendChild(icon('down', 14));
+  fold.setAttribute('aria-expanded', 'false');
+  const badge = node('span', 'wis-level');
+  const name = node('span', 'wis-assistant');
+  const route = node('span', 'wis-route');
+  const stop = button('', '', () => {
+    confirm.hidden = true;
+    change({ killSwitch: !state.killSwitch }, state.killSwitch ? '已恢复，仍按当前档位与预算运行。' : '已急停，暂停自动启发与助理派发。');
+  }, 'wis-stop');
+  head.append(fold, badge, name, route, stop);
+  element.append(head, body);
+
+  function labeled(caption, field) {
+    const label = node('label', 'wis-control-field');
+    label.append(node('span', '', caption), field);
+    return label;
+  }
+  function input(caption, type = 'text') {
+    const field = node('input', type === 'checkbox' ? '' : 'wis-field');
+    field.type = type;
+    field.autocomplete = 'off';
+    field.setAttribute('aria-label', caption);
+    return field;
+  }
+  function numberField(caption, key, max) {
+    const field = input(caption, 'number');
+    field.min = '1';
+    field.max = String(max);
+    field.addEventListener('change', () => change({ [key]: field.value ? Number(field.value) : state[key] }));
+    return field;
+  }
+  const permission = select('权限档位', PERMISSION_LEVELS.map(l => [l.id, `${l.id} ${l.label}`]), 'L2', level => {
+    confirm.hidden = level !== 'L3' || state.permissionLevel === 'L3';
+    permission.value = state.permissionLevel;
+    if (level !== 'L3') chooseLevel(level);
+  });
+  function chooseLevel(level) {
+    confirm.hidden = true;
+    const { permissionLevel, l3ExpiresAt } = setPermissionLevel(state, level);
+    change({ permissionLevel, l3ExpiresAt });
+  }
+  const channel = select('首选通道', [['drivers', 'drivers/ 适配器'], ['mcp-cli', 'MCP / CLI 桥接']], 'drivers', value => {
+    change({ primaryChannel: value });
+  });
+  const curiosity = button('', '', () => change({ curiosityEnabled: !state.curiosityEnabled }), 'wis-toggle');
+  curiosity.setAttribute('role', 'switch');
+  curiosity.setAttribute('aria-label', '无限兴趣模式');
+  const concurrency = numberField('并发上限', 'concurrency', 6);
+  const budget = numberField('每日轮数预算', 'dailyRoundBudget', 200);
+  const settings = node('div', 'wis-settings');
+  settings.append(labeled('权限档位', permission), labeled('首选通道', channel),
+    labeled('并发上限', concurrency), labeled('每日轮数预算', budget), labeled('无限兴趣模式', curiosity));
+  const description = node('p', 'wis-subtle');
+  const confirm = node('div', 'wis-line wis-confirm');
+  confirm.hidden = true;
+  confirm.append(node('span', '', '启用最高指挥权限？授权 2 小时，到期自动降回 L2，三条红线始终有效。'),
+    button('取消升级', '', () => { confirm.hidden = true; permission.focus(); }, 'wis-flat'),
+    button('确认启用 L3', '', () => { if (!confirm.hidden) chooseLevel('L3'); }, 'wis-primary'));
+
+  const slot = node('form', 'wis-slot');
+  const label = input('助理名称'), driver = input('driverId'), model = input('model'), cloud = input('云端模型', 'checkbox');
+  label.maxLength = 48;
+  driver.maxLength = 64;
+  model.maxLength = 96;
+  for (const field of [label, driver, model, cloud]) field.addEventListener('input', () => { slotDirty = true; });
+  const apply = button('应用新模型', '', applySlot, 'wis-tinted');
+  slot.append(labeled('助理名称', label), labeled('driverId', driver), labeled('model', model), labeled('云端模型', cloud), apply);
+  slot.addEventListener('submit', event => { event.preventDefault(); applySlot(); });
+  function applySlot() {
+    const values = { assistantLabel: label.value.trim(), assistantDriverId: driver.value.trim(),
+      assistantModel: model.value.trim(), isCloud: Boolean(cloud.checked) };
+    const checked = normalizeControlState(values);
+    for (const [key, field] of [['assistantLabel', label], ['assistantDriverId', driver], ['assistantModel', model]]) {
+      if (values[key] !== checked[key]) {
+        field.value = '';
+        message.textContent = '请填写公开名称与有效的驱动、模型标识。不能填写凭据、路径或地址。';
+        field.focus();
+        return;
+      }
+    }
+    slotDirty = false;
+    change(values, '已更新执行助理插槽。');
+  }
+
+  const copy = button('复制新模型入职说明书（云端可用）', 'copy', copyBrief, 'wis-outline wis-copy');
+  copy.disabled = true;
+  const message = node('p', 'wis-console-message');
+  message.setAttribute('role', 'status');
+  const manual = node('textarea', 'wis-field');
+  manual.setAttribute('aria-label', '手动复制入职说明书');
+  manual.hidden = manual.readOnly = true;
+  manual.rows = 8;
+  async function copyBrief() {
+    if (disposed) return;
+    expire();
+    const request = ++copyRequest;
+    const brief = buildCloudOnboardingBrief({ ...getBriefContext(), controlState: state });
+    manual.hidden = true;
+    try {
+      await doc.defaultView.navigator.clipboard.writeText(brief);
+      if (!disposed && request === copyRequest) message.textContent = '已复制脱敏入职说明书。';
+    } catch {
+      if (disposed || request !== copyRequest) return;
+      message.textContent = '剪贴板不可用，请手动复制下方说明书。';
+      manual.value = brief;
+      manual.hidden = false;
+      manual.focus();
+      manual.select?.();
+    }
+  }
+  const footer = node('div', 'wis-line wis-console-footer');
+  footer.append(copy, message);
+  body.append(node('strong', '', '指挥权限与运行边界'), settings, description, confirm,
+    node('p', 'wis-red-lines', HARD_RED_LINES.join(' ')),
+    node('strong', '', '执行助理插槽'),
+    node('p', 'wis-subtle', '参谋负责建议，助理按授权执行。只填公开别名，连接与凭据由宿主管理。'),
+    slot, footer, manual);
+
+  function render() {
+    const level = PERMISSION_LEVELS.find(l => l.id === state.permissionLevel);
+    badge.textContent = `${level.id} ${level.label}`;
+    badge.setAttribute('data-level', level.id);
+    name.textContent = state.assistantLabel;
+    name.title = `${state.assistantLabel} · ${state.isCloud ? '云端' : '本地'} · ${state.assistantModel}`;
+    route.textContent = state.primaryChannel === 'drivers' ? 'drivers' : 'MCP / CLI';
+    stop.textContent = state.killSwitch ? '已急停 · 恢复' : '急停';
+    stop.setAttribute('aria-pressed', String(state.killSwitch));
+    permission.value = state.permissionLevel;
+    channel.value = state.primaryChannel;
+    concurrency.value = String(state.concurrency);
+    budget.value = String(state.dailyRoundBudget);
+    curiosity.setAttribute('aria-checked', String(state.curiosityEnabled));
+    description.textContent = level.description + (state.l3ExpiresAt
+      ? ` 2 小时限时授权，${new Date(state.l3ExpiresAt).toLocaleString('zh-CN')} 自动降回 L2。` : '');
+    badge.title = description.textContent;
+    if (!slotDirty) {
+      label.value = state.assistantLabel;
+      driver.value = state.assistantDriverId;
+      model.value = state.assistantModel;
+      cloud.checked = state.isCloud;
+    }
+  }
+
+  function publish(status = '') {
+    copyRequest++;
+    manual.hidden = true;
+    manual.value = '';
+    message.textContent = status;
+    render();
+    scheduleExpiry();
+    onChange(state);
+    if (!loaded && !state.killSwitch) return;
+    // The host owns the actual driver and any running work. Notify it using
+    // only public metadata, never the archive, the form draft or credentials.
+    const revision = state;
+    const failed = () => {
+      if (!disposed && revision === state) message.textContent = '宿主未接收此次配置，请检查助理连接。';
+    };
+    try { Promise.resolve(api.onControlStateChange?.(Object.freeze({ ...state }))).catch(failed); }
+    catch { failed(); }
+  }
+  function change(patch, status) {
+    if (disposed) return;
+    if (!loaded) for (const key of Object.keys(patch)) edited.add(key);
+    state = tickPermissionExpiry({ ...state, ...patch });
+    if (loaded) storage.write(state);
+    publish(status);
+  }
+  function scheduleExpiry() {
+    if (expiryTimer !== null) clearTimeout(expiryTimer);
+    expiryTimer = null;
+    if (state.l3ExpiresAt !== null && !disposed) {
+      const delay = Math.max(0, Math.min(2147483647, state.l3ExpiresAt - Date.now()));
+      expiryTimer = setTimeout(expire, delay);
+    }
+  }
+  function expire() {
+    if (disposed || state.permissionLevel !== 'L3') return;
+    if (tickPermissionExpiry(state).permissionLevel === 'L2') {
+      change({ permissionLevel: 'L2', l3ExpiresAt: null }, 'L3 授权已到期，已自动降回 L2。');
+    } else scheduleExpiry();
+  }
+  async function load() {
+    const stored = await storage.read();
+    for (const key of edited) stored[key] = state[key];
+    state = tickPermissionExpiry(stored);
+    loaded = true;
+    const expired = stored.permissionLevel !== state.permissionLevel;
+    if (edited.size || expired) storage.write(state);
+    if (!disposed) publish(expired ? 'L3 授权已到期，已自动降回 L2。' : '');
+  }
+  render();
+  return {
+    element, load, expire,
+    archiveReady() { copy.disabled = false; },
+    dispose() {
+      disposed = true;
+      if (expiryTimer !== null) clearTimeout(expiryTimer);
+      expiryTimer = null;
+    },
+  };
+}
+
 export function mount(root, api = {}) {
   const doc = root.ownerDocument;
-  const { node, icon, button, select, illustration } = dom(doc);
+  const ui = dom(doc);
+  const { node, icon, button, select, illustration } = ui;
   const releaseStyles = acquireSparkStyles(doc);
   const storage = storageFor(doc, api);
   let archive = createSparkArchive();
+  let controls = DEFAULT_CONTROL_STATE;
   let disposed = false, loaded = false, modified = false, intervalTouched = false;
   let context = null, contextRequest = 0, diagnosticsRequest = 0, drawRequest = 0, contextReady = false;
   let currentId, wrapped = false, recent = [], expanded = '', mode = '', visibleCount = 10;
@@ -268,7 +503,15 @@ export function mount(root, api = {}) {
   filterBar.append(tabs, searchWrap, category);
   const records = node('div', 'wis-records');
   library.append(top, progress, feedback, toolPanel, filterBar, records);
-  panel.append(header, hero, auto, check, library);
+  const consolePanel = createControlPanel(doc, api, ui, () => ({
+    archiveStats: summarizeArchiveStats(archive), missionText: context?.missionText, toolCount: context?.toolCount,
+  }), state => {
+    const paused = autoPaused();
+    controls = state;
+    if (paused !== autoPaused()) startClock();
+    else displayTime();
+  });
+  panel.append(header, consolePanel.element, hero, auto, check, library);
   shell.appendChild(panel);
   root.appendChild(shell);
 
@@ -296,7 +539,7 @@ export function mount(root, api = {}) {
       data = value?.then ? await value : value;
       if (!data || typeof data !== 'object' || !['registry', 'plugins', 'sessionStats', 'backupFiles', 'backupCount',
         'backupHint', 'backupFileCount', 'pluginCount', 'totalPlugins', 'pinnedIds', 'unread', 'unreadCount',
-        'backlog', 'attn', 'pendingApprovals', 'duplicateOrders', 'missingIcons'].some(k => Object.hasOwn(data, k))) data = null;
+        'backlog', 'attn', 'pendingApprovals', 'duplicateOrders', 'missingIcons', 'missionText', 'toolCount'].some(k => Object.hasOwn(data, k))) data = null;
       if (data) summarizeWorkbench(data);
     } catch { data = null; }
     if (disposed) return;
@@ -395,6 +638,25 @@ export function mount(root, api = {}) {
     if (wrapped || entry.source === 'context') meta.appendChild(node('span', 'wis-origin', wrapped ? '灵感回顾' : '来自工作台'));
     const title = node('h2', 'wis-idea-title', entry.title);
     const actions = statusActions(entry);
+    actions.appendChild(button('复制任务单', 'note', async () => {
+      const prompt = formatSparkTaskPrompt(entry, controls ?? DEFAULT_CONTROL_STATE);
+      if (!prompt) return;
+      const say = msg => {
+        try { api.toast?.(msg); } catch {}
+        feedback.textContent = msg;
+        feedback.hidden = false;
+      };
+      try {
+        if (typeof api.copy === 'function') {
+          const ok = await api.copy(prompt);
+          if (ok !== false) { say('已复制优化任务单，可直接发给 GPT 或助理'); return; }
+        }
+        await doc.defaultView?.navigator?.clipboard?.writeText(prompt);
+        say('已复制优化任务单，可直接发给 GPT 或助理');
+      } catch {
+        say('剪贴板受限，请手动选择复制');
+      }
+    }, 'wis-copy-task'));
     actions.appendChild(button('换一类', 'shuffle', () => {
       const next = (categories.findIndex(([id]) => id === entry.category) + 1) % categories.length;
       requestIdea(categories[next][0]);
@@ -621,11 +883,16 @@ export function mount(root, api = {}) {
 
   let timer = null, deadline = 0, remaining = 0, previousInterval = 15;
   const hidden = () => doc.hidden || doc.visibilityState === 'hidden';
+  function autoPaused() { return controls.killSwitch || !controls.curiosityEnabled; }
   function stopClock() {
     if (timer !== null) clearInterval(timer);
     timer = null;
   }
   function displayTime() {
+    if (autoPaused()) {
+      countdown.textContent = controls.killSwitch ? '已急停 · 仅手动' : '兴趣模式已关闭';
+      return;
+    }
     if (!archive.intervalMinutes) {
       countdown.textContent = '自动启发已暂停';
       return;
@@ -637,7 +904,7 @@ export function mount(root, api = {}) {
     const active = doc.activeElement;
     const editing = active?.isContentEditable || ['input', 'textarea'].includes(active?.tagName?.toLowerCase())
       || active?.closest?.('[contenteditable="true"], [role="textbox"]');
-    return loaded && !disposed && !hidden() && archive.intervalMinutes > 0 && !editing && !mode && !expanded;
+    return loaded && !disposed && !hidden() && !autoPaused() && archive.intervalMinutes > 0 && !editing && !mode && !expanded;
   }
   function showInitial() {
     if (!loaded || !contextReady || disposed || currentId || hidden()) return;
@@ -659,9 +926,10 @@ export function mount(root, api = {}) {
     const minutes = archive.intervalMinutes;
     if (minutes) previousInterval = minutes;
     interval.value = String(minutes);
-    toggle.setAttribute('aria-checked', String(Boolean(minutes)));
+    toggle.disabled = autoPaused();
+    toggle.setAttribute('aria-checked', String(Boolean(minutes) && !autoPaused()));
     if (reset) remaining = minutes * 60000;
-    if (minutes && !hidden() && !disposed) {
+    if (minutes && !hidden() && !disposed && !autoPaused()) {
       deadline = Date.now() + remaining;
       timer = setInterval(tick, 1000);
     }
@@ -674,6 +942,7 @@ export function mount(root, api = {}) {
     startClock();
   }
   function visibilityChanged() {
+    consolePanel.expire();
     if (hidden()) {
       if (timer !== null) remaining = Math.max(1000, deadline - Date.now());
       stopClock();
@@ -686,7 +955,7 @@ export function mount(root, api = {}) {
   startClock();
   hero.appendChild(node('p', 'wis-subtle', '正在整理灵感…'));
   void refreshContext(showInitial);
-  storage.read().then(stored => {
+  Promise.all([storage.read(), consolePanel.load()]).then(([stored]) => {
     // Only fill missing records from a late read. Local edits also win if the
     // user changed the interval or closed the panel while storage was loading.
     loaded = true;
@@ -699,6 +968,7 @@ export function mount(root, api = {}) {
       storage.write(archive);
     } else archive = stored;
     if (disposed) return;
+    consolePanel.archiveReady();
     startClock();
     currentId ??= archive.entries.find(e => e.status !== 'dismissed')?.id;
     recent = archive.entries.slice(0, 8).map(e => e.id);
@@ -712,6 +982,7 @@ export function mount(root, api = {}) {
       if (disposed) return;
       disposed = true;
       stopClock();
+      consolePanel.dispose();
       doc.removeEventListener('visibilitychange', visibilityChanged);
       drafts.clear();
       shell.remove();
