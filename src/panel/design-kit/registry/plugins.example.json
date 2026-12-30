@@ -992,5 +992,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "font-scale-type-lab",
+        "name":  "模块化字阶工坊",
+        "version":  "1.0.0",
+        "description":  "8 套经典音程比例与 4 套场景预设、无障碍流式 clamp() 插值（实测 0px 误差）、字阶瀑布/文章阅读双视图、CSS/Tailwind/JSON/SCSS 四格式导出与 8 条方案备份。",
+        "icon":  "type",
+        "slot":  "drawer",
+        "entry":  "./plugins/font-scale-type-lab.mjs",
+        "enabled":  true,
+        "order":  640,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
