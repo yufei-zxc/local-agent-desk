@@ -1040,5 +1040,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-reversi-jade",
+        "name":  "翡翠黑白棋",
+        "version":  "1.0.0",
+        "description":  "8×8 宣纸山水 Othello 翻转弈、8 向翻转与强制 Pass 规则、Alpha-Beta 三档 AI（中位 2.88ms）、60 手棋谱导入导出、无损复盘与占角统计。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-reversi-jade.mjs",
+        "enabled":  true,
+        "order":  670,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
