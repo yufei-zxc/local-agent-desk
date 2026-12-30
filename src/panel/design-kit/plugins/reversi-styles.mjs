@@ -1,6 +1,5 @@
 const sheets = new WeakMap();
 const landscape = new URL('./jade-landscape.svg', import.meta.url).href;
-const grain = 'none';
 
 const styles = `
 .rj {
@@ -113,8 +112,7 @@ const styles = `
 /* The outside and inside keylines share the same inset as the four scales. */
 .rj-frame {
   --rim: 5.35%; position: relative; flex: none; width: var(--size); aspect-ratio: 1;
-  border-radius: 3.1%; background: url("${grain}"), linear-gradient(140deg, #195b4b, #0a3c34 54%, #164e40);
-  background-blend-mode: soft-light, normal;
+  border-radius: 3.1%; background: linear-gradient(140deg, #195b4b, #0a3c34 54%, #164e40);
   box-shadow: 0 4px 0 #072d27, 0 7px 9px #00312433, 0 19px 45px #103b3026, inset 0 0 0 1px #193e33, inset 0 2px 4px #93c1a483;
 }
 .rj-frame::before { content: ''; position: absolute; border: 1px solid #d5b871b5; border-radius: 2.5%; inset: .8%; pointer-events: none; }
@@ -129,15 +127,15 @@ const styles = `
 .rj-corner.rj-bottom { bottom: 1.8%; right: 1.8%; transform: rotate(180deg); } .rj-corner.rj-left { bottom: 1.8%; left: 1.8%; transform: rotate(-90deg); }
 .rj-board {
   --line: #064637a8; position: absolute; inset: var(--rim); display: grid; grid-template-rows: repeat(8, 1fr);
-  background: url("${grain}"), radial-gradient(ellipse at 22% 8%, #57ac8c, transparent 70%), linear-gradient(145deg, #399475, #288168 65%, #318e71);
-  background-blend-mode: soft-light, normal, normal; border-radius: .65%;
+  background: radial-gradient(ellipse at 22% 8%, #57ac8c, transparent 70%), linear-gradient(145deg, #399475, #288168 65%, #318e71);
+  border-radius: .65%;
   box-shadow: 0 0 0 1px #133529, 0 0 0 2px #c7a662, inset 0 0 14px #00352347;
 }
 .rj[data-theme=dark] .rj-board {
-  background: url("${grain}"), radial-gradient(ellipse at 24% 8%, #356e60, transparent 75%), linear-gradient(145deg, #245d4e, #184a41 74%, #225349);
-  background-blend-mode: soft-light, normal, normal; --line: #95d5b650;
+  background: radial-gradient(ellipse at 24% 8%, #356e60, transparent 75%), linear-gradient(145deg, #245d4e, #184a41 74%, #225349);
+  --line: #95d5b650;
 }
-.rj[data-theme=dark] .rj-frame { background: url("${grain}"), linear-gradient(140deg, #183931, #091a19 60%, #152c28); background-blend-mode: soft-light, normal; }
+.rj[data-theme=dark] .rj-frame { background: linear-gradient(140deg, #183931, #091a19 60%, #152c28); }
 .rj[data-theme=dark] .rj-c1 { outline: 1px solid #abcbc196; }
 .rj-row { display: grid; grid-template-columns: repeat(8, 1fr); }
 .rj .rj-cell { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; touch-action: manipulation; }

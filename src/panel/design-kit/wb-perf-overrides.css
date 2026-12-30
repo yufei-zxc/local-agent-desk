@@ -122,3 +122,44 @@
     transform: none;
   }
 }
+
+/* 有界虚拟账本日志列表（bounded-log-list.mjs） */
+.ledger-bounded {
+  height: min(62vh, 520px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: var(--panel-2, transparent);
+}
+.ledger-bounded .ledger-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  border-bottom: 1px dashed var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.ledger-bounded .ledger-row .t,
+.ledger-bounded .ledger-row .s {
+  flex: none;
+  margin-right: 0;
+}
+.ledger-bounded .ledger-row .d {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ledger-bounded-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--dim);
+}

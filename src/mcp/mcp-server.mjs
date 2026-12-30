@@ -28,6 +28,36 @@ export const CORE_TOOL_NAMES = Object.freeze([
   'get_room_status',
 ]);
 
+export const CORE_HUB_TOOL_NAMES = Object.freeze([
+  'wb_list_tools',
+  'wb_describe_tool',
+  'wb_invoke_tool',
+  'wb_build_assistant_brief',
+]);
+const CORE_HUB_TOOL_SET = new Set(CORE_HUB_TOOL_NAMES);
+
+let coreHubPromise = null;
+async function ensureCoreHub() {
+  if (IS_SINGLE) return null;
+  if (!coreHubPromise) {
+    coreHubPromise = (async () => {
+      const pluginsDir = resolve(PROJECT_ROOT, 'src', 'panel', 'design-kit', 'plugins');
+      if (!existsSync(pluginsDir)) return null;
+      const { createWorkbenchCoreHub } = await import('../core-hub/index.mjs');
+      const allowedPermission = String(process.env.AGENT_COLLAB_CORE_HUB_PERMISSION || 'L2').trim() || 'L2';
+      return createWorkbenchCoreHub({
+        pluginsDir,
+        allowedPermission,
+        onAudit: (entry) => audit({ event: 'core_hub', ...entry }),
+      });
+    })().catch(() => {
+      coreHubPromise = null;
+      return null;
+    });
+  }
+  return coreHubPromise;
+}
+
 let configuredPanelUrl = null;
 
 // 工作台面板地址：显式参数 > 环境变量 > sessions/.panel-port.json > 默认 7788
@@ -414,6 +444,18 @@ const SKIPPED_SPEECH_PLACEHOLDERS = new Set([
 ]);
 
 async function callTool(name, args = {}, { mode = 'full' } = {}) {
+  if (CORE_HUB_TOOL_SET.has(name)) {
+    if (mode === 'minimal') {
+      return textResult({ ok: false, code: 'MODE_EXCLUDED', error: `minimal 模式未启用第三核工具：${name}` }, true);
+    }
+    const coreHub = await ensureCoreHub();
+    if (!coreHub) {
+      return textResult({ ok: false, code: 'CORE_HUB_UNAVAILABLE', error: '第三核插件引擎当前不可用（单文件模式或插件目录缺失）。' }, true);
+    }
+    const res = await coreHub.mcp.handleCall(name, args);
+    return { content: res.content, isError: Boolean(res.isError), ...(res.code ? { code: res.code } : {}) };
+  }
+
   if (name === 'hello_workspace') {
     const testId = randomUUID().slice(0, 8);
     const delay = Math.min(Math.max(Number(args.delay_ms) || 0, 0), 120_000);
@@ -820,7 +862,7 @@ async function callTool(name, args = {}, { mode = 'full' } = {}) {
   }
 
   audit({ event: 'unknown_tool', tool: String(name) });
-  return textResult(`未知工具：${name}（可用：hello_workspace / list_agents / ask_agent / get_result / cancel_task / ask_agents / get_task_status / start_room / get_room_status / request_help / dynamic_status / respond_invitation / dispatch_dynamic_subtask / verify_dynamic_subtask / cancel_dynamic_collab）`, true);
+  return textResult(`未知工具：${name}（可用：hello_workspace / list_agents / ask_agent / get_result / cancel_task / ask_agents / get_task_status / start_room / get_room_status / request_help / dynamic_status / respond_invitation / dispatch_dynamic_subtask / verify_dynamic_subtask / cancel_dynamic_collab / wb_list_tools / wb_describe_tool / wb_invoke_tool / wb_build_assistant_brief）`, true);
 }
 
 async function handle(msg, activeTools, mode = 'full') {
@@ -843,9 +885,16 @@ async function handle(msg, activeTools, mode = 'full') {
     case 'ping':
       reply(id, {});
       return;
-    case 'tools/list':
-      reply(id, { tools: activeTools });
+    case 'tools/list': {
+      if (mode === 'minimal') {
+        reply(id, { tools: activeTools });
+        return;
+      }
+      const coreHub = await ensureCoreHub();
+      const tools = coreHub ? [...activeTools, ...coreHub.mcp.tools] : activeTools;
+      reply(id, { tools });
       return;
+    }
     case 'tools/call': {
       const { name, arguments: args } = params || {};
       if (!name) {

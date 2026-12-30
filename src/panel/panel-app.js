@@ -668,6 +668,90 @@ function autoReviewPill(ar) {
   return '<span class="pill">执行通过后自动派审查单</span>';
 }
 
+const LEDGER_MAX_ITEMS = 5000;
+const LEDGER_ROW_HEIGHT = 28;
+let ledgerListView = null;
+let ledgerListHost = null;
+let ledgerListSession = null;
+let ledgerModulePromise = null;
+
+function disposeLedgerView() {
+  if (ledgerListView) {
+    try { ledgerListView.dispose(); } catch { /* ignore */ }
+    ledgerListView = null;
+  }
+  ledgerListHost = null;
+  ledgerListSession = null;
+}
+
+function renderLedgerRow(row, e) {
+  const obj = e && typeof e === 'object' ? e : {};
+  const t = String(obj.at || '').slice(11, 19);
+  const { at, step, ...rest } = obj;
+  const detail = Object.keys(rest).length ? JSON.stringify(rest) : '';
+  row.className = 'ledger-row';
+  row.title = detail ? `${t} ${step ?? ''} ${detail.slice(0, 1200)}` : `${t} ${step ?? ''}`;
+  const ts = document.createElement('span');
+  ts.className = 't';
+  ts.textContent = t;
+  const st = document.createElement('span');
+  st.className = 's';
+  st.textContent = String(step ?? '');
+  const dt = document.createElement('span');
+  dt.className = 'd';
+  dt.textContent = detail.slice(0, 220);
+  row.append(ts, st, dt);
+}
+
+function syncLedgerStats() {
+  const el = $('ledger-bounded-stats');
+  if (!el || !ledgerListView) return;
+  const s = ledgerListView.stats();
+  el.textContent = `已挂载 ${s.mountedRows} 行 · 池 ${s.poolSize} · 总计 ${s.total}`;
+}
+
+async function mountLedgerView(d, restoreScroll = null) {
+  const host = $('ledger-bounded-host');
+  if (!host || !d?.ledger?.length) return;
+  const sid = d.id;
+  try {
+    ledgerModulePromise ??= import('/design-kit/src/bounded-log-list.mjs');
+    const { createBoundedListView } = await ledgerModulePromise;
+    if (sid !== current || currentTab !== 'ledger' || !host.isConnected) return;
+    disposeLedgerView();
+    const view = createBoundedListView({
+      container: host,
+      rowHeight: LEDGER_ROW_HEIGHT,
+      overscan: 8,
+      maxPool: 80,
+      maxItems: LEDGER_MAX_ITEMS,
+      followTail: true,
+      renderRow: renderLedgerRow,
+      onRowClick: (item) => {
+        try {
+          navigator.clipboard?.writeText(JSON.stringify(item)).then(
+            () => toast('已复制该条账本 JSON'),
+            () => toast(String(item?.step ?? '无法写入剪贴板'), true),
+          );
+        } catch { /* ignore */ }
+      },
+    });
+    view.update(d.ledger);
+    ledgerListView = view;
+    ledgerListHost = host;
+    ledgerListSession = sid;
+    if (restoreScroll != null && Number.isFinite(restoreScroll)) {
+      host.scrollTop = restoreScroll;
+      view.resize();
+    }
+    syncLedgerStats();
+  } catch (err) {
+    if (host.isConnected) {
+      host.textContent = `虚拟列表加载失败：${err?.message || err}`;
+    }
+  }
+}
+
 function toast(msg, isErr, kind) {
   const el = $('toast');
   el.textContent = msg;
@@ -1215,6 +1299,8 @@ async function loadDetail() {
     noteOpen: $('note-fold')?.open ?? false,
     // 动态列表的滚动位置在 .tab-body 上（.timeline 自身不再滚动，见样式里的说明）
     scroll: box.querySelector('.tab-body')?.scrollTop ?? null,
+    ledgerScroll: ledgerListHost?.scrollTop ?? null,
+    ledgerSid: ledgerListSession,
   };
   try {
     // 产物清单和会话详情一起拉：看板的「产物」角标现在按「文件真的在」判定，
@@ -1231,7 +1317,11 @@ async function loadDetail() {
     }
     // 等接口这段时间里用户可能刚点开留言框：重绘前再读一次，别把它合上
     if ($('note-fold')) draft.noteOpen = $('note-fold').open;
+    disposeLedgerView();
     box.innerHTML = renderDetail(d);
+    if (currentTab === 'ledger' && d.ledger?.length) {
+      void mountLedgerView(d, draft.ledgerSid === sid ? draft.ledgerScroll : null);
+    }
     syncArtEntry();
     // 有草稿、或本来是展开的，就保持展开；否则维持默认的收起态
     const fold = $('note-fold');
@@ -1249,6 +1339,7 @@ async function loadDetail() {
     }
     if (draft.scroll != null) { const tb = box.querySelector('.tab-body'); if (tb) tb.scrollTop = draft.scroll; }
   } catch (e) {
+    disposeLedgerView();
     detailData = null;
     box.innerHTML = `<div class="empty" style="color:var(--bad-text)">${esc(e.message)}</div>`;
   }
@@ -1403,12 +1494,10 @@ function renderTab(d) {
 
   if (currentTab === 'ledger') {
     if (!d.ledger?.length) return '<div class="empty">账本为空</div>';
-    return '<div class="ledger">' + d.ledger.map((e) => {
-      const t = (e.at || '').slice(11, 19);
-      const { at, step, ...rest } = e;
-      const detail = Object.keys(rest).length ? ' ' + JSON.stringify(rest) : '';
-      return `<div><span class="t">${esc(t)}</span><span class="s">${esc(step)}</span>${esc(detail.slice(0, 220))}</div>`;
-    }).join('') + '</div>';
+    const total = d.ledger.length;
+    const capped = total > LEDGER_MAX_ITEMS ? `（虚拟化上限保留最新 ${LEDGER_MAX_ITEMS} 条）` : '（虚拟化滚动 · 点击行复制 JSON）';
+    return `<div class="ledger-bounded-meta"><span>共 ${total} 条 ${capped}</span><span id="ledger-bounded-stats"></span></div>`
+      + `<div class="ledger ledger-bounded" id="ledger-bounded-host" data-ledger-session="${esc(d.id)}" role="log" aria-label="会话账本日志"></div>`;
   }
 
   if (currentTab === 'approvals') {
@@ -3162,7 +3251,20 @@ function connectSSE() {
   es.onopen = () => { connMode = 'sse'; renderConn(); esFailures = 0; };
   es.addEventListener('ledger.append', (e) => {
     lastSseActivityAt = Date.now();
-    try { const d = JSON.parse(e.data); putLive(d.sessionId, d.entry); } catch { /* 坏帧忽略 */ }
+    try {
+      const d = JSON.parse(e.data);
+      putLive(d.sessionId, d.entry);
+      if (d.sessionId === current && currentTab === 'ledger' && ledgerListView && d.entry) {
+        ledgerListView.append([d.entry]);
+        if (detailData && Array.isArray(detailData.ledger)) {
+          detailData.ledger.push(d.entry);
+          if (detailData.ledger.length > LEDGER_MAX_ITEMS) {
+            detailData.ledger.splice(0, detailData.ledger.length - LEDGER_MAX_ITEMS);
+          }
+        }
+        syncLedgerStats();
+      }
+    } catch { /* 坏帧忽略 */ }
     scheduleRefresh();
   });
   es.addEventListener('job.phase', (e) => {
