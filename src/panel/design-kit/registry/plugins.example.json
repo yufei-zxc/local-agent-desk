@@ -944,5 +944,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-nonogram-jade",
+        "name":  "数织绘卷 Nonogram",
+        "version":  "1.0.0",
+        "description":  "8 关原创翡翠像素画谜（全部纯逻辑可推演）、按提示段判赢、每日一题、BigInt 100 位分享码导入导出、图鉴陈列与自动标叉。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-nonogram-jade.mjs",
+        "enabled":  true,
+        "order":  610,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
