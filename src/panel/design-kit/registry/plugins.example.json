@@ -1024,5 +1024,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "svg-sparkline-chart",
+        "name":  "离线迷你图表生成器",
+        "version":  "1.0.0",
+        "description":  "纯原生 SVG 折线面积/柱状/散点/环形占比图（200 点上限）、数字/CSV/TSV/JSON 智能解析、均值/中位数/标准差/斜率统计与防注入 SVG/MD 导出。",
+        "icon":  "grid",
+        "slot":  "drawer",
+        "entry":  "./plugins/svg-sparkline-chart.mjs",
+        "enabled":  true,
+        "order":  660,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]

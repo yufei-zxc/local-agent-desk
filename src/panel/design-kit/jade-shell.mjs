@@ -53,6 +53,7 @@ const PLUGIN_CATEGORIES = Object.freeze({
   'curl-fetch-converter': '常用效率',
   'font-scale-type-lab': '常用效率',
   'svg-bezier-easing': '常用效率',
+  'svg-sparkline-chart': '常用效率',
   'mini-2048': '休闲小工具',
   'typing-zen': '休闲小工具',
   'mini-minesweeper': '休闲小工具',
