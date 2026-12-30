@@ -976,5 +976,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "mini-klotski-jade",
+        "name":  "翡翠华容道",
+        "version":  "1.0.0",
+        "description":  "4×5 国风滑块解谜、7 关经典布局（含 116 步横刀立马）全部镜像规范化 BFS 核验 Par、走法记谱回放、演示一步与纯净/辅助通关标记。",
+        "icon":  "gamepad",
+        "slot":  "drawer",
+        "entry":  "./plugins/mini-klotski-jade.mjs",
+        "enabled":  true,
+        "order":  630,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
