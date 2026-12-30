@@ -1,1092 +1,1108 @@
 [
-    {
-        "id":  "prompt-note",
-        "name":  "提示词便签",
-        "version":  "1.0.0",
-        "description":  "记录并复制常用提示词",
-        "icon":  "note",
-        "slot":  "drawer",
-        "entry":  "./plugins/prompt-note.mjs",
-        "enabled":  true,
-        "order":  10,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "quota-calculator",
-        "name":  "额度速算器",
-        "version":  "1.0.0",
-        "description":  "快速估算剩余可用额度",
-        "icon":  "calculator",
-        "slot":  "drawer",
-        "entry":  "./plugins/quota-calculator.mjs",
-        "enabled":  true,
-        "order":  20,
-        "permissions":  [
-                            "storage:local"
-                        ]
-    },
-    {
-        "id":  "status-checklist",
-        "name":  "状态自检清单",
-        "version":  "1.0.0",
-        "description":  "逐项检查工作台就绪状态",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/status-checklist.mjs",
-        "enabled":  true,
-        "order":  30,
-        "permissions":  [
-                            "storage:local"
-                        ]
-    },
-    {
-        "id":  "prompt-diff",
-        "name":  "提示词版本对比器",
-        "version":  "1.0.0",
-        "description":  "并排或逐行对比提示词，检查变量变化，保存并回滚本地版本快照。",
-        "icon":  "diff",
-        "slot":  "drawer",
-        "entry":  "./plugins/prompt-diff.mjs",
-        "enabled":  true,
-        "order":  40,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "daily-brief",
-        "name":  "每日简报与记忆压缩",
-        "version":  "1.0.0",
-        "description":  "在本地将聊天与工作流水提炼为四段每日简报，预估 SHARED_MEMORY.md 热记忆行数并保留近 14 天快照。",
-        "icon":  "note",
-        "slot":  "drawer",
-        "entry":  "./plugins/daily-brief.mjs",
-        "enabled":  true,
-        "order":  50,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "gate-preflight-mini",
-        "name":  "门禁与脱敏预检",
-        "version":  "1.0.0",
-        "description":  "在派发前本地检查提示词风险、验收与服务退出约束，预览并复制脱敏文本。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/gate-preflight-mini.mjs",
-        "enabled":  true,
-        "order":  60,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "slash-commands",
-        "name":  "快捷斜杠指令",
-        "version":  "1.0.0",
-        "description":  "检索和管理常用斜杠指令，填写模板变量，预览并复制完整指令。",
-        "icon":  "note",
-        "slot":  "drawer",
-        "entry":  "./plugins/slash-commands.mjs",
-        "enabled":  true,
-        "order":  70,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "session-ruler",
-        "name":  "会话轮次标尺",
-        "version":  "1.0.0",
-        "description":  "本地登记会话轮次，标记水位、并发超限与交接时机，一键复制门禁自检行。",
-        "icon":  "calculator",
-        "slot":  "drawer",
-        "entry":  "./plugins/session-ruler.mjs",
-        "enabled":  true,
-        "order":  80,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "context-slimmer",
-        "name":  "上下文 Token 减肥",
-        "version":  "1.0.0",
-        "description":  "在本地去重、清理上下文，估算 Token 并按权重与预算打包 Markdown。",
-        "icon":  "note",
-        "slot":  "drawer",
-        "entry":  "./plugins/context-slimmer.mjs",
-        "enabled":  true,
-        "order":  90,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "handoff-card-builder",
-        "name":  "交接卡生成器",
-        "version":  "1.0.0",
-        "description":  "在长会话交接时生成 HANDOFF.md 和新会话接续提示词，最多保留 10 份本地快照。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/handoff-card-builder.mjs",
-        "enabled":  true,
-        "order":  100,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "room-transcript-export",
-        "name":  "会议记录导出",
-        "version":  "1.0.0",
-        "description":  "按发言人和关键词筛选会议上下文，导出 Markdown 纪要、发言摘要、纯文本实录或离线 HTML 阅读卡。",
-        "icon":  "note",
-        "slot":  "drawer",
-        "entry":  "./plugins/room-transcript-export.mjs",
-        "enabled":  true,
-        "order":  110,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "agent-router-advisor",
-        "name":  "分工路由参谋",
-        "version":  "1.0.0",
-        "description":  "根据任务、预算、隐私和并发占用，在本地推荐协作角色与执行规范，生成可复制的派单建议卡。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/agent-router-advisor.mjs",
-        "enabled":  true,
-        "order":  120,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "pc-health-check",
-        "name":  "每日电脑与记忆体检",
-        "version":  "1.0.0",
-        "description":  "检查 PPVPN、CPU、磁盘与共享记忆，查看自动串门额度，复制报告并保存最近 14 天的体检摘要。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/pc-health-check.mjs",
-        "enabled":  true,
-        "order":  130,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-2048",
-        "name":  "解压 2048 小游戏",
-        "version":  "1.0.0",
-        "description":  "等 AI 跑任务时轻松一局：四向合并、5 步撤回、每日一局种子、最大方块纪录与浅深双主题。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-2048.mjs",
-        "enabled":  true,
-        "order":  140,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "pomodoro-focus",
-        "name":  "番茄专注节奏器",
-        "version":  "1.0.0",
-        "description":  "25/5/15 防漂移倒计时、任务标签、4 轮长休、常用任务快捷芯片与今日 Markdown 小报导出。",
-        "icon":  "timer",
-        "slot":  "drawer",
-        "entry":  "./plugins/pomodoro-focus.mjs",
-        "enabled":  true,
-        "order":  150,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "color-palette-studio",
-        "name":  "配色板与对比度检查",
-        "version":  "1.0.0",
-        "description":  "WCAG 2.1 对比度计算、可读文字色推荐、4 种色盲模拟预览、5 种和谐方案与 CSS/AI 色调一键导出。",
-        "icon":  "palette",
-        "slot":  "drawer",
-        "entry":  "./plugins/color-palette-studio.mjs",
-        "enabled":  true,
-        "order":  160,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "prompt-regex-lab",
-        "name":  "正则与变量调试器",
-        "version":  "1.0.0",
-        "description":  "安全高亮匹配、回溯风险拦截、提示词变量提取与实时试填、JS/Python 正则片段一键导出。",
-        "icon":  "code",
-        "slot":  "drawer",
-        "entry":  "./plugins/prompt-regex-lab.mjs",
-        "enabled":  true,
-        "order":  170,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "typing-zen",
-        "name":  "禅意打字暖手器",
-        "version":  "1.0.0",
-        "description":  "中/英/代码/提示词四类题库与自定义句子，支持中文输入法保护、实时 WPM/正确率与最近 10 条纪录。",
-        "icon":  "type",
-        "slot":  "drawer",
-        "entry":  "./plugins/typing-zen.mjs",
-        "enabled":  true,
-        "order":  180,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "json-inspector",
-        "name":  "JSON/YAML 校验查询器",
-        "version":  "1.0.0",
-        "description":  "精确行列中文报错、美化压缩、安全路径查询、TS 类型生成、结构 Diff 与 YAML/扁平化互转。",
-        "icon":  "braces",
-        "slot":  "drawer",
-        "entry":  "./plugins/json-inspector.mjs",
-        "enabled":  true,
-        "order":  190,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "timestamp-cron-kit",
-        "name":  "时间戳与 Cron 速算",
-        "version":  "1.0.0",
-        "description":  "秒/毫秒自动识别、多时区对比、时间差值、快捷锚点、5 段 Cron 中文预览与字节/时长换算。",
-        "icon":  "timer",
-        "slot":  "drawer",
-        "entry":  "./plugins/timestamp-cron-kit.mjs",
-        "enabled":  true,
-        "order":  200,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "markdown-table-craft",
-        "name":  "Markdown 表格工坊",
-        "version":  "1.0.0",
-        "description":  "可视化增删行列、左右居中对齐、按列排序、行列转置，与 CSV/TSV/JSON/HTML 安全互转。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/markdown-table-craft.mjs",
-        "enabled":  true,
-        "order":  210,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "workbench-static-audit",
-        "name":  "工作台与文档静态体检",
-        "version":  "1.0.0",
-        "description":  "插件注册表 Schema、前端代码安全 API、Markdown 围栏/死链与提示词索引编号查重体检及评分报告。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/workbench-static-audit.mjs",
-        "enabled":  true,
-        "order":  220,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-minesweeper",
-        "name":  "极简扫雷小游戏",
-        "version":  "1.0.0",
-        "description":  "三档难度、首击必安全、BFS 展开、快速开格、每日一局种子、胜率与最佳用时统计。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-minesweeper.mjs",
-        "enabled":  true,
-        "order":  230,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "quick-diff-viewer",
-        "name":  "双文本 Diff 补丁器",
-        "version":  "1.0.0",
-        "description":  "LCS 逐行/词级局部高亮 Diff、相似度百分比、差异跳转导航、自定义补丁标签与 Unified Patch 导出。",
-        "icon":  "diff",
-        "slot":  "drawer",
-        "entry":  "./plugins/quick-diff-viewer.mjs",
-        "enabled":  true,
-        "order":  240,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "breath-focus-timer",
-        "name":  "呼吸引导与护眼休息",
-        "version":  "1.0.0",
-        "description":  "4-4-4-4/4-7-8/2-4 呼吸光环、20-20-20 护眼远眺、自定义节奏与连续打卡天数统计。",
-        "icon":  "timer",
-        "slot":  "drawer",
-        "entry":  "./plugins/breath-focus-timer.mjs",
-        "enabled":  true,
-        "order":  250,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "base64-url-codec",
-        "name":  "编码解码与哈希工具",
-        "version":  "1.0.0",
-        "description":  "UTF-8 Base64/URL-safe、查询参数拆解与反向拼接、Unicode/HTML/Hex 转义、本地 SHA-256/512 指纹比对。",
-        "icon":  "code",
-        "slot":  "drawer",
-        "entry":  "./plugins/base64-url-codec.mjs",
-        "enabled":  true,
-        "order":  260,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "sudoku-lite",
-        "name":  "轻量数独小游戏",
-        "version":  "1.0.0",
-        "description":  "三档共 9 道唯一解题库、候选笔记与一键自动候选、剩余数字角标、冲突高亮、64 步撤回与重开本题。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/sudoku-lite.mjs",
-        "enabled":  true,
-        "order":  270,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "unit-formula-calc",
-        "name":  "安全算式与单位换算",
-        "version":  "1.0.0",
-        "description":  "手写调度场安全算式求值器（零 eval）、6 条快捷模板、7 组 28 个单位换算、对照行一键复制与历史恢复。",
-        "icon":  "calculator",
-        "slot":  "drawer",
-        "entry":  "./plugins/unit-formula-calc.mjs",
-        "enabled":  true,
-        "order":  280,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "svg-icon-previewer",
-        "name":  "SVG 图标预览与清洗",
-        "version":  "1.0.0",
-        "description":  "白名单安全清洗 SVG 与雪碧图、12 个内置图标、五色描边微调、UTF-8/Base64 Data URI 与合并雪碧图导出。",
-        "icon":  "palette",
-        "slot":  "drawer",
-        "entry":  "./plugins/svg-icon-previewer.mjs",
-        "enabled":  true,
-        "order":  290,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "word-counter-readability",
-        "name":  "字数与可读性统计",
-        "version":  "1.0.0",
-        "description":  "中英文字数、Token 粗估、三档阅读速度、可读性分级、Markdown 净化、高频实词与长文无损智能分段。",
-        "icon":  "note",
-        "slot":  "drawer",
-        "entry":  "./plugins/word-counter-readability.mjs",
-        "enabled":  true,
-        "order":  300,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-snake",
-        "name":  "极简贪吃蛇小游戏",
-        "version":  "1.0.0",
-        "description":  "三档棋盘与速度、撞墙/穿墙双模式、双步方向缓冲防掉头、每日挑战种子、覆盖率与连吃提示。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-snake.mjs",
-        "enabled":  true,
-        "order":  310,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "css-gradient-glass",
-        "name":  "CSS 渐变与玻璃拟态",
-        "version":  "1.0.0",
-        "description":  "8 套渐变预设、线性/径向/锥形色标整理（反转/等距）、WCAG 对比度、玻璃拟态降级与 Tailwind 工具类导出。",
-        "icon":  "palette",
-        "slot":  "drawer",
-        "entry":  "./plugins/css-gradient-glass.mjs",
-        "enabled":  true,
-        "order":  320,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "http-status-cheatsheet",
-        "name":  "HTTP 状态与头速查",
-        "version":  "1.0.0",
-        "description":  "148 条离线权威数据（56 状态码、37 头字段、31 MIME、24 端口），字面量检索、收藏导出 MD 与本地 curl 调试模板。",
-        "icon":  "search",
-        "slot":  "drawer",
-        "entry":  "./plugins/http-status-cheatsheet.mjs",
-        "enabled":  true,
-        "order":  330,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "uuid-ulid-id-lab",
-        "name":  "ID 生成与口令熵实验室",
-        "version":  "1.0.0",
-        "description":  "本地 Web Crypto UUID v4/v7、ULID、64 位雪花 ID 编解码、无模偏差短 ID、4 词记忆口令与真实词表熵估算。",
-        "icon":  "code",
-        "slot":  "drawer",
-        "entry":  "./plugins/uuid-ulid-id-lab.mjs",
-        "enabled":  true,
-        "order":  340,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-sokoban",
-        "name":  "极简推箱子小游戏",
-        "version":  "1.0.0",
-        "description":  "10 关全部 BFS 最优解回放验证、原创 SVG 小猫与木箱、动态剩余步数提示、角落死锁提醒与 200 步撤回。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-sokoban.mjs",
-        "enabled":  true,
-        "order":  350,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "keyboard-shortcut-deck",
-        "name":  "跨平台快捷键速查卡",
-        "version":  "1.0.0",
-        "description":  "6 大卡组 72 张双平台快捷键（Windows/macOS 切换）、字面量检索、双平台 Markdown 导出与随机抽考连对练习。",
-        "icon":  "type",
-        "slot":  "drawer",
-        "entry":  "./plugins/keyboard-shortcut-deck.mjs",
-        "enabled":  true,
-        "order":  360,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "pixel-art-pad",
-        "name":  "极简像素画板",
-        "version":  "1.0.0",
-        "description":  "8/16/24 三档像素画布、12 色与自定义取色、镜像对称、翻转旋转、喷水小鲸鱼印章、SVG 同行合并压缩与 Data URI 导出。",
-        "icon":  "palette",
-        "slot":  "drawer",
-        "entry":  "./plugins/pixel-art-pad.mjs",
-        "enabled":  true,
-        "order":  370,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "git-command-builder",
-        "name":  "Git 命令安全拼接器",
-        "version":  "1.0.0",
-        "description":  "28 个高频 Git 模板、PowerShell/Bash 严格单引号转义、6 个高风险操作配安全替代一键切换、检查清单与收藏导出 MD。",
-        "icon":  "code",
-        "slot":  "drawer",
-        "entry":  "./plugins/git-command-builder.mjs",
-        "enabled":  true,
-        "order":  380,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "reaction-beat-pad",
-        "name":  "反应测速与节拍器",
-        "version":  "1.0.0",
-        "description":  "五轮反应测速（按下瞬间计时/防抢跑）、四档曲速预设、2/4–4/4 节拍器、Tap Tempo、跟拍准确度与默认静音 Web Audio。",
-        "icon":  "timer",
-        "slot":  "drawer",
-        "entry":  "./plugins/reaction-beat-pad.mjs",
-        "enabled":  true,
-        "order":  390,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-memory-match",
-        "name":  "翻牌记忆配对",
-        "version":  "1.0.0",
-        "description":  "12 个原创 SVG 图标（createElementNS 逐节点构建）、三档网格、每日种子、2s 开局速览与星级效率评级。",
-        "icon":  "puzzle",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-memory-match.mjs",
-        "enabled":  true,
-        "order":  400,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "semver-changelog-kit",
-        "name":  "SemVer 与变更日志",
-        "version":  "1.0.0",
-        "description":  "SemVer 2.0.0 校验、8 档升级预览、范围匹配与排序、最高匹配徽章、单条 Conventional Commit 拼装与中文 CHANGELOG 生成。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/semver-changelog-kit.mjs",
-        "enabled":  true,
-        "order":  410,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "sql-formatter-lite",
-        "name":  "SQL 美化与安全检查",
-        "version":  "1.0.0",
-        "description":  "离线词法美化/压缩 SQL、4 条常用模板、逗号换行偏好、压缩体积徽章、表名提取与缺 WHERE 风险静态体检。",
-        "icon":  "code",
-        "slot":  "drawer",
-        "entry":  "./plugins/sql-formatter-lite.mjs",
-        "enabled":  true,
-        "order":  420,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "csv-json-workbench",
-        "name":  "CSV/TSV 与 JSON 互转",
-        "version":  "1.0.0",
-        "description":  "RFC 4180 解析、公式注入防护、重复表头避让、列统计、字面量筛选排序、整行去重与 Markdown/SQL 安全预览。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/csv-json-workbench.mjs",
-        "enabled":  true,
-        "order":  430,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "kanban-mini-board",
-        "name":  "极简本地三列看板",
-        "version":  "1.0.0",
-        "description":  "待办/进行中/已完成三列看板、优先级与 WIP 柔性提醒、无障碍跨列按钮、JSON 备份合并、2 套模板与 Markdown 导出。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/kanban-mini-board.mjs",
-        "enabled":  true,
-        "order":  440,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-wordle-zh",
-        "name":  "猜词小憩（双语 Wordle）",
-        "version":  "1.0.0",
-        "description":  "144 词四分类（编程/自然/星海/日常）、20,736 组合穷举双遍判词、原创像素风景、分布条形图与无剧透战绩分享。",
-        "icon":  "type",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-wordle-zh.mjs",
-        "enabled":  true,
-        "order":  450,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "regex-cheat-builder",
-        "name":  "正则积木拼装器",
-        "version":  "1.0.0",
-        "description":  "12 种免手写积木与逐段中文翻译、3 套一键配方、16 条高频模板、JSON 方案导入导出及 JS/Python/grep 片段。",
-        "icon":  "puzzle",
-        "slot":  "drawer",
-        "entry":  "./plugins/regex-cheat-builder.mjs",
-        "enabled":  true,
-        "order":  460,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "color-scheme-exporter",
-        "name":  "色阶与 Design Token 导出",
-        "version":  "1.0.0",
-        "description":  "11 阶 50–950 品牌色阶（119,988 组合单调验证）、8 组预设、双模式 WCAG 对比度审计、CSS/Tailwind/JSON/SCSS 导出与下载。",
-        "icon":  "palette",
-        "slot":  "drawer",
-        "entry":  "./plugins/color-scheme-exporter.mjs",
-        "enabled":  true,
-        "order":  470,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "matrix-calc-lite",
-        "name":  "轻量矩阵运算器",
-        "version":  "1.0.0",
-        "description":  "1×1–5×5 矩阵加减乘转置、行列式/迹/秩/Frobenius 范数、快速幂 A²/A³、部分主元求逆及 LaTeX/Markdown/TSV 导出。",
-        "icon":  "calculator",
-        "slot":  "drawer",
-        "entry":  "./plugins/matrix-calc-lite.mjs",
-        "enabled":  true,
-        "order":  480,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "music-chord-trainer",
-        "name":  "和弦音阶钢琴指位卡",
-        "version":  "1.0.0",
-        "description":  "10 种和弦（含斜线转位）、4 套经典和弦进行、6 种音阶、五度圈 12 调、翡翠山景双八度键盘与默认静音 Web Audio 试听。",
-        "icon":  "sliders",
-        "slot":  "drawer",
-        "entry":  "./plugins/music-chord-trainer.mjs",
-        "enabled":  true,
-        "order":  490,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-tetris-calm",
-        "name":  "禅意方块",
-        "version":  "1.0.0",
-        "description":  "原创七种玉片与并蒂开莲连锁消除、10×20 棋盘、7-Bag、墙踢、幽灵落点、Hold/Next、classic/zen 双模式及统计摘要。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-tetris-calm.mjs",
-        "enabled":  true,
-        "order":  500,
-        "permissions":  [
-                            "storage:local",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "focus-ambient-sound",
-        "name":  "专注声景混音器",
-        "version":  "1.0.0",
-        "description":  "纯前端 Web Audio 合成 5 轨白/粉/褐噪与自然氛围、4 套预设、6 个自定义配方导入导出、呼吸反馈及平滑淡出睡眠定时。",
-        "icon":  "sliders",
-        "slot":  "drawer",
-        "entry":  "./plugins/focus-ambient-sound.mjs",
-        "enabled":  true,
-        "order":  510,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "ip-cidr-subnet-calc",
-        "name":  "IPv4 CIDR 子网速算器",
-        "version":  "1.0.0",
-        "description":  "严格 IPv4/CIDR 解析（含 /0、/31、/32）、32 位双色二进制位带、子网拆分、归属与重叠检测、网段聚合/范围拆解及报告导出。",
-        "icon":  "code",
-        "slot":  "drawer",
-        "entry":  "./plugins/ip-cidr-subnet-calc.mjs",
-        "enabled":  true,
-        "order":  520,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-lights-out",
-        "name":  "熄灯解谜",
-        "version":  "1.0.0",
-        "description":  "3×3/5×5/7×7 灯阵与 GF(2) 最优解求解器、10 关精选图案、每日一题、BigInt 分享码导入导出、自定义摆题与解法全览提示。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-lights-out.mjs",
-        "enabled":  true,
-        "order":  530,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "md-flashcard-srs",
-        "name":  "拾忆闪卡 SM-2",
-        "version":  "1.0.0",
-        "description":  "经典 SM-2 间隔重复闪卡、3 套示例牌组（18 张）、Markdown 批量导入导出、标签筛选、7 天到期预览与重置进度二次确认。",
-        "icon":  "note",
-        "slot":  "drawer",
-        "entry":  "./plugins/md-flashcard-srs.mjs",
-        "enabled":  true,
-        "order":  540,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "flexbox-grid-playground",
-        "name":  "Flex / Grid 排版工坊",
-        "version":  "1.0.0",
-        "description":  "严格白名单 CSS Flexbox / Grid 实时画布、6 套高频预设、子项独立调节、30 步撤销重做及 CSS/Tailwind/独立 HTML 导出。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/flexbox-grid-playground.mjs",
-        "enabled":  true,
-        "order":  550,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "log-viewer-filter",
-        "name":  "本地日志分析器",
-        "version":  "1.0.0",
-        "description":  "NDJSON/文本/堆栈解析、有界 NFA 安全正则防 ReDoS、级别/时间窗/来源/星标筛选、热点模式归并与三格式脱敏导出。",
-        "icon":  "search",
-        "slot":  "drawer",
-        "entry":  "./plugins/log-viewer-filter.mjs",
-        "enabled":  true,
-        "order":  560,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-gomoku-zen",
-        "name":  "禅意五子棋",
-        "version":  "1.0.0",
-        "description":  "15×15 宣纸/翡翠玉 SVG 棋盘、人机三档启发式 AI（含即胜/必防与提示）、双人同屏、悔棋、棋谱导入导出及无损复盘步进。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-gomoku-zen.mjs",
-        "enabled":  true,
-        "order":  570,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "svg-wave-divider",
-        "name":  "SVG 波浪分割线",
-        "version":  "1.0.0",
-        "description":  "4 种参数化闭合几何风格、5 套配色与最多 5 层不撞色渐变、Hero 无缝预览、SVG/CSS/HTML/React JSX 四格式导出与 8 条配方备份导入。",
-        "icon":  "palette",
-        "slot":  "drawer",
-        "entry":  "./plugins/svg-wave-divider.mjs",
-        "enabled":  true,
-        "order":  580,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "jwt-decode-inspector",
-        "name":  "本地令牌解析与体检",
-        "version":  "1.0.0",
-        "description":  "纯离线 Base64URL 三段解码、声明体检（alg:none/过期/时长）、UTC 与本地时间切换、双份声明对比、隐私掩码与卸载擦除。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/jwt-decode-inspector.mjs",
-        "enabled":  true,
-        "order":  590,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "env-dotenv-auditor",
-        "name":  ".env 校验与脱敏器",
-        "version":  "1.0.0",
-        "description":  "本地 .env 严格解析（512 KB/2000 行）、模板比对、键名筛选、安全 .env.example 生成、缺失键补齐草稿与零原值 MD/JSON 报告。",
-        "icon":  "checklist",
-        "slot":  "drawer",
-        "entry":  "./plugins/env-dotenv-auditor.mjs",
-        "enabled":  true,
-        "order":  600,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-nonogram-jade",
-        "name":  "数织绘卷 Nonogram",
-        "version":  "1.0.0",
-        "description":  "8 关原创翡翠像素画谜（全部纯逻辑可推演）、按提示段判赢、每日一题、BigInt 100 位分享码导入导出、图鉴陈列与自动标叉。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-nonogram-jade.mjs",
-        "enabled":  true,
-        "order":  610,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "curl-fetch-converter",
-        "name":  "curl 多语言安全转换器",
-        "version":  "1.0.0",
-        "description":  "手写词法解析 curl（16 KB 上限），离线转换 JS fetch / PowerShell / Python urllib / Go net/http / 规范 curl，敏感头默认掩码与强制脱敏 MD 工单摘要。",
-        "icon":  "code",
-        "slot":  "drawer",
-        "entry":  "./plugins/curl-fetch-converter.mjs",
-        "enabled":  true,
-        "order":  620,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-klotski-jade",
-        "name":  "翡翠华容道",
-        "version":  "1.0.0",
-        "description":  "4×5 国风滑块解谜、7 关经典布局（含 116 步横刀立马）全部镜像规范化 BFS 核验 Par、走法记谱回放、演示一步与纯净/辅助通关标记。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-klotski-jade.mjs",
-        "enabled":  true,
-        "order":  630,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "font-scale-type-lab",
-        "name":  "模块化字阶工坊",
-        "version":  "1.0.0",
-        "description":  "8 套经典音程比例与 4 套场景预设、无障碍流式 clamp() 插值（实测 0px 误差）、字阶瀑布/文章阅读双视图、CSS/Tailwind/JSON/SCSS 四格式导出与 8 条方案备份。",
-        "icon":  "type",
-        "slot":  "drawer",
-        "entry":  "./plugins/font-scale-type-lab.mjs",
-        "enabled":  true,
-        "order":  640,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "svg-bezier-easing",
-        "name":  "缓动曲线工坊",
-        "version":  "1.0.0",
-        "description":  "交互式 SVG cubic-bezier 编辑器（误差 7.36e-11）、8 套预设、入↔出翻转、自由双轨对照（仅 transform/opacity）、五格式导出含 GSAP 与 8 条配方导入导出。",
-        "icon":  "sliders",
-        "slot":  "drawer",
-        "entry":  "./plugins/svg-bezier-easing.mjs",
-        "enabled":  true,
-        "order":  650,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "svg-sparkline-chart",
-        "name":  "离线迷你图表生成器",
-        "version":  "1.0.0",
-        "description":  "纯原生 SVG 折线面积/柱状/散点/环形占比图（200 点上限）、数字/CSV/TSV/JSON 智能解析、均值/中位数/标准差/斜率统计与防注入 SVG/MD 导出。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/svg-sparkline-chart.mjs",
-        "enabled":  true,
-        "order":  660,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-reversi-jade",
-        "name":  "翡翠黑白棋",
-        "version":  "1.0.0",
-        "description":  "8×8 宣纸山水 Othello 翻转弈、8 向翻转与强制 Pass 规则、Alpha-Beta 三档 AI（中位 2.88ms）、60 手棋谱导入导出、无损复盘与占角统计。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-reversi-jade.mjs",
-        "enabled":  true,
-        "order":  670,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "svg-qr-matrix-lab",
-        "name":  "离线二维码生成器",
-        "version":  "1.0.0",
-        "description":  "ISO/IEC 18004 V1–V6 UTF-8、GF(256) RS 纠错（24 布局全校验）、BCH 格式与 8 掩码择优、文本/Wi-Fi/极简名片、SVG/PNG/CSS Data URI 导出与卸载擦除。",
-        "icon":  "grid",
-        "slot":  "drawer",
-        "entry":  "./plugins/svg-qr-matrix-lab.mjs",
-        "enabled":  true,
-        "order":  680,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    },
-    {
-        "id":  "mini-maze-jade",
-        "name":  "墨竹迷宫",
-        "version":  "1.0.0",
-        "description":  "11/19/27 迭代生成（长廊回溯/多岔 Prim）、A* 最短寻路、薄雾探索、每日一迷、M{size}-{B|P}-{seed} 分享码、双版可打印 SVG 与探索率复盘。",
-        "icon":  "gamepad",
-        "slot":  "drawer",
-        "entry":  "./plugins/mini-maze-jade.mjs",
-        "enabled":  true,
-        "order":  690,
-        "permissions":  [
-                            "storage:local",
-                            "clipboard:write",
-                            "ui:toast"
-                        ]
-    }
+  {
+    "id": "prompt-note",
+    "name": "提示词便签",
+    "version": "1.0.0",
+    "description": "记录并复制常用提示词",
+    "icon": "note",
+    "slot": "drawer",
+    "entry": "./plugins/prompt-note.mjs",
+    "enabled": true,
+    "order": 10,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "quota-calculator",
+    "name": "额度速算器",
+    "version": "1.0.0",
+    "description": "快速估算剩余可用额度",
+    "icon": "calculator",
+    "slot": "drawer",
+    "entry": "./plugins/quota-calculator.mjs",
+    "enabled": true,
+    "order": 20,
+    "permissions": [
+      "storage:local"
+    ]
+  },
+  {
+    "id": "status-checklist",
+    "name": "状态自检清单",
+    "version": "1.0.0",
+    "description": "逐项检查工作台就绪状态",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/status-checklist.mjs",
+    "enabled": true,
+    "order": 30,
+    "permissions": [
+      "storage:local"
+    ]
+  },
+  {
+    "id": "prompt-diff",
+    "name": "提示词版本对比器",
+    "version": "1.0.0",
+    "description": "并排或逐行对比提示词，检查变量变化，保存并回滚本地版本快照。",
+    "icon": "diff",
+    "slot": "drawer",
+    "entry": "./plugins/prompt-diff.mjs",
+    "enabled": true,
+    "order": 40,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "daily-brief",
+    "name": "每日简报与记忆压缩",
+    "version": "1.0.0",
+    "description": "在本地将聊天与工作流水提炼为四段每日简报，预估 SHARED_MEMORY.md 热记忆行数并保留近 14 天快照。",
+    "icon": "note",
+    "slot": "drawer",
+    "entry": "./plugins/daily-brief.mjs",
+    "enabled": true,
+    "order": 50,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "gate-preflight-mini",
+    "name": "门禁与脱敏预检",
+    "version": "1.0.0",
+    "description": "在派发前本地检查提示词风险、验收与服务退出约束，预览并复制脱敏文本。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/gate-preflight-mini.mjs",
+    "enabled": true,
+    "order": 60,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "slash-commands",
+    "name": "快捷斜杠指令",
+    "version": "1.0.0",
+    "description": "检索和管理常用斜杠指令，填写模板变量，预览并复制完整指令。",
+    "icon": "note",
+    "slot": "drawer",
+    "entry": "./plugins/slash-commands.mjs",
+    "enabled": true,
+    "order": 70,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "session-ruler",
+    "name": "会话轮次标尺",
+    "version": "1.0.0",
+    "description": "本地登记会话轮次，标记水位、并发超限与交接时机，一键复制门禁自检行。",
+    "icon": "calculator",
+    "slot": "drawer",
+    "entry": "./plugins/session-ruler.mjs",
+    "enabled": true,
+    "order": 80,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "context-slimmer",
+    "name": "上下文 Token 减肥",
+    "version": "1.0.0",
+    "description": "在本地去重、清理上下文，估算 Token 并按权重与预算打包 Markdown。",
+    "icon": "note",
+    "slot": "drawer",
+    "entry": "./plugins/context-slimmer.mjs",
+    "enabled": true,
+    "order": 90,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "handoff-card-builder",
+    "name": "交接卡生成器",
+    "version": "1.0.0",
+    "description": "在长会话交接时生成 HANDOFF.md 和新会话接续提示词，最多保留 10 份本地快照。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/handoff-card-builder.mjs",
+    "enabled": true,
+    "order": 100,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "room-transcript-export",
+    "name": "会议记录导出",
+    "version": "1.0.0",
+    "description": "按发言人和关键词筛选会议上下文，导出 Markdown 纪要、发言摘要、纯文本实录或离线 HTML 阅读卡。",
+    "icon": "note",
+    "slot": "drawer",
+    "entry": "./plugins/room-transcript-export.mjs",
+    "enabled": true,
+    "order": 110,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "agent-router-advisor",
+    "name": "分工路由参谋",
+    "version": "1.0.0",
+    "description": "根据任务、预算、隐私和并发占用，在本地推荐协作角色与执行规范，生成可复制的派单建议卡。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/agent-router-advisor.mjs",
+    "enabled": true,
+    "order": 120,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "pc-health-check",
+    "name": "每日电脑与记忆体检",
+    "version": "1.0.0",
+    "description": "检查 PPVPN、CPU、磁盘与共享记忆，查看自动串门额度，复制报告并保存最近 14 天的体检摘要。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/pc-health-check.mjs",
+    "enabled": true,
+    "order": 130,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-2048",
+    "name": "解压 2048 小游戏",
+    "version": "1.0.0",
+    "description": "等 AI 跑任务时轻松一局：四向合并、5 步撤回、每日一局种子、最大方块纪录与浅深双主题。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-2048.mjs",
+    "enabled": true,
+    "order": 140,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "pomodoro-focus",
+    "name": "番茄专注节奏器",
+    "version": "1.0.0",
+    "description": "25/5/15 防漂移倒计时、任务标签、4 轮长休、常用任务快捷芯片与今日 Markdown 小报导出。",
+    "icon": "timer",
+    "slot": "drawer",
+    "entry": "./plugins/pomodoro-focus.mjs",
+    "enabled": true,
+    "order": 150,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "color-palette-studio",
+    "name": "配色板与对比度检查",
+    "version": "1.0.0",
+    "description": "WCAG 2.1 对比度计算、可读文字色推荐、4 种色盲模拟预览、5 种和谐方案与 CSS/AI 色调一键导出。",
+    "icon": "palette",
+    "slot": "drawer",
+    "entry": "./plugins/color-palette-studio.mjs",
+    "enabled": true,
+    "order": 160,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "prompt-regex-lab",
+    "name": "正则与变量调试器",
+    "version": "1.0.0",
+    "description": "安全高亮匹配、回溯风险拦截、提示词变量提取与实时试填、JS/Python 正则片段一键导出。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/prompt-regex-lab.mjs",
+    "enabled": true,
+    "order": 170,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "typing-zen",
+    "name": "禅意打字暖手器",
+    "version": "1.0.0",
+    "description": "中/英/代码/提示词四类题库与自定义句子，支持中文输入法保护、实时 WPM/正确率与最近 10 条纪录。",
+    "icon": "type",
+    "slot": "drawer",
+    "entry": "./plugins/typing-zen.mjs",
+    "enabled": true,
+    "order": 180,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "json-inspector",
+    "name": "JSON/YAML 校验查询器",
+    "version": "1.0.0",
+    "description": "精确行列中文报错、美化压缩、安全路径查询、TS 类型生成、结构 Diff 与 YAML/扁平化互转。",
+    "icon": "braces",
+    "slot": "drawer",
+    "entry": "./plugins/json-inspector.mjs",
+    "enabled": true,
+    "order": 190,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "timestamp-cron-kit",
+    "name": "时间戳与 Cron 速算",
+    "version": "1.0.0",
+    "description": "秒/毫秒自动识别、多时区对比、时间差值、快捷锚点、5 段 Cron 中文预览与字节/时长换算。",
+    "icon": "timer",
+    "slot": "drawer",
+    "entry": "./plugins/timestamp-cron-kit.mjs",
+    "enabled": true,
+    "order": 200,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "markdown-table-craft",
+    "name": "Markdown 表格工坊",
+    "version": "1.0.0",
+    "description": "可视化增删行列、左右居中对齐、按列排序、行列转置，与 CSV/TSV/JSON/HTML 安全互转。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/markdown-table-craft.mjs",
+    "enabled": true,
+    "order": 210,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "workbench-static-audit",
+    "name": "工作台与文档静态体检",
+    "version": "1.0.0",
+    "description": "插件注册表 Schema、前端代码安全 API、Markdown 围栏/死链与提示词索引编号查重体检及评分报告。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/workbench-static-audit.mjs",
+    "enabled": true,
+    "order": 220,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-minesweeper",
+    "name": "极简扫雷小游戏",
+    "version": "1.0.0",
+    "description": "三档难度、首击必安全、BFS 展开、快速开格、每日一局种子、胜率与最佳用时统计。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-minesweeper.mjs",
+    "enabled": true,
+    "order": 230,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "quick-diff-viewer",
+    "name": "双文本 Diff 补丁器",
+    "version": "1.0.0",
+    "description": "LCS 逐行/词级局部高亮 Diff、相似度百分比、差异跳转导航、自定义补丁标签与 Unified Patch 导出。",
+    "icon": "diff",
+    "slot": "drawer",
+    "entry": "./plugins/quick-diff-viewer.mjs",
+    "enabled": true,
+    "order": 240,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "breath-focus-timer",
+    "name": "呼吸引导与护眼休息",
+    "version": "1.0.0",
+    "description": "4-4-4-4/4-7-8/2-4 呼吸光环、20-20-20 护眼远眺、自定义节奏与连续打卡天数统计。",
+    "icon": "timer",
+    "slot": "drawer",
+    "entry": "./plugins/breath-focus-timer.mjs",
+    "enabled": true,
+    "order": 250,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "base64-url-codec",
+    "name": "编码解码与哈希工具",
+    "version": "1.0.0",
+    "description": "UTF-8 Base64/URL-safe、查询参数拆解与反向拼接、Unicode/HTML/Hex 转义、本地 SHA-256/512 指纹比对。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/base64-url-codec.mjs",
+    "enabled": true,
+    "order": 260,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "sudoku-lite",
+    "name": "轻量数独小游戏",
+    "version": "1.0.0",
+    "description": "三档共 9 道唯一解题库、候选笔记与一键自动候选、剩余数字角标、冲突高亮、64 步撤回与重开本题。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/sudoku-lite.mjs",
+    "enabled": true,
+    "order": 270,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "unit-formula-calc",
+    "name": "安全算式与单位换算",
+    "version": "1.0.0",
+    "description": "手写调度场安全算式求值器（零 eval）、6 条快捷模板、7 组 28 个单位换算、对照行一键复制与历史恢复。",
+    "icon": "calculator",
+    "slot": "drawer",
+    "entry": "./plugins/unit-formula-calc.mjs",
+    "enabled": true,
+    "order": 280,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "svg-icon-previewer",
+    "name": "SVG 图标预览与清洗",
+    "version": "1.0.0",
+    "description": "白名单安全清洗 SVG 与雪碧图、12 个内置图标、五色描边微调、UTF-8/Base64 Data URI 与合并雪碧图导出。",
+    "icon": "palette",
+    "slot": "drawer",
+    "entry": "./plugins/svg-icon-previewer.mjs",
+    "enabled": true,
+    "order": 290,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "word-counter-readability",
+    "name": "字数与可读性统计",
+    "version": "1.0.0",
+    "description": "中英文字数、Token 粗估、三档阅读速度、可读性分级、Markdown 净化、高频实词与长文无损智能分段。",
+    "icon": "note",
+    "slot": "drawer",
+    "entry": "./plugins/word-counter-readability.mjs",
+    "enabled": true,
+    "order": 300,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-snake",
+    "name": "极简贪吃蛇小游戏",
+    "version": "1.0.0",
+    "description": "三档棋盘与速度、撞墙/穿墙双模式、双步方向缓冲防掉头、每日挑战种子、覆盖率与连吃提示。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-snake.mjs",
+    "enabled": true,
+    "order": 310,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "css-gradient-glass",
+    "name": "CSS 渐变与玻璃拟态",
+    "version": "1.0.0",
+    "description": "8 套渐变预设、线性/径向/锥形色标整理（反转/等距）、WCAG 对比度、玻璃拟态降级与 Tailwind 工具类导出。",
+    "icon": "palette",
+    "slot": "drawer",
+    "entry": "./plugins/css-gradient-glass.mjs",
+    "enabled": true,
+    "order": 320,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "http-status-cheatsheet",
+    "name": "HTTP 状态与头速查",
+    "version": "1.0.0",
+    "description": "148 条离线权威数据（56 状态码、37 头字段、31 MIME、24 端口），字面量检索、收藏导出 MD 与本地 curl 调试模板。",
+    "icon": "search",
+    "slot": "drawer",
+    "entry": "./plugins/http-status-cheatsheet.mjs",
+    "enabled": true,
+    "order": 330,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "uuid-ulid-id-lab",
+    "name": "ID 生成与口令熵实验室",
+    "version": "1.0.0",
+    "description": "本地 Web Crypto UUID v4/v7、ULID、64 位雪花 ID 编解码、无模偏差短 ID、4 词记忆口令与真实词表熵估算。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/uuid-ulid-id-lab.mjs",
+    "enabled": true,
+    "order": 340,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-sokoban",
+    "name": "极简推箱子小游戏",
+    "version": "1.0.0",
+    "description": "10 关全部 BFS 最优解回放验证、原创 SVG 小猫与木箱、动态剩余步数提示、角落死锁提醒与 200 步撤回。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-sokoban.mjs",
+    "enabled": true,
+    "order": 350,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "keyboard-shortcut-deck",
+    "name": "跨平台快捷键速查卡",
+    "version": "1.0.0",
+    "description": "6 大卡组 72 张双平台快捷键（Windows/macOS 切换）、字面量检索、双平台 Markdown 导出与随机抽考连对练习。",
+    "icon": "type",
+    "slot": "drawer",
+    "entry": "./plugins/keyboard-shortcut-deck.mjs",
+    "enabled": true,
+    "order": 360,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "pixel-art-pad",
+    "name": "极简像素画板",
+    "version": "1.0.0",
+    "description": "8/16/24 三档像素画布、12 色与自定义取色、镜像对称、翻转旋转、喷水小鲸鱼印章、SVG 同行合并压缩与 Data URI 导出。",
+    "icon": "palette",
+    "slot": "drawer",
+    "entry": "./plugins/pixel-art-pad.mjs",
+    "enabled": true,
+    "order": 370,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "git-command-builder",
+    "name": "Git 命令安全拼接器",
+    "version": "1.0.0",
+    "description": "28 个高频 Git 模板、PowerShell/Bash 严格单引号转义、6 个高风险操作配安全替代一键切换、检查清单与收藏导出 MD。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/git-command-builder.mjs",
+    "enabled": true,
+    "order": 380,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "reaction-beat-pad",
+    "name": "反应测速与节拍器",
+    "version": "1.0.0",
+    "description": "五轮反应测速（按下瞬间计时/防抢跑）、四档曲速预设、2/4–4/4 节拍器、Tap Tempo、跟拍准确度与默认静音 Web Audio。",
+    "icon": "timer",
+    "slot": "drawer",
+    "entry": "./plugins/reaction-beat-pad.mjs",
+    "enabled": true,
+    "order": 390,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-memory-match",
+    "name": "翻牌记忆配对",
+    "version": "1.0.0",
+    "description": "12 个原创 SVG 图标（createElementNS 逐节点构建）、三档网格、每日种子、2s 开局速览与星级效率评级。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/mini-memory-match.mjs",
+    "enabled": true,
+    "order": 400,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "semver-changelog-kit",
+    "name": "SemVer 与变更日志",
+    "version": "1.0.0",
+    "description": "SemVer 2.0.0 校验、8 档升级预览、范围匹配与排序、最高匹配徽章、单条 Conventional Commit 拼装与中文 CHANGELOG 生成。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/semver-changelog-kit.mjs",
+    "enabled": true,
+    "order": 410,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "sql-formatter-lite",
+    "name": "SQL 美化与安全检查",
+    "version": "1.0.0",
+    "description": "离线词法美化/压缩 SQL、4 条常用模板、逗号换行偏好、压缩体积徽章、表名提取与缺 WHERE 风险静态体检。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/sql-formatter-lite.mjs",
+    "enabled": true,
+    "order": 420,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "csv-json-workbench",
+    "name": "CSV/TSV 与 JSON 互转",
+    "version": "1.0.0",
+    "description": "RFC 4180 解析、公式注入防护、重复表头避让、列统计、字面量筛选排序、整行去重与 Markdown/SQL 安全预览。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/csv-json-workbench.mjs",
+    "enabled": true,
+    "order": 430,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "kanban-mini-board",
+    "name": "极简本地三列看板",
+    "version": "1.0.0",
+    "description": "待办/进行中/已完成三列看板、优先级与 WIP 柔性提醒、无障碍跨列按钮、JSON 备份合并、2 套模板与 Markdown 导出。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/kanban-mini-board.mjs",
+    "enabled": true,
+    "order": 440,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-wordle-zh",
+    "name": "猜词小憩（双语 Wordle）",
+    "version": "1.0.0",
+    "description": "144 词四分类（编程/自然/星海/日常）、20,736 组合穷举双遍判词、原创像素风景、分布条形图与无剧透战绩分享。",
+    "icon": "type",
+    "slot": "drawer",
+    "entry": "./plugins/mini-wordle-zh.mjs",
+    "enabled": true,
+    "order": 450,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "regex-cheat-builder",
+    "name": "正则积木拼装器",
+    "version": "1.0.0",
+    "description": "12 种免手写积木与逐段中文翻译、3 套一键配方、16 条高频模板、JSON 方案导入导出及 JS/Python/grep 片段。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/regex-cheat-builder.mjs",
+    "enabled": true,
+    "order": 460,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "color-scheme-exporter",
+    "name": "色阶与 Design Token 导出",
+    "version": "1.0.0",
+    "description": "11 阶 50–950 品牌色阶（119,988 组合单调验证）、8 组预设、双模式 WCAG 对比度审计、CSS/Tailwind/JSON/SCSS 导出与下载。",
+    "icon": "palette",
+    "slot": "drawer",
+    "entry": "./plugins/color-scheme-exporter.mjs",
+    "enabled": true,
+    "order": 470,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "matrix-calc-lite",
+    "name": "轻量矩阵运算器",
+    "version": "1.0.0",
+    "description": "1×1–5×5 矩阵加减乘转置、行列式/迹/秩/Frobenius 范数、快速幂 A²/A³、部分主元求逆及 LaTeX/Markdown/TSV 导出。",
+    "icon": "calculator",
+    "slot": "drawer",
+    "entry": "./plugins/matrix-calc-lite.mjs",
+    "enabled": true,
+    "order": 480,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "music-chord-trainer",
+    "name": "和弦音阶钢琴指位卡",
+    "version": "1.0.0",
+    "description": "10 种和弦（含斜线转位）、4 套经典和弦进行、6 种音阶、五度圈 12 调、翡翠山景双八度键盘与默认静音 Web Audio 试听。",
+    "icon": "sliders",
+    "slot": "drawer",
+    "entry": "./plugins/music-chord-trainer.mjs",
+    "enabled": true,
+    "order": 490,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-tetris-calm",
+    "name": "禅意方块",
+    "version": "1.0.0",
+    "description": "原创七种玉片与并蒂开莲连锁消除、10×20 棋盘、7-Bag、墙踢、幽灵落点、Hold/Next、classic/zen 双模式及统计摘要。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-tetris-calm.mjs",
+    "enabled": true,
+    "order": 500,
+    "permissions": [
+      "storage:local",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "focus-ambient-sound",
+    "name": "专注声景混音器",
+    "version": "1.0.0",
+    "description": "纯前端 Web Audio 合成 5 轨白/粉/褐噪与自然氛围、4 套预设、6 个自定义配方导入导出、呼吸反馈及平滑淡出睡眠定时。",
+    "icon": "sliders",
+    "slot": "drawer",
+    "entry": "./plugins/focus-ambient-sound.mjs",
+    "enabled": true,
+    "order": 510,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "ip-cidr-subnet-calc",
+    "name": "IPv4 CIDR 子网速算器",
+    "version": "1.0.0",
+    "description": "严格 IPv4/CIDR 解析（含 /0、/31、/32）、32 位双色二进制位带、子网拆分、归属与重叠检测、网段聚合/范围拆解及报告导出。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/ip-cidr-subnet-calc.mjs",
+    "enabled": true,
+    "order": 520,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-lights-out",
+    "name": "熄灯解谜",
+    "version": "1.0.0",
+    "description": "3×3/5×5/7×7 灯阵与 GF(2) 最优解求解器、10 关精选图案、每日一题、BigInt 分享码导入导出、自定义摆题与解法全览提示。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/mini-lights-out.mjs",
+    "enabled": true,
+    "order": 530,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "md-flashcard-srs",
+    "name": "拾忆闪卡 SM-2",
+    "version": "1.0.0",
+    "description": "经典 SM-2 间隔重复闪卡、3 套示例牌组（18 张）、Markdown 批量导入导出、标签筛选、7 天到期预览与重置进度二次确认。",
+    "icon": "note",
+    "slot": "drawer",
+    "entry": "./plugins/md-flashcard-srs.mjs",
+    "enabled": true,
+    "order": 540,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "flexbox-grid-playground",
+    "name": "Flex / Grid 排版工坊",
+    "version": "1.0.0",
+    "description": "严格白名单 CSS Flexbox / Grid 实时画布、6 套高频预设、子项独立调节、30 步撤销重做及 CSS/Tailwind/独立 HTML 导出。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/flexbox-grid-playground.mjs",
+    "enabled": true,
+    "order": 550,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "log-viewer-filter",
+    "name": "本地日志分析器",
+    "version": "1.0.0",
+    "description": "NDJSON/文本/堆栈解析、有界 NFA 安全正则防 ReDoS、级别/时间窗/来源/星标筛选、热点模式归并与三格式脱敏导出。",
+    "icon": "search",
+    "slot": "drawer",
+    "entry": "./plugins/log-viewer-filter.mjs",
+    "enabled": true,
+    "order": 560,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-gomoku-zen",
+    "name": "禅意五子棋",
+    "version": "1.0.0",
+    "description": "15×15 宣纸/翡翠玉 SVG 棋盘、人机三档启发式 AI（含即胜/必防与提示）、双人同屏、悔棋、棋谱导入导出及无损复盘步进。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-gomoku-zen.mjs",
+    "enabled": true,
+    "order": 570,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "svg-wave-divider",
+    "name": "SVG 波浪分割线",
+    "version": "1.0.0",
+    "description": "4 种参数化闭合几何风格、5 套配色与最多 5 层不撞色渐变、Hero 无缝预览、SVG/CSS/HTML/React JSX 四格式导出与 8 条配方备份导入。",
+    "icon": "palette",
+    "slot": "drawer",
+    "entry": "./plugins/svg-wave-divider.mjs",
+    "enabled": true,
+    "order": 580,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "jwt-decode-inspector",
+    "name": "本地令牌解析与体检",
+    "version": "1.0.0",
+    "description": "纯离线 Base64URL 三段解码、声明体检（alg:none/过期/时长）、UTC 与本地时间切换、双份声明对比、隐私掩码与卸载擦除。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/jwt-decode-inspector.mjs",
+    "enabled": true,
+    "order": 590,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "env-dotenv-auditor",
+    "name": ".env 校验与脱敏器",
+    "version": "1.0.0",
+    "description": "本地 .env 严格解析（512 KB/2000 行）、模板比对、键名筛选、安全 .env.example 生成、缺失键补齐草稿与零原值 MD/JSON 报告。",
+    "icon": "checklist",
+    "slot": "drawer",
+    "entry": "./plugins/env-dotenv-auditor.mjs",
+    "enabled": true,
+    "order": 600,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-nonogram-jade",
+    "name": "数织绘卷 Nonogram",
+    "version": "1.0.0",
+    "description": "8 关原创翡翠像素画谜（全部纯逻辑可推演）、按提示段判赢、每日一题、BigInt 100 位分享码导入导出、图鉴陈列与自动标叉。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/mini-nonogram-jade.mjs",
+    "enabled": true,
+    "order": 610,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "curl-fetch-converter",
+    "name": "curl 多语言安全转换器",
+    "version": "1.0.0",
+    "description": "手写词法解析 curl（16 KB 上限），离线转换 JS fetch / PowerShell / Python urllib / Go net/http / 规范 curl，敏感头默认掩码与强制脱敏 MD 工单摘要。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/curl-fetch-converter.mjs",
+    "enabled": true,
+    "order": 620,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-klotski-jade",
+    "name": "翡翠华容道",
+    "version": "1.0.0",
+    "description": "4×5 国风滑块解谜、7 关经典布局（含 116 步横刀立马）全部镜像规范化 BFS 核验 Par、走法记谱回放、演示一步与纯净/辅助通关标记。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-klotski-jade.mjs",
+    "enabled": true,
+    "order": 630,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "font-scale-type-lab",
+    "name": "模块化字阶工坊",
+    "version": "1.0.0",
+    "description": "8 套经典音程比例与 4 套场景预设、无障碍流式 clamp() 插值（实测 0px 误差）、字阶瀑布/文章阅读双视图、CSS/Tailwind/JSON/SCSS 四格式导出与 8 条方案备份。",
+    "icon": "type",
+    "slot": "drawer",
+    "entry": "./plugins/font-scale-type-lab.mjs",
+    "enabled": true,
+    "order": 640,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "svg-bezier-easing",
+    "name": "缓动曲线工坊",
+    "version": "1.0.0",
+    "description": "交互式 SVG cubic-bezier 编辑器（误差 7.36e-11）、8 套预设、入↔出翻转、自由双轨对照（仅 transform/opacity）、五格式导出含 GSAP 与 8 条配方导入导出。",
+    "icon": "sliders",
+    "slot": "drawer",
+    "entry": "./plugins/svg-bezier-easing.mjs",
+    "enabled": true,
+    "order": 650,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "svg-sparkline-chart",
+    "name": "离线迷你图表生成器",
+    "version": "1.0.0",
+    "description": "纯原生 SVG 折线面积/柱状/散点/环形占比图（200 点上限）、数字/CSV/TSV/JSON 智能解析、均值/中位数/标准差/斜率统计与防注入 SVG/MD 导出。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/svg-sparkline-chart.mjs",
+    "enabled": true,
+    "order": 660,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-reversi-jade",
+    "name": "翡翠黑白棋",
+    "version": "1.0.0",
+    "description": "8×8 宣纸山水 Othello 翻转弈、8 向翻转与强制 Pass 规则、Alpha-Beta 三档 AI（中位 2.88ms）、60 手棋谱导入导出、无损复盘与占角统计。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-reversi-jade.mjs",
+    "enabled": true,
+    "order": 670,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "svg-qr-matrix-lab",
+    "name": "离线二维码生成器",
+    "version": "1.0.0",
+    "description": "ISO/IEC 18004 V1–V6 UTF-8、GF(256) RS 纠错（24 布局全校验）、BCH 格式与 8 掩码择优、文本/Wi-Fi/极简名片、SVG/PNG/CSS Data URI 导出与卸载擦除。",
+    "icon": "grid",
+    "slot": "drawer",
+    "entry": "./plugins/svg-qr-matrix-lab.mjs",
+    "enabled": true,
+    "order": 680,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "mini-maze-jade",
+    "name": "墨竹迷宫",
+    "version": "1.0.0",
+    "description": "11/19/27 迭代生成（长廊回溯/多岔 Prim）、A* 最短寻路、薄雾探索、每日一迷、M{size}-{B|P}-{seed} 分享码、双版可打印 SVG 与探索率复盘。",
+    "icon": "gamepad",
+    "slot": "drawer",
+    "entry": "./plugins/mini-maze-jade.mjs",
+    "enabled": true,
+    "order": 690,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  },
+  {
+    "id": "unicode-escape-inspector",
+    "name": "Unicode 与隐形字符检测",
+    "version": "1.0.0",
+    "description": "扩展字素拆解、ZWSP/BOM/双向控制符检测净化、五格式转义互转、四种正规化差异与批量诊断摘要（不持久化粘贴原文）。",
+    "icon": "code",
+    "slot": "drawer",
+    "entry": "./plugins/unicode-escape-inspector.mjs",
+    "enabled": true,
+    "order": 710,
+    "permissions": [
+      "storage:local",
+      "clipboard:write",
+      "ui:toast"
+    ]
+  }
 ]
