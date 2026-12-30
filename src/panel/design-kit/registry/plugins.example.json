@@ -1008,5 +1008,21 @@
                             "clipboard:write",
                             "ui:toast"
                         ]
+    },
+    {
+        "id":  "svg-bezier-easing",
+        "name":  "缓动曲线工坊",
+        "version":  "1.0.0",
+        "description":  "交互式 SVG cubic-bezier 编辑器（误差 7.36e-11）、8 套预设、入↔出翻转、自由双轨对照（仅 transform/opacity）、五格式导出含 GSAP 与 8 条配方导入导出。",
+        "icon":  "sliders",
+        "slot":  "drawer",
+        "entry":  "./plugins/svg-bezier-easing.mjs",
+        "enabled":  true,
+        "order":  650,
+        "permissions":  [
+                            "storage:local",
+                            "clipboard:write",
+                            "ui:toast"
+                        ]
     }
 ]
