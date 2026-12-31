@@ -242,9 +242,11 @@ console.log('\n[7] P1-2 面板周期 tick 独立用例：1s 定时器（生产�
   const t2 = jsonDriver('t2', caps);
   t2.health = async () => ({ ok: online.value, detail: online.value ? 'ok' : 'offline' });
   t2.assign = async (task) => ({ handleId: `h-t2-${task.taskId}`, taskId: task.taskId, driverId: 't2', assignedAt: Date.now() });
+  // 探活结果是 5s TTL 缓存（CollabController.probeDrivers），在途要撑过「缓存过期 + 下一次 1s tick」，
+  // 否则子任务先按 5s 完成、tick 永远看不到离线成员。
   t2.readResult = async (handle) => {
-    if (Date.now() - handle.assignedAt < 5000) return { status: 'running' };
-    return { status: 'done', message: JSON.stringify({ status: 'COMPLETED', summary: 'late', artifacts: [] }), elapsedMs: 5000, artifactPath: null };
+    if (Date.now() - handle.assignedAt < 30000) return { status: 'running' };
+    return { status: 'done', message: JSON.stringify({ status: 'COMPLETED', summary: 'late', artifacts: [] }), elapsedMs: 30000, artifactPath: null };
   };
   const tdrivers = [t1, t2];
   const tcontroller = new CollabController({ drivers: tdrivers, sessionsRoot: tsessions, notifier: new Notifier({ channels: [{ type: 'json' }], outboxPath: join(tdir, 'outbox.jsonl') }) });
@@ -274,7 +276,7 @@ console.log('\n[7] P1-2 面板周期 tick 独立用例：1s 定时器（生产�
   await sleep(250);
   online.value = false; // 成员中途离线；不调 overview（避免手动触发 tick），只等定时器
   let pausedEvent = null;
-  for (let i = 0; i < 25 && !pausedEvent; i++) {
+  for (let i = 0; i < 50 && !pausedEvent; i++) {
     await sleep(200);
     const aud = await tcall('GET', '/api/formation/dynamic/audit?limit=100');
     pausedEvent = (aud.data?.events ?? []).find((e) => e.action === 'collab.member_offline_paused' && e.requestId === rid) ?? null;
