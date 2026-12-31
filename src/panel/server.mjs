@@ -64,6 +64,8 @@ import { TaskShareStore } from './taskShare.mjs';
 import { PluginCatalog } from './pluginCatalog.mjs';
 import { SeatSessionStore } from './seatSessions.mjs';
 import { canStartIdleSocial, buildIdleTopic } from './idleSocial.mjs';
+import { DynamicScheduler, SchedulerError } from './dynamicScheduler.mjs';
+import { BridgeError, loadOrCreateBridgeToken, verifyBridgeToken, isLoopbackAddress, assertAllowedFields } from './bridgeAuth.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
 import { AutoReviewer } from './autoReview.mjs';
@@ -208,6 +210,12 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/seat-sessions/update', body: ['seatId', 'model', 'thinking', 'sessionId', 'contextLimit', 'rotateAt'], desc: '更新某席位配置卡的可调字段（model / thinking / sessionId / contextLimit / rotateAt），落服务端 sessions/.seat-sessions.json' },
   { method: 'POST', path: '/api/seat-sessions/rotate', body: ['seatId', 'newSessionId', 'handoffCard'], desc: '换席位会话：交接卡不合格拒绝；旧会话归档只读不删，新会话写入配置卡' },
   { method: 'POST', path: '/api/idle-social/check', body: ['seats', 'todayCount', 'lastStartedAt', 'idea'], desc: '闲时社交前置判定（只读）：夜间静默 00:30–08:00、每日上限、冷却、在线闲置席位是否够 2 个；返回 verdict（ok/reasons/eligible）及够格时的话题稿' },
+  { method: 'POST', path: '/api/bridge/heartbeat', body: ['seatId', 'status', 'currentTaskId', 'note'], desc: 'Muse 桥接心跳（仅本机 127.0.0.1 + 桥接令牌）：上报席位在线/忙闲；空闲满 5 分钟后由调度器自动领待办' },
+  { method: 'GET', path: '/api/bridge/tasks', query: ['seatId', 'limit'], desc: 'Muse 桥接拉待办（仅本机 + 桥接令牌）：返回 todo 待办与已领在途任务，待办超过 6 条带 splitHint' },
+  { method: 'POST', path: '/api/bridge/claim', body: ['taskId', 'seatId'], desc: 'Muse 桥接领活（仅本机 + 桥接令牌）：同时占任务锁与文件锁；文件锁冲突返回 409 lock-conflict 并进入冲突排队' },
+  { method: 'POST', path: '/api/bridge/report', body: ['taskId', 'seatId', 'status', 'conclusion', 'note', 'progress', 'cost'], desc: 'Muse 桥接报状态/结论（仅本机 + 桥接令牌，只接受任务状态字段）：done/failed/stuck/blocked 释放锁并写经验与记分牌' },
+  { method: 'GET', path: '/api/muse-console', desc: 'Muse 助理调度台视图（只读）：顶部状态（桥接心跳/空闲席位/锁/卡住数）、调度四栏、判断卡片、经验条目区、工牌记分牌' },
+  { method: 'POST', path: '/api/muse-console/action', body: ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId', 'topic', 'taskId', 'members'], desc: 'Muse 调度台动作：只支持 dispatch（派单）/ meeting（开会议裁决）/ experience（看经验）；判断卡片处理后 resolved，不再出现在页面' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -1536,6 +1544,29 @@ export function createPanelServer(opts) {
   const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join(sessionsRoot, '.member-bindings.json'), { log });
   // 专属会话注册表：席位配置卡 + 交接归档
   const seatSessions = new SeatSessionStore(opts.seatSessionsPath ?? join(sessionsRoot, '.seat-sessions.json'));
+  // Muse 桥接 + 动态调度：令牌只存本机（sessions/bridge.token，*.token 已忽略），不进仓库不回显
+  const schedulerNow = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const scheduler = new DynamicScheduler({
+    path: opts.dynamicSchedulerPath ?? join(sessionsRoot, '.dynamic-scheduler.json'),
+    log,
+    now: schedulerNow,
+  });
+  let bridgeToken = null;
+  try {
+    bridgeToken = loadOrCreateBridgeToken(opts.bridgeTokenPath ?? join(sessionsRoot, 'bridge.token'), opts.bridgeToken);
+  } catch (error) {
+    log({ at: new Date().toISOString(), action: 'bridge-token-init-failed', error: error?.message ?? String(error) });
+  }
+  const sendBridgeError = (res, error) => {
+    const status = error?.status ?? 400;
+    return sendJson(res, status, {
+      ok: false,
+      error: error?.message ?? String(error),
+      code: error?.code ?? 'bridge-bad-request',
+      field: error?.field ?? null,
+      ...(error?.details && typeof error.details === 'object' ? error.details : {}),
+    });
+  };
   // 订阅控制器事件（优先 EventBus 多播订阅，兼容旧式 onEvent 链式包装）
   const onControllerEvent = (evt) => {
     forwardEvent(evt, { controller, jobs, hub, lock, log });
@@ -2454,6 +2485,118 @@ export function createPanelServer(opts) {
   async function handleApi(req, res, url) {
     const { pathname } = url;
     const q = url.searchParams;
+
+    // ---- Muse 桥接：只允许本机回环地址 + 桥接令牌（令牌只在请求头里，绝不回显）
+    if (pathname.startsWith('/api/bridge/')) {
+      if (!isLoopbackAddress(req.socket.remoteAddress)) {
+        return sendJson(res, 403, { ok: false, error: '桥接接口只允许 127.0.0.1 访问', code: 'bridge-loopback-only' });
+      }
+      if (!verifyBridgeToken(req, bridgeToken)) {
+        return sendJson(res, 401, { ok: false, error: '桥接令牌无效', code: 'bridge-unauthorized' });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/bridge/heartbeat') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['seatId', 'status', 'currentTaskId', 'note'], '心跳');
+        const hb = scheduler.heartbeat(body);
+        log({ at: new Date().toISOString(), action: 'bridge-heartbeat', seatId: hb.seat.seatId, status: hb.seat.status });
+        return sendJson(res, 200, { ok: true, ...hb });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/bridge/tasks') {
+      try {
+        scheduler.tick();
+        return sendJson(res, 200, { ok: true, ...scheduler.listTasksForSeat(q.get('seatId'), q.get('limit')) });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/bridge/claim') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['taskId', 'seatId'], '领取');
+        const claimed = scheduler.claim(body.taskId, body.seatId);
+        log({ at: new Date().toISOString(), action: 'bridge-claim', taskId: claimed.task.id, seatId: claimed.task.seatId });
+        return sendJson(res, 200, { ok: true, ...claimed });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/bridge/report') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['taskId', 'seatId', 'status', 'conclusion', 'note', 'progress', 'cost'], '任务状态');
+        const reported = scheduler.report(body);
+        log({ at: new Date().toISOString(), action: 'bridge-report', taskId: reported.task.id, seatId: reported.task.seatId, status: reported.task.status });
+        return sendJson(res, 200, { ok: true, ...reported });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    // ---- Muse 助理调度台（灵感引擎页用，同源只读/三动作）
+    if (req.method === 'GET' && pathname === '/api/muse-console') {
+      try {
+        scheduler.tick();
+        return sendJson(res, 200, { ok: true, actions: ['dispatch', 'meeting', 'experience'], ...scheduler.consoleView() });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/action') {
+      try {
+        const body = await readBody(req);
+        const action = String(body?.action ?? '').trim();
+        if (!['dispatch', 'meeting', 'experience'].includes(action)) {
+          throw new BridgeError('调度台只支持三个动作：dispatch（派单）/ meeting（开会议）/ experience（看经验）', {
+            status: 400, code: 'unknown-console-action', field: 'action',
+          });
+        }
+        if (action === 'dispatch') {
+          assertAllowedFields(body, ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId'], '派单');
+          let title = body.title;
+          let brief = body.brief;
+          let decision = null;
+          if (body.decisionId) {
+            decision = scheduler.getDecision(body.decisionId);
+            if (!decision) throw new SchedulerError(`判断卡片不存在：${body.decisionId}`, 'decisionId', 404, 'decision-not-found');
+            if (!title) title = decision.kind === 'split' ? '拆分待办清单并分批派发' : `处理判断卡片：${decision.title}`;
+            if (!brief) brief = `${decision.title}\n${decision.detail || ''}`;
+          }
+          const dispatched = scheduler.dispatch({ title, brief, etaMinutes: body.etaMinutes, files: body.files, seatId: body.seatId, source: 'console' });
+          let resolvedDecision = null;
+          if (decision) resolvedDecision = scheduler.resolveDecision(decision.id, `已派单 ${dispatched.task.id}`);
+          log({ at: new Date().toISOString(), action: 'muse-console-dispatch', taskId: dispatched.task.id, suggestedSeat: dispatched.suggestedSeat });
+          return sendJson(res, 200, { ok: true, action, ...dispatched, decision: resolvedDecision });
+        }
+        if (action === 'meeting') {
+          assertAllowedFields(body, ['action', 'topic', 'decisionId', 'taskId', 'members', 'format', 'rounds', 'passes'], '会议');
+          let decision = null;
+          if (body.decisionId) {
+            decision = scheduler.getDecision(body.decisionId);
+            if (!decision) throw new SchedulerError(`判断卡片不存在：${body.decisionId}`, 'decisionId', 404, 'decision-not-found');
+          }
+          let topic = String(body.topic ?? '').trim();
+          if (!topic && decision) topic = `[调度裁决] ${decision.title}`;
+          if (!topic) topic = '[调度裁决] 动态调度冲突与卡住处理';
+          let members = Array.isArray(body.members) && body.members.length ? body.members : null;
+          if (!members) {
+            const candidates = (controller.drivers ?? [])
+              .filter((d) => d && d.kind !== 'mock' && !/^(mock|fake)/.test(String(d.id)))
+              .slice(0, 2);
+            if (candidates.length < 2) {
+              throw new SchedulerError('当前可用驱动不足 2 个，无法开会议；可显式传 members', 'members', 400, 'meeting-members-unavailable');
+            }
+            members = candidates.map((d) => ({ name: driverLabel(d.id), driverId: d.id }));
+          }
+          const room = await startRoomFromPanel({
+            format: body.format || 'groupchat',
+            topic,
+            members,
+            ...(body.rounds !== undefined ? { rounds: body.rounds } : { rounds: 3 }),
+          }, req);
+          const resolution = `已开会议 ${room.roomId}`;
+          const recorded = scheduler.recordMeeting({ topic, roomId: room.roomId, decisionId: decision?.id ?? null, resolution, now: schedulerNow() });
+          log({ at: new Date().toISOString(), action: 'muse-console-meeting', roomId: room.roomId, decisionId: decision?.id ?? null });
+          return sendJson(res, 200, { ok: true, action, room, decision: recorded.decision, experience: recorded.experience });
+        }
+        // experience：看经验
+        assertAllowedFields(body, ['action', 'limit'], '看经验');
+        return sendJson(res, 200, { ok: true, action, experiences: scheduler.listExperiences(body.limit) });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
 
     // ---- 会议厅：建房写接口 + 只读公开面（不带 internal / private / driverId）
     if (req.method === 'POST' && pathname === '/api/rooms') {
@@ -4217,12 +4360,23 @@ export function createPanelServer(opts) {
     }, Math.max(1000, dynamicTickMs));
     if (typeof dynamicTickTimer.unref === 'function') dynamicTickTimer.unref();
   }
+  // 动态调度周期推进：150% 超时标卡住、空闲 5 分钟领待办、冲突队列出队、待办超 6 提示拆分。
+  const schedulerTickMs = Number.isFinite(Number(opts.schedulerTickIntervalMs)) ? Number(opts.schedulerTickIntervalMs) : 30000;
+  let schedulerTickTimer = null;
+  if (schedulerTickMs > 0) {
+    schedulerTickTimer = setInterval(() => {
+      try { scheduler.tick(); } catch (error) { log({ at: new Date().toISOString(), action: 'scheduler-tick-failed', error: error?.message ?? String(error) }); }
+    }, Math.max(1000, schedulerTickMs));
+    if (typeof schedulerTickTimer.unref === 'function') schedulerTickTimer.unref();
+  }
 
   return {
     server,
     sessionsRoot,
     /** S1 工作台组件暴露给测试/冒烟：锁快照、SSE 连接数、后台任务登记。 */
     workbench: { hub, lock, jobs, presets, agentTasks },
+    /** Muse 调度器（只读引用，供运维/测试观察）。 */
+    scheduler,
     /** @param {number} [port] 0 表示随机端口（测试用） */
     listen(port = 7788, host = '127.0.0.1') {
       return new Promise((ok, fail) => {
@@ -4237,6 +4391,7 @@ export function createPanelServer(opts) {
     close() {
       return new Promise((ok) => {
         try { if (dynamicTickTimer) clearInterval(dynamicTickTimer); } catch { /* ignore */ }
+        try { if (schedulerTickTimer) clearInterval(schedulerTickTimer); } catch { /* ignore */ }
         try { feishuApprovals?.close(); } catch { /* ignore */ }
         try { taskEngine?.close(); } catch { /* ignore */ }
         try { batchTaskEngine?.close(); } catch { /* ignore */ }

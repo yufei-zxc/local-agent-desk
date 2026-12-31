@@ -160,6 +160,56 @@
     color: var(--muted); font-size: 11.5px; max-height: 160px; overflow: auto;
   }
   details summary { cursor: pointer; color: #79c0ff; font-size: 11.5px; }
+
+  /* Muse 助理调度台 */
+  #muse-console { margin: 12px 18px 18px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .muse-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .muse-head h2 { margin: 0; font-size: 14px; }
+  .muse-status-line { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; flex: 1; }
+  .muse-status-line b { color: var(--text); font-weight: 600; }
+  .muse-actions { display: flex; gap: 8px; }
+  .muse-actions button, .muse-decision-btn, #muse-dispatch-form button {
+    background: transparent; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+  }
+  .muse-actions button:hover, .muse-decision-btn:hover, #muse-dispatch-form button:hover { border-color: var(--run); color: #79c0ff; }
+  .muse-decisions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .muse-decision { border: 1px solid var(--warn); background: rgba(210,153,34,.08); border-radius: 6px; padding: 8px 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .muse-decision-title { font-weight: 600; font-size: 12.5px; color: var(--warn); }
+  .muse-decision-detail { flex: 1; min-width: 200px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .muse-columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 900px) { .muse-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .muse-col { border: 1px solid var(--line); border-radius: 6px; padding: 8px; min-height: 80px; background: rgba(255,255,255,.015); }
+  .muse-col h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .muse-col h3 span { color: var(--text); }
+  .muse-col-body { display: flex; flex-direction: column; gap: 6px; }
+  .muse-empty { color: var(--dim); font-size: 11.5px; padding: 4px 0; }
+  .muse-task { border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; background: var(--panel); }
+  .muse-task-head { display: flex; align-items: center; gap: 6px; }
+  .muse-task-title { font-size: 12px; overflow-wrap: anywhere; }
+  .muse-task-meta { color: var(--dim); font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
+  .muse-badge { font-size: 10.5px; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); }
+  .muse-st-done { color: var(--ok); border-color: var(--ok); }
+  .muse-st-stuck, .muse-st-failed, .muse-st-blocked { color: var(--bad); border-color: var(--bad); }
+  .muse-st-claimed, .muse-st-running { color: var(--run); border-color: var(--run); }
+  .muse-st-queued { color: var(--warn); border-color: var(--warn); }
+  .muse-task-details { margin-top: 4px; }
+  .muse-task-detail-body { color: var(--muted); font-size: 11.5px; margin-top: 3px; overflow-wrap: anywhere; }
+  .muse-kv { margin: 2px 0; white-space: pre-wrap; }
+  #muse-dispatch-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; padding: 8px; border: 1px dashed var(--line); border-radius: 6px; }
+  #muse-dispatch-form input { background: transparent; color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font-size: 12px; }
+  #muse-dispatch-form input[name="title"] { min-width: 200px; }
+  #muse-dispatch-form input[name="brief"] { min-width: 260px; flex: 1; }
+  .muse-details { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .muse-score-row, .muse-lock-row { padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .muse-experiences { margin-top: 12px; }
+  .muse-experiences h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .muse-exp-item { border-top: 1px solid var(--line); padding: 5px 0; font-size: 12px; }
+  .muse-exp-title { font-weight: 600; }
+  .muse-exp-meta { color: var(--dim); font-size: 11px; margin-top: 1px; }
+  .muse-exp-detail { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+  .muse-msg { margin-top: 8px; font-size: 12px; color: var(--ok); }
+  .muse-msg.bad { color: var(--bad); }
 </style>
 <link rel="stylesheet" href="/design-kit/tokens.css">
 <link rel="stylesheet" href="/design-kit/jade-theme.css">
@@ -181,6 +231,59 @@
   </div>
   <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
 </header>
+
+<section id="muse-console" aria-label="Muse 助理调度台">
+  <div class="muse-head">
+    <h2>Muse 助理调度台</h2>
+    <div class="muse-status-line" id="muse-status-line" aria-live="polite">
+      <span>桥接心跳 <b id="muse-status-bridge">—</b></span>
+      <span>空闲席位 <b id="muse-status-idle">—</b></span>
+      <span>锁 <b id="muse-status-locks">—</b></span>
+      <span>卡住 <b id="muse-status-stuck">—</b></span>
+    </div>
+    <div class="muse-actions" role="group" aria-label="调度动作">
+      <button type="button" data-muse-action="dispatch" id="muse-act-dispatch">派单</button>
+      <button type="button" data-muse-action="meeting" id="muse-act-meeting">开会议</button>
+      <button type="button" data-muse-action="experience" id="muse-act-experience">看经验</button>
+    </div>
+  </div>
+  <div id="muse-dispatch-form" hidden>
+    <input name="title" type="text" maxlength="200" placeholder="任务标题（必填）" aria-label="任务标题">
+    <input name="brief" type="text" maxlength="4000" placeholder="说明 / 验收口径" aria-label="任务说明">
+    <input name="etaMinutes" type="number" min="1" max="1440" value="10" aria-label="预计分钟数">
+    <input name="files" type="text" placeholder="涉及文件（逗号分隔，用于文件锁）" aria-label="涉及文件">
+    <button type="button" id="muse-dispatch-submit">确认派单</button>
+  </div>
+  <div id="muse-decisions" class="muse-decisions" aria-label="判断卡片"></div>
+  <div id="muse-columns" class="muse-columns">
+    <div class="muse-col" data-col="todo">
+      <h3>待办 <span id="muse-count-todo">0</span></h3>
+      <div class="muse-col-body" id="muse-col-todo"></div>
+    </div>
+    <div class="muse-col" data-col="doing">
+      <h3>进行中 <span id="muse-count-doing">0</span></h3>
+      <div class="muse-col-body" id="muse-col-doing"></div>
+    </div>
+    <div class="muse-col" data-col="stuck">
+      <h3>卡住 <span id="muse-count-stuck">0</span></h3>
+      <div class="muse-col-body" id="muse-col-stuck"></div>
+    </div>
+    <div class="muse-col" data-col="conflicts">
+      <h3>冲突排队 <span id="muse-count-conflicts">0</span></h3>
+      <div class="muse-col-body" id="muse-col-conflicts"></div>
+    </div>
+  </div>
+  <details class="muse-details" id="muse-details">
+    <summary>工牌记分牌与锁明细（细节折叠）</summary>
+    <div id="muse-scoreboard"></div>
+    <div id="muse-locks"></div>
+  </details>
+  <div class="muse-experiences" id="muse-experiences-section">
+    <h3>经验条目 <span id="muse-exp-count">0</span></h3>
+    <div id="muse-experiences"></div>
+  </div>
+  <div id="muse-msg" class="muse-msg" hidden></div>
+</section>
 
 <section id="spark-core-section" aria-label="灵感引擎第三重核">
   <div class="spark-head">
@@ -636,6 +739,295 @@ if (mountEl) {
     mountEl.textContent = `灵感引擎挂载失败：${err?.message || err}`;
   }
 }
+</script>
+<script type="module">
+/* muse-console:start */
+const byId = (id) => document.getElementById(id);
+const COL_KEYS = ['todo', 'doing', 'stuck', 'conflicts'];
+let MUSE_STATE = null;
+let museTimer = null;
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const fmtClock = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+};
+const fmtDur = (ms) => {
+  if (!Number.isFinite(ms)) return '—';
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}秒`;
+  return `${Math.floor(s / 60)}分${s % 60}秒`;
+};
+const safeCls = (v) => String(v ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+const mk = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+};
+function museMsg(text, bad = false) {
+  const box = byId('muse-msg');
+  if (!box) return;
+  box.hidden = !text;
+  box.textContent = text ? String(text) : '';
+  box.classList.toggle('bad', Boolean(bad));
+  if (museTimer) clearTimeout(museTimer);
+  if (text) museTimer = setTimeout(() => { box.hidden = true; box.textContent = ''; }, 6000);
+}
+async function museApi(path, options = {}) {
+  const res = await fetch(path, { cache: 'no-store', ...options });
+  let data = null;
+  try { data = await res.json(); } catch { data = {}; }
+  if (!res.ok || data?.ok === false) throw new Error(data?.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function renderStatus(data) {
+  const bridge = data.status?.bridge || {};
+  const online = Number(bridge.onlineCount) || 0;
+  byId('muse-status-bridge').textContent = online
+    ? `${online} 席位 · ${fmtClock(bridge.lastHeartbeatAt)}`
+    : '无心跳';
+  const idle = Array.isArray(data.status?.idleSeats) ? data.status.idleSeats : [];
+  byId('muse-status-idle').textContent = idle.length
+    ? `${idle.length}（${idle.map((s) => s.seatId).join('、')}）`
+    : '0';
+  const locks = data.status?.locks || {};
+  byId('muse-status-locks').textContent = `${Number(locks.total) || 0}（任务 ${Number(locks.taskLocks) || 0} / 文件 ${Number(locks.fileLocks) || 0}）`;
+  byId('muse-status-stuck').textContent = String(Number(data.counts?.stuckCount ?? data.status?.stuckCount) || 0);
+}
+
+function renderTaskCard(task, colKey) {
+  const card = mk('article', 'muse-task');
+  const head = mk('div', 'muse-task-head');
+  head.appendChild(mk('span', `muse-badge muse-st-${safeCls(task.status)}`, task.status));
+  head.appendChild(mk('strong', 'muse-task-title', task.title || task.id));
+  card.appendChild(head);
+  const parts = [task.id];
+  if (task.seatId) parts.push(task.seatId);
+  parts.push(`预计 ${task.etaMinutes} 分钟`);
+  if (task.elapsedMs != null) parts.push(`已耗 ${fmtDur(task.elapsedMs)}`);
+  if (colKey === 'conflicts') parts.push('排队等待文件锁');
+  card.appendChild(mk('div', 'muse-task-meta', parts.join(' · ')));
+
+  const details = document.createElement('details');
+  details.className = 'muse-task-details';
+  const summary = document.createElement('summary');
+  summary.textContent = '细节';
+  details.appendChild(summary);
+  const body = mk('div', 'muse-task-detail-body');
+  const addKv = (label, value) => {
+    if (value === undefined || value === null || value === '') return;
+    body.appendChild(mk('div', 'muse-kv', `${label}：${value}`));
+  };
+  addKv('说明', task.brief);
+  if (Array.isArray(task.files) && task.files.length) addKv('文件锁', task.files.join('、'));
+  if (task.waitingFor) addKv('等待锁', `${task.waitingFor.key}（${task.waitingFor.ownerSeatId || '未知席位'} / ${task.waitingFor.ownerTaskId}）`);
+  addKv('进度', task.progress);
+  addKv('结论', task.conclusion);
+  addKv('备注', task.note);
+  if (task.helpSuggested) addKv('互助', '已建议开会议');
+  if (!body.childNodes.length) body.appendChild(mk('div', 'muse-kv', '暂无更多细节'));
+  details.appendChild(body);
+  card.appendChild(details);
+  return card;
+}
+
+function renderColumns(data) {
+  const cols = data.columns || {};
+  for (const key of COL_KEYS) {
+    const box = byId(`muse-col-${key}`);
+    const countEl = byId(`muse-count-${key}`);
+    if (!box) continue;
+    box.replaceChildren();
+    const list = Array.isArray(cols[key]) ? cols[key] : [];
+    if (countEl) countEl.textContent = String(list.length);
+    if (!list.length) {
+      box.appendChild(mk('div', 'muse-empty', '暂无'));
+      continue;
+    }
+    for (const task of list) box.appendChild(renderTaskCard(task, key));
+  }
+}
+
+function renderScoreboardAndLocks(data) {
+  const sbBox = byId('muse-scoreboard');
+  if (sbBox) {
+    sbBox.replaceChildren();
+    const rows = Array.isArray(data.scoreboard) ? data.scoreboard : [];
+    sbBox.appendChild(mk('div', 'muse-kv', '工牌记分牌（成功率 / 平均成本 / 平均速度，缺数据用默认）'));
+    if (!rows.length) sbBox.appendChild(mk('div', 'muse-empty', '暂无席位数据'));
+    for (const row of rows) {
+      sbBox.appendChild(mk('div', 'muse-score-row',
+        `${row.seatId}${row.online ? '' : '（离线）'} · 成功率 ${(Number(row.successRate) * 100).toFixed(0)}% · 成本 ${Number(row.avgCost).toFixed(2)} · 速度 ${fmtDur(row.avgSpeedMs)} · 样本 ${Number(row.samples) || 0} · 评分 ${Number(row.score).toFixed(2)}`));
+    }
+  }
+  const lockBox = byId('muse-locks');
+  if (lockBox) {
+    lockBox.replaceChildren();
+    const entries = Array.isArray(data.status?.locks?.entries) ? data.status.locks.entries : [];
+    lockBox.appendChild(mk('div', 'muse-kv', `活动锁（${entries.length}）`));
+    if (!entries.length) lockBox.appendChild(mk('div', 'muse-empty', '当前无锁'));
+    for (const lock of entries) {
+      lockBox.appendChild(mk('div', 'muse-lock-row',
+        `${lock.key} · ${lock.kind} · 任务 ${lock.taskId} · 席位 ${lock.seatId || '—'} · ${fmtClock(lock.acquiredAt)}`));
+    }
+  }
+}
+
+function renderDecisions(list) {
+  const box = byId('muse-decisions');
+  if (!box) return;
+  box.replaceChildren();
+  const cards = Array.isArray(list) ? list : [];
+  box.hidden = cards.length === 0;
+  for (const d of cards) {
+    const card = mk('div', 'muse-decision');
+    card.dataset.decisionId = d.id || '';
+    const btnAction = d.suggestedAction === 'dispatch' ? 'dispatch' : 'meeting';
+    const text = mk('div', 'muse-decision-body');
+    text.appendChild(mk('div', 'muse-decision-title', d.title || '判断卡片'));
+    text.appendChild(mk('div', 'muse-decision-detail', d.detail || ''));
+    card.appendChild(text);
+    const btn = mk('button', 'muse-decision-btn', btnAction === 'dispatch' ? '派单' : '开会议');
+    btn.type = 'button';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await runMuseAction(btnAction, { decisionId: d.id });
+        card.remove();
+        await loadMuseConsole();
+      } catch (error) {
+        btn.disabled = false;
+        museMsg(`处理判断卡片失败：${error.message}`, true);
+      }
+    });
+    card.appendChild(btn);
+    box.appendChild(card);
+  }
+}
+
+function renderExperiences(list) {
+  const box = byId('muse-experiences');
+  if (!box) return;
+  box.replaceChildren();
+  const rows = Array.isArray(list) ? list : [];
+  const countEl = byId('muse-exp-count');
+  if (countEl) countEl.textContent = String(rows.length);
+  if (!rows.length) {
+    box.appendChild(mk('div', 'muse-empty', '暂无经验条目'));
+    return;
+  }
+  for (const row of rows) {
+    const item = mk('div', 'muse-exp-item');
+    item.appendChild(mk('div', 'muse-exp-title', row.title || row.id));
+    item.appendChild(mk('div', 'muse-exp-meta', `${row.outcome || ''}${row.seatId ? ` · ${row.seatId}` : ''}${row.taskId ? ` · ${row.taskId}` : ''} · ${fmtClock(row.at)}`));
+    item.appendChild(mk('div', 'muse-exp-detail', row.detail || ''));
+    box.appendChild(item);
+  }
+}
+
+function renderConsole(data) {
+  renderStatus(data);
+  renderDecisions(data.decisions);
+  renderColumns(data);
+  renderScoreboardAndLocks(data);
+  renderExperiences(data.experiences);
+}
+
+async function loadMuseConsole() {
+  try {
+    const data = await museApi('/api/muse-console');
+    MUSE_STATE = data;
+    renderConsole(data);
+  } catch (error) {
+    museMsg(`调度台读取失败：${error.message}`, true);
+  }
+}
+
+async function runMuseAction(action, extra = {}) {
+  const payload = { action, ...extra };
+  if (action === 'meeting' && !payload.decisionId && !payload.topic && MUSE_STATE?.decisions?.length) {
+    payload.decisionId = MUSE_STATE.decisions[0].id;
+  }
+  return museApi('/api/muse-console/action', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+const dispatchForm = byId('muse-dispatch-form');
+const actDispatch = byId('muse-act-dispatch');
+if (actDispatch) {
+  actDispatch.addEventListener('click', () => {
+    if (!dispatchForm) return;
+    dispatchForm.hidden = !dispatchForm.hidden;
+    if (!dispatchForm.hidden) dispatchForm.querySelector('input[name="title"]')?.focus();
+  });
+}
+if (dispatchForm) {
+  const dispatchSubmit = byId('muse-dispatch-submit');
+  if (dispatchSubmit) dispatchSubmit.addEventListener('click', async () => {
+    const field = (name) => dispatchForm.querySelector(`input[name="${name}"]`);
+    const title = String(field('title')?.value || '').trim();
+    if (!title) { museMsg('请填写任务标题', true); return; }
+    const files = String(field('files')?.value || '').split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
+    try {
+      const data = await runMuseAction('dispatch', {
+        title,
+        brief: String(field('brief')?.value || '').trim(),
+        etaMinutes: Number(field('etaMinutes')?.value) || 10,
+        files,
+      });
+      museMsg(`已派单 ${data.task?.id || ''}${data.suggestedSeat ? `，记分牌建议席位 ${data.suggestedSeat}` : ''}`);
+      for (const name of ['title', 'brief', 'files']) {
+        const input = field(name);
+        if (input) input.value = '';
+      }
+      const etaInput = field('etaMinutes');
+      if (etaInput) etaInput.value = '10';
+      dispatchForm.hidden = true;
+      await loadMuseConsole();
+    } catch (error) {
+      museMsg(`派单失败：${error.message}`, true);
+    }
+  });
+}
+const actMeeting = byId('muse-act-meeting');
+if (actMeeting) {
+  actMeeting.addEventListener('click', async () => {
+    actMeeting.disabled = true;
+    try {
+      const data = await runMuseAction('meeting', {});
+      museMsg(`已开会议 ${data.room?.roomId || ''}：${data.room?.topic || ''}`);
+      await loadMuseConsole();
+    } catch (error) {
+      museMsg(`开会议失败：${error.message}`, true);
+    } finally {
+      actMeeting.disabled = false;
+    }
+  });
+}
+const actExperience = byId('muse-act-experience');
+if (actExperience) {
+  actExperience.addEventListener('click', async () => {
+    try {
+      const data = await runMuseAction('experience', { limit: 30 });
+      renderExperiences(data.experiences);
+      byId('muse-experiences-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      museMsg('已刷新经验条目');
+    } catch (error) {
+      museMsg(`看经验失败：${error.message}`, true);
+    }
+  });
+}
+
+loadMuseConsole();
+setInterval(loadMuseConsole, 10000);
+/* muse-console:end */
 </script>
 </body>
 </html>

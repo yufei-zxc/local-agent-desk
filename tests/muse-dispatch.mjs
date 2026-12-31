@@ -1,0 +1,284 @@
+#!/usr/bin/env node
+/**
+ * Muse 桥接 + 动态调度 + 灵感引擎页助理调度台 单元/接口测试。
+ *
+ * 只测会真出错的地方：
+ *  - 调度规则：空闲 5 分钟自动领待办、任务锁+文件锁、150% 超时标卡住释放锁并互助、
+ *    待办超 6 提示拆分、记分牌路由与缺省默认值、冲突排队与判断卡片处理完消失；
+ *  - 桥接接口：令牌缺失/错误 401、正确令牌放行、非本机 Host 403、未知字段 400、
+ *    心跳/拉待办/领活/上报真实链路、响应与日志绝不回显令牌；
+ *  - 灵感引擎页：Muse 助理调度台结构（顶部状态一行/调度四栏/三动作/经验区/细节折叠、
+ *    判断卡片处理完移除、动态内容 textContent 渲染无 innerHTML）。
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MockDriver } from '../src/drivers/MockDriver.mjs';
+import { CollabController } from '../src/controller/CollabController.mjs';
+import { Notifier } from '../src/notify/channels.mjs';
+import { createPanelServer } from '../src/panel/server.mjs';
+import {
+  DynamicScheduler,
+  IDLE_CLAIM_MS,
+  SPLIT_PENDING_THRESHOLD,
+  STUCK_FACTOR,
+  DEFAULT_SCOREBOARD,
+  suggestSeat,
+} from '../src/panel/dynamicScheduler.mjs';
+
+let pass = 0;
+let fail = 0;
+const failures = [];
+function ok(name, cond, detail = '') {
+  if (cond) { pass++; console.log(`  ✓ ${name}`); }
+  else { fail++; failures.push(name); console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const TMP = mkdtempSync(join(tmpdir(), 'muse-dispatch-'));
+const T0 = Date.parse('2027-01-01T00:00:00.000Z');
+
+// ---------------------------------------------------------------- [1] 规则模块
+console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 / 待办超 6 拆分');
+{
+  // 1a 空闲满 5 分钟自动领待办
+  let now = T0;
+  const s = new DynamicScheduler({ path: join(TMP, 'idle.json'), now: () => now });
+  const hb = s.heartbeat({ seatId: 'muse', status: 'idle' });
+  ok('心跳返回空闲阈值与初始不可领', hb.canClaim === false && hb.idleAfterMs === IDLE_CLAIM_MS);
+  const d = s.dispatch({ title: '空闲席位任务', etaMinutes: 10, files: ['docs/a.md'] });
+  ok('派单默认 todo 并给出记分牌路由建议', d.task.status === 'todo' && Boolean(d.suggestedSeat));
+  now = T0 + IDLE_CLAIM_MS - 1;
+  s.heartbeat({ seatId: 'muse', status: 'idle' }, now); // 周期心跳保持在线，idleSince 不被重置
+  let tick = s.tick(now);
+  ok('空闲未满 5 分钟不自动领', tick.autoClaimed.length === 0 && s.listTasksForSeat('muse', 20, now).tasks.length === 1);
+  now = T0 + IDLE_CLAIM_MS;
+  tick = s.tick(now);
+  ok('空闲满 5 分钟自动领待办', tick.autoClaimed.length === 1 && tick.autoClaimed[0].seatId === 'muse', JSON.stringify(tick.autoClaimed));
+  const v1 = s.consoleView(now);
+  ok('自动领取后进入进行中', v1.columns.doing.length === 1 && v1.columns.todo.length === 0);
+  ok('任务锁 + 文件锁同时建立', v1.status.locks.taskLocks === 1 && v1.status.locks.fileLocks === 1 && v1.status.locks.entries.some((l) => l.key === `task:${d.task.id}`) && v1.status.locks.entries.some((l) => l.key === 'file:docs/a.md'));
+  const mine = s.listTasksForSeat('muse', 20, now);
+  ok('席位拉待办能看到已领在途任务', mine.mine.length === 1 && mine.mine[0].id === d.task.id);
+}
+
+{
+  // 1b 待办超 6 生成拆分请示判断卡片，处理后消失
+  let now = T0;
+  const s = new DynamicScheduler({ now: () => now });
+  for (let i = 1; i <= SPLIT_PENDING_THRESHOLD; i += 1) s.dispatch({ title: `待办 ${i}` });
+  ok(`待办 ${SPLIT_PENDING_THRESHOLD} 条不提示拆分`, s.consoleView(now).decisions.filter((x) => x.kind === 'split').length === 0);
+  s.dispatch({ title: '待办 7' });
+  const v = s.consoleView(now);
+  const card = v.decisions.find((x) => x.kind === 'split');
+  ok('待办超过 6 条生成拆分请示判断卡片', Boolean(card) && /拆分/.test(card.title) && card.suggestedAction === 'dispatch', JSON.stringify(v.decisions));
+  ok('超阈值时拉待办带 splitHint', /拆分/.test(s.listTasksForSeat(null, 20, now).splitHint || ''));
+  s.resolveDecision(card.id, '已拆分并派发');
+  ok('判断卡片处理后不再返回给页面', s.consoleView(now).decisions.every((x) => x.id !== card.id));
+}
+
+{
+  // 1c 文件锁冲突排队 + 记分牌路由 + 150% 超时卡住释放
+  let now = T0;
+  const s = new DynamicScheduler({ path: join(TMP, 'locks.json'), now: () => now });
+  s.heartbeat({ seatId: 'alpha', status: 'idle' });
+  s.heartbeat({ seatId: 'beta', status: 'idle' });
+  const d1 = s.dispatch({ title: '改 A 文件', etaMinutes: 10, files: ['src/a.mjs'] });
+  const d2 = s.dispatch({ title: '也改 A 文件', etaMinutes: 10, files: ['src/a.mjs'] });
+  const c1 = s.claim(d1.task.id, 'alpha', now);
+  ok('领取成功同时占任务锁与文件锁', c1.locks.length === 2 && Object.keys(s.state.locks).length === 2);
+  let conflict = null;
+  try { s.claim(d2.task.id, 'beta', now); } catch (e) { conflict = e; }
+  ok('同文件第二单领取返回 409 lock-conflict 并排队', conflict?.status === 409 && conflict?.code === 'lock-conflict' && conflict?.details?.queuePosition === 1, String(conflict?.message));
+  let v = s.consoleView(now);
+  ok('冲突任务进入冲突排队栏并生成判断卡片', v.columns.conflicts.length === 1 && v.decisions.some((x) => x.kind === 'conflict' && x.taskId === d2.task.id));
+  s.report({ taskId: d1.task.id, seatId: 'alpha', status: 'running', progress: '一半' }, now + 1000);
+  const rep = s.report({ taskId: d1.task.id, seatId: 'alpha', status: 'done', conclusion: 'A 改好了', cost: 2 }, now + 2000);
+  ok('完成上报释放全部锁并生成经验条目', rep.releasedLocks.length === 2 && rep.experience?.outcome === 'done' && rep.experience?.detail === 'A 改好了' && Object.keys(s.state.locks).length === 0);
+  v = s.consoleView(now + 2000);
+  ok('锁释放后冲突任务自动出队且冲突卡片消失', v.columns.conflicts.length === 0 && v.columns.todo.length === 1 && !v.decisions.some((x) => x.kind === 'conflict'));
+  const sbA = v.scoreboard.find((x) => x.seatId === 'alpha');
+  const sbB = v.scoreboard.find((x) => x.seatId === 'beta');
+  ok('记分牌写入成功率/成本/速度', sbA?.samples === 1 && sbA.successRate === 1 && sbA.avgCost === 2 && sbA.avgSpeedMs === 2000, JSON.stringify(sbA));
+  ok('缺数据席位使用默认值', sbB?.samples === 0 && sbB.successRate === DEFAULT_SCOREBOARD.successRate && sbB.avgCost === DEFAULT_SCOREBOARD.avgCost && sbB.avgSpeedMs === DEFAULT_SCOREBOARD.avgSpeedMs, JSON.stringify(sbB));
+  const suggestion = suggestSeat(s.state, now + 2000);
+  ok('按工牌记分牌路由优先高分席位', suggestion?.seatId === 'alpha' && suggestion.score > sbB.score, JSON.stringify(suggestion));
+  const c2 = s.claim(d2.task.id, 'beta', now + 3000);
+  ok('出队后第二单可被 beta 领取', c2.ok === true && c2.task.seatId === 'beta');
+  now = now + 3000 + 10 * 60 * 1000 * STUCK_FACTOR + 1;
+  const v3 = s.consoleView(now);
+  ok('超过预计 150% 自动标卡住并释放锁', v3.columns.stuck.some((t) => t.id === d2.task.id && t.status === 'stuck') && Object.keys(s.state.locks).length === 0 && v3.status.stuckCount === 1, JSON.stringify(v3.columns.stuck));
+  ok('卡住生成互助判断卡片与经验', v3.decisions.some((d) => d.kind === 'stuck' && d.taskId === d2.task.id) && v3.experiences.some((e) => e.outcome === 'stuck' && e.taskId === d2.task.id));
+  const reloaded = new DynamicScheduler({ path: join(TMP, 'locks.json'), now: () => now });
+  ok('调度状态落盘可重载', reloaded.state.scoreboard.alpha?.success === 1 && reloaded.state.experiences.length === s.state.experiences.length);
+}
+
+// ---------------------------------------------------------------- [2] 桥接接口（真实 HTTP）
+console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / 真实链路 / 调度台动作');
+{
+  const ROOT = join(TMP, 'http-sessions');
+  mkdirSync(ROOT, { recursive: true });
+  let clock = Date.parse('2027-01-01T03:00:00.000Z');
+  const logs = [];
+  const controller = new CollabController({
+    drivers: [
+      new MockDriver({ id: 'mock-writer', latencyMs: 10 }),
+      new MockDriver({ id: 'mock-planner', latencyMs: 10 }),
+    ],
+    sessionsRoot: ROOT,
+    notifier: new Notifier({ channels: [{ type: 'json' }], outboxPath: join(TMP, 'outbox.jsonl') }),
+  });
+  const panel = createPanelServer({
+    controller,
+    sessionsRoot: ROOT,
+    log: (entry) => logs.push(entry),
+    now: () => clock,
+    schedulerTickIntervalMs: 0,
+    dynamicTickIntervalMs: 0,
+  });
+  const { url, port } = await panel.listen(0);
+  const call = async (method, path, { body, headers = {} } = {}) => {
+    const res = await fetch(url + path, {
+      method,
+      headers: body !== undefined ? { 'content-type': 'application/json', ...headers } : headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* 非 JSON */ }
+    return { status: res.status, data, text };
+  };
+  const rawGet = (path, headers) => new Promise((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, method: 'GET', path, headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+  const tokenFile = join(ROOT, 'bridge.token');
+  const token = JSON.parse(readFileSync(tokenFile, 'utf8')).token;
+  ok('令牌落在本机配置文件且为随机长串', typeof token === 'string' && token.length === 64, `len=${token?.length}`);
+  const auth = { authorization: `Bearer ${token}` };
+
+  const noAuth = await call('GET', '/api/bridge/tasks?seatId=muse');
+  ok('无令牌访问桥接接口 → 401', noAuth.status === 401 && noAuth.data?.code === 'bridge-unauthorized');
+  const wrongAuth = await call('GET', '/api/bridge/tasks?seatId=muse', { headers: { authorization: 'Bearer wrong-token-000000' } });
+  ok('错误令牌 → 401', wrongAuth.status === 401 && wrongAuth.data?.code === 'bridge-unauthorized');
+  ok('401 响应不回显令牌', !noAuth.text.includes(token) && !wrongAuth.text.includes(token));
+
+  const evilHost = await rawGet('/api/bridge/tasks?seatId=muse', { host: 'evil.example:7788', ...auth });
+  ok('非本机 Host 访问桥接接口 → 403', evilHost.status === 403 && /host-not-local/.test(evilHost.text), `${evilHost.status} ${evilHost.text.slice(0, 80)}`);
+
+  const hb = await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: 'muse', status: 'idle', note: '自检心跳' } });
+  ok('带令牌心跳 → 200', hb.status === 200 && hb.data?.ok === true && hb.data?.seat?.seatId === 'muse');
+  ok('心跳响应不回显令牌', !hb.text.includes(token));
+  const hbExtra = await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: 'muse', status: 'idle', role: 'admin' } });
+  ok('心跳夹带非白名单字段 → 400', hbExtra.status === 400 && hbExtra.data?.code === 'bridge-field-not-allowed' && hbExtra.data?.field === 'role');
+
+  const dispatched = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '自检任务', brief: '把结论写清楚', etaMinutes: 10, files: ['docs/self-check.md'] } });
+  const taskId = dispatched.data?.task?.id;
+  ok('调度台派单 → 200 且返回任务与建议席位', dispatched.status === 200 && Boolean(taskId) && dispatched.data?.suggestedSeat === 'muse', dispatched.text.slice(0, 120));
+
+  const pulled = await call('GET', '/api/bridge/tasks?seatId=muse', { headers: auth });
+  ok('桥接拉待办返回 todo 任务', pulled.status === 200 && pulled.data?.tasks?.some((t) => t.id === taskId) && pulled.data?.pendingCount === 1);
+  const claimed = await call('POST', '/api/bridge/claim', { headers: auth, body: { taskId, seatId: 'muse' } });
+  ok('桥接领活 → 200 并占任务锁+文件锁', claimed.status === 200 && claimed.data?.locks?.includes(`task:${taskId}`) && claimed.data?.locks?.includes('file:docs/self-check.md'));
+
+  const badField = await call('POST', '/api/bridge/report', { headers: auth, body: { taskId, seatId: 'muse', status: 'done', role: 'admin' } });
+  ok('上报夹带非任务状态字段 → 400 且不落库', badField.status === 400 && badField.data?.code === 'bridge-field-not-allowed' && badField.data?.field === 'role');
+  const stillDoing = await call('GET', '/api/muse-console');
+  ok('越界上报后任务仍在进行中', stillDoing.data?.columns?.doing?.some((t) => t.id === taskId && t.status === 'claimed'));
+
+  const running = await call('POST', '/api/bridge/report', { headers: auth, body: { taskId, seatId: 'muse', status: 'running', progress: '写了一半' } });
+  ok('上报 running → 200', running.status === 200 && running.data?.task?.status === 'running' && running.data?.task?.progress === '写了一半');
+  const done = await call('POST', '/api/bridge/report', { headers: auth, body: { taskId, seatId: 'muse', status: 'done', conclusion: '自检通过', note: '无阻塞', cost: 2 } });
+  ok('上报 done → 200 释放锁', done.status === 200 && done.data?.task?.status === 'done' && done.data?.releasedLocks?.length === 2);
+  const console1 = await call('GET', '/api/muse-console');
+  ok('调度台可见经验条目与记分牌', console1.status === 200 && console1.data?.experiences?.some((e) => e.taskId === taskId && /自检通过/.test(e.detail)) && console1.data?.scoreboard?.find((r) => r.seatId === 'muse')?.samples === 1);
+  ok('调度台只暴露三个动作', JSON.stringify(console1.data?.actions) === JSON.stringify(['dispatch', 'meeting', 'experience']));
+  ok('调度台视图含四栏与顶部状态', ['todo', 'doing', 'stuck', 'conflicts'].every((k) => Array.isArray(console1.data?.columns?.[k])) && Boolean(console1.data?.status?.bridge) && Boolean(console1.data?.status?.locks));
+  const unknownAction = await call('POST', '/api/muse-console/action', { body: { action: 'delete-everything' } });
+  ok('调度台未知动作 → 400', unknownAction.status === 400 && unknownAction.data?.code === 'unknown-console-action');
+
+  // 冲突排队 + 开会议裁决 + 判断卡片处理完消失
+  await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: 'beta', status: 'idle' } });
+  const da = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '共享文件 A', etaMinutes: 10, files: ['docs/shared.md'] } });
+  const db = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '共享文件 B', etaMinutes: 10, files: ['docs/shared.md'] } });
+  const ca = await call('POST', '/api/bridge/claim', { headers: auth, body: { taskId: da.data.task.id, seatId: 'muse' } });
+  const cb = await call('POST', '/api/bridge/claim', { headers: auth, body: { taskId: db.data.task.id, seatId: 'beta' } });
+  ok('文件锁冲突 → 409 并排队', ca.status === 200 && cb.status === 409 && cb.data?.code === 'lock-conflict' && cb.data?.queuePosition === 1, cb.text.slice(0, 160));
+  const console2 = await call('GET', '/api/muse-console');
+  const conflictCard = console2.data?.decisions?.find((d) => d.kind === 'conflict' && d.taskId === db.data.task.id);
+  ok('冲突进入冲突排队栏并出现判断卡片', console2.data?.columns?.conflicts?.some((t) => t.id === db.data.task.id) && Boolean(conflictCard));
+
+  const meeting = await call('POST', '/api/muse-console/action', {
+    body: {
+      action: 'meeting',
+      decisionId: conflictCard.id,
+      members: [{ name: '甲', driverId: 'manual' }, { name: '乙', driverId: 'manual' }],
+      format: 'direct',
+      passes: 1,
+    },
+  });
+  ok('开会议裁决 → 200 且返回房间号', meeting.status === 200 && Boolean(meeting.data?.room?.roomId), meeting.text.slice(0, 160));
+  const console3 = await call('GET', '/api/muse-console');
+  ok('判断卡片处理完从调度台消失', console3.status === 200 && !console3.data?.decisions?.some((d) => d.id === conflictCard.id));
+  // 把直聊房间走完，避免挂起的手动席位等待超时
+  const roomId = meeting.data?.room?.roomId;
+  if (roomId) {
+    let lastActor = null;
+    for (let guard = 0; guard < 40; guard += 1) {
+      const detail = await call('GET', `/api/room?id=${encodeURIComponent(roomId)}`);
+      if (detail.data?.events?.some((e) => e.type === 'game.ended')) break;
+      const pending = await call('GET', `/api/room/manual?id=${encodeURIComponent(roomId)}`);
+      const p = pending.data?.pending;
+      if (p && p.actorId !== lastActor) {
+        await call('POST', '/api/room/speak', { body: { roomId, actorId: p.actorId, actionId: p.actionId, content: '会议裁决：按排队顺序执行' } });
+        lastActor = p.actorId;
+      } else {
+        await sleep(60);
+      }
+    }
+  }
+  const exp = await call('POST', '/api/muse-console/action', { body: { action: 'experience', limit: 10 } });
+  ok('看经验动作 → 200 返回经验列表', exp.status === 200 && Array.isArray(exp.data?.experiences) && exp.data.experiences.some((e) => e.outcome === 'meeting'));
+
+  ok('全链路日志不回显令牌', !JSON.stringify(logs).includes(token));
+  await panel.close();
+}
+
+// ---------------------------------------------------------------- [3] 灵感引擎页调度台
+console.log('\n[3] 灵感引擎页（fleet.html）Muse 助理调度台结构');
+{
+  const html = readFileSync(new URL('../src/panel/fleet.html', import.meta.url), 'utf8');
+  ok('页面含 Muse 助理调度台区块', /id="muse-console"/.test(html) && /Muse 助理调度台/.test(html));
+  ok('顶部状态一行四指标', ['muse-status-bridge', 'muse-status-idle', 'muse-status-locks', 'muse-status-stuck'].every((id) => html.includes(`id="${id}"`)));
+  ok('调度四栏齐全', ['todo', 'doing', 'stuck', 'conflicts'].every((k) => html.includes(`data-col="${k}"`)));
+  const actions = [...html.matchAll(/data-muse-action="([^"]+)"/g)].map((m) => m[1]);
+  ok('只留派单/开会议/看经验三动作', JSON.stringify(actions) === JSON.stringify(['dispatch', 'meeting', 'experience']), JSON.stringify(actions));
+  ok('经验条目区存在', html.includes('id="muse-experiences-section"') && html.includes('id="muse-experiences"'));
+  ok('细节折叠用 details', html.includes('<details class="muse-details"') && html.includes("document.createElement('details')"));
+  const start = html.indexOf('/* muse-console:start */');
+  const end = html.indexOf('/* muse-console:end */');
+  const script = start >= 0 && end > start ? html.slice(start, end) : '';
+  ok('调度台脚本动态内容用 textContent 且无 innerHTML', script.length > 0 && script.includes('textContent') && !/innerHTML/.test(script));
+  ok('判断卡片处理完即移除', script.includes('card.remove()'));
+}
+
+for (let i = 0; i < 20; i += 1) {
+  try { rmSync(TMP, { recursive: true, force: true }); break; } catch (e) {
+    if (i === 19) console.warn('临时目录清理失败（不影响测试结论）：' + e.message);
+    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+  }
+}
+console.log('\n' + '='.repeat(50));
+if (fail) {
+  console.log(`失败 ${fail} 项：\n  - ${failures.join('\n   - ')}`);
+  process.exit(1);
+}
+console.log(`全部通过：${pass} 项`);
