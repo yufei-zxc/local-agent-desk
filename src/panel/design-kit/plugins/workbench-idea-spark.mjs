@@ -7,6 +7,7 @@ import {
   tickPermissionExpiry, buildCloudOnboardingBrief, formatSparkTaskPrompt,
 } from './spark-core.mjs';
 import { acquireSparkStyles } from './spark-styles.mjs';
+import { evaluateInitiative } from './spark-initiative.mjs';
 
 export const STORAGE_KEY = 'workbench-idea-spark.archive.v1';
 export const CONTROL_STORAGE_KEY = 'workbench-idea-spark.control.v1';
@@ -403,6 +404,37 @@ function createControlPanel(doc, api, { node, icon, button, select }, getBriefCo
   };
 }
 
+// --- 豆包脑（手动触发，失败回落规则）---
+const BRAIN_CATS = new Set(['wild', 'optimize', 'bug-hint', 'collab']);
+function clipBrain(v, n) { return typeof v === 'string' ? v.trim().slice(0, n) : ''; }
+export function parseBrainIdeas(text) {
+  if (typeof text !== 'string') return [];
+  const m = text.match(/\[[\s\S]*\]/); if (!m) return [];
+  let rows; try { rows = JSON.parse(m[0]); } catch { return []; }
+  if (!Array.isArray(rows)) return [];
+  const out = [];
+  for (const r of rows.slice(0, 10)) {
+    if (!r || typeof r !== 'object') continue;
+    const title = clipBrain(r.title, 80), detail = clipBrain(r.detail, 400);
+    if (!title || !detail) continue;
+    out.push({ id: 'brain-' + out.length + '-' + [...title].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7).toString(36),
+      category: BRAIN_CATS.has(r.category) ? r.category : 'wild', title, detail,
+      actionHint: clipBrain(r.actionHint, 300) || '先做最小一步验证。',
+      impact: ['high','mid','low'].includes(r.impact) ? r.impact : 'mid',
+      effort: ['small','mid','large'].includes(r.effort) ? r.effort : 'small',
+      tags: Array.isArray(r.tags) ? r.tags.map(t => clipBrain(t, 24)).filter(Boolean).slice(0, 6) : [],
+      relatedPlugins: [], source: 'brain' });
+  }
+  return out;
+}
+function brainPrompt(snapshot, archive) {
+  const ctx = { batch: snapshot?.batchSummary || '', room: snapshot?.roomSummary || '',
+    activeRoom: snapshot?.activeRoom || '', warn: snapshot?.activeRoomWarn || '',
+    existing: archive.entries.slice(0, 20).map(e => e.title) };
+  return ['你是工作台灵感引擎。基于上下文给 3 条可执行灵感，只输出 JSON 数组，每项字段 category(wild|optimize|bug-hint|collab)、title、detail、actionHint、impact(high|mid|low)、effort(small|mid|large)、tags(字符串数组)。具体、半天内可启动第一步、不重复已有、不编造数据。',
+    '上下文: ' + JSON.stringify(ctx).slice(0, 4000)].join('\n');
+}
+
 export function mount(root, api = {}) {
   const doc = root.ownerDocument;
   const ui = dom(doc);
@@ -414,6 +446,7 @@ export function mount(root, api = {}) {
   let disposed = false, loaded = false, modified = false, intervalTouched = false;
   let context = null, contextRequest = 0, diagnosticsRequest = 0, drawRequest = 0, contextReady = false;
   let currentId, wrapped = false, recent = [], expanded = '', mode = '', visibleCount = 10;
+  let brainFails = 0, brainOpenUntil = 0;
   const drafts = new Map();
   const filters = { status: 'all', category: 'all', query: '' };
   const categories = Object.entries(categoryNames);
@@ -574,11 +607,49 @@ export function mount(root, api = {}) {
 
   function requestIdea(filter, automatic = false) {
     const ticket = ++drawRequest, clock = timer, before = archive;
-    void refreshContext(snapshot => {
+    void refreshContext(async snapshot => {
       if (ticket !== drawRequest) return;
-      // A slow host may resolve after the page was hidden, the timer changed
-      // or the user started editing. Recheck before touching the visible card.
       if (automatic && (clock !== timer || before !== archive || !canAutoDraw())) return;
+      // 仅手动走豆包脑；自动启发走规则，防占桌面。任何失败回落规则。
+      if (!automatic && typeof api.dispatchDoubao === 'function' && Date.now() >= brainOpenUntil) {
+        try {
+          const probe = typeof api.probeDoubao === 'function' ? await api.probeDoubao() : { online: true };
+          if (!probe || probe.online === false) throw new Error('doubao-offline' + (probe?.reason ? ':' + probe.reason : ''));
+          try { api.toast?.('豆包思考中…'); } catch {}
+          const text = await api.dispatchDoubao({ objective: '灵感引擎生成', brief: brainPrompt(snapshot, archive), timeoutMs: 180000 });
+          const ideas = parseBrainIdeas(text);
+          if (!ideas.length) throw new Error('brain-parse-empty');
+          if (ticket !== drawRequest || disposed) return;
+          brainFails = 0;
+          const spark = ideas[0];
+          wrapped = false;
+          commit(addSparkEntry(archive, spark));
+          // 档案层会重写非种子条目的 id，按标题找回实际入档条目再定位 hero。
+          const stored = archive.entries.find(e => e.title === spark.title && e.detail === spark.detail)
+            || archive.entries.find(e => e.title === spark.title);
+          currentId = stored?.id || spark.id;
+          recent = [currentId, ...recent.filter(id => id !== currentId)].slice(0, 8);
+          renderHero(); renderList();
+          return;
+        } catch (e) {
+          brainFails++;
+          if (brainFails >= 3) { brainOpenUntil = Date.now() + 5 * 60 * 1000; brainFails = 0; }
+          if (ticket !== drawRequest || disposed) return;
+          const raw = String(e?.code || e?.message || e || '');
+          const why = raw.includes('health-not-ok') ? '豆包未就绪（健康检查未过，可能没以工作模式启动）'
+            : raw.includes('circuit-open') ? '豆包席位熔断中'
+            : raw.includes('disabled') ? '豆包席位未启用'
+            : raw.includes('not-found') ? '没找到豆包席位'
+            : raw.includes('gui-busy') ? '豆包窗口忙（串行占用中）'
+            : raw.includes('timeout') ? '豆包响应超时'
+            : raw.includes('brain-parse-empty') ? '豆包回复解析为空'
+            : raw.includes('job-failed') ? '豆包任务失败'
+            : raw.includes('http-') ? '工作台接口报错（' + raw + '）'
+            : raw.includes('doubao-offline') ? '豆包离线'
+            : '豆包不可用（' + raw.slice(0, 60) + '）';
+          try { api.toast?.(why + '，已回落规则灵感'); } catch {}
+        }
+      }
       showIdea(filter, automatic, snapshot);
     });
   }
@@ -622,6 +693,56 @@ export function mount(root, api = {}) {
     return body;
   }
 
+  // 主动发起判定（神经链四模块）：只读判定 + 两个手动按钮，不自动派活。
+  function initiativeRow(entry) {
+    const row = node('div', 'wis-line wis-initiative');
+    let verdict;
+    try {
+      verdict = evaluateInitiative(entry, { archiveEntries: archive.entries });
+    } catch {
+      row.appendChild(node('span', 'wis-subtle', '主动发起判定不可用'));
+      return row;
+    }
+    if (!verdict.qualified) {
+      row.appendChild(node('span', 'wis-subtle', `主动发起：未够格（${verdict.reasonsCn.join('、')}）`));
+      return row;
+    }
+    const say = msg => {
+      try { api.toast?.(msg); } catch {}
+      feedback.textContent = msg;
+      feedback.hidden = false;
+    };
+    row.appendChild(node('span', 'wis-origin',
+      `够格主动发起 · 优先级 ${Math.round(verdict.priority)} · 建议派给 ${verdict.agent?.name || '待定'}`));
+    row.appendChild(button('复制会议话题', 'note', async () => {
+      const text = [verdict.topic.title, verdict.topic.openingMessage,
+        '议程：' + verdict.topic.agenda.join(' / ')].join('\n');
+      try {
+        if (typeof api.copy === 'function' && await api.copy(text) !== false) { say('会议话题已复制，可粘到会议厅开题'); return; }
+        await doc.defaultView?.navigator?.clipboard?.writeText(text);
+        say('会议话题已复制，可粘到会议厅开题');
+      } catch { say('剪贴板受限，请手动选择复制'); }
+    }, 'wis-flat'));
+    row.appendChild(button('转共享任务', 'arrow', async () => {
+      try {
+        const r = await fetch('/api/task-share/start', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            agentId: verdict.agent?.id || 'muse',
+            title: verdict.task?.title || entry.title,
+            etaMinutes: verdict.etaMinutes,
+            note: `灵感引擎主动发起：${entry.title}`,
+          }),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        say(`已上报共享任务，任务实况页可见（预计 ${verdict.etaMinutes} 分钟）`);
+      } catch (e) {
+        say('共享任务上报失败：' + (e?.message || e));
+      }
+    }, 'wis-flat'));
+    return row;
+  }
+
   function renderHero() {
     const entry = archive.entries.find(e => e.id === currentId);
     if (!entry) return;
@@ -637,6 +758,7 @@ export function mount(root, api = {}) {
     meta.append(kind, impact, effort);
     if (wrapped || entry.source === 'context') meta.appendChild(node('span', 'wis-origin', wrapped ? '灵感回顾' : '来自工作台'));
     const title = node('h2', 'wis-idea-title', entry.title);
+    const initiative = initiativeRow(entry);
     const actions = statusActions(entry);
     actions.appendChild(button('复制任务单', 'note', async () => {
       const prompt = formatSparkTaskPrompt(entry, controls ?? DEFAULT_CONTROL_STATE);
@@ -661,7 +783,7 @@ export function mount(root, api = {}) {
       const next = (categories.findIndex(([id]) => id === entry.category) + 1) % categories.length;
       requestIdea(categories[next][0]);
     }, 'wis-shuffle'));
-    hero.replaceChildren(illustration(), meta, title, detailsFor(entry, true), actions);
+    hero.replaceChildren(illustration(), meta, title, detailsFor(entry, true), initiative, actions);
   }
 
   async function performDiagnostics() {
