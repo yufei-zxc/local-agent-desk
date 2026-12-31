@@ -17,12 +17,15 @@
  *     归档已处理判断卡片），每次改动写 before/after 留痕，可按留痕回滚（回滚后抑制同类自动重应用）；
  *  8. 经验同步共享：经验条目生成后追加同步到共享区（muse-experiences.jsonl + logs/YYYY-MM-DD.md），
  *     每条带 sharedSyncedAt 标记，重复 tick 不会重复写入。
+ *  9. 全局经验库注入：领到任务（#assignToSeat）即从全局经验库按 T2→T1→T0 优先级注入 3~5 条带证据技巧
+ *     到 task.experienceTips / experienceBlock；未领待办在拉取时附只读预览；条目 90 天未用自动淘汰。
  *
  * 时间戳全部由服务端时钟生成（可注入 now() 供测试），不信调用方传的时间。
  * 状态落盘 sessions/.dynamic-scheduler.json：原子写 + .bak，与 taskShare/pluginCatalog 一致。
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { GlobalExperienceLibrary } from './globalExperience.mjs';
 
 export const IDLE_CLAIM_MS = 5 * 60 * 1000;
 export const STUCK_FACTOR = 1.5;
@@ -968,6 +971,11 @@ export class DynamicScheduler {
     this.maxExperiences = Number.isFinite(opts.maxExperiences) ? opts.maxExperiences : MAX_EXPERIENCES;
     this.maxDecisions = Number.isFinite(opts.maxDecisions) ? opts.maxDecisions : MAX_DECISIONS;
     this.now = typeof opts.now === 'function' ? opts.now : () => Date.now();
+    this.experienceLibrary = opts.experienceLibrary || new GlobalExperienceLibrary({
+      path: opts.experienceLibraryPath ?? (opts.path ? join(dirname(opts.path), 'global-experience.json') : null),
+      now: this.now,
+      log: this.log,
+    });
     this.state = emptyState();
     this.load();
   }
@@ -1150,6 +1158,14 @@ export class DynamicScheduler {
       stuckAt: null,
     };
     this.state.tasks.unshift(task);
+    if (this.experienceLibrary) {
+      try {
+        const preview = this.experienceLibrary.previewForTask(task, now);
+        task.experienceTips = preview.tips;
+        task.experienceBlock = preview.block;
+        task.experiencePreview = true;
+      } catch { /* 预览失败不阻断派单 */ }
+    }
     this.#trimTasks();
     const suggestion = suggestSeat(this.state, now);
     const splitRes = evaluateSplit(this.state, now);
@@ -1301,6 +1317,13 @@ export class DynamicScheduler {
       seat.idleSince = null;
     }
     resolveDecisionsForTask(this.state, task.id, '任务已领取，冲突解除', now);
+    if (this.experienceLibrary) {
+      try {
+        this.experienceLibrary.injectForTask(task, now);
+      } catch (error) {
+        this.log({ at: iso(now), action: 'global-experience-inject-failed', taskId: task.id, error: error.message });
+      }
+    }
     const doingSlot = slotOfTask(this.state, task, 'doing');
     this.recordDispatchLog({
       mode,
@@ -1776,8 +1799,13 @@ export class DynamicScheduler {
     const annotated = todoAll.map((t, i) => {
       const queue = queueSlot('todo', i + 1, i, todoAll.length);
       const conflicts = findLockConflicts(this.state, taskLockKeys(t), t.id);
+      let experienceTips = t.experienceTips || null;
+      if (!experienceTips && this.experienceLibrary) {
+        try { experienceTips = this.experienceLibrary.previewForTask(t, now).tips; } catch { experienceTips = null; }
+      }
       return {
         ...withQueue(taskView(t, now), queue),
+        experienceTips,
         claimable: conflicts.length === 0,
         lockConflict: conflicts[0] ?? null,
       };
@@ -2251,6 +2279,8 @@ export class DynamicScheduler {
       lastTick: state.lastTick ? clone(state.lastTick) : null,
       experiences: this.listExperiences(30),
       experienceShare: this.experienceShareView(),
+      globalExperience: this.experienceLibrary ? this.experienceLibrary.summary(now) : null,
+      globalExperienceItems: this.experienceLibrary ? this.experienceLibrary.list({ limit: 15, now }) : [],
       optimizations: this.listOptimizations(20),
       inspections: clone(state.inspections || {}),
       optimizationRules: { idleMs: IDLE_CLAIM_MS, whitelist: SAFE_OPTIMIZATION_KINDS },

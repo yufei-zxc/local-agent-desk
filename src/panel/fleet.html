@@ -287,6 +287,11 @@
   <div class="muse-experiences" id="muse-experiences-section">
     <h3>经验条目 <span id="muse-exp-count">0</span></h3>
     <div id="muse-experiences"></div>
+    <details class="muse-details" id="muse-global-exp-fold">
+      <summary>全局经验库（T2 优先注入 3–5 条 · 标签≤3 · 90 天淘汰）<span id="muse-global-exp-count"></span></summary>
+      <div class="muse-exp-meta" id="muse-global-exp-meta"></div>
+      <div id="muse-global-experiences"></div>
+    </details>
   </div>
   <div id="muse-msg" class="muse-msg" hidden></div>
 </section>
@@ -1030,6 +1035,31 @@ function renderOptimizations(list, inspections) {
   }
 }
 
+function renderGlobalExperience(summary, items) {
+  const box = byId('muse-global-experiences');
+  if (!box) return;
+  box.replaceChildren();
+  const countEl = byId('muse-global-exp-count');
+  if (countEl) countEl.textContent = summary ? `（在用 ${summary.active} 条 / 已淘汰 ${summary.retired} 条）` : '';
+  const meta = byId('muse-global-exp-meta');
+  if (meta) {
+    const bt = summary?.byTier || {};
+    meta.textContent = `T2 ${bt.T2 ?? 0} 条 · T1 ${bt.T1 ?? 0} 条 · T0 ${bt.T0 ?? 0} 条；派活注入顺序 ${summary?.rules?.injectOrder || 'T2 优先'}，单次 ${summary?.rules?.injectMin ?? 3}~${summary?.rules?.injectMax ?? 5} 条；超 ${summary?.rules?.ttlDays ?? 90} 天未用自动淘汰。`;
+  }
+  const rows = Array.isArray(items) ? items : [];
+  if (!rows.length) {
+    box.appendChild(mk('div', 'muse-empty', '暂无全局经验条目'));
+    return;
+  }
+  for (const row of rows) {
+    const item = mk('div', 'muse-exp-item');
+    item.appendChild(mk('div', 'muse-exp-title', `[${row.tier}][${row.domain}] ${row.tip}`));
+    item.appendChild(mk('div', 'muse-exp-meta', `标签：${(row.tags || []).join('、') || '无'} · 引用 ${row.useCount || 0} 次`));
+    item.appendChild(mk('div', 'muse-exp-detail', `证据：${row.evidence || ''}`));
+    box.appendChild(item);
+  }
+}
+
 function renderConsole(data) {
   renderStatus(data);
   renderDecisions(data.decisions);
@@ -1039,6 +1069,7 @@ function renderConsole(data) {
   renderDispatchLog(data.dispatchLog);
   renderOptimizations(data.optimizations, data.inspections);
   renderExperiences(data.experiences);
+  renderGlobalExperience(data.globalExperience, data.globalExperienceItems);
 }
 
 async function loadMuseConsole() {

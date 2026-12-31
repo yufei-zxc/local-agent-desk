@@ -65,6 +65,7 @@ import { PluginCatalog } from './pluginCatalog.mjs';
 import { SeatSessionStore } from './seatSessions.mjs';
 import { canStartIdleSocial, buildIdleTopic } from './idleSocial.mjs';
 import { DynamicScheduler, SchedulerError, buildLiveErrorItems, overflowSummary } from './dynamicScheduler.mjs';
+import { GlobalExperienceLibrary } from './globalExperience.mjs';
 import { BridgeError, loadOrCreateBridgeToken, verifyBridgeToken, isLoopbackAddress, assertAllowedFields } from './bridgeAuth.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
@@ -223,6 +224,10 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/muse-console/overflow-config', desc: '读取溢出档位配置（只读）：gear=paused（Pirten 暂停期，默认 neon 单路）/ S（恢复 S 档 neon 六路+astra），autoClaimAllIdle（拉满所有 AI 空闲自动领活），executorSlots（普通执行位拉满上限，默认 6）与当前 activeExecutors' },
   { method: 'POST', path: '/api/muse-console/overflow-config', body: ['gear', 'autoClaimAllIdle', 'executorSlots'], desc: '切换溢出档位与执行位配置：gear=paused（neon 单路、astra 关闭）或 S（neon 六路+astra 补充位），autoClaimAllIdle 控制空闲立即领活与交证据收尾后接下一活，executorSlots（1..12，默认 6）限制普通执行位同时拉满席位数；只改配置与上限，本接口不触发任务分配（不真开六路）' },
   { method: 'GET', path: '/api/muse-console/shared-experiences', query: ['limit'], desc: '共享区经验条目（只读）：读取 shared-memory/muse-experiences.jsonl 最近同步的经验，附同步状态' },
+  { method: 'GET', path: '/api/experience-library', query: ['domain', 'tier', 'tag', 'includeRetired', 'limit'], desc: '全局经验库（只读）：一条一技巧带证据、领域编号+标签≤3、T0/T1/T2 分级；默认只列未淘汰 active 条目（T2 优先排序），含 90 天淘汰规则统计' },
+  { method: 'POST', path: '/api/experience-library', body: ['domain', 'tags', 'tier', 'tip', 'detail', 'evidence', 'source'], desc: '全局经验库新增条目：tip 一条一技巧（≥6 字）、evidence 证据必填、domain 领域编号、tier 限 T0/T1/T2、tags 最多 3 个，落盘 sessions/global-experience.json' },
+  { method: 'POST', path: '/api/experience-library/prune', body: [], desc: '全局经验库 90 天淘汰（幂等）：将超过 90 天未使用且未更新的 active 条目标记 retired 留痕（不硬删），返回本次淘汰清单' },
+  { method: 'GET', path: '/api/experience-library/match', query: ['taskId', 'title', 'brief', 'label'], desc: '全局经验库派活注入预览（只读不计使用次数）：按 taskId 或 title/brief/label 预览将注入的 3~5 条技巧（T2→T1→T0 优先）及可直接拼提示词的 experienceBlock' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -1556,11 +1561,17 @@ export function createPanelServer(opts) {
   const repoSharedMemoryDir = join(dirname(sessionsRoot), 'shared-memory');
   const sharedMemoryDir = opts.sharedMemoryDir
     ?? (existsSync(join(repoSharedMemoryDir, 'INDEX.md')) ? repoSharedMemoryDir : join(sessionsRoot, 'shared-memory'));
+  const globalExperience = opts.globalExperience || new GlobalExperienceLibrary({
+    path: opts.globalExperiencePath ?? join(sessionsRoot, 'global-experience.json'),
+    log,
+    now: schedulerNow,
+  });
   const scheduler = new DynamicScheduler({
     path: opts.dynamicSchedulerPath ?? join(sessionsRoot, '.dynamic-scheduler.json'),
     issueLogDir: opts.dynamicIssueLogDir ?? join(sessionsRoot, 'muse-issues'),
     dispatchLogDir: opts.dynamicDispatchLogDir ?? join(sessionsRoot, 'muse-dispatch-log'),
     sharedMemoryDir,
+    experienceLibrary: globalExperience,
     log,
     now: schedulerNow,
   });
@@ -2740,6 +2751,49 @@ export function createPanelServer(opts) {
     if (req.method === 'GET' && pathname === '/api/muse-console/shared-experiences') {
       try {
         return sendJson(res, 200, { ok: true, ...scheduler.experienceShareView(), experiences: scheduler.readSharedExperiences(q.get('limit')) });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/experience-library') {
+      try {
+        const includeRetired = q.get('includeRetired') === '1' || q.get('includeRetired') === 'true';
+        const items = globalExperience.list({
+          domain: q.get('domain') || undefined,
+          tier: q.get('tier') || undefined,
+          tag: q.get('tag') || undefined,
+          includeRetired,
+          limit: q.get('limit') || undefined,
+        });
+        return sendJson(res, 200, { ok: true, summary: globalExperience.summary(), count: items.length, items });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/experience-library') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['domain', 'tags', 'tier', 'tip', 'detail', 'evidence', 'source'], '新增全局经验');
+        const item = globalExperience.add(body);
+        log({ at: new Date().toISOString(), action: 'global-experience-add', id: item.id, domain: item.domain, tier: item.tier });
+        return sendJson(res, 200, { ok: true, item, summary: globalExperience.summary() });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/experience-library/prune') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, [], '经验淘汰');
+        const retired = globalExperience.pruneExpired();
+        return sendJson(res, 200, { ok: true, retiredCount: retired.length, retired, summary: globalExperience.summary() });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/experience-library/match') {
+      try {
+        let taskLike = { title: q.get('title') || '', brief: q.get('brief') || '', label: q.get('label') || '' };
+        const taskId = q.get('taskId');
+        if (taskId) {
+          const found = scheduler.state.tasks.find((t) => t.id === taskId);
+          if (!found) throw new SchedulerError(`任务不存在：${taskId}`, 'taskId', 404, 'task-not-found');
+          taskLike = found;
+        }
+        const picked = globalExperience.previewForTask(taskLike);
+        return sendJson(res, 200, { ok: true, taskId: taskId || null, ...picked });
       } catch (error) { return sendBridgeError(res, error); }
     }
 
