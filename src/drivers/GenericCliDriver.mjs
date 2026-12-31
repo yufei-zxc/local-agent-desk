@@ -9,7 +9,7 @@
  *    若某 CLI 确实依赖独占资源，可在配置里显式设置 resourceKey 或 pool: 'gui'；
  *  - 支持 {{prompt}} 与 {{outputPath}} 参数模板，也支持 promptMode: 'stdin'；
  *  - 零厂商硬编码，健康探活默认执行 healthArgs（默认 ['--version']），零 Token 消耗；
- *  - 超时或中止时清理整棵进程树（Windows 使用 taskkill /T /F）。
+ *  - 超时或中止时清理整棵进程树（Windows 使用 taskkill /T /F；POSIX 以独立进程组启动并 kill 整组）。
  */
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -38,19 +38,47 @@ export function isPidAlive(pid) {
   }
 }
 
+/** POSIX 下子进程以 detached 启动、自身为进程组组长，孙进程继承同一进程组。 */
+function detachedGroupOption() {
+  return process.platform !== 'win32';
+}
+
 function killTree(child, pid) {
   const target = pid ?? child?.pid;
   if (!target) return false;
-  try {
-    if (process.platform === 'win32') {
+  if (process.platform === 'win32') {
+    try {
       execFileSync('taskkill', ['/pid', String(target), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 4000 });
-    } else {
-      child?.kill?.('SIGKILL');
+    } catch {
+      try { child?.kill?.('SIGKILL'); } catch { /* 已经退出 */ }
     }
-  } catch {
-    try { child?.kill?.('SIGKILL'); } catch { /* 已经退出 */ }
+    return !isPidAlive(target);
   }
-  return !isPidAlive(target);
+  // POSIX：向负 pid 发 SIGKILL 连带清理同进程组的孙进程；无该进程组（如注入的 spawn 未 detached）时回落单进程强杀
+  let signaled = false;
+  try {
+    process.kill(-target, 'SIGKILL');
+    signaled = true;
+  } catch { /* 进程组不存在 */ }
+  try {
+    if (child?.kill) signaled = Boolean(child.kill('SIGKILL')) || signaled;
+  } catch { /* 已经退出 */ }
+  return signaled || !isPidAlive(target);
+}
+
+/**
+ * 等待目标 pid 真正退出。SIGKILL 发出后子进程要等事件循环处理 SIGCHLD 回收，
+ * 僵尸态下 kill(pid, 0) 仍返回存活；这里让出事件循环轮询，避免把已杀死的进程误判为未确认。
+ */
+async function waitForPidGone(pid, timeoutMs = 800) {
+  const target = Number(pid);
+  if (!Number.isInteger(target) || target <= 0) return true;
+  const deadline = Date.now() + timeoutMs;
+  while (isPidAlive(target)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+  }
+  return true;
 }
 
 function formatPrompt(task, systemPrompt = '') {
@@ -138,6 +166,7 @@ export class GenericCliDriver extends MemberBase {
           cwd: this.cwd || undefined,
           env: { ...process.env, ...this.extraEnv },
           windowsHide: true,
+          detached: detachedGroupOption(),
           shell: this.#useShell(),
           stdio: ['ignore', 'pipe', 'pipe'],
         });
@@ -186,6 +215,7 @@ export class GenericCliDriver extends MemberBase {
       cwd: this.cwd || (outputPath ? dirname(outputPath) : undefined),
       env: { ...process.env, ...this.extraEnv },
       windowsHide: true,
+      detached: detachedGroupOption(),
       shell: this.#useShell(),
       stdio: [useStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
@@ -226,7 +256,7 @@ export class GenericCliDriver extends MemberBase {
     if (job.exitCode === null) {
       if (Date.now() > job.deadline) {
         const killed = Boolean(this.killFn(job.child, job.pid));
-        job.timedOutKilled = killed && !isPidAlive(job.pid);
+        job.timedOutKilled = killed && await waitForPidGone(job.pid);
         return { status: 'failed', message: `超时（${Math.round(elapsedMs / 1000)}s）${job.timedOutKilled ? '已终止' : '未能确认终止'}`, timeout: true, elapsedMs };
       }
       return { status: 'running', elapsedMs, pid: job.pid };
@@ -282,8 +312,8 @@ export class GenericCliDriver extends MemberBase {
     }
     job.aborted = true;
     const killed = Boolean(this.killFn(job.child, job.pid));
-    const stillAlive = Number.isInteger(job.pid) && job.pid > 0 ? isPidAlive(job.pid) : false;
-    const confirmed = killed && !stillAlive;
+    const gone = killed ? await waitForPidGone(job.pid) : false;
+    const confirmed = killed && gone;
     return {
       ok: confirmed,
       confirmed,
@@ -326,6 +356,7 @@ export class GenericCliDriver extends MemberBase {
           cwd: this.cwd || undefined,
           env: { ...process.env, ...this.extraEnv },
           windowsHide: true,
+          detached: detachedGroupOption(),
           shell: this.#useShell(),
           stdio: [useStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         });

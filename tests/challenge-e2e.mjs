@@ -95,21 +95,30 @@ class PhysicalWindowDriver extends MemberBase {
 }
 
 class JsonSpeakMockDriver extends MemberBase {
-  constructor(id, { fail = false, delayMs = 30, cost = 0.2 } = {}) {
+  constructor(id, { fail = false, delayMs = 30, cost = 0.2, tracker = null } = {}) {
     super({ id, kind: 'mock', cost, pool: 'cli', capabilities: ['text', 'file-write'] });
     this.fail = fail;
     this.delayMs = delayMs;
+    this.tracker = tracker;
   }
   async health() { return { ok: true, detail: `${this.id} ready` }; }
   async assign(task) {
+    if (this.tracker) {
+      this.tracker.active += 1;
+      this.tracker.maxActive = Math.max(this.tracker.maxActive, this.tracker.active);
+    }
     const handle = { handleId: `${this.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` };
-    this._jobs.set(handle.handleId, { task, doneAt: Date.now() + this.delayMs });
+    this._jobs.set(handle.handleId, { task, doneAt: Date.now() + this.delayMs, released: false });
     return handle;
   }
   async readResult(handle) {
     const j = this._jobs.get(handle?.handleId);
     if (!j) return { status: 'failed', message: 'missing' };
     if (Date.now() < j.doneAt) return { status: 'running' };
+    if (this.tracker && !j.released) {
+      j.released = true;
+      this.tracker.active = Math.max(0, this.tracker.active - 1);
+    }
     if (this.fail) return { status: 'failed', message: `${this.id} boom` };
     const text = JSON.stringify({ action: 'speak', content: `${this.id} 观点：支持轻量并行的最小方案。` });
     mkdirSync(dirname(j.task.outputPath), { recursive: true });
@@ -231,8 +240,9 @@ try {
     const hangWin = new PhysicalWindowDriver('win-hang', { hang: true, resourceKey: 'desktop:hang' });
     const shA = new PhysicalWindowDriver('desk-a', { latencyMs: 180, resourceKey: 'desktop:shared', tracker });
     const shB = new PhysicalWindowDriver('desk-b', { latencyMs: 180, resourceKey: 'desktop:shared', tracker });
-    const cliFast1 = new JsonSpeakMockDriver('cli-free-1', { delayMs: 260, cost: 0.1 });
-    const cliFast2 = new JsonSpeakMockDriver('cli-free-2', { delayMs: 260, cost: 0.1 });
+    const fastTracker = { active: 0, maxActive: 0 };
+    const cliFast1 = new JsonSpeakMockDriver('cli-free-1', { delayMs: 260, cost: 0.1, tracker: fastTracker });
+    const cliFast2 = new JsonSpeakMockDriver('cli-free-2', { delayMs: 260, cost: 0.1, tracker: fastTracker });
     const cliFail = new JsonSpeakMockDriver('cli-fail', { fail: true, delayMs: 40, cost: 0.1 });
     const plainSpeaker = new PlainTextRoomDriver('plain-free');
     const drivers = [cliFast1, cliFast2, cliFail, plainSpeaker, hangWin, shA, shB];
@@ -292,7 +302,8 @@ try {
       ],
     });
     const wElapsed = Date.now() - t0;
-    ok('ask_agents(waitMs) 自动等到完成并带回两份结果（真并发且 outputPath 不泄本机绝对路径）', wRes.data?.done === true && wRes.data?.status === 'succeeded' && wElapsed < 580 && wRes.data?.subtasks?.every((s) => s.outputPath && !isAbsolute(s.outputPath) && existsSync(join(sessionsRoot, s.outputPath))), `elapsed=${wElapsed}ms`);
+    // 真并发改用夹具并发计数（maxActive===2）直接判定；墙钟只做上限兜底（CI 共享 runner 调度抖动曾把 260ms 任务拖到 741ms，580ms 阈值会误杀）
+    ok('ask_agents(waitMs) 自动等到完成并带回两份结果（真并发且 outputPath 不泄本机绝对路径）', wRes.data?.done === true && wRes.data?.status === 'succeeded' && fastTracker.maxActive === 2 && wElapsed < 2500 && wRes.data?.subtasks?.every((s) => s.outputPath && !isAbsolute(s.outputPath) && existsSync(join(sessionsRoot, s.outputPath))), `elapsed=${wElapsed}ms maxActive=${fastTracker.maxActive}`);
 
     // 物理锁共享串行
     const shRes = await mcp.callTool('ask_agents', {
