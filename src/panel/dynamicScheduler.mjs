@@ -834,6 +834,17 @@ export function taskView(task, now = Date.now()) {
   const elapsedMs = Number.isFinite(started) ? Math.max(0, ended - started) : null;
   const etaMs = (Number(task.etaMinutes) || 0) * 60000;
   const label = task.label || classifyTaskLabel(task);
+  const heartbeatAt = task.heartbeatAt || task.lastReportAt || null;
+  const enqueuedAt = task.enqueuedAt || task.queuedAt || task.createdAt || null;
+  const blockedAt = task.blockedAt || task.stuckAt || (['stuck', 'blocked', 'failed'].includes(task.status) ? task.finishedAt : null) || null;
+  const doneAt = task.doneAt || (task.status === TASK_STATES.DONE ? task.finishedAt : null) || null;
+  const updatedAt = task.updatedAt || null;
+  const toMsOrNull = (v) => { if (!v) return null; const n = Date.parse(v); return Number.isFinite(n) ? n : null; };
+  const msMap = { createdAt: toMsOrNull(task.createdAt), enqueuedAt: toMsOrNull(enqueuedAt), claimedAt: toMsOrNull(task.claimedAt),
+    startedAt: toMsOrNull(task.startedAt), heartbeatAt: toMsOrNull(heartbeatAt), updatedAt: toMsOrNull(updatedAt),
+    blockedAt: toMsOrNull(blockedAt), finishedAt: toMsOrNull(task.finishedAt), doneAt: toMsOrNull(doneAt) };
+  const isoMap = { createdAt: task.createdAt || null, enqueuedAt, claimedAt: task.claimedAt || null, startedAt: task.startedAt || null,
+    heartbeatAt, updatedAt, blockedAt, finishedAt: task.finishedAt || null, doneAt };
   return {
     ...clone(task),
     label,
@@ -842,6 +853,12 @@ export function taskView(task, now = Date.now()) {
     priority: task.priority || null,
     lane: task.lane ?? null,
     files: normalizeFiles(task.files),
+    enqueuedAt,
+    heartbeatAt,
+    blockedAt,
+    doneAt,
+    ...Object.fromEntries(Object.entries(msMap).map(([k, v]) => [`${k}Ms`, v])),
+    iso: isoMap,
     elapsedMs,
     overdueRatio: elapsedMs != null && etaMs > 0 ? Number((elapsedMs / etaMs).toFixed(2)) : null,
   };
@@ -1398,6 +1415,7 @@ export class DynamicScheduler {
       queuedAt: null,
       claimedAt: null,
       startedAt: null,
+      heartbeatAt: null,
       finishedAt: null,
       waitingFor: null,
       queuedBy: null,
@@ -1555,6 +1573,7 @@ export class DynamicScheduler {
     task.status = TASK_STATES.CLAIMED;
     task.claimedAt = iso(now);
     task.startedAt = iso(now);
+    task.heartbeatAt = iso(now);
     task.updatedAt = iso(now);
     task.queuedAt = null;
     task.waitingFor = null;
@@ -1565,6 +1584,7 @@ export class DynamicScheduler {
       task.status = TASK_STATES.TODO;
       task.claimedAt = null;
       task.startedAt = null;
+      task.heartbeatAt = null;
       return null;
     }
     const seat = this.state.seats[seatId];
@@ -1728,6 +1748,7 @@ export class DynamicScheduler {
       if (input.note !== undefined) task.note = str(input.note, 2000);
       if (input.progress !== undefined) task.progress = str(input.progress, 500);
       task.lastReportAt = iso(now);
+      task.heartbeatAt = iso(now);
       if (input.cost !== undefined && input.cost !== null && input.cost !== '') {
         const c = Number(input.cost);
         if (Number.isFinite(c) && c >= 0) task.cost = c;

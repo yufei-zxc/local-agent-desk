@@ -39,9 +39,12 @@ export function adaptTask(t = {}) {
     priority: PRIORITY_ALIAS[t.priority] ?? t.priority ?? 'normal',
     etaMinutes: t.etaMinutes ?? t.estimatedMinutes ?? t.eta ?? t.etaMin ?? null,
     owner: t.owner ?? t.seatId ?? t.assignee ?? t.lockedBy ?? t.agentId ?? null,
-    enqueuedAt: toMs(t.enqueuedAt ?? t.createdAt),
+    createdAt: toMs(t.createdAt),
+    enqueuedAt: toMs(t.enqueuedAt ?? t.queuedAt ?? t.createdAt),
     claimedAt: toMs(t.claimedAt), startedAt: toMs(t.startedAt),
-    heartbeatAt: toMs(t.heartbeatAt), updatedAt: toMs(t.updatedAt),
+    heartbeatAt: toMs(t.heartbeatAt ?? t.lastReportAt), updatedAt: toMs(t.updatedAt),
+    blockedAt: toMs(t.blockedAt ?? t.stuckAt), finishedAt: toMs(t.finishedAt), doneAt: toMs(t.doneAt ?? t.finishedAt),
+    requeuedAt: toMs(t.requeuedAt),
     files: t.files ?? t.paths ?? [],
     tags };
 }

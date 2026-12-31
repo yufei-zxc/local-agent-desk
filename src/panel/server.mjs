@@ -64,7 +64,7 @@ import { TaskShareStore } from './taskShare.mjs';
 import { PluginCatalog } from './pluginCatalog.mjs';
 import { SeatSessionStore } from './seatSessions.mjs';
 import { canStartIdleSocial, buildIdleTopic } from './idleSocial.mjs';
-import { DynamicScheduler, SchedulerError, buildLiveErrorItems, overflowSummary } from './dynamicScheduler.mjs';
+import { DynamicScheduler, SchedulerError, buildLiveErrorItems, overflowSummary, taskView } from './dynamicScheduler.mjs';
 import { GlobalExperienceLibrary } from './globalExperience.mjs';
 import { SharedSyncEngine } from './sharedSync.mjs';
 import { BridgeError, loadOrCreateBridgeToken, verifyBridgeToken, isLoopbackAddress, assertAllowedFields } from './bridgeAuth.mjs';
@@ -102,7 +102,8 @@ import { driverLabel } from '../shared/driverMeta.mjs';
 import { readJsonFile, writeJsonAtomic } from '../store/json-store.mjs';
 import { TURN_TIMEOUT_PLACEHOLDER, TURN_FAILED_PLACEHOLDER } from '../room/runner.mjs';
 import { balancedRound } from './dispatch-pack/load-balance.mjs';
-import { groupByColumn } from './dispatch-pack/ledger-sync.mjs';
+import { groupByColumn, taskShareToLedger } from './dispatch-pack/ledger-sync.mjs';
+import { ledgerTimestamps } from './dispatch-pack/dispatch-data.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 // 会话 id 允许中文：自动生成的 label 会进目录名（如「启动动效v12」「代码审查-1740」）。
@@ -208,6 +209,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/agent-tasks', body: ['id', 'title', 'note', 'tasks'], desc: '新建或合并一个进度批次' },
   { method: 'POST', path: '/api/agent-tasks/status', body: ['runId', 'taskId', 'status', 'detail'], desc: '更新一条进度的状态' },
   { method: 'GET', path: '/api/task-share', query: ['limit'], desc: '任务共享列表（只读）：各 agent 报的开始/预计时长/完成，超过预计 150% 未报完成标 overdue（防断链）' },
+  { method: 'GET', path: '/api/ledger/timestamps', query: ['source', 'limit'], desc: '账本标准字段与时间戳视图（只读不改状态）：source=scheduler（默认，读调度台任务）或 task-share（读任务共享），返回统一 10 项时间戳的 epoch ms 与 ISO 双格式及实况数据年龄，时间戳取自持久化原始值不随读取漂移' },
   { method: 'GET', path: '/api/dispatch-round', desc: '调度建议（只读）：balancedRound 轻重搭配建议+延后+四栏计数，不真派单' },
   { method: 'POST', path: '/api/task-share/start', body: ['agentId', 'title', 'etaMinutes', 'note'], desc: '任务共享：报开始。etaMinutes 是预计分钟数，返回任务 id，报完成时凭 id' },
   { method: 'POST', path: '/api/task-share/finish', body: ['id', 'status', 'note'], desc: '任务共享：报完成。status 只认 done/failed，重复报完成幂等' },
@@ -3333,6 +3335,23 @@ export function createPanelServer(opts) {
 
     if (req.method === 'GET' && pathname === '/api/task-share') {
       return sendJson(res, 200, { ok: true, ...taskShare.list({ limit: q.get('limit') }) });
+    }
+    if (req.method === 'GET' && pathname === '/api/ledger/timestamps') {
+      const source = String(q.get('source') || 'scheduler').trim();
+      if (!['scheduler', 'task-share'].includes(source)) return sendJson(res, 400, { ok: false, error: 'source 只支持 scheduler 或 task-share' });
+      const limitRaw = q.get('limit') == null ? 100 : Number(q.get('limit'));
+      if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 500) return sendJson(res, 400, { ok: false, error: 'limit 须为 1~500 的整数' });
+      const now = Date.now();
+      const items = source === 'task-share'
+        ? taskShare.list({ limit: limitRaw }).tasks.map((t) => {
+            const led = taskShareToLedger(t, now);
+            return { id: led.id, title: led.title, owner: led.owner, status: led.status, source, ...ledgerTimestamps(led, now) };
+          })
+        : (scheduler.state.tasks || []).slice(0, limitRaw).map((t) => {
+            const view = taskView(t, now);
+            return { id: view.id, title: view.title, owner: view.seatId || null, status: view.status, source, ...ledgerTimestamps(view, now) };
+          });
+      return sendJson(res, 200, { ok: true, at: new Date(now).toISOString(), source, count: items.length, items });
     }
     if (req.method === 'POST' && pathname === '/api/task-share/start') {
       const body = await readBody(req);

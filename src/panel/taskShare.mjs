@@ -31,15 +31,29 @@ export class TaskShareError extends Error {
 const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 const nowIso = () => new Date().toISOString();
 
-/** 读时装饰：算已耗时、是否超时。不改原始记录。 */
+const toMsOrNull = (v) => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : Date.parse(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** 读时装饰：算已耗时、是否超时。不改原始记录；补齐统一账本时间戳（ISO 原文 + epoch ms）。 */
 export function decorateTask(task, at = Date.now()) {
   const started = Date.parse(task.startedAt);
   const ended = task.finishedAt ? Date.parse(task.finishedAt) : null;
   const elapsedMs = Number.isNaN(started) ? null : Math.max(0, (ended ?? at) - started);
   const etaMs = task.etaMinutes * 60000;
   const overdue = !task.finishedAt && elapsedMs != null && elapsedMs > etaMs * OVERDUE_FACTOR;
+  const createdAt = task.createdAt || task.startedAt || null;
+  const updatedAt = task.updatedAt || task.finishedAt || task.startedAt || null;
   return {
     ...task,
+    createdAt,
+    updatedAt,
+    createdAtMs: toMsOrNull(createdAt),
+    startedAtMs: toMsOrNull(task.startedAt),
+    finishedAtMs: toMsOrNull(task.finishedAt),
+    updatedAtMs: toMsOrNull(updatedAt),
     elapsedMs,
     etaMs,
     overdue,
@@ -100,6 +114,7 @@ export class TaskShareStore {
     if (!Number.isFinite(eta) || eta <= 0 || eta > MAX_ETA_MINUTES) {
       throw new TaskShareError(`etaMinutes 必须是 1~${MAX_ETA_MINUTES} 的分钟数`, 'etaMinutes');
     }
+    const ts = nowIso();
     const task = {
       id: randomUUID(),
       agentId: agent,
@@ -107,7 +122,9 @@ export class TaskShareStore {
       note: str(note, 1000),
       etaMinutes: eta,
       status: 'running',
-      startedAt: nowIso(),
+      createdAt: ts,
+      updatedAt: ts,
+      startedAt: ts,
       finishedAt: null,
       finishNote: '',
     };
@@ -125,8 +142,10 @@ export class TaskShareStore {
     const s = str(status, 20);
     if (s !== 'done' && s !== 'failed') throw new TaskShareError(`未知状态：${s}（可用：done/failed）`, 'status');
     if (!task.finishedAt) {
+      const ts = nowIso();
       task.status = s;
-      task.finishedAt = nowIso();
+      task.finishedAt = ts;
+      task.updatedAt = ts;
       task.finishNote = str(note, 1000);
       this.#emit(task);
     }
