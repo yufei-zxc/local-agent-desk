@@ -228,6 +228,8 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/experience-library', body: ['domain', 'tags', 'tier', 'tip', 'detail', 'evidence', 'source'], desc: '全局经验库新增条目：tip 一条一技巧（≥6 字）、evidence 证据必填、domain 领域编号、tier 限 T0/T1/T2、tags 最多 3 个，落盘 sessions/global-experience.json' },
   { method: 'POST', path: '/api/experience-library/prune', body: [], desc: '全局经验库 90 天淘汰（幂等）：将超过 90 天未使用且未更新的 active 条目标记 retired 留痕（不硬删），返回本次淘汰清单' },
   { method: 'GET', path: '/api/experience-library/match', query: ['taskId', 'title', 'brief', 'label'], desc: '全局经验库派活注入预览（只读不计使用次数）：按 taskId 或 title/brief/label 预览将注入的 3~5 条技巧（T2→T1→T0 优先）及可直接拼提示词的 experienceBlock' },
+  { method: 'POST', path: '/api/muse-console/think', body: ['taskId', 'force', 'openMeeting', 'limit', 'members', 'format', 'passes'], desc: '调度台慢任务思考（手动触发/补触发）：对 taskId（force=true 可忽略阈值强触一次）或全量符合慢/久未回复条件的在跑任务自动思考原因与解决方式（引用经验库），不确定先派在线空闲普通席位做协助、无空闲席位可派则立会议求助请求；结论落调度日志（mode=auto-think）与判断卡片；openMeeting=true 时把待开会议请求真实开成会议厅房间（可传 members/format/passes）' },
+  { method: 'GET', path: '/api/muse-console/thoughts', query: ['taskId', 'limit'], desc: '调度台思考记录（只读）：按任务筛选或取最近思考记录（原因/解决方式/置信度/处置去向）及待开会议求助请求' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -2722,6 +2724,83 @@ export function createPanelServer(opts) {
           limit: q.get('limit') || undefined,
         });
         return sendJson(res, 200, { ok: true, ...issues });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/think') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['taskId', 'force', 'openMeeting', 'limit', 'members', 'format', 'passes'], '慢任务思考');
+        const force = body.force === true;
+        const limit = Math.max(1, Math.min(50, Number(body.limit) || 10));
+        let thoughts = [];
+        if (body.taskId !== undefined && body.taskId !== null && String(body.taskId).trim() !== '') {
+          const res = scheduler.thinkTaskNow(String(body.taskId).trim(), { force, now: schedulerNow() });
+          if (res.thought) thoughts = [res.thought];
+        } else {
+          const beforeIds = new Set(scheduler.listThoughts({ limit: 200 }).map((t) => t.id));
+          scheduler.tick(schedulerNow());
+          thoughts = scheduler.listThoughts({ limit: 200 }).filter((t) => !beforeIds.has(t.id)).slice(0, limit);
+        }
+        const openedMeetings = [];
+        const meetingErrors = [];
+        if (body.openMeeting === true) {
+          const pending = scheduler.pendingThoughtMeetings().slice(0, Math.max(1, Math.min(10, Number(body.limit) || 3)));
+          for (const pm of pending) {
+            try {
+              let members = Array.isArray(body.members) && body.members.length ? body.members : null;
+              if (!members) {
+                const candidates = (controller.drivers ?? [])
+                  .filter((d) => d && d.kind !== 'mock' && !/^(mock|fake)/.test(String(d.id)))
+                  .slice(0, 2);
+                if (candidates.length >= 2) members = candidates.map((d) => ({ name: driverLabel(d.id), driverId: d.id }));
+              }
+              if (!members || members.length < 2) {
+                meetingErrors.push({ requestId: pm.id, code: 'meeting-members-unavailable', message: '可用会议成员不足 2 个，会议求助请求保留待开（可传 members 重试）' });
+                continue;
+              }
+              const room = await startRoomFromPanel({
+                format: body.format || 'groupchat',
+                topic: pm.topic,
+                members,
+                ...(body.passes !== undefined ? { passes: body.passes } : {}),
+                ...(body.format === 'direct' && body.passes === undefined ? { passes: 1 } : (body.format === 'direct' ? {} : { rounds: 2 })),
+              }, req);
+              const roomId = room?.roomId || room?.id || null;
+              const marked = scheduler.markThoughtMeetingOpened(pm.id, roomId, schedulerNow());
+              openedMeetings.push({ requestId: pm.id, roomId, taskId: pm.taskId, request: marked.request });
+            } catch (e) {
+              meetingErrors.push({ requestId: pm.id, code: e?.code || 'meeting-open-failed', message: e?.message || String(e) });
+              log({ at: new Date().toISOString(), action: 'think-meeting-open-failed', requestId: pm.id, error: e?.message || String(e) });
+            }
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          thoughtCount: thoughts.length,
+          thoughts,
+          openedMeetings,
+          meetingErrors,
+          pendingThoughtMeetings: scheduler.pendingThoughtMeetings(),
+          decisions: thoughts.map((t) => scheduler.getDecision(t.decisionId)).filter(Boolean),
+        });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/thoughts') {
+      try {
+        const limit = q.get('limit') ? Number(q.get('limit')) : 50;
+        if (!Number.isFinite(limit) || limit < 1 || limit > 200) {
+          throw new SchedulerError('limit 必须是 1~200 的数字', 'limit', 400, 'bad-thought-limit');
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          thoughts: scheduler.listThoughts({ taskId: q.get('taskId') || undefined, limit }),
+          pendingThoughtMeetings: scheduler.pendingThoughtMeetings(),
+          rules: {
+            slowThinkRatio: scheduler.slowThinkRatio,
+            noReplyThinkMs: scheduler.noReplyThinkMs,
+            stuckFactor: 1.5,
+          },
+        });
       } catch (error) { return sendBridgeError(res, error); }
     }
     if (req.method === 'POST' && pathname === '/api/muse-console/rollback') {

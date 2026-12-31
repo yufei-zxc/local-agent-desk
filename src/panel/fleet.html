@@ -1003,13 +1003,17 @@ function renderDispatchLog(logInfo) {
   const rows = Array.isArray(logInfo?.recent) ? logInfo.recent : [];
   const by = logInfo?.byMode || {};
   const fileNote = logInfo?.file ? ` · ${logInfo.file}` : '';
-  box.appendChild(mk('div', 'muse-kv', `每日领活调度日志 ${logInfo?.date || ''}（今日共 ${Number(logInfo?.count) || 0} 次：空闲主动 ${Number(by['idle-auto-claim']) || 0} / 溢出分配 ${Number(by['overflow-route']) || 0} / 手动桥接 ${Number(by['manual-claim']) || 0}）${fileNote}`));
+  box.appendChild(mk('div', 'muse-kv', `每日领活与思考调度日志 ${logInfo?.date || ''}（今日记录 ${Number(logInfo?.count) || 0} 条：空闲主动 ${Number(by['idle-auto-claim']) || 0} / 溢出分配 ${Number(by['overflow-route']) || 0} / 手动桥接 ${Number(by['manual-claim']) || 0} / 思考帮手 ${Number(by['think-helper']) || 0} / 自动思考 ${Number(by['auto-think']) || 0}）${fileNote}`));
   if (!rows.length) {
     box.appendChild(mk('div', 'muse-empty', '今日暂无领活调度记录'));
     return;
   }
   for (const row of rows) {
-    box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || row.mode} · ${row.seatId || '—'} 领 ${row.taskId || '—'}${row.queueText ? `（${row.queueText}）` : ''}`));
+    if (row.mode === 'auto-think') {
+      box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || '慢任务自动思考'} · 任务 ${row.taskId || '—'}：${row.detail || ''}`));
+    } else {
+      box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || row.mode} · ${row.seatId || '—'} 领 ${row.taskId || '—'}${row.queueText ? `（${row.queueText}）` : ''}`));
+    }
   }
 }
 

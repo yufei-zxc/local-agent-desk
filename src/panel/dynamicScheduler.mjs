@@ -30,6 +30,10 @@ import { GlobalExperienceLibrary } from './globalExperience.mjs';
 export const IDLE_CLAIM_MS = 5 * 60 * 1000;
 export const STUCK_FACTOR = 1.5;
 export const SPLIT_PENDING_THRESHOLD = 6;
+// 调度台自动思考：解决慢（超过预计 100% 但未到 150% 卡住线）/ 久未回复（5 分钟无进展/状态回复）
+export const SLOW_THINK_RATIO = 1.0;
+export const NO_REPLY_THINK_MS = 5 * 60 * 1000;
+export const MAX_THOUGHTS = 200;
 // 溢出执行位基础常量：neonSeatId/neonLanes(6) 为恢复 S 档上限；当前实际上限由 gearSettings 按档位解析（默认 Pirten 暂停期 neon 单路）
 export const OVERFLOW_POLICY = Object.freeze({
   neonSeatId: 'neon',
@@ -184,6 +188,8 @@ export const DISPATCH_CLAIM_MODES = Object.freeze({
   'manual-claim': '手动桥接领活',
   'overflow-route': '溢出规则分配',
   'idle-auto-claim': '空闲主动领活',
+  'think-helper': '思考帮手协助派活',
+  'auto-think': '慢任务自动思考',
 });
 
 /** 本地日期键：每日问题日志按本地日落到 issueLogDir/YYYY-MM-DD.jsonl。 */
@@ -588,6 +594,81 @@ export function suggestSeat(state, now = Date.now()) {
   return online[0] ?? null;
 }
 
+export const THINK_KIND_TEXT = Object.freeze({
+  'slow-progress': '解决慢（超预计未完成）',
+  'no-reply': '久未回复（超时未报进展）',
+});
+
+/**
+ * 慢任务思考分析（确定性纯函数，不调外部模型、可单测）：
+ * 根据是否回复、席位心跳是否在线、已跑/预计比例、持锁情况、历史成功率与经验库技巧，
+ * 产出「原因 causes + 解决方式 solutions + 是否确定 certain」。不确定项交由调用方执行找帮手。
+ */
+export function analyzeTaskThought({
+  task,
+  kind,
+  now,
+  seatOnline,
+  seatLastAt,
+  lockKeys = [],
+  experienceTips = [],
+  certain,
+  noReplyThinkMs = NO_REPLY_THINK_MS,
+} = {}) {
+  const ref = Date.parse(task.claimedAt || task.startedAt || task.createdAt || '');
+  const lastReplyMs = Date.parse(task.lastReportAt || task.claimedAt || task.startedAt || task.createdAt || '');
+  const elapsedMin = Number.isFinite(ref) ? Math.max(0, (now - ref) / 60000) : 0;
+  const silentMin = Number.isFinite(lastReplyMs) ? Math.max(0, (now - lastReplyMs) / 60000) : 0;
+  const hbAgoSec = Date.parse(seatLastAt || '') ? Math.max(0, Math.round((now - Date.parse(seatLastAt)) / 1000)) : null;
+  const etaMin = Number(task.etaMinutes) || 0;
+  const pct = etaMin > 0 ? Math.round((elapsedMin / etaMin) * 100) : null;
+  const kindText = THINK_KIND_TEXT[kind] || kind;
+
+  const causes = [];
+  if (kind === 'no-reply') {
+    causes.push(`久未回复：距上次汇报/进展更新已 ${silentMin.toFixed(1)} 分钟（阈值 ${Math.round(noReplyThinkMs / 60000)} 分钟）`);
+  }
+  if (!seatOnline) {
+    causes.push(`执行席位 ${task.seatId || '未知'} 心跳失联/离线（最后心跳 ${hbAgoSec === null ? '无记录' : `${hbAgoSec} 秒前`}，超 ${Math.round(HEARTBEAT_TTL_MS / 1000)} 秒 TTL 判离线）`);
+  } else {
+    causes.push(`执行席位 ${task.seatId || '未知'} 仍在线（${hbAgoSec} 秒前有心跳），但未在预期内闭环交付`);
+  }
+  if (pct !== null) {
+    causes.push(`已运行 ${elapsedMin.toFixed(1)} 分钟 / 预计 ${etaMin} 分钟（达预计 ${pct}%，150% 卡住回收线为 ${Math.round(etaMin * STUCK_FACTOR * 10) / 10} 分钟）`);
+  }
+  if (task.progress && String(task.progress).trim()) {
+    causes.push(`最近一次进展自述：「${String(task.progress).trim().slice(0, 80)}」${kind === 'slow-progress' && certain ? '——有在推进迹象，原因偏步骤耗时超预期' : '——该进展后无新回复，卡点原因不确定'}`);
+  } else {
+    causes.push('自领取以来从未上报 progress 进展明细，无法确认具体卡在哪一步');
+  }
+  if (lockKeys.length) causes.push(`当前仍占用 ${lockKeys.length} 把任务/文件锁（${lockKeys.slice(0, 3).join('、')}），原文件写锁尚未释放`);
+
+  const solutions = [];
+  for (const tip of (experienceTips || []).slice(0, 2)) {
+    solutions.push(`按经验库技巧处置 [${tip.tier}][${tip.domain}]：${tip.tip}`);
+  }
+  if (!certain) {
+    if (!seatOnline) {
+      solutions.push('处置建议：优先派在线空闲普通席位接管排查/接手剩余工作，同时标记原席位离线异常，避免死等');
+    } else {
+      solutions.push('处置建议：派在线空闲席位并行复核卡点并协助排查（不抢原任务文件写锁），原席位继续保留现场');
+    }
+  } else {
+    solutions.push('处置建议：原因偏明确（在线且有近期进展），先不另派帮手；要求原席位给出剩余步骤 ETA、收窄本轮交付范围按经验技巧先交可用版');
+  }
+  solutions.push('若超预计 150% 仍未完成，沿用既有卡住规则自动标 stuck、释放全部锁并转互助卡片');
+
+  return {
+    kind,
+    kindText,
+    certain: Boolean(certain),
+    confidence: certain ? 'high' : 'low',
+    causes: causes.slice(0, 5),
+    solutions: solutions.slice(0, 5),
+    experienceIds: (experienceTips || []).slice(0, 2).map((t) => t.id),
+  };
+}
+
 export function taskView(task, now = Date.now()) {
   const started = Date.parse(task.claimedAt || task.startedAt || '');
   const ended = task.finishedAt ? Date.parse(task.finishedAt) : now;
@@ -678,6 +759,8 @@ function emptyState() {
     scoreboard: {},
     decisions: [],
     experiences: [],
+    thoughts: [],
+    pendingMeetingRequests: [],
     lastTick: null,
     optimizations: [],
     suppressedOptimizations: {},
@@ -970,6 +1053,9 @@ export class DynamicScheduler {
     this.maxTasks = Number.isFinite(opts.maxTasks) ? opts.maxTasks : MAX_TASKS;
     this.maxExperiences = Number.isFinite(opts.maxExperiences) ? opts.maxExperiences : MAX_EXPERIENCES;
     this.maxDecisions = Number.isFinite(opts.maxDecisions) ? opts.maxDecisions : MAX_DECISIONS;
+    this.maxThoughts = Number.isFinite(opts.maxThoughts) ? opts.maxThoughts : MAX_THOUGHTS;
+    this.slowThinkRatio = Number.isFinite(opts.slowThinkRatio) && opts.slowThinkRatio > 0 ? opts.slowThinkRatio : SLOW_THINK_RATIO;
+    this.noReplyThinkMs = Number.isFinite(opts.noReplyThinkMs) && opts.noReplyThinkMs > 0 ? opts.noReplyThinkMs : NO_REPLY_THINK_MS;
     this.now = typeof opts.now === 'function' ? opts.now : () => Date.now();
     this.experienceLibrary = opts.experienceLibrary || new GlobalExperienceLibrary({
       path: opts.experienceLibraryPath ?? (opts.path ? join(dirname(opts.path), 'global-experience.json') : null),
@@ -993,6 +1079,8 @@ export class DynamicScheduler {
         base.scoreboard = raw.scoreboard && typeof raw.scoreboard === 'object' ? raw.scoreboard : {};
         base.decisions = Array.isArray(raw.decisions) ? raw.decisions : [];
         base.experiences = Array.isArray(raw.experiences) ? raw.experiences : [];
+        base.thoughts = Array.isArray(raw.thoughts) ? raw.thoughts : [];
+        base.pendingMeetingRequests = Array.isArray(raw.pendingMeetingRequests) ? raw.pendingMeetingRequests : [];
         base.lastTick = raw.lastTick && typeof raw.lastTick === 'object' ? raw.lastTick : null;
         base.lastOverflow = raw.lastOverflow && typeof raw.lastOverflow === 'object' ? raw.lastOverflow : null;
         base.optimizations = Array.isArray(raw.optimizations) ? raw.optimizations : [];
@@ -1435,7 +1523,8 @@ export class DynamicScheduler {
     if (!REPORT_STATES.has(status)) {
       throw new SchedulerError(`不支持的上报状态：${status}（可用：running/done/failed/blocked/stuck）`, 'status', 400, 'bad-report-status');
     }
-    this.tick(now);
+    // 正在主动上报的任务先排除出本轮「久未回复」思考，避免刚要汇报就先被派了帮手
+    this.tick(now, { excludeTaskIds: [taskId] });
     const task = this.state.tasks.find((t) => t.id === taskId);
     if (!task) throw new SchedulerError(`任务不存在：${taskId}`, 'taskId', 404, 'task-not-found');
     if (!task.seatId) throw new SchedulerError('任务尚未领取，不能上报', 'taskId', 409, 'task-not-claimed');
@@ -1464,6 +1553,7 @@ export class DynamicScheduler {
       if (input.conclusion !== undefined) task.conclusion = str(input.conclusion, 4000);
       if (input.note !== undefined) task.note = str(input.note, 2000);
       if (input.progress !== undefined) task.progress = str(input.progress, 500);
+      task.lastReportAt = iso(now);
       if (input.cost !== undefined && input.cost !== null && input.cost !== '') {
         const c = Number(input.cost);
         if (Number.isFinite(c) && c >= 0) task.cost = c;
@@ -1518,6 +1608,15 @@ export class DynamicScheduler {
       }, now, this.maxDecisions);
     }
     if (wasStuck) resolveDecisionsForTask(this.state, task.id, `迟到补报 ${status}`, now);
+    // 慢任务思考卡片在任务进入终态时自动闭环（只关 kind=think，不影响其他类型判断卡）
+    for (const d of this.state.decisions) {
+      if (d.status === 'open' && d.kind === 'think' && d.taskId === task.id) {
+        d.status = 'resolved';
+        d.resolvedAt = iso(now);
+        d.resolution = `任务已回报 ${status}，思考处置自动闭环`;
+        d.updatedAt = iso(now);
+      }
+    }
     if (status === 'stuck') {
       this.recordIssue({
         category: ISSUE_CATEGORIES.STUCK,
@@ -1586,9 +1685,15 @@ export class DynamicScheduler {
   }
 
   /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办（锁冲突跳过下一条）、冲突队列出队、待办超 6 提示拆分。 */
-  tick(now = this.now()) {
+  tick(now = this.now(), opts = {}) {
     const state = this.state;
-    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], optimized: [], sharedSynced: 0 };
+    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], optimized: [], sharedSynced: 0, thoughts: [] };
+    // 0) 慢任务/久未回复自动思考（在 150% 判卡住之前、空闲自动领活之前执行；正在 report 的任务由 excludeTaskIds 排除）
+    const thoughtRes = this.#scanThoughts(now, new Set(opts.excludeTaskIds || []));
+    if (thoughtRes.length) {
+      result.thoughts = thoughtRes;
+      result.changed = true;
+    }
     // 1) 150% 超时 → stuck + 释放锁 + 互助判断卡片 + 每日问题日志
     for (const task of state.tasks) {
       if (!ACTIVE_STATES.has(task.status)) continue;
@@ -1988,6 +2093,7 @@ export class DynamicScheduler {
       locks: Array.isArray(input.locks) ? input.locks.map((k) => str(k, 200)).filter(Boolean) : [],
       queueText: input.queueText ? str(input.queueText, 120) : null,
       detail: str(input.detail, 1000),
+      ...(input.thought ? { thought: clone(input.thought) } : {}),
     };
     if (this.dispatchLogDir) {
       try {
@@ -1999,6 +2105,262 @@ export class DynamicScheduler {
     }
     this.log({ at: iso(now), action: 'muse-dispatch-claim', mode: entry.mode, taskId: entry.taskId, seatId: entry.seatId, queueText: entry.queueText });
     return entry;
+  }
+
+  // ---------------------------------------------------------------- 慢任务自动思考与找帮手
+  /** 久未回复沉默阈值：不少于 5 分钟且不低于预计时长一半（避免长预计任务刚跑 5 分钟就过度抽调空闲席位）。 */
+  #silentThresholdMs(task) {
+    const etaMs = (Number(task.etaMinutes) || 0) * 60000;
+    return Math.max(this.noReplyThinkMs, Number.isFinite(etaMs) && etaMs > 0 ? etaMs * 0.5 : 0);
+  }
+
+  /** 判定某任务当前命中的思考类型（未触发返回 null）。 */
+  #detectThinkKind(task, now) {
+    if (!ACTIVE_STATES.has(task.status)) return null;
+    const ref = Date.parse(task.claimedAt || task.startedAt || task.createdAt || '');
+    const etaMs = (Number(task.etaMinutes) || 0) * 60000;
+    if (!Number.isFinite(ref)) return null;
+    // 已超 150% 的交给既有 stuck 回收，不在慢任务思考里重复处置
+    if (etaMs > 0 && now - ref > etaMs * STUCK_FACTOR) return null;
+    const lastReplyMs = Date.parse(task.lastReportAt || task.claimedAt || task.startedAt || task.createdAt || '');
+    const kinds = Array.isArray(task.thoughtKinds) ? task.thoughtKinds : [];
+    if (Number.isFinite(lastReplyMs) && now - lastReplyMs >= this.#silentThresholdMs(task) && !kinds.includes('no-reply')) return 'no-reply';
+    if (etaMs > 0 && now - ref > etaMs * this.slowThinkRatio && !kinds.includes('slow-progress')) return 'slow-progress';
+    return null;
+  }
+
+  #scanThoughts(now, excludeTaskIds = new Set()) {
+    const out = [];
+    for (const task of [...this.state.tasks]) {
+      if (!ACTIVE_STATES.has(task.status) || excludeTaskIds.has(task.id)) continue;
+      const kind = this.#detectThinkKind(task, now);
+      if (!kind) continue;
+      out.push(this.#runThought(task, kind, now));
+    }
+    if (out.length) this.save();
+    return out;
+  }
+
+  /** 立即对指定任务触发一次思考（force=true 可忽略阈值与同类型已思考限制，用于排查/手动发起；已结束任务不思考）。 */
+  thinkTaskNow(taskIdInput, { force = false, now = this.now() } = {}) {
+    const taskId = str(taskIdInput, 100);
+    if (!taskId) throw new SchedulerError('缺少 taskId', 'taskId', 400, 'task-required');
+    const task = this.state.tasks.find((t) => t.id === taskId);
+    if (!task) throw new SchedulerError(`任务不存在：${taskId}`, 'taskId', 404, 'task-not-found');
+    if (!ACTIVE_STATES.has(task.status)) return { ok: true, thought: null, reason: 'task-not-active', taskId };
+    let kind = this.#detectThinkKind(task, now);
+    if (!kind && force) {
+      const lastReplyMs = Date.parse(task.lastReportAt || task.claimedAt || task.startedAt || task.createdAt || '');
+      kind = Number.isFinite(lastReplyMs) && now - lastReplyMs >= this.#silentThresholdMs(task) ? 'no-reply' : 'slow-progress';
+    }
+    if (!kind) return { ok: true, thought: null, reason: 'threshold-not-met', taskId };
+    const record = this.#runThought(task, kind, now);
+    this.save();
+    return { ok: true, thought: clone(record), reason: null, taskId };
+  }
+
+  #runThought(task, kind, now) {
+    const state = this.state;
+    const seat = task.seatId ? state.seats[task.seatId] : null;
+    const online = task.seatId ? seatIsOnline(state, task.seatId, now) : false;
+    const lastReplyMs = Date.parse(task.lastReportAt || task.claimedAt || task.startedAt || task.createdAt || '');
+    const silentFresh = Number.isFinite(lastReplyMs) && (now - lastReplyMs) < this.noReplyThinkMs;
+    const certain = Boolean(online && kind === 'slow-progress' && task.progress && String(task.progress).trim() && silentFresh);
+
+    let experienceTips = [];
+    if (this.experienceLibrary) {
+      try { experienceTips = this.experienceLibrary.selectForTask(task, { now }).tips; } catch { experienceTips = []; }
+    }
+    const lockKeys = taskLockKeys(task).filter((k) => state.locks[k]);
+    const baseAnalysis = analyzeTaskThought({
+      task, kind, now, seatOnline: online, seatLastAt: seat?.at || null, lockKeys, experienceTips, certain, noReplyThinkMs: this.#silentThresholdMs(task),
+    });
+
+    const record = {
+      id: `th-${++state.seq}`,
+      at: iso(now),
+      kind,
+      kindText: baseAnalysis.kindText,
+      taskId: task.id,
+      taskTitle: task.title,
+      seatId: task.seatId || null,
+      certain: baseAnalysis.certain,
+      confidence: baseAnalysis.confidence,
+      causes: baseAnalysis.causes,
+      solutions: baseAnalysis.solutions,
+      experienceIds: baseAnalysis.experienceIds,
+      disposition: certain ? 'advise' : 'pending',
+      helperTaskId: null,
+      helperSeatId: null,
+      meetingRequestId: null,
+      decisionId: null,
+    };
+
+    // 不确定 → 找帮手：优先派在线空闲普通席位（不抢原任务文件写锁，不超额占普通执行位；已有活跃帮手时不重复加派）
+    const hasActiveHelper = state.tasks.some((t) => t && t.isHelper && t.parentTaskId === task.id && ACTIVE_STATES.has(t.status));
+    if (!certain && hasActiveHelper) {
+      record.disposition = 'advise';
+      record.existingHelperActive = true;
+      record.solutions[0] = '该慢任务已有进行中的协助任务正在排查，不重复加派帮手；先沿用上述经验技巧推进并等待帮手回报';
+    } else if (!certain) {
+      const dedicated = dedicatedOverflowSeatIds();
+      const maxExecSlots = gearSettings(state).executorSlots;
+      const candidates = idleOnlineSeats(state, now).filter((r) =>
+        r.seatId !== task.seatId && !dedicated.has(r.seatId) && activeExecutorCount(state) < maxExecSlots);
+      for (const cand of candidates) {
+        const helper = {
+          id: `t-${++state.seq}`,
+          title: `[思考协助] 排查 ${task.id} ${task.title}`.slice(0, 200),
+          brief: `协助原任务 ${task.id}（原席位 ${task.seatId}）：\n原因：${record.causes.join('；')}\n建议：${record.solutions.slice(0, 2).join('；')}\n要求：只读排查/给解决建议并回报 running/done 结论，不要直接改原任务文件（原锁仍由 ${task.seatId} 持有）。`,
+          etaMinutes: 5,
+          files: [],
+          source: 'auto-think',
+          label: classifyTaskLabel({ title: task.title, brief: task.brief || '' }),
+          isOverflow: false,
+          priority: null,
+          tags: ['think-helper'],
+          lane: null,
+          overflowRoute: null,
+          parentTaskId: task.id,
+          isHelper: true,
+          thoughtId: record.id,
+          thoughtKinds: [],
+          lastThought: null,
+          lastReportAt: null,
+          requestedSeatId: cand.seatId,
+          seatId: null,
+          status: TASK_STATES.TODO,
+          createdAt: iso(now),
+          updatedAt: iso(now),
+          queuedAt: null,
+          claimedAt: null,
+          startedAt: null,
+          finishedAt: null,
+          waitingFor: null,
+          queuedBy: null,
+          conclusion: '',
+          note: '',
+          progress: '',
+          cost: null,
+          helpSuggested: false,
+          stuckAt: null,
+          externalRef: null,
+        };
+        if (findLockConflicts(state, taskLockKeys(helper), helper.id).length) continue;
+        state.tasks.unshift(helper);
+        const locks = this.#assignToSeat(helper, cand.seatId, now, 'think-helper');
+        if (!locks) {
+          state.tasks = state.tasks.filter((x) => x.id !== helper.id);
+          continue;
+        }
+        record.disposition = 'helper-seat';
+        record.helperTaskId = helper.id;
+        record.helperSeatId = cand.seatId;
+        record.solutions[0] = `已派空闲席位 ${cand.seatId} 领协助任务 ${helper.id} 并行排查（${helper.title}；协助任务不占原任务文件写锁）`;
+        this.log({ at: iso(now), action: 'muse-think-helper-assigned', taskId: task.id, helperTaskId: helper.id, seatId: cand.seatId });
+        break;
+      }
+      // 无可用在线空闲席位可派 → 开会议求助（落持久化会议请求 + 判断卡片；由 server 层按需真实开房）
+      if (record.disposition === 'pending') {
+        record.disposition = 'meeting';
+        const reqId = `mr-${++state.seq}`;
+        record.meetingRequestId = reqId;
+        record.solutions[0] = '当前无可用在线空闲普通席位可派帮手，已生成会议求助请求（可一键/显式开会议厅裁决接管、拆分或延期）';
+        state.pendingMeetingRequests = state.pendingMeetingRequests || [];
+        state.pendingMeetingRequests.unshift({
+          id: reqId,
+          thoughtId: record.id,
+          taskId: task.id,
+          decisionId: null, // 下方建卡片后回填
+          topic: `[思考求助] ${task.title} 久未推进处置`,
+          reason: record.causes.join('；'),
+          status: 'pending',
+          roomId: null,
+          createdAt: iso(now),
+          openedAt: null,
+        });
+        if (state.pendingMeetingRequests.length > 50) state.pendingMeetingRequests.length = 50;
+      }
+    }
+
+    const dispositionText = record.disposition === 'advise'
+      ? '较确定：给出原因与解决方案建议，暂不派帮手（可点卡片开会议讨论）'
+      : record.disposition === 'helper-seat'
+        ? `不确定找帮手：已派空闲席位 ${record.helperSeatId} 领协助任务 ${record.helperTaskId}`
+        : `不确定找帮手：无空闲席位可派，已立会议求助请求 ${record.meetingRequestId}`;
+
+    const cardDetail = `原因：${record.causes.join('；')}\n解决方式：${record.solutions.join('；')}\n处置：${dispositionText}`;
+    const { decision } = addDecision(state, {
+      kind: 'think',
+      title: `[思考] ${record.kindText}：${task.title}`,
+      detail: cardDetail,
+      taskId: task.id,
+      suggestedAction: 'meeting',
+    }, now, this.maxDecisions);
+    record.decisionId = decision.id;
+
+    if (record.meetingRequestId) {
+      const reqRow = state.pendingMeetingRequests.find((r) => r.id === record.meetingRequestId);
+      if (reqRow) reqRow.decisionId = decision.id;
+    }
+
+    // 思考结论落调度日志（mode=auto-think，带结构化 thought 摘要，可按 mode 过滤）
+    const doingSlot = slotOfTask(state, task, 'doing');
+    const logEntry = this.recordDispatchLog({
+      mode: 'auto-think',
+      taskId: task.id,
+      taskTitle: task.title,
+      seatId: task.seatId,
+      lane: task.lane ?? null,
+      label: task.label || null,
+      priority: task.priority || null,
+      locks: lockKeys,
+      queueText: doingSlot?.text || null,
+      detail: `[思考 #${record.id}][${record.kindText}][置信 ${record.confidence}] 原因：${record.causes.join('；')} | 解决方式：${record.solutions.join('；')} | 处置：${dispositionText}`,
+      thought: {
+        id: record.id, kind, certain: record.certain, confidence: record.confidence,
+        causes: record.causes, solutions: record.solutions, disposition: record.disposition,
+        helperTaskId: record.helperTaskId, helperSeatId: record.helperSeatId, meetingRequestId: record.meetingRequestId, decisionId: record.decisionId,
+      },
+    }, now);
+    record.dispatchLogAt = logEntry.at;
+
+    task.thoughtKinds = [...new Set([...(Array.isArray(task.thoughtKinds) ? task.thoughtKinds : []), kind])];
+    task.lastThought = clone(record);
+    state.thoughts = state.thoughts || [];
+    state.thoughts.unshift(record);
+    if (state.thoughts.length > this.maxThoughts) state.thoughts.length = this.maxThoughts;
+    return record;
+  }
+
+  listThoughts({ taskId, limit = 50 } = {}) {
+    const tid = taskId ? String(taskId) : null;
+    const n = Math.max(1, Math.min(200, Number(limit) || 50));
+    return (this.state.thoughts || []).filter((t) => !tid || t.taskId === tid).slice(0, n).map(clone);
+  }
+
+  /** 返回待开会议请求（pending），供 server 层开房使用（纯读克隆，不改状态）。 */
+  pendingThoughtMeetings() {
+    return (this.state.pendingMeetingRequests || []).filter((r) => r.status === 'pending').map(clone);
+  }
+
+  /** 标记思考会议请求已开出房间：关闭对应思考卡片并写会议经验（复用 recordMeeting），返回更新后的请求。 */
+  markThoughtMeetingOpened(requestId, roomId, now = this.now()) {
+    const row = (this.state.pendingMeetingRequests || []).find((r) => r.id === requestId);
+    if (!row) throw new SchedulerError(`会议请求不存在：${requestId}`, 'requestId', 404, 'meeting-request-not-found');
+    if (row.status === 'opened' && row.roomId) return { ok: true, idempotent: true, request: clone(row) };
+    row.status = 'opened';
+    row.roomId = roomId || null;
+    row.openedAt = iso(now);
+    this.recordMeeting({
+      topic: row.topic,
+      roomId: row.roomId || '',
+      decisionId: row.decisionId || null,
+      resolution: row.roomId ? `已开会议 ${row.roomId}` : '已发起会议求助',
+      now,
+    });
+    this.save();
+    return { ok: true, idempotent: false, request: clone(row) };
   }
 
   listDispatchLogDates() {
@@ -2032,8 +2394,11 @@ export class DynamicScheduler {
         try { all.push(JSON.parse(line)); } catch { /* 跳过坏行 */ }
       }
     }
-    const byMode = { 'manual-claim': 0, 'overflow-route': 0, 'idle-auto-claim': 0 };
-    for (const e of all) if (byMode[e.mode] !== undefined) byMode[e.mode] += 1;
+    const byMode = { 'manual-claim': 0, 'overflow-route': 0, 'idle-auto-claim': 0, 'think-helper': 0, 'auto-think': 0 };
+    for (const e of all) {
+      if (!Object.prototype.hasOwnProperty.call(byMode, e.mode)) byMode[e.mode] = 0;
+      byMode[e.mode] += 1;
+    }
     const filtered = mode ? all.filter((e) => e.mode === mode) : all;
     return {
       date: day,
@@ -2299,6 +2664,15 @@ export class DynamicScheduler {
         recent: todayDispatchLog.entries,
         modes: DISPATCH_CLAIM_MODES,
         file: todayDispatchLog.file,
+      },
+      thoughts: this.listThoughts({ limit: 20 }),
+      pendingThoughtMeetings: this.pendingThoughtMeetings(),
+      thoughtRules: {
+        slowThinkRatio: this.slowThinkRatio,
+        noReplyThinkMs: this.noReplyThinkMs,
+        stuckFactor: STUCK_FACTOR,
+        helperFirst: true,
+        note: '超过预计 100%（慢）或沉默达 max(5分钟, 预计时长50%)（久未回复）且未达 150%：自动分析原因与解决方式（引用经验库）；有近期进展且在线判较确定只给建议，否则不确定先派在线空闲普通席位协助，无空闲席位可派则立会议求助请求',
       },
       scoreboard,
       counts: {
