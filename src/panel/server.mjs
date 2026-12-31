@@ -221,7 +221,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/seat-sessions/update', body: ['seatId', 'model', 'thinking', 'sessionId', 'contextLimit', 'rotateAt'], desc: '更新某席位配置卡的可调字段（model / thinking / sessionId / contextLimit / rotateAt），落服务端 sessions/.seat-sessions.json' },
   { method: 'POST', path: '/api/seat-sessions/rotate', body: ['seatId', 'newSessionId', 'handoffCard'], desc: '换席位会话：交接卡不合格拒绝；旧会话归档只读不删，新会话写入配置卡' },
   { method: 'POST', path: '/api/idle-social/check', body: ['seats', 'todayCount', 'lastStartedAt', 'idea'], desc: '闲时社交前置判定（只读）：夜间静默 00:30–08:00、每日上限、冷却、在线闲置席位是否够 2 个；返回 verdict（ok/reasons/eligible）及够格时的话题稿' },
-  { method: 'POST', path: '/api/bridge/heartbeat', body: ['seatId', 'status', 'currentTaskId', 'note'], desc: 'Muse 桥接心跳（仅本机 127.0.0.1 + 桥接令牌）：上报席位在线/忙闲；拉满模式（autoClaimAllIdle=true，默认）空闲心跳立即自动领活并返回 autoClaimTaskId，关闭时退回空闲满 5 分钟领活' },
+  { method: 'POST', path: '/api/bridge/heartbeat', body: ['seatId', 'status', 'currentTaskId', 'note', 'probeNonce', 'requestProbe'], desc: 'Muse 桥接心跳（仅本机 127.0.0.1 + 桥接令牌）：上报席位在线/忙闲；拉满模式（autoClaimAllIdle=true，默认）空闲心跳立即自动领活并返回 autoClaimTaskId，关闭时退回空闲满 5 分钟领活；支持真探活回执 probeNonce（一次性防重放）与 requestProbe=true 主动请挑战' },
   { method: 'GET', path: '/api/bridge/tasks', query: ['seatId', 'limit'], desc: 'Muse 桥接拉待办（仅本机 + 桥接令牌）：返回 todo 待办与已领在途任务，待办超过 6 条带 splitHint' },
   { method: 'POST', path: '/api/bridge/claim', body: ['taskId', 'seatId'], desc: 'Muse 桥接领活（仅本机 + 桥接令牌）：同时占任务锁与文件锁；文件锁冲突返回 409 lock-conflict 并进入冲突排队' },
   { method: 'POST', path: '/api/bridge/report', body: ['taskId', 'seatId', 'status', 'conclusion', 'note', 'progress', 'cost'], desc: 'Muse 桥接报状态/结论（仅本机 + 桥接令牌，只接受任务状态字段）：done/failed/stuck/blocked 释放锁并写经验与记分牌；拉满模式下席位释放后立即自动接下一活并返回 nextAssignedTaskId' },
@@ -243,6 +243,10 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/muse-console/think', body: ['taskId', 'force', 'openMeeting', 'limit', 'members', 'format', 'passes'], desc: '调度台慢任务思考（手动触发/补触发）：对 taskId（force=true 可忽略阈值强触一次）或全量符合慢/久未回复条件的在跑任务自动思考原因与解决方式（引用经验库），不确定先派在线空闲普通席位做协助、无空闲席位可派则立会议求助请求；结论落调度日志（mode=auto-think）与判断卡片；openMeeting=true 时把待开会议请求真实开成会议厅房间（可传 members/format/passes）' },
   { method: 'GET', path: '/api/muse-console/thoughts', query: ['taskId', 'limit'], desc: '调度台思考记录（只读）：按任务筛选或取最近思考记录（原因/解决方式/置信度/处置去向）及待开会议求助请求' },
   { method: 'POST', path: '/api/muse-console/size-plan', body: ['items', 'seatIds', 'limit'], desc: '派发前任务大小评估与轻重配比分配预览（纯读不改状态、不派活）：items 可传拟定任务组（title/brief/etaMinutes/files/label/tags，最多100条），缺省评估当前 todo 队列；返回每条轻/重评分与依据、分配到各空闲普通执行位的结果（重任务不扎堆、至少一半轻量）及重任务暂缓原因' },
+  { method: 'POST', path: '/api/muse-console/rescue', body: ['taskId', 'seatId', 'readOnlyFallback'], desc: '卡住计时互助处置：对 stuck/blocked/failed 任务立即执行互助——优先派互助子任务（mode=rescue-assist）给可用空闲普通席位（优先真探活通过席位；可先占原文件锁，锁冲突自动退只读排查），同任务已有活跃互助单幂等不重复派；无可用席位返回 action=help 互助求助并保留互助卡' },
+  { method: 'GET', path: '/api/muse-console/rescues', query: ['status', 'limit'], desc: '卡住互助记录查询（只读）：按 status（pending/assigned/resolved/closed）筛选，返回实时卡住计时（stuckDurationMs/liveStuckDurationMs/overdueByMs）、互助子任务进展与原任务收到的互助结论 rescueNotes' },
+  { method: 'POST', path: '/api/muse-console/seat-probe', body: ['seatId', 'seatIds', 'includeDrivers'], desc: '席位真探活发起：对指定席位（缺省全部已知席位）优先匹配真实 driver 探活（includeDrivers≠false 时调 probeDrivers），否则签发一次性 nonce 挑战（60s 有效，心跳带 probeNonce 核销，防重放）；返回逐席位探活方式与当前真探活判定' },
+  { method: 'GET', path: '/api/muse-console/seat-probes', desc: '席位真探活状态查询（只读，不触发探活与 tick）：返回 verifiedOnline/dispatchableVerified/presenceSource（challenge-ack/driver-probe/self-report-only/probe-failed）与探活年龄，纯自报心跳不冒充真在线' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -2554,7 +2558,7 @@ export function createPanelServer(opts) {
     if (req.method === 'POST' && pathname === '/api/bridge/heartbeat') {
       try {
         const body = await readBody(req);
-        assertAllowedFields(body, ['seatId', 'status', 'currentTaskId', 'note'], '心跳');
+        assertAllowedFields(body, ['seatId', 'status', 'currentTaskId', 'note', 'probeNonce', 'requestProbe'], '心跳');
         const hb = scheduler.heartbeat(body);
         log({ at: new Date().toISOString(), action: 'bridge-heartbeat', seatId: hb.seat.seatId, status: hb.seat.status });
         return sendJson(res, 200, { ok: true, ...hb });
@@ -2747,6 +2751,52 @@ export function createPanelServer(opts) {
         }
         return sendJson(res, 200, scheduler.planSizeAllocation(body || {}));
       } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/rescue') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['taskId', 'seatId', 'readOnlyFallback'], '卡住互助');
+        if (!String(body.taskId || '').trim()) return sendJson(res, 400, { ok: false, error: '缺少 taskId', field: 'taskId' });
+        const out = scheduler.rescueTaskNow(body.taskId, {
+          seatId: body.seatId ? String(body.seatId).trim() : undefined,
+          readOnlyFallback: body.readOnlyFallback === undefined ? true : body.readOnlyFallback !== false,
+        }, schedulerNow());
+        return sendJson(res, 200, out);
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/rescues') {
+      const status = q.get('status') ? String(q.get('status')).trim() : null;
+      if (status && !['pending', 'assigned', 'resolved', 'closed'].includes(status)) {
+        return sendJson(res, 400, { ok: false, error: 'status 只支持 pending/assigned/resolved/closed' });
+      }
+      const limitRaw = q.get('limit') == null ? 50 : Number(q.get('limit'));
+      if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 200) return sendJson(res, 400, { ok: false, error: 'limit 须为 1~200 的整数' });
+      return sendJson(res, 200, { ok: true, ...scheduler.listRescues({ status, limit: limitRaw }, schedulerNow()) });
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/seat-probe') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['seatId', 'seatIds', 'includeDrivers'], '席位真探活');
+        if (body.seatIds !== undefined && (!Array.isArray(body.seatIds) || body.seatIds.some((s) => typeof s !== 'string' || !s.trim()))) {
+          return sendJson(res, 400, { ok: false, error: 'seatIds 须为非空字符串数组', field: 'seatIds' });
+        }
+        if (body.includeDrivers !== undefined && typeof body.includeDrivers !== 'boolean') {
+          return sendJson(res, 400, { ok: false, error: 'includeDrivers 须为布尔值', field: 'includeDrivers' });
+        }
+        let driverProbes;
+        if (body.includeDrivers !== false && typeof controller.probeDrivers === 'function') {
+          driverProbes = await controller.probeDrivers({ force: false });
+        }
+        return sendJson(res, 200, scheduler.probeSeatsNow({
+          seatId: body.seatId ? String(body.seatId).trim() : undefined,
+          seatIds: body.seatIds,
+          includeDrivers: body.includeDrivers !== false,
+          driverProbes,
+        }, schedulerNow()));
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/seat-probes') {
+      return sendJson(res, 200, { ok: true, ...scheduler.seatProbeView(schedulerNow()) });
     }
     if (req.method === 'GET' && pathname === '/api/muse-console/dispatch-log') {
       try {

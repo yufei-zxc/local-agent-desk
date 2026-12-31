@@ -25,7 +25,9 @@
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { GlobalExperienceLibrary } from './globalExperience.mjs';
+import { evaluate as evaluateStuckRescue } from './dispatch-pack/rescue.mjs';
 
 export const IDLE_CLAIM_MS = 5 * 60 * 1000;
 export const STUCK_FACTOR = 1.5;
@@ -191,7 +193,78 @@ export const DISPATCH_CLAIM_MODES = Object.freeze({
   'think-helper': '思考帮手协助派活',
   'auto-think': '慢任务自动思考',
   'size-defer': '大小评估重任务暂缓',
+  'rescue-assist': '卡住互助协助派活',
 });
+
+/** 卡住互助：自动挑互助席位时要求真探活 okAt 在 2 分钟内（第 3 件席位真探活共用同一 TTL）。 */
+export const RESCUE_PROBE_TTL_MS = 2 * 60 * 1000;
+export const MAX_PENDING_RESCUES = 100;
+// 席位真探活：探活通过结果有效期（2 分钟）与一次性 nonce 挑战回执窗口（60 秒）
+export const SEAT_PROBE_TTL_MS = 2 * 60 * 1000;
+export const SEAT_PROBE_CHALLENGE_TTL_MS = 60 * 1000;
+
+function probeTsOf(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Date.parse(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * 席位真探活健康判定（纯函数，不改席位状态）：
+ * - 最近一次探活 status==='failed' 且未超 ttlMs：一票否决 verifiedOnline=false / presenceSource='probe-failed'（即使自报心跳刚更新也不认）；
+ * - pending 挑战已超 expiresAt：presenceSource='challenge-timeout'，verifiedOnline=false（由 tick 落盘为 failed/challenge-timeout）；
+ * - status==='ok' 且 okAt 在 ttlMs 内：verifiedOnline=true（presenceSource 为 driver-probe 或 challenge-ack，probeSource 记原始来源）；
+ * - 其余仅有自报心跳的：presenceSource='self-report-only'（unverified-self-report），绝不把自报心跳冒充真探活通过；心跳也超 TTL 则 offline。
+ */
+export function seatProbeHealth(seat, now = Date.now(), opts = {}) {
+  const ttlMs = Number.isFinite(Number(opts.ttlMs)) && Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : SEAT_PROBE_TTL_MS;
+  const empty = (over) => ({
+    verifiedOnline: false, dispatchableVerified: false, state: 'offline', presenceSource: 'unknown',
+    probeStatus: null, probeSource: null, probeAgeMs: null, failReason: null,
+    lastHeartbeatAt: null, heartbeatAgeMs: null, challenge: null, ...over,
+  });
+  if (!seat || typeof seat !== 'object') return empty({ reason: 'no-seat' });
+  const p = seat.probe && typeof seat.probe === 'object' ? seat.probe : {};
+  const hbMs = probeTsOf(seat.at);
+  const hbAgeMs = hbMs == null ? null : Math.max(0, now - hbMs);
+  const okMs = probeTsOf(p.okAt);
+  const probeAgeMs = okMs == null ? null : Math.max(0, now - okMs);
+  const failMs = probeTsOf(p.failedAt ?? p.checkedAt);
+  const expMs = probeTsOf(p.expiresAt);
+  const common = {
+    probeStatus: p.status || null,
+    probeSource: p.source || null,
+    probeAgeMs,
+    failReason: p.status === 'failed' ? (p.failReason || 'probe-failed') : null,
+    lastHeartbeatAt: seat.at || null,
+    heartbeatAgeMs: hbAgeMs,
+    challenge: p.status === 'pending' && expMs != null && now < expMs ? { nonce: p.nonce || null, issuedAt: p.issuedAt || null, expiresAt: p.expiresAt } : null,
+  };
+  if (p.status === 'failed' && (failMs == null || now - failMs <= ttlMs)) {
+    return empty({ ...common, state: 'offline', presenceSource: 'probe-failed', reason: p.failReason || 'probe-failed' });
+  }
+  if (p.status === 'pending' && expMs != null && now >= expMs) {
+    return empty({
+      ...common, state: 'offline',
+      presenceSource: 'probe-failed', failReason: 'challenge-timeout', reason: 'challenge-timeout',
+    });
+  }
+  if (p.status === 'ok' && probeAgeMs != null && probeAgeMs <= ttlMs) {
+    const verified = true;
+    return empty({
+      ...common, verifiedOnline: verified, dispatchableVerified: seat.status === 'idle',
+      state: seat.status === 'idle' ? 'verified-idle' : 'verified-busy',
+      presenceSource: p.source === 'driver-probe' ? 'driver-probe' : 'challenge-ack', reason: 'probe-ok',
+    });
+  }
+  if (hbAgeMs != null && hbAgeMs <= HEARTBEAT_TTL_MS) {
+    return empty({
+      ...common, state: 'unverified-self-report', presenceSource: 'self-report-only',
+      reason: p.status === 'ok' ? 'probe-stale' : 'self-report-only',
+    });
+  }
+  return empty({ ...common, state: 'offline', presenceSource: hbMs == null ? 'never-seen' : 'heartbeat-stale', reason: 'heartbeat-stale' });
+}
 
 /** 本地日期键：每日问题日志按本地日落到 issueLogDir/YYYY-MM-DD.jsonl。 */
 export function dayKey(ms) {
@@ -988,6 +1061,7 @@ export function taskView(task, now = Date.now()) {
   const doneAt = task.doneAt || (task.status === TASK_STATES.DONE ? task.finishedAt : null) || null;
   const updatedAt = task.updatedAt || null;
   const toMsOrNull = (v) => { if (!v) return null; const n = Date.parse(v); return Number.isFinite(n) ? n : null; };
+  const stuckEval = evaluateStuckRescue(task, now);
   const msMap = { createdAt: toMsOrNull(task.createdAt), enqueuedAt: toMsOrNull(enqueuedAt), claimedAt: toMsOrNull(task.claimedAt),
     startedAt: toMsOrNull(task.startedAt), heartbeatAt: toMsOrNull(heartbeatAt), updatedAt: toMsOrNull(updatedAt),
     blockedAt: toMsOrNull(blockedAt), finishedAt: toMsOrNull(task.finishedAt), doneAt: toMsOrNull(doneAt) };
@@ -1008,6 +1082,9 @@ export function taskView(task, now = Date.now()) {
     ...Object.fromEntries(Object.entries(msMap).map(([k, v]) => [`${k}Ms`, v])),
     iso: isoMap,
     elapsedMs,
+    stuckSinceMs: stuckEval.action === 'stuck' ? stuckEval.stuckSinceMs : null,
+    stuckDurationMs: stuckEval.action === 'stuck' ? stuckEval.stuckDurationMs : 0,
+    overdueByMs: stuckEval.action === 'stuck' ? stuckEval.overdueByMs : (etaMs > 0 && elapsedMs != null ? Math.max(0, elapsedMs - Math.round(etaMs * STUCK_FACTOR)) : 0),
     overdueRatio: elapsedMs != null && etaMs > 0 ? Number((elapsedMs / etaMs).toFixed(2)) : null,
   };
 }
@@ -1093,7 +1170,8 @@ function emptyState() {
     inspections: {},
     lastSkipIssueKeys: [],
     sizeDeferLogged: {},
-    settings: { gear: DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle, executorSlots: DEFAULT_SCHEDULER_SETTINGS.executorSlots },
+    pendingRescues: [],
+    settings: { gear: DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle, executorSlots: DEFAULT_SCHEDULER_SETTINGS.executorSlots, autoRescueDispatch: false },
   };
 }
 
@@ -1420,6 +1498,8 @@ export class DynamicScheduler {
         base.inspections = raw.inspections && typeof raw.inspections === 'object' ? raw.inspections : {};
         base.lastSkipIssueKeys = Array.isArray(raw.lastSkipIssueKeys) ? raw.lastSkipIssueKeys : [];
         base.sizeDeferLogged = raw.sizeDeferLogged && typeof raw.sizeDeferLogged === 'object' ? raw.sizeDeferLogged : {};
+        base.pendingRescues = Array.isArray(raw.pendingRescues) ? raw.pendingRescues : [];
+        if (raw.settings && typeof raw.settings === 'object') base.settings.autoRescueDispatch = raw.settings.autoRescueDispatch === true;
         if (raw.settings && typeof raw.settings === 'object') {
           try { base.settings.gear = normalizeGear(raw.settings.gear) || DEFAULT_SCHEDULER_SETTINGS.gear; } catch { base.settings.gear = DEFAULT_SCHEDULER_SETTINGS.gear; }
           base.settings.autoClaimAllIdle = raw.settings.autoClaimAllIdle === undefined ? DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle : raw.settings.autoClaimAllIdle !== false;
@@ -1495,11 +1575,43 @@ export class DynamicScheduler {
     if (!['idle', 'busy', 'online'].includes(rawStatus)) {
       throw new SchedulerError(`不支持的心跳状态：${rawStatus}（可用：idle/busy/online）`, 'status', 400, 'bad-seat-status');
     }
+    if (input.probeNonce !== undefined && input.probeNonce !== null) {
+      if (typeof input.probeNonce !== 'string' || !input.probeNonce.trim() || input.probeNonce.length > 128) {
+        throw new SchedulerError('probeNonce 须为 1~128 字符的非空字符串', 'probeNonce', 400, 'bad-probe-nonce');
+      }
+    }
+    if (input.requestProbe !== undefined && typeof input.requestProbe !== 'boolean') {
+      throw new SchedulerError('requestProbe 须为布尔值', 'requestProbe', 400, 'bad-request-probe');
+    }
     const status = rawStatus === 'online' ? 'idle' : rawStatus;
     const prev = this.state.seats[seatId] || null;
     const idleSince = status === 'idle'
       ? (prev && prev.status === 'idle' && prev.idleSince ? prev.idleSince : iso(now))
       : null;
+    let probe = prev?.probe && typeof prev.probe === 'object' ? { ...prev.probe } : null;
+    let probeAck = null;
+    if (input.probeNonce !== undefined && input.probeNonce !== null) {
+      const sentNonce = input.probeNonce;
+      if (probe && probe.status === 'pending' && probe.nonce) {
+        const expMs = probeTsOf(probe.expiresAt);
+        if (expMs != null && now >= expMs) {
+          probe = { status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'challenge-expired', source: probe.source || 'bridge-challenge', issuedAt: probe.issuedAt || null, failCount: (probe.failCount || 0) + 1 };
+          probeAck = { ok: false, reason: 'challenge-expired' };
+        } else if (sentNonce === probe.nonce) {
+          probe = { status: 'ok', okAt: iso(now), checkedAt: iso(now), issuedAt: probe.issuedAt || iso(now), source: 'challenge-ack', failCount: probe.failCount || 0 };
+          probeAck = { ok: true, reason: 'challenge-ack' };
+        } else {
+          probe = { status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'nonce-mismatch', source: probe.source || 'bridge-challenge', issuedAt: probe.issuedAt || null, failCount: (probe.failCount || 0) + 1 };
+          probeAck = { ok: false, reason: 'nonce-mismatch' };
+        }
+      } else {
+        // 无未过期 pending 挑战（重复回执/重放/过期后迟到）：不篡改已有有效探活结论，明确回报原因
+        probeAck = { ok: false, reason: 'no-pending-challenge-or-replay' };
+      }
+    }
+    if (input.requestProbe === true) {
+      probe = { status: 'pending', nonce: randomUUID(), issuedAt: iso(now), expiresAt: iso(now + SEAT_PROBE_CHALLENGE_TTL_MS), source: 'bridge-challenge' };
+    }
     const seat = {
       seatId,
       at: iso(now),
@@ -1509,6 +1621,9 @@ export class DynamicScheduler {
       lastTaskSize: prev?.lastTaskSize || null,
       note: str(input.note, 300),
     };
+    if (probe) seat.probe = probe;
+    if (prev?.lastRealResponseAt) seat.lastRealResponseAt = prev.lastRealResponseAt;
+    if (probeAck?.ok) seat.lastRealResponseAt = iso(now);
     this.state.seats[seatId] = seat;
     recordSeatHeartbeat(this.state, seatId, now);
     // 拉满模式下空闲席位心跳即领活：不等 30 秒后台 tick、不等再来一轮 tasks 轮询
@@ -1522,6 +1637,7 @@ export class DynamicScheduler {
     const idleMs = idleMsOfSeat(this.state, seatId, now);
     this.save();
     const autoClaimTaskId = tickNow[0] ?? null;
+    const ph = seatProbeHealth(curSeat, now);
     return {
       seat: clone(curSeat),
       idleMs,
@@ -1529,6 +1645,9 @@ export class DynamicScheduler {
       idleAfterMs: IDLE_CLAIM_MS,
       autoClaimTaskId,
       currentTaskId: curSeat.currentTaskId ?? null,
+      probeAck,
+      probeHealth: ph,
+      probeChallenge: ph.challenge,
       message: autoClaimTaskId ? `空闲心跳即领活：已接 ${autoClaimTaskId}` : null,
     };
   }
@@ -1958,10 +2077,13 @@ export class DynamicScheduler {
       detail: task.conclusion || task.note || '', taskId: task.id, seatId,
     }, now);
     if (status === 'stuck' || status === 'blocked') {
+      task.stuckAt = task.stuckAt || iso(now);
+      task.blockedAt = iso(now);
+      task.blockedReason = str(input.conclusion || input.note || `report-${status}`, 200);
       addDecision(this.state, {
         kind: 'stuck',
         title: `任务卡住：${task.title}`,
-        detail: `${seatId} 上报 ${status}${task.conclusion ? `：${task.conclusion}` : ''}；锁已释放，建议开会议互助。`,
+        detail: `${seatId} 上报 ${status}${task.conclusion ? `：${task.conclusion}` : ''}；锁已释放，已登记卡住互助（可派互助席位或开会议互助）。`,
         taskId: task.id,
         suggestedAction: 'meeting',
       }, now, this.maxDecisions);
@@ -2003,6 +2125,16 @@ export class DynamicScheduler {
         seatId,
         detail: `${seatId} 上报 failed${task.conclusion ? `：${task.conclusion}` : ''}`,
       }, now);
+    }
+    // 卡住计时与互助：上报 stuck/blocked 登记互助待办；互助子任务 done 把结论回写原任务并关互助卡；原任务 done 关闭互助待办
+    let rescueInfo = null;
+    let rescueDelivery = null;
+    if (status === 'stuck' || status === 'blocked') {
+      rescueInfo = this.#registerStuckRescue(task, now, `report-${status}`);
+    }
+    if (status === 'done') {
+      this.#closeRescuesOnDone(task, now);
+      if (task.isRescue && task.parentTaskId) rescueDelivery = this.#recordRescueDelivery(task, now);
     }
     promoteQueued(this.state, now);
     const splitRes = evaluateSplit(this.state, now);
@@ -2047,6 +2179,8 @@ export class DynamicScheduler {
       releasedLocks,
       experience,
       acceptanceSync,
+      rescue: rescueInfo ? { id: rescueInfo.id, status: rescueInfo.status, stuckDurationMs: rescueInfo.stuckDurationMs } : (task.rescue || null),
+      rescueDelivery,
       nextAssignedTaskId,
       queue,
       queueText: queue.text,
@@ -2057,11 +2191,20 @@ export class DynamicScheduler {
   /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办（锁冲突跳过下一条）、冲突队列出队、待办超 6 提示拆分。 */
   tick(now = this.now(), opts = {}) {
     const state = this.state;
-    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], sizeDeferred: [], optimized: [], sharedSynced: 0, thoughts: [] };
+    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], sizeDeferred: [], optimized: [], sharedSynced: 0, thoughts: [], rescues: [], challengeTimeouts: [] };
     // 0) 慢任务/久未回复自动思考（在 150% 判卡住之前、空闲自动领活之前执行；正在 report 的任务由 excludeTaskIds 排除）
     const thoughtRes = this.#scanThoughts(now, new Set(opts.excludeTaskIds || []));
     if (thoughtRes.length) {
       result.thoughts = thoughtRes;
+      result.changed = true;
+    }
+    // 0b) 真探活 nonce 挑战超时未回执 → 落盘为 failed/challenge-timeout（清掉 nonce 防迟到重放）
+    for (const [sid, seat] of Object.entries(state.seats || {})) {
+      if (!seat?.probe || seat.probe.status !== 'pending') continue;
+      const expMs = probeTsOf(seat.probe.expiresAt);
+      if (expMs == null || now < expMs) continue;
+      seat.probe = { status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'challenge-timeout', source: seat.probe.source || 'bridge-challenge', issuedAt: seat.probe.issuedAt || null, failCount: (seat.probe.failCount || 0) + 1 };
+      result.challengeTimeouts.push(sid);
       result.changed = true;
     }
     // 1) 150% 超时 → stuck + 释放锁 + 互助判断卡片 + 每日问题日志
@@ -2077,6 +2220,8 @@ export class DynamicScheduler {
       task.finishedAt = iso(now);
       task.updatedAt = iso(now);
       task.stuckAt = iso(now);
+      task.blockedAt = iso(now);
+      task.blockedReason = task.blockedReason || 'over-150%';
       task.helpSuggested = true;
       if (!task.conclusion) {
         task.conclusion = `超过预计时长 ${Math.round(STUCK_FACTOR * 100)}% 未完成，自动标卡住并释放锁`;
@@ -2095,7 +2240,8 @@ export class DynamicScheduler {
       }
       updateScoreboard(state, task, now);
       addExperience(state, task, now, this.maxExperiences);
-      const stuckDetail = `${sid || '席位'} 超过预计 ${Math.round(STUCK_FACTOR * 100)}% 未完成，已标卡住并释放锁（${released.join('、') || '无锁'}），可开会议互助。`;
+      const reg = this.#registerStuckRescue(task, now, 'auto-stuck-150');
+      const stuckDetail = `${sid || '席位'} 超过预计 ${Math.round(STUCK_FACTOR * 100)}% 未完成，已标卡住并释放锁（${released.join('、') || '无锁'}），已登记卡住互助 ${reg.id}（候选互助席位：${reg.candidateSeatIds.join('、') || '暂无'}，可派互助席位或开会议互助）。`;
       addDecision(state, {
         kind: 'stuck',
         title: `任务卡住：${task.title}`,
@@ -2115,6 +2261,13 @@ export class DynamicScheduler {
       pushMobileNotification(state, { kind: 'task-stuck', title: `任务卡住：${task.title}`, detail: stuckDetail, taskId: task.id, seatId: sid || null }, now);
       result.stuck.push(task.id);
       result.changed = true;
+      if (state.settings.autoRescueDispatch === true) {
+        const autoR = this.rescueTaskNow(task.id, { auto: true, allowHeartbeatFallback: false }, now);
+        if (autoR.action === 'switch' && !autoR.alreadyActive) {
+          result.rescues.push({ taskId: task.id, helperTaskId: autoR.helperTaskId, seatId: autoR.seatId });
+          result.changed = true;
+        }
+      }
     }
     // 2) 冲突队列：锁释放后按 FIFO 出队
     const promoted = promoteQueued(state, now);
@@ -2450,6 +2603,420 @@ export class DynamicScheduler {
     };
   }
 
+  /**
+   * 互助候选席位（排除原席位由调用方/内部共同保证、排除 neon/muse/astra 专用溢出位）：
+   * 1) 真探活验证通过的 idle 普通席位优先（seat.probe.status==='ok' 且 okAt 在 RESCUE_PROBE_TTL_MS 内）；
+   * 2) allowHeartbeatFallback=true 时，再用 120s 自报心跳在线的 idle 普通席位补足（带 verified:false 标记，不冒充真探活）。
+   */
+  #rescueCandidates(now, allowHeartbeatFallback = true, originSeatId = null) {
+    const dedicated = dedicatedOverflowSeatIds();
+    const base = idleOnlineSeats(this.state, now).filter((r) => r.seatId !== originSeatId && !dedicated.has(r.seatId));
+    const out = [];
+    for (const r of base) {
+      const seat = this.state.seats[r.seatId];
+      // 最近探活明确失败的席位一票否决：即使 allowHeartbeatFallback=true 也不作为互助候选
+      if (seatProbeHealth(seat, now, { ttlMs: RESCUE_PROBE_TTL_MS }).presenceSource === 'probe-failed') continue;
+      const verified = seatProbeHealth(seat, now, { ttlMs: RESCUE_PROBE_TTL_MS }).verifiedOnline;
+      if (verified || allowHeartbeatFallback) out.push({ seatId: r.seatId, idleMs: r.idleMs, verified });
+    }
+    return out.sort((a, b) => Number(b.verified) - Number(a.verified) || b.idleMs - a.idleMs);
+  }
+
+  #stuckTimingOf(task, now) {
+    const ev = evaluateStuckRescue(task, now);
+    return {
+      stuckAt: task.stuckAt || task.blockedAt || null,
+      stuckSinceMs: ev.stuckSinceMs ?? null,
+      stuckDurationMs: ev.action === 'stuck' ? ev.stuckDurationMs : 0,
+      elapsedMs: ev.elapsedMs ?? null,
+      overdueByMs: ev.overdueByMs ?? 0,
+    };
+  }
+
+  /** 登记卡住互助待办（幂等：同一原任务最多一条 pending/assigned 活动记录，重复触发只刷新计时与候选不重复建行）。 */
+  #registerStuckRescue(task, now, origin = 'manual') {
+    const state = this.state;
+    if (!task.stuckAt) task.stuckAt = task.blockedAt || task.finishedAt || iso(now);
+    if (!task.blockedAt) task.blockedAt = task.stuckAt;
+    const timing = this.#stuckTimingOf(task, now);
+    const candidates = this.#rescueCandidates(now, true, task.seatId || null).slice(0, 5);
+    let rec = state.pendingRescues.find((r) => r.taskId === task.id && (r.status === 'pending' || r.status === 'assigned')) || null;
+    if (rec) {
+      Object.assign(rec, { stuckDurationMs: timing.stuckDurationMs, overdueByMs: timing.overdueByMs, elapsedMs: timing.elapsedMs, candidateSeatIds: candidates.map((c) => c.seatId), updatedAt: iso(now) });
+    } else {
+      rec = {
+        id: `rs-${++state.seq}`,
+        taskId: task.id,
+        title: task.title,
+        originalSeatId: task.seatId || null,
+        stuckAt: task.stuckAt,
+        stuckDurationMs: timing.stuckDurationMs,
+        elapsedMs: timing.elapsedMs,
+        overdueByMs: timing.overdueByMs,
+        origin,
+        status: 'pending',
+        candidateSeatIds: candidates.map((c) => c.seatId),
+        helperTaskId: null,
+        helpTopic: `[互助] ${task.title}`,
+        helpRequestedAt: task.stuckAt,
+        registeredAt: iso(now),
+        createdAt: iso(now),
+        updatedAt: iso(now),
+        resolution: '',
+        resolvedAt: null,
+      };
+      state.pendingRescues.unshift(rec);
+      if (state.pendingRescues.length > MAX_PENDING_RESCUES) state.pendingRescues.length = MAX_PENDING_RESCUES;
+    }
+    task.rescue = {
+      ...(task.rescue || {}),
+      requestId: rec.id,
+      status: rec.status,
+      stuckDurationMs: timing.stuckDurationMs,
+      candidateSeatIds: rec.candidateSeatIds,
+      updatedAt: iso(now),
+    };
+    if (!Array.isArray(task.rescueNotes)) task.rescueNotes = [];
+    return rec;
+  }
+
+  /** 互助子任务报 done：把互助结论回写到原任务 rescueNotes，关闭对应互助待办与 open 的 stuck 互助卡。 */
+  #recordRescueDelivery(helperTask, now) {
+    const state = this.state;
+    const parent = state.tasks.find((t) => t.id === helperTask.parentTaskId);
+    const resolution = `互助席位 ${helperTask.seatId} 经任务 ${helperTask.id} 交付方案：${str(helperTask.conclusion || '已协助处理', 200)}`;
+    const delivery = { helperTaskId: helperTask.id, seatId: helperTask.seatId, conclusion: helperTask.conclusion || '', at: iso(now) };
+    if (parent) {
+      if (!Array.isArray(parent.rescueNotes)) parent.rescueNotes = [];
+      parent.rescueNotes.unshift(delivery);
+      if (parent.rescueNotes.length > 10) parent.rescueNotes.length = 10;
+      parent.rescue = { ...(parent.rescue || {}), status: 'help-delivered', deliveredAt: iso(now), lastHelperTaskId: helperTask.id, lastHelperSeatId: helperTask.seatId };
+      parent.updatedAt = iso(now);
+    }
+    for (const r of state.pendingRescues) {
+      if (r.taskId === helperTask.parentTaskId && (r.status === 'pending' || r.status === 'assigned')) {
+        r.status = 'resolved';
+        r.resolvedAt = iso(now);
+        r.updatedAt = iso(now);
+        r.resolution = resolution;
+        r.helperTaskId = r.helperTaskId || helperTask.id;
+      }
+    }
+    let closedCards = 0;
+    for (const d of state.decisions) {
+      if (d.status === 'open' && d.kind === 'stuck' && d.taskId === helperTask.parentTaskId) {
+        d.status = 'resolved';
+        d.resolvedAt = iso(now);
+        d.updatedAt = iso(now);
+        d.resolution = resolution;
+        closedCards += 1;
+      }
+    }
+    this.recordIssue({
+      category: ISSUE_CATEGORIES.ISSUE,
+      kind: 'rescue-delivered',
+      taskId: helperTask.parentTaskId,
+      taskTitle: parent?.title || helperTask.title,
+      seatId: helperTask.seatId,
+      detail: `互助闭环：${resolution}（回写原任务 ${helperTask.parentTaskId} rescueNotes，自动关闭互助卡 ${closedCards} 张）`,
+      meta: { helperTaskId: helperTask.id, helperSeatId: helperTask.seatId, closedCards },
+    }, now);
+    return { parentTaskId: helperTask.parentTaskId, parentFound: Boolean(parent), resolution, closedCards };
+  }
+
+  #closeRescuesOnDone(task, now) {
+    for (const r of this.state.pendingRescues) {
+      if (r.taskId === task.id && (r.status === 'pending' || r.status === 'assigned')) {
+        r.status = 'closed';
+        r.resolvedAt = iso(now);
+        r.updatedAt = iso(now);
+        r.resolution = '原任务已报 done，互助请求闭环';
+      }
+    }
+    if (task.rescue) task.rescue = { ...task.rescue, status: 'closed', closedAt: iso(now) };
+  }
+
+  /**
+   * 立即对卡住任务执行互助：优先真派互助子任务给可用空闲普通席位（mode=rescue-assist，写调度日志）；
+   * 带原文件锁先试，全部候选锁冲突则退回只读排查互助（不占原文件写锁）；实在无可用席位返回 action:'help' 互助求助。
+   * 幂等：已有活跃互助子任务时不重复派第二个。
+   */
+  rescueTaskNow(taskIdInput, opts = {}, now = this.now()) {
+    const state = this.state;
+    const taskId = str(taskIdInput, 100);
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) throw new SchedulerError(`任务不存在：${taskId}`, 'taskId', 404, 'task-not-found');
+    if (!['stuck', 'blocked', 'failed'].includes(task.status)) {
+      throw new SchedulerError(`任务 ${taskId} 当前状态为 ${task.status}，不是卡住/受阻状态，不能触发卡住互助`, 'taskId', 400, 'task-not-stuck');
+    }
+    if (!task.stuckAt) task.stuckAt = task.blockedAt || task.finishedAt || iso(now);
+    task.blockedAt = task.blockedAt || task.stuckAt;
+    const timing = this.#stuckTimingOf(task, now);
+    const existingActive = state.tasks.find((t) => t && t.isRescue && t.parentTaskId === task.id && ACTIVE_STATES.has(t.status));
+    if (existingActive) {
+      this.#registerStuckRescue(task, now, opts.auto ? 'auto-tick' : 'manual');
+      this.save();
+      return {
+        ok: true, action: 'switch', alreadyActive: true, helperTaskId: existingActive.id, seatId: existingActive.seatId,
+        timing, record: state.pendingRescues.find((r) => r.taskId === task.id && ['pending', 'assigned'].includes(r.status)) || null,
+        message: `原任务已有进行中的互助单 ${existingActive.id}（${existingActive.seatId}），不重复派单`,
+      };
+    }
+
+    const originSeat = task.seatId || null;
+    let candidates = [];
+    if (opts.seatId) {
+      const want = str(opts.seatId, 80);
+      if (want === originSeat) throw new SchedulerError('互助席位不能与原卡住席位相同', 'seatId', 400, 'rescue-same-seat');
+      if (dedicatedOverflowSeatIds().has(want)) throw new SchedulerError(`席位 ${want} 为溢出专用位，不做卡住互助目标席位`, 'seatId', 400, 'rescue-dedicated-seat');
+      const st = state.seats[want];
+      if (!st || !seatIsOnline(state, want, now)) throw new SchedulerError(`指定互助席位 ${want} 当前不在线（超心跳 TTL）`, 'seatId', 409, 'rescue-seat-offline');
+      if (st.status !== 'idle' || activeTaskOfSeat(state, want)) throw new SchedulerError(`指定互助席位 ${want} 当前正忙（有在途任务）`, 'seatId', 409, 'rescue-seat-busy');
+      const stPh = seatProbeHealth(st, now, { ttlMs: RESCUE_PROBE_TTL_MS });
+      if (stPh.presenceSource === 'probe-failed') throw new SchedulerError(`指定互助席位 ${want} 最近探活失败（${stPh.failReason || 'probe-failed'}），拒绝派互助`, 'seatId', 409, 'rescue-seat-probe-failed');
+      const verified = stPh.verifiedOnline;
+      candidates = [{ seatId: want, idleMs: 0, verified }];
+    } else {
+      const allowHb = opts.allowHeartbeatFallback !== undefined ? opts.allowHeartbeatFallback !== false : opts.auto !== true;
+      candidates = this.#rescueCandidates(now, allowHb, originSeat);
+    }
+
+    const eta = Math.max(5, Math.min(30, Math.round((Number(task.etaMinutes) || 15) / 2)));
+    const makeHelper = (cand, readOnly) => ({
+      id: `t-${++state.seq}`,
+      title: `[互助] ${String(task.title || task.id).replace(/^\[互助\]\s*/, '')}`.slice(0, 200),
+      brief: readOnly
+        ? `互助处理卡住任务 ${task.id}（原席位 ${originSeat}，已卡住 ${Math.round(timing.stuckDurationMs / 1000)} 秒，原因：${task.conclusion || task.blockedReason || '超时卡住'}）。原文件锁暂被占用或转为只读协助：请只读排查根因并给出可执行解决步骤，回报 done 时写明方案（不要直接改原文件）。`
+        : `互助接手处理卡住任务 ${task.id}（原席位 ${originSeat}，已卡住 ${Math.round(timing.stuckDurationMs / 1000)} 秒，原因：${task.conclusion || task.blockedReason || '超时卡住'}）。请在原文件基础上排查修复并回报 done 结论与解决步骤。原任务结论摘要：${String(task.conclusion || '').slice(0, 300)}`,
+      etaMinutes: eta,
+      files: readOnly ? [] : normalizeFiles(task.files),
+      label: task.label || classifyTaskLabel(task),
+      isOverflow: false,
+      priority: null,
+      tags: ['stuck-rescue'],
+      lane: null,
+      overflowRoute: null,
+      parentTaskId: task.id,
+      isHelper: true,
+      isRescue: true,
+      rescueOf: task.id,
+      originalSeatId: originSeat,
+      helpRequestedAt: task.stuckAt,
+      rescueRequestedAt: iso(now),
+      stuckDurationMsAtDispatch: timing.stuckDurationMs,
+      readOnlyRescue: readOnly,
+      externalRef: null,
+      requestedSeatId: cand.seatId,
+      seatId: null,
+      status: TASK_STATES.TODO,
+      createdAt: iso(now),
+      updatedAt: iso(now),
+      queuedAt: null,
+      claimedAt: null,
+      startedAt: null,
+      heartbeatAt: null,
+      finishedAt: null,
+      waitingFor: null,
+      queuedBy: null,
+      conclusion: '',
+      note: '',
+      progress: '',
+      cost: null,
+      helpSuggested: false,
+      stuckAt: null,
+      thoughtKinds: [],
+    });
+
+    const passes = [{ readOnly: false }];
+    if (opts.readOnlyFallback !== false) passes.push({ readOnly: true });
+    for (const pass of passes) {
+      for (const cand of candidates) {
+        const helper = makeHelper(cand, pass.readOnly);
+        if (findLockConflicts(state, taskLockKeys(helper), helper.id).length) continue;
+        state.tasks.unshift(helper);
+        const locks = this.#assignToSeat(helper, cand.seatId, now, 'rescue-assist');
+        if (!locks) {
+          state.tasks = state.tasks.filter((x) => x.id !== helper.id);
+          continue;
+        }
+        const rec = this.#registerStuckRescue(task, now, opts.auto ? 'auto-tick' : 'manual');
+        rec.status = 'assigned';
+        rec.helperTaskId = helper.id;
+        rec.candidateSeatId = cand.seatId;
+        rec.helperVerifiedProbe = cand.verified;
+        rec.readOnly = pass.readOnly;
+        rec.assignedAt = iso(now);
+        rec.updatedAt = iso(now);
+        task.rescue = { ...(task.rescue || {}), status: 'assigned', requestId: rec.id, helperTaskId: helper.id, helperSeatId: cand.seatId, assignedAt: iso(now), rescueCount: (task.rescue?.rescueCount || 0) + 1, helperVerifiedProbe: cand.verified };
+        this.save();
+        return {
+          ok: true, action: 'switch', alreadyActive: false, helperTaskId: helper.id, seatId: cand.seatId,
+          readOnly: pass.readOnly, helperVerifiedProbe: cand.verified, locks, timing, record: rec,
+          message: `卡住互助已派出：${cand.seatId} 领互助单 ${helper.id}（${pass.readOnly ? '只读排查，不占原文件锁' : '带原文件锁协助'}；原任务已卡住 ${Math.round(timing.stuckDurationMs / 1000)} 秒）`,
+        };
+      }
+    }
+
+    const rec = this.#registerStuckRescue(task, now, opts.auto ? 'auto-tick' : 'manual');
+    task.rescue = { ...(task.rescue || {}), status: 'waiting-helper', updatedAt: iso(now) };
+    const hasOpenStuckCard = state.decisions.some((d) => d.status === 'open' && d.kind === 'stuck' && d.taskId === task.id);
+    if (!hasOpenStuckCard) {
+      addDecision(state, {
+        kind: 'stuck',
+        title: `互助求助：${task.title}`,
+        detail: `任务已卡住 ${Math.round(timing.stuckDurationMs / 1000)} 秒，当前无可用空闲互助席位；请开会议互助或稍后再派互助席位。`,
+        taskId: task.id,
+        suggestedAction: 'meeting',
+      }, now, this.maxDecisions);
+    }
+    this.save();
+    return {
+      ok: true, action: 'help', helperTaskId: null, seatId: null, reason: 'no-available-rescue-seat',
+      helpTopic: rec.helpTopic, timing, record: rec,
+      message: `暂无可派互助席位（排除原席位与专用位后候选为空），已保留互助待办 ${rec.id} 与求助卡片`,
+    };
+  }
+
+  /** 只读查询卡住互助记录（附实时卡住计时与关联互助子任务进展，不触发 tick 不改状态）。 */
+  listRescues(opts = {}, now = this.now()) {
+    const limitRaw = opts.limit == null ? 50 : Number(opts.limit);
+    const limit = Math.max(1, Math.min(200, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 50));
+    const status = opts.status ? str(opts.status, 20) : null;
+    const all = this.state.pendingRescues
+      .filter((r) => !status || r.status === status)
+      .slice(0, limit)
+      .map((r) => {
+        const orig = this.state.tasks.find((t) => t.id === r.taskId);
+        const timing = orig ? this.#stuckTimingOf(orig, now) : { stuckDurationMs: r.stuckDurationMs };
+        const helperTasks = this.state.tasks
+          .filter((t) => t && t.isRescue && t.parentTaskId === r.taskId)
+          .map((t) => ({ id: t.id, seatId: t.seatId, status: t.status, readOnly: Boolean(t.readOnlyRescue), conclusion: t.conclusion || '', createdAt: t.createdAt || null }));
+        return {
+          ...clone(r),
+          liveStuckDurationMs: timing.stuckDurationMs,
+          originalStatus: orig?.status || null,
+          rescueNotes: Array.isArray(orig?.rescueNotes) ? clone(orig.rescueNotes) : [],
+          helperTasks,
+        };
+      });
+    const active = this.state.pendingRescues.filter((r) => r.status === 'pending' || r.status === 'assigned').length;
+    const byStatus = {};
+    for (const r of this.state.pendingRescues) byStatus[r.status] = (byStatus[r.status] || 0) + 1;
+    return { count: all.length, total: this.state.pendingRescues.length, activeCount: active, byStatus, items: all };
+  }
+
+  /**
+   * 发起席位真探活（写状态并落盘）：
+   * - 若 opts.driverProbes 中有 id===seatId 的结果且 opts.includeDrivers!==false：直接采用真实 driver 探活结果（ok→probe.status='ok', source='driver-probe'；失败→'failed', failReason='driver-probe-failed'），driver 探活只证明驱动进程可响应，同时写 lastRealResponseAt；
+   * - 否则签发一次性 bridge nonce 挑战（status='pending'，60s 过期）：已有未过期 pending 时复用原 nonce 不顶掉在途挑战；等待席位在心跳中带 probeNonce 回执。
+   * 注意：不修改 seat.status、不触发任务领取。
+   */
+  probeSeatsNow(opts = {}, now = this.now()) {
+    const state = this.state;
+    const explicitSingle = opts.seatId !== undefined && opts.seatId !== null && String(opts.seatId).trim() !== '';
+    let ids;
+    if (explicitSingle) ids = [str(opts.seatId, 80)];
+    else if (Array.isArray(opts.seatIds)) ids = [...new Set(opts.seatIds.map((s) => str(s, 80)).filter(Boolean))].slice(0, 50);
+    else ids = Object.keys(state.seats || {}).slice(0, 200);
+    if (explicitSingle && !state.seats[ids[0]]) {
+      throw new SchedulerError(`席位不存在（尚未有过心跳或登记）：${ids[0]}`, 'seatId', 404, 'seat-not-found');
+    }
+    const useDrivers = opts.includeDrivers !== false && Array.isArray(opts.driverProbes);
+    const results = [];
+    for (const sid of ids) {
+      const seat = state.seats[sid];
+      if (!seat) {
+        results.push({ seatId: sid, ok: false, mode: null, reason: 'seat-not-found' });
+        continue;
+      }
+      const prevFailCount = Number(seat.probe?.failCount) || 0;
+      const dp = useDrivers ? opts.driverProbes.find((d) => d && (d.id === sid || d.driverId === sid)) : null;
+      let mode = 'bridge-challenge';
+      let reused = false;
+      if (dp) {
+        mode = 'driver-probe';
+        if (dp.ok === false) {
+          seat.probe = {
+            status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'driver-probe-failed',
+            source: 'driver-probe', driverId: dp.id || sid, failCount: prevFailCount + 1, detail: str(dp.detail || dp.error || '', 200),
+          };
+        } else {
+          seat.probe = {
+            status: 'ok', okAt: iso(now), checkedAt: iso(now), source: 'driver-probe', driverId: dp.id || sid, failCount: prevFailCount,
+            detail: str(dp.detail || '', 200),
+          };
+          seat.lastRealResponseAt = iso(now);
+        }
+      } else {
+        const existing = seat.probe && seat.probe.status === 'pending' ? seat.probe : null;
+        const expMs = existing ? probeTsOf(existing.expiresAt) : null;
+        if (existing && existing.nonce && expMs != null && now < expMs) {
+          reused = true;
+        } else {
+          seat.probe = { status: 'pending', nonce: randomUUID(), issuedAt: iso(now), expiresAt: iso(now + SEAT_PROBE_CHALLENGE_TTL_MS), source: 'bridge-challenge', failCount: prevFailCount };
+        }
+      }
+      const health = seatProbeHealth(seat, now);
+      results.push({
+        seatId: sid,
+        ok: true,
+        mode,
+        reused,
+        probe: clone(seat.probe),
+        challenge: health.challenge,
+        health,
+      });
+    }
+    const allHealth = Object.values(state.seats || {}).map((s) => seatProbeHealth(s, now));
+    this.save();
+    const summary = {
+      total: results.length,
+      ok: results.filter((r) => r.ok !== false).length,
+      driverProbe: results.filter((r) => r.mode === 'driver-probe').length,
+      bridgeChallenge: results.filter((r) => r.mode === 'bridge-challenge').length,
+      verifiedOnline: allHealth.filter((h) => h.verifiedOnline).length,
+      selfReportOnly: allHealth.filter((h) => h.presenceSource === 'self-report-only').length,
+      probeFailed: allHealth.filter((h) => h.presenceSource === 'probe-failed').length,
+    };
+    return { ok: true, at: iso(now), ttlMs: SEAT_PROBE_TTL_MS, challengeTtlMs: SEAT_PROBE_CHALLENGE_TTL_MS, count: results.length, summary, results };
+  }
+
+  /** 只读查询全部席位的真探活状态（不触发 tick、不改状态、不落盘）。 */
+  seatProbeView(now = this.now()) {
+    const items = Object.values(this.state.seats || {}).map((seat) => {
+      const h = seatProbeHealth(seat, now);
+      return {
+        seatId: seat.seatId,
+        seatStatus: seat.status || null,
+        status: h.state,
+        verifiedOnline: h.verifiedOnline,
+        dispatchableVerified: h.dispatchableVerified && !activeTaskOfSeat(this.state, seat.seatId),
+        presenceSource: h.presenceSource,
+        reason: h.reason,
+        probeStatus: h.probeStatus,
+        probeSource: h.probeSource,
+        probeAgeMs: h.probeAgeMs,
+        failReason: h.failReason,
+        lastHeartbeatAt: h.lastHeartbeatAt,
+        heartbeatAgeMs: h.heartbeatAgeMs,
+        lastRealResponseAt: seat.lastRealResponseAt || null,
+        challengePending: Boolean(h.challenge),
+      };
+    }).sort((a, b) => Number(b.verifiedOnline) - Number(a.verifiedOnline) || String(a.seatId).localeCompare(String(b.seatId)));
+    const summary = {
+      total: items.length,
+      verifiedOnline: items.filter((i) => i.verifiedOnline).length,
+      dispatchableVerified: items.filter((i) => i.dispatchableVerified).length,
+      unverifiedSelfReport: items.filter((i) => i.presenceSource === 'self-report-only').length,
+      probeFailed: items.filter((i) => i.presenceSource === 'probe-failed').length,
+      pendingChallenges: items.filter((i) => i.challengePending).length,
+      offline: items.filter((i) => i.status === 'offline').length,
+      ttlMs: SEAT_PROBE_TTL_MS,
+      challengeTtlMs: SEAT_PROBE_CHALLENGE_TTL_MS,
+    };
+    return { at: iso(now), summary, items };
+  }
+
   listTasksForSeat(seatIdInput, limitInput, now = this.now()) {
     this.tick(now);
     const seatId = str(seatIdInput, 80);
@@ -2486,9 +3053,12 @@ export class DynamicScheduler {
     const splitHint = pendingCount + queuedCount > SPLIT_PENDING_THRESHOLD
       ? `待办 ${pendingCount + queuedCount} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，请拆分或请示`
       : null;
+    const ph = seat ? seatProbeHealth(seat, now) : null;
     return {
       seatId: seatId || null,
       seat: seat ? clone(seat) : null,
+      probeHealth: ph,
+      probeChallenge: ph?.challenge || null,
       online: seatId ? seatIsOnline(this.state, seatId, now) : null,
       idleMs,
       canClaim: idleMs >= IDLE_CLAIM_MS,
@@ -3251,6 +3821,9 @@ export class DynamicScheduler {
         todoLight: tasks.filter((t) => t.status === TASK_STATES.TODO && (t.size || evaluateTaskSize(t).size) === 'light').length,
         todoHeavy: tasks.filter((t) => t.status === TASK_STATES.TODO && (t.size || evaluateTaskSize(t).size) === 'heavy').length,
       },
+      rescueSummary: { active: this.listRescues({ limit: 1 }, now).activeCount, byStatus: this.listRescues({ limit: 1 }, now).byStatus, autoRescueDispatch: state.settings.autoRescueDispatch === true },
+      probeSummary: this.seatProbeView(now).summary,
+      rescues: this.listRescues({ limit: 10 }, now).items,
       thoughts: this.listThoughts({ limit: 20 }),
       pendingThoughtMeetings: this.pendingThoughtMeetings(),
       thoughtRules: {
