@@ -217,6 +217,9 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/muse-console', desc: 'Muse 助理调度台视图（只读）：顶部状态（桥接心跳/空闲席位/锁/卡住数）、调度四栏、判断卡片、经验条目区、工牌记分牌' },
   { method: 'POST', path: '/api/muse-console/action', body: ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId', 'topic', 'taskId', 'members'], desc: 'Muse 调度台动作：只支持 dispatch（派单）/ meeting（开会议裁决）/ experience（看经验）；判断卡片处理后 resolved，不再出现在页面' },
   { method: 'POST', path: '/api/muse-console/import', body: ['source'], desc: '从现有任务共享/实况数据迁入真实条目（source=task-share；幂等，不编造；完成/失败终态列入 excluded 缺口清单）' },
+  { method: 'GET', path: '/api/muse-console/issues', query: ['date', 'category', 'limit'], desc: '调度台每日问题日志（只读）：按日读取 sessions/muse-issues/YYYY-MM-DD.jsonl 的问题/卡住/锁冲突记录，返回可选日期、分类统计与条目' },
+  { method: 'POST', path: '/api/muse-console/rollback', body: ['optimizationId', 'by'], desc: '回滚空闲巡检产生的安全小优化：按留痕 before 快照恢复原状态，并登记抑制签名防自动重复应用' },
+  { method: 'GET', path: '/api/muse-console/shared-experiences', query: ['limit'], desc: '共享区经验条目（只读）：读取 shared-memory/muse-experiences.jsonl 最近同步的经验，附同步状态' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -1547,8 +1550,13 @@ export function createPanelServer(opts) {
   const seatSessions = new SeatSessionStore(opts.seatSessionsPath ?? join(sessionsRoot, '.seat-sessions.json'));
   // Muse 桥接 + 动态调度：令牌只存本机（sessions/bridge.token，*.token 已忽略），不进仓库不回显
   const schedulerNow = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const repoSharedMemoryDir = join(dirname(sessionsRoot), 'shared-memory');
+  const sharedMemoryDir = opts.sharedMemoryDir
+    ?? (existsSync(join(repoSharedMemoryDir, 'INDEX.md')) ? repoSharedMemoryDir : join(sessionsRoot, 'shared-memory'));
   const scheduler = new DynamicScheduler({
     path: opts.dynamicSchedulerPath ?? join(sessionsRoot, '.dynamic-scheduler.json'),
+    issueLogDir: opts.dynamicIssueLogDir ?? join(sessionsRoot, 'muse-issues'),
+    sharedMemoryDir,
     log,
     now: schedulerNow,
   });
@@ -2643,6 +2651,29 @@ export function createPanelServer(opts) {
         const imported = scheduler.importItems(items);
         log({ at: new Date().toISOString(), action: 'muse-console-import', source, scanned: liveTasks.length, created: imported.created.length, existing: imported.existing.length, excluded: excluded.length });
         return sendJson(res, 200, { ok: true, source, scanned: liveTasks.length, excluded, ...imported });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/issues') {
+      try {
+        const issues = scheduler.readIssues(q.get('date') || undefined, {
+          category: q.get('category') || null,
+          limit: q.get('limit') || undefined,
+        });
+        return sendJson(res, 200, { ok: true, ...issues });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/rollback') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['optimizationId', 'by'], '回滚优化');
+        const result = scheduler.rollbackOptimization(body.optimizationId, { by: body.by || 'console' });
+        log({ at: new Date().toISOString(), action: 'muse-console-rollback', optimizationId: result.optimization.id, optId: result.optimization.optId, by: result.optimization.rolledBackBy });
+        return sendJson(res, 200, result);
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/shared-experiences') {
+      try {
+        return sendJson(res, 200, { ok: true, ...scheduler.experienceShareView(), experiences: scheduler.readSharedExperiences(q.get('limit')) });
       } catch (error) { return sendBridgeError(res, error); }
     }
 

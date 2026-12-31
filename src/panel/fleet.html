@@ -241,6 +241,7 @@
       <span>空闲席位 <b id="muse-status-idle">—</b></span>
       <span>锁 <b id="muse-status-locks">—</b></span>
       <span>卡住 <b id="muse-status-stuck">—</b></span>
+      <span>今日问题 <b id="muse-status-issues">—</b></span>
     </div>
     <div class="muse-actions" role="group" aria-label="调度动作">
       <button type="button" data-muse-action="dispatch" id="muse-act-dispatch">派单</button>
@@ -278,6 +279,8 @@
     <summary>工牌记分牌与锁明细（细节折叠）</summary>
     <div id="muse-scoreboard"></div>
     <div id="muse-locks"></div>
+    <div id="muse-issues"></div>
+    <div id="muse-optimizations"></div>
   </details>
   <div class="muse-experiences" id="muse-experiences-section">
     <h3>经验条目 <span id="muse-exp-count">0</span></h3>
@@ -798,6 +801,8 @@ function renderStatus(data) {
   const locks = data.status?.locks || {};
   byId('muse-status-locks').textContent = `${Number(locks.total) || 0}（任务 ${Number(locks.taskLocks) || 0} / 文件 ${Number(locks.fileLocks) || 0}）`;
   byId('muse-status-stuck').textContent = String(Number(data.counts?.stuckCount ?? data.status?.stuckCount) || 0);
+  const issuesEl = byId('muse-status-issues');
+  if (issuesEl) issuesEl.textContent = String(Number(data.issues?.count ?? data.counts?.issuesToday) || 0);
 }
 
 function renderTaskCard(task, colKey, index = 0) {
@@ -934,9 +939,49 @@ function renderExperiences(list) {
   for (const row of rows) {
     const item = mk('div', 'muse-exp-item');
     item.appendChild(mk('div', 'muse-exp-title', row.title || row.id));
-    item.appendChild(mk('div', 'muse-exp-meta', `${row.outcome || ''}${row.seatId ? ` · ${row.seatId}` : ''}${row.taskId ? ` · ${row.taskId}` : ''} · ${fmtClock(row.at)}`));
+    item.appendChild(mk('div', 'muse-exp-meta', `${row.outcome || ''}${row.seatId ? ` · ${row.seatId}` : ''}${row.taskId ? ` · ${row.taskId}` : ''} · ${fmtClock(row.at)}${row.sharedSyncedAt ? ' · 已同步共享区' : ' · 待同步共享区'}`));
     item.appendChild(mk('div', 'muse-exp-detail', row.detail || ''));
     box.appendChild(item);
+  }
+}
+
+function renderIssues(issues) {
+  const box = byId('muse-issues');
+  if (!box) return;
+  box.replaceChildren();
+  const rows = Array.isArray(issues?.recent) ? issues.recent : [];
+  const total = Number(issues?.count) || 0;
+  const by = issues?.byCategory || {};
+  const fileNote = issues?.file ? ` · ${issues.file}` : '';
+  box.appendChild(mk('div', 'muse-kv', `今日问题日志 ${issues?.date || ''}（${total} 条：卡住 ${Number(by.stuck) || 0} / 锁冲突 ${Number(by['lock-conflict']) || 0} / 问题 ${Number(by.issue) || 0}）${fileNote}`));
+  if (!rows.length) {
+    box.appendChild(mk('div', 'muse-empty', '今日暂无问题记录'));
+    return;
+  }
+  for (const row of rows) {
+    box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.category || ''}/${row.kind || ''}${row.taskId ? ` · ${row.taskId}` : ''}${row.seatId ? ` · ${row.seatId}` : ''} · ${row.detail || ''}`));
+  }
+}
+
+function renderOptimizations(list, inspections) {
+  const box = byId('muse-optimizations');
+  if (!box) return;
+  box.replaceChildren();
+  const rows = Array.isArray(list) ? list : [];
+  box.appendChild(mk('div', 'muse-kv', `空闲巡检优化留痕（${rows.length} 条，可回滚）`));
+  const ins = inspections && typeof inspections === 'object' ? Object.entries(inspections) : [];
+  for (const [seatId, row] of ins) {
+    if (!row) continue;
+    box.appendChild(mk('div', 'muse-kv', `最近巡检 · 席位 ${seatId} · ${row.optId || '无异常'} · ${row.detail || ''} · ${fmtClock(row.at)}`));
+  }
+  if (!rows.length) {
+    box.appendChild(mk('div', 'muse-empty', '暂无巡检优化记录'));
+    return;
+  }
+  for (const row of rows) {
+    const stateText = row.status === 'rolled_back' ? '已回滚' : '已应用';
+    const tail = row.status === 'rolled_back' ? `（回滚于 ${fmtClock(row.rolledBackAt)}，by ${row.rolledBackBy || '—'}）` : '';
+    box.appendChild(mk('div', 'muse-lock-row', `${row.id} · ${row.title || row.optId} · 席位 ${row.seatId || '—'} · ${fmtClock(row.at)} · ${stateText} · ${row.detail || ''}${tail}`));
   }
 }
 
@@ -945,6 +990,8 @@ function renderConsole(data) {
   renderDecisions(data.decisions);
   renderColumns(data);
   renderScoreboardAndLocks(data);
+  renderIssues(data.issues);
+  renderOptimizations(data.optimizations, data.inspections);
   renderExperiences(data.experiences);
 }
 

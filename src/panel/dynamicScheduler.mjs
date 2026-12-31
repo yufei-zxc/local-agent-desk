@@ -9,13 +9,19 @@
  *  3. 待办超过 6 条：生成 split 判断卡片，提示拆分或请示；
  *  4. 按工牌记分牌路由：成功率 / 成本 / 速度综合打分，缺数据用默认值，不把新席位当零分；
  *  5. 冲突排队 + 会议裁决：文件锁被占时任务进入 queued 队列按 FIFO 排队，
- *     生成 conflict 判断卡片，可开会议裁决（卡片处理完即 resolved，不再返回给页面）。
+ *     生成 conflict 判断卡片，可开会议裁决（卡片处理完即 resolved，不再返回给页面）；
+ *  6. 每日问题日志：卡住 / 锁冲突 / 其他问题按本地日期追加到 issueLogDir/YYYY-MM-DD.jsonl，
+ *     可用 readIssues(date) / GET /api/muse-console/issues 按日查询；
+ *  7. 空闲自主巡检：空闲席位没有可领任务时做一次安全小优化（白名单：释放无主锁、修正席位状态、
+ *     归档已处理判断卡片），每次改动写 before/after 留痕，可按留痕回滚（回滚后抑制同类自动重应用）；
+ *  8. 经验同步共享：经验条目生成后追加同步到共享区（muse-experiences.jsonl + logs/YYYY-MM-DD.md），
+ *     每条带 sharedSyncedAt 标记，重复 tick 不会重复写入。
  *
  * 时间戳全部由服务端时钟生成（可注入 now() 供测试），不信调用方传的时间。
  * 状态落盘 sessions/.dynamic-scheduler.json：原子写 + .bak，与 taskShare/pluginCatalog 一致。
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 export const IDLE_CLAIM_MS = 5 * 60 * 1000;
 export const STUCK_FACTOR = 1.5;
@@ -53,6 +59,21 @@ const MAX_TASKS = 200;
 const MAX_EXPERIENCES = 100;
 const MAX_DECISIONS = 120;
 const MAX_ETA_MINUTES = 24 * 60;
+export const MAX_OPTIMIZATIONS = 50;
+export const RESOLVED_DECISION_KEEP = 20;
+export const ISSUE_CATEGORIES = Object.freeze({
+  STUCK: 'stuck',
+  LOCK_CONFLICT: 'lock-conflict',
+  ISSUE: 'issue',
+});
+const ISSUE_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 本地日期键：每日问题日志按本地日落到 issueLogDir/YYYY-MM-DD.jsonl。 */
+export function dayKey(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
 
 const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 const iso = (ms) => new Date(ms).toISOString();
@@ -304,6 +325,10 @@ function emptyState() {
     decisions: [],
     experiences: [],
     lastTick: null,
+    optimizations: [],
+    suppressedOptimizations: {},
+    inspections: {},
+    lastSkipIssueKeys: [],
   };
 }
 
@@ -441,23 +466,150 @@ function evaluateSplit(state, now) {
       detail: `当前待办（含冲突排队）${pending} 条，超过 ${SPLIT_PENDING_THRESHOLD} 条阈值；建议拆分子任务、分批派发，或向上请示优先级。`,
       suggestedAction: 'dispatch',
     }, now);
-    return { changed: res.created, decision: res.decision, pending };
+    return { changed: res.created, created: res.created, decision: res.decision, pending };
   }
   if (open) {
     open.status = 'resolved';
     open.resolvedAt = iso(now);
     open.resolution = `待办回落到 ${pending} 条，无需拆分`;
-    return { changed: true, decision: open, pending };
+    return { changed: true, created: false, decision: open, pending };
   }
-  return { changed: false, decision: null, pending };
+  return { changed: false, created: false, decision: null, pending };
 }
+
+/**
+ * 安全小优化白名单：只做纯清理/归位，不改任务语义、不动待办与进行中任务。
+ * find 返回 candidate（含 signature/detail 与 apply 所需快照），apply 返回 { before, after } 供留痕与回滚。
+ */
+const SAFE_OPTIMIZATIONS = [
+  {
+    id: 'orphan-locks',
+    title: '释放无主锁',
+    description: '释放指向不存在或已结束任务的锁（只释放锁，不改任务状态）',
+    find(state) {
+      const removed = {};
+      for (const [key, lock] of Object.entries(state.locks ?? {})) {
+        const owner = (state.tasks ?? []).find((t) => t.id === lock?.taskId);
+        if (!owner || !ACTIVE_STATES.has(owner.status)) removed[key] = clone(lock);
+      }
+      const keys = Object.keys(removed).sort();
+      if (!keys.length) return null;
+      return {
+        signature: `orphan-locks:${keys.join(',')}`,
+        keys,
+        locks: removed,
+        detail: `释放 ${keys.length} 把无主锁：${keys.join('、')}`,
+      };
+    },
+    apply(state, cand) {
+      for (const key of cand.keys) delete state.locks[key];
+      return {
+        before: { locks: clone(cand.locks) },
+        after: { removedKeys: cand.keys.slice() },
+      };
+    },
+    rollback(state, record) {
+      const restored = [];
+      const skipped = [];
+      for (const [key, lock] of Object.entries(record.before?.locks || {})) {
+        if (state.locks[key]) { skipped.push(key); continue; }
+        state.locks[key] = clone(lock);
+        restored.push(key);
+      }
+      return { restored, skipped };
+    },
+  },
+  {
+    id: 'seat-state-repair',
+    title: '修正席位状态',
+    description: '席位标记忙但无在途任务、或 currentTaskId 指向已结束任务时归位为空闲',
+    find(state) {
+      const prev = {};
+      for (const [seatId, seat] of Object.entries(state.seats ?? {})) {
+        if (!seat) continue;
+        const curId = seat.currentTaskId || null;
+        const curTask = curId ? (state.tasks ?? []).find((t) => t.id === curId) : null;
+        const staleCurrent = Boolean(curId) && (!curTask || !ACTIVE_STATES.has(curTask.status));
+        const busyWithoutTask = seat.status === 'busy' && !curId;
+        if (!staleCurrent && !busyWithoutTask) continue;
+        prev[seatId] = clone(seat);
+      }
+      const ids = Object.keys(prev).sort();
+      if (!ids.length) return null;
+      const parts = ids.map((sid) => `${sid}${prev[sid].currentTaskId ? `（清理失效任务 ${prev[sid].currentTaskId}）` : '（忙但无在途任务）'}`);
+      return {
+        signature: `seat-state-repair:${ids.map((sid) => `${sid}:${prev[sid].status}:${prev[sid].currentTaskId || ''}`).join('|')}`,
+        seatIds: ids,
+        beforeSeats: prev,
+        detail: `修正 ${ids.length} 个席位状态：${parts.join('、')}，归位为空闲`,
+      };
+    },
+    apply(state, cand, now) {
+      for (const sid of cand.seatIds) {
+        const seat = state.seats[sid];
+        if (!seat) continue;
+        seat.currentTaskId = null;
+        if (seat.status === 'busy' || !seat.status) seat.status = 'idle';
+        if (seat.status === 'idle' && !seat.idleSince) seat.idleSince = iso(now);
+      }
+      return {
+        before: { seats: clone(cand.beforeSeats) },
+        after: { seats: Object.fromEntries(cand.seatIds.map((sid) => [sid, clone(state.seats[sid])])) },
+      };
+    },
+    rollback(state, record) {
+      const restored = [];
+      for (const [sid, seat] of Object.entries(record.before?.seats || {})) {
+        state.seats[sid] = clone(seat);
+        restored.push(sid);
+      }
+      return { restored };
+    },
+  },
+  {
+    id: 'resolved-decisions-archive',
+    title: '归档已处理判断卡片',
+    description: `已处理判断卡片超过 ${RESOLVED_DECISION_KEEP} 条时归档最旧的，保留最近 ${RESOLVED_DECISION_KEEP} 条`,
+    find(state) {
+      const resolved = (state.decisions ?? []).filter((d) => d.status !== 'open');
+      if (resolved.length <= RESOLVED_DECISION_KEEP) return null;
+      const sorted = resolved.slice().sort((a, b) => Date.parse(b.resolvedAt || b.updatedAt || b.createdAt || 0) - Date.parse(a.resolvedAt || a.updatedAt || a.createdAt || 0));
+      const victims = sorted.slice(RESOLVED_DECISION_KEEP);
+      const ids = victims.map((d) => d.id);
+      return {
+        signature: `resolved-decisions-archive:${ids.slice().sort().join(',')}`,
+        decisionIds: ids,
+        decisions: victims.map(clone),
+        detail: `归档 ${ids.length} 条已处理判断卡片（保留最近 ${RESOLVED_DECISION_KEEP} 条）：${ids.join('、')}`,
+      };
+    },
+    apply(state, cand) {
+      const idSet = new Set(cand.decisionIds);
+      state.decisions = state.decisions.filter((d) => !idSet.has(d.id));
+      return { before: { decisions: clone(cand.decisions) }, after: { removedIds: cand.decisionIds.slice() } };
+    },
+    rollback(state, record) {
+      const restored = [];
+      for (const d of record.before?.decisions || []) {
+        if (state.decisions.some((x) => x.id === d.id)) continue;
+        state.decisions.push(clone(d));
+        restored.push(d.id);
+      }
+      return { restored };
+    },
+  },
+];
+export const SAFE_OPTIMIZATION_KINDS = Object.freeze(SAFE_OPTIMIZATIONS.map((o) => ({ id: o.id, title: o.title, description: o.description })));
 
 export class DynamicScheduler {
   /**
-   * @param {{path?: string|null, log?: Function, maxTasks?: number, maxExperiences?: number, maxDecisions?: number, now?: () => number}} [opts]
+   * @param {{path?: string|null, issueLogDir?: string|null, sharedMemoryDir?: string|null, log?: Function, maxTasks?: number, maxExperiences?: number, maxDecisions?: number, now?: () => number}} [opts]
    */
   constructor(opts = {}) {
     this.path = opts.path || null;
+    this.issueLogDir = opts.issueLogDir ?? (opts.path ? join(dirname(opts.path), 'muse-issues') : null);
+    this.sharedMemoryDir = opts.sharedMemoryDir || null;
+    this.sharedSyncedIds = null;
     this.log = opts.log ?? (() => {});
     this.maxTasks = Number.isFinite(opts.maxTasks) ? opts.maxTasks : MAX_TASKS;
     this.maxExperiences = Number.isFinite(opts.maxExperiences) ? opts.maxExperiences : MAX_EXPERIENCES;
@@ -481,6 +633,10 @@ export class DynamicScheduler {
         base.decisions = Array.isArray(raw.decisions) ? raw.decisions : [];
         base.experiences = Array.isArray(raw.experiences) ? raw.experiences : [];
         base.lastTick = raw.lastTick && typeof raw.lastTick === 'object' ? raw.lastTick : null;
+        base.optimizations = Array.isArray(raw.optimizations) ? raw.optimizations : [];
+        base.suppressedOptimizations = raw.suppressedOptimizations && typeof raw.suppressedOptimizations === 'object' ? raw.suppressedOptimizations : {};
+        base.inspections = raw.inspections && typeof raw.inspections === 'object' ? raw.inspections : {};
+        base.lastSkipIssueKeys = Array.isArray(raw.lastSkipIssueKeys) ? raw.lastSkipIssueKeys : [];
       }
       this.state = base;
     } catch (error) {
@@ -575,7 +731,16 @@ export class DynamicScheduler {
     this.state.tasks.unshift(task);
     this.#trimTasks();
     const suggestion = suggestSeat(this.state, now);
-    evaluateSplit(this.state, now);
+    const splitRes = evaluateSplit(this.state, now);
+    if (splitRes.created) {
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.ISSUE,
+        kind: 'split-hint',
+        taskId: task.id,
+        taskTitle: task.title,
+        detail: `待办（含冲突排队）${splitRes.pending} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，提示拆分或请示`,
+      }, now);
+    }
     this.save();
     const todoList = queuedTasks(this.state, 'todo');
     const idx = todoList.findIndex((t) => t.id === task.id);
@@ -665,7 +830,14 @@ export class DynamicScheduler {
       created.push({ id: task.id, externalRef, status: task.status, title: task.title });
     }
     this.#trimTasks();
-    evaluateSplit(this.state, now);
+    const splitRes = evaluateSplit(this.state, now);
+    if (splitRes.created) {
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.ISSUE,
+        kind: 'split-hint',
+        detail: `待办（含冲突排队）${splitRes.pending} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，提示拆分或请示`,
+      }, now);
+    }
     if (created.length) this.save();
     return { created, existing, skipped, migrated: created.length };
   }
@@ -749,6 +921,15 @@ export class DynamicScheduler {
       const slot = queueSlot('conflicts', queuePosition, queuePosition - 1, queued.length);
       const nextClaimable = queuedTasks(this.state, 'todo')
         .find((t) => t.id !== task.id && !findLockConflicts(this.state, taskLockKeys(t), t.id).length) || null;
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.LOCK_CONFLICT,
+        kind: 'claim-conflict',
+        taskId: task.id,
+        taskTitle: task.title,
+        seatId,
+        detail: `文件锁冲突，任务已排队（${slot.text}）；等待 ${conflicts[0].ownerSeatId || '未知席位'} 的任务 ${conflicts[0].ownerTaskId} 占用 ${conflicts[0].key}`,
+        meta: { keys: conflicts.map((c) => c.key), waitingFor: conflicts[0], queueText: slot.text, nextClaimableTaskId: nextClaimable?.id ?? null },
+      }, now);
       throw new SchedulerError(`文件锁冲突，任务已排队（${slot.text}）；可跳过改领下一条${nextClaimable ? ` ${nextClaimable.id}` : '（当前无）'}`, 'files', 409, 'lock-conflict', {
         conflicts,
         queuePosition,
@@ -857,8 +1038,44 @@ export class DynamicScheduler {
       }, now, this.maxDecisions);
     }
     if (wasStuck) resolveDecisionsForTask(this.state, task.id, `迟到补报 ${status}`, now);
+    if (status === 'stuck') {
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.STUCK,
+        kind: 'report-stuck',
+        taskId: task.id,
+        taskTitle: task.title,
+        seatId,
+        detail: `${seatId} 上报 stuck${task.conclusion ? `：${task.conclusion}` : ''}`,
+      }, now);
+    } else if (status === 'blocked') {
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.ISSUE,
+        kind: 'report-blocked',
+        taskId: task.id,
+        taskTitle: task.title,
+        seatId,
+        detail: `${seatId} 上报 blocked${task.conclusion ? `：${task.conclusion}` : ''}`,
+      }, now);
+    } else if (status === 'failed') {
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.ISSUE,
+        kind: 'report-failed',
+        taskId: task.id,
+        taskTitle: task.title,
+        seatId,
+        detail: `${seatId} 上报 failed${task.conclusion ? `：${task.conclusion}` : ''}`,
+      }, now);
+    }
     promoteQueued(this.state, now);
-    evaluateSplit(this.state, now);
+    const splitRes = evaluateSplit(this.state, now);
+    if (splitRes.created) {
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.ISSUE,
+        kind: 'split-hint',
+        detail: `待办（含冲突排队）${splitRes.pending} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，提示拆分或请示`,
+      }, now);
+    }
+    this.syncExperiencesToShared(now);
     this.save();
     const afterColumn = status === 'running'
       ? 'doing'
@@ -882,8 +1099,8 @@ export class DynamicScheduler {
   /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办（锁冲突跳过下一条）、冲突队列出队、待办超 6 提示拆分。 */
   tick(now = this.now()) {
     const state = this.state;
-    const result = { changed: false, stuck: [], autoClaimed: [], promoted: [], split: null, skipped: [] };
-    // 1) 150% 超时 → stuck + 释放锁 + 互助判断卡片
+    const result = { changed: false, stuck: [], autoClaimed: [], promoted: [], split: null, skipped: [], optimized: [], sharedSynced: 0 };
+    // 1) 150% 超时 → stuck + 释放锁 + 互助判断卡片 + 每日问题日志
     for (const task of state.tasks) {
       if (!ACTIVE_STATES.has(task.status)) continue;
       const ref = Date.parse(task.claimedAt || task.startedAt || task.createdAt || '');
@@ -908,13 +1125,23 @@ export class DynamicScheduler {
       }
       updateScoreboard(state, task, now);
       addExperience(state, task, now, this.maxExperiences);
+      const stuckDetail = `${sid || '席位'} 超过预计 ${Math.round(STUCK_FACTOR * 100)}% 未完成，已标卡住并释放锁（${released.join('、') || '无锁'}），可开会议互助。`;
       addDecision(state, {
         kind: 'stuck',
         title: `任务卡住：${task.title}`,
-        detail: `${sid || '席位'} 超过预计 ${Math.round(STUCK_FACTOR * 100)}% 未完成，已标卡住并释放锁（${released.join('、') || '无锁'}），可开会议互助。`,
+        detail: stuckDetail,
         taskId: task.id,
         suggestedAction: 'meeting',
       }, now, this.maxDecisions);
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.STUCK,
+        kind: 'auto-stuck',
+        taskId: task.id,
+        taskTitle: task.title,
+        seatId: sid || null,
+        detail: stuckDetail,
+        meta: { releasedLocks: released, etaMinutes: task.etaMinutes },
+      }, now);
       result.stuck.push(task.id);
       result.changed = true;
     }
@@ -952,20 +1179,61 @@ export class DynamicScheduler {
       result.autoClaimed.push({ taskId: next.id, seatId: seatRow.seatId, locks });
       result.changed = true;
     }
+    // 3b) 空闲自主巡检：没领到任务（或无可领待办）的空闲席位做一次安全小优化，改动留痕可回滚
+    for (const seatRow of idle) {
+      if (activeTaskOfSeat(state, seatRow.seatId)) continue;
+      const record = this.#runInspectionForSeat(seatRow.seatId, now);
+      if (record) {
+        result.optimized.push({ seatId: seatRow.seatId, optimizationId: record.id, optId: record.optId, title: record.title, detail: record.detail });
+        result.changed = true;
+      }
+    }
+    // 3c) 锁冲突跳过写入每日问题日志（同一跳过组合不重复刷日志）
+    const skipKeys = result.skipped.map((x) => `${x.seatId}|${x.taskId}|${x.waitingFor?.key || ''}|${x.waitingFor?.ownerTaskId || ''}`);
+    const prevSkip = new Set(state.lastSkipIssueKeys || []);
+    for (const x of result.skipped) {
+      const sig = `${x.seatId}|${x.taskId}|${x.waitingFor?.key || ''}|${x.waitingFor?.ownerTaskId || ''}`;
+      if (prevSkip.has(sig)) continue;
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.LOCK_CONFLICT,
+        kind: 'skip-next',
+        taskId: x.taskId,
+        taskTitle: x.title,
+        seatId: x.seatId,
+        detail: `席位 ${x.seatId} 空闲自动领活跳过锁冲突任务 ${x.taskId}（等待 ${x.waitingFor?.ownerSeatId || '未知席位'} 的任务 ${x.waitingFor?.ownerTaskId || '?'} 占用 ${x.waitingFor?.key || ''}）`,
+        meta: { waitingFor: x.waitingFor, keys: x.keys },
+      }, now);
+    }
+    if (skipKeys.join('\n') !== (state.lastSkipIssueKeys || []).join('\n')) {
+      state.lastSkipIssueKeys = skipKeys;
+      result.changed = true;
+    }
     // 4) 待办超 6 提示拆分请示（回落后自动关闭旧卡片）
     const split = evaluateSplit(state, now);
     result.split = split.decision;
     if (split.changed) result.changed = true;
-    if (result.skipped.length || result.autoClaimed.length || result.stuck.length || result.promoted.length) {
+    if (split.created) {
+      this.recordIssue({
+        category: ISSUE_CATEGORIES.ISSUE,
+        kind: 'split-hint',
+        detail: `待办（含冲突排队）${split.pending} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，提示拆分或请示`,
+      }, now);
+    }
+    if (result.skipped.length || result.autoClaimed.length || result.stuck.length || result.promoted.length || result.optimized.length) {
       state.lastTick = {
         at: iso(now),
         skipped: result.skipped,
         autoClaimed: result.autoClaimed,
         stuck: result.stuck,
         promoted: result.promoted,
+        optimized: result.optimized,
       };
       result.changed = true;
     }
+    // 5) 经验同步共享区（失败不阻断调度）
+    const shared = this.syncExperiencesToShared(now);
+    result.sharedSynced = shared.synced;
+    if (shared.synced) result.changed = true;
     if (result.changed) this.save();
     return result;
   }
@@ -1049,6 +1317,7 @@ export class DynamicScheduler {
     };
     this.state.experiences.unshift(exp);
     if (this.state.experiences.length > this.maxExperiences) this.state.experiences.length = this.maxExperiences;
+    this.syncExperiencesToShared(now);
     this.save();
     return { decision, experience: exp };
   }
@@ -1056,6 +1325,255 @@ export class DynamicScheduler {
   listExperiences(limitInput) {
     const limit = Math.max(1, Math.min(100, Number(limitInput) || 30));
     return this.state.experiences.slice(0, limit).map(clone);
+  }
+
+  // ---------------------------------------------------------------- 每日问题日志
+  issueLogFile(day) {
+    return this.issueLogDir ? join(this.issueLogDir, `${day}.jsonl`) : null;
+  }
+
+  /** 记录一条问题：卡住 / 锁冲突 / 其他问题，按本地日期追加到 issueLogDir/YYYY-MM-DD.jsonl。 */
+  recordIssue(input = {}, now = this.now()) {
+    const day = dayKey(now);
+    const validCategories = Object.values(ISSUE_CATEGORIES);
+    const category = validCategories.includes(input.category) ? input.category : ISSUE_CATEGORIES.ISSUE;
+    const entry = {
+      at: iso(now),
+      day,
+      category,
+      kind: str(input.kind, 60) || category,
+      taskId: input.taskId ? str(input.taskId, 100) : null,
+      taskTitle: input.taskTitle ? str(input.taskTitle, 200) : null,
+      seatId: input.seatId ? str(input.seatId, 80) : null,
+      detail: str(input.detail, 1000),
+    };
+    if (input.meta && typeof input.meta === 'object') entry.meta = clone(input.meta);
+    if (this.issueLogDir) {
+      try {
+        mkdirSync(this.issueLogDir, { recursive: true });
+        appendFileSync(this.issueLogFile(day), `${JSON.stringify(entry)}\n`, 'utf8');
+      } catch (error) {
+        this.log({ at: iso(now), action: 'muse-issue-log-failed', error: error.message });
+      }
+    }
+    this.log({ at: iso(now), action: 'muse-issue', category: entry.category, kind: entry.kind, taskId: entry.taskId, detail: entry.detail });
+    return entry;
+  }
+
+  listIssueDates() {
+    if (!this.issueLogDir || !existsSync(this.issueLogDir)) return [];
+    try {
+      return readdirSync(this.issueLogDir)
+        .filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
+        .map((name) => name.slice(0, 10))
+        .sort()
+        .reverse();
+    } catch { return []; }
+  }
+
+  /** 按日查询问题日志：返回该日条目（最新在前）、可选日期与分类统计。 */
+  readIssues(dayInput, opts = {}) {
+    const now = opts.now ?? this.now();
+    const day = dayInput === undefined || dayInput === null || String(dayInput).trim() === '' ? dayKey(now) : String(dayInput).trim();
+    if (!ISSUE_DAY_RE.test(day)) throw new SchedulerError('date 必须是 YYYY-MM-DD', 'date', 400, 'bad-issue-date');
+    const category = opts.category ? String(opts.category).trim() : null;
+    if (category && !Object.values(ISSUE_CATEGORIES).includes(category)) {
+      throw new SchedulerError(`category 只能是 ${Object.values(ISSUE_CATEGORIES).join('/')}`, 'category', 400, 'bad-issue-category');
+    }
+    const limit = Math.max(1, Math.min(500, Number(opts.limit) || 200));
+    const entries = [];
+    const file = this.issueLogFile(day);
+    if (file && existsSync(file)) {
+      let text = '';
+      try { text = readFileSync(file, 'utf8'); } catch (error) { this.log({ at: iso(now), action: 'muse-issue-read-failed', error: error.message }); }
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const e = JSON.parse(line);
+          if (category && e?.category !== category) continue;
+          entries.push(e);
+        } catch { /* 跳过坏行 */ }
+      }
+    }
+    const byCategory = { [ISSUE_CATEGORIES.STUCK]: 0, [ISSUE_CATEGORIES.LOCK_CONFLICT]: 0, [ISSUE_CATEGORIES.ISSUE]: 0 };
+    for (const e of entries) if (byCategory[e.category] !== undefined) byCategory[e.category] += 1;
+    return {
+      date: day,
+      dates: this.listIssueDates(),
+      category: category || null,
+      count: entries.length,
+      byCategory,
+      file: this.issueLogDir ? `${day}.jsonl` : null,
+      entries: entries.slice(-limit).reverse(),
+    };
+  }
+
+  // ---------------------------------------------------------------- 经验同步共享区
+  #sharedExperienceFile() {
+    return this.sharedMemoryDir ? join(this.sharedMemoryDir, 'muse-experiences.jsonl') : null;
+  }
+
+  #ensureSharedIds() {
+    if (this.sharedSyncedIds) return this.sharedSyncedIds;
+    const ids = new Set();
+    const file = this.#sharedExperienceFile();
+    if (file && existsSync(file)) {
+      try {
+        for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          try { const j = JSON.parse(line); if (j?.id) ids.add(j.id); } catch { /* 跳过坏行 */ }
+        }
+      } catch { /* 读失败按空集处理 */ }
+    }
+    this.sharedSyncedIds = ids;
+    return ids;
+  }
+
+  /** 把尚未同步的经验条目追加到共享区（jsonl + 当日冷日志 md），每条经验只同步一次。 */
+  syncExperiencesToShared(now = this.now()) {
+    const pending = (this.state.experiences ?? []).filter((e) => e && e.id && !e.sharedSyncedAt);
+    if (!this.sharedMemoryDir) return { synced: 0, failed: 0, pending: pending.length, dir: null };
+    if (!pending.length) return { synced: 0, failed: 0, pending: 0, dir: this.sharedMemoryDir };
+    const ids = this.#ensureSharedIds();
+    const jsonlPath = this.#sharedExperienceFile();
+    let synced = 0;
+    let failed = 0;
+    try {
+      mkdirSync(this.sharedMemoryDir, { recursive: true });
+      mkdirSync(join(this.sharedMemoryDir, 'logs'), { recursive: true });
+    } catch (error) {
+      this.log({ at: iso(now), action: 'muse-experience-share-failed', error: error.message });
+      return { synced: 0, failed: pending.length, pending: pending.length, dir: this.sharedMemoryDir };
+    }
+    for (const exp of pending.slice().reverse()) {
+      try {
+        const line = {
+          id: exp.id,
+          taskId: exp.taskId ?? null,
+          seatId: exp.seatId ?? null,
+          outcome: exp.outcome || null,
+          title: exp.title || '',
+          detail: exp.detail || '',
+          at: exp.at || iso(now),
+          syncedAt: iso(now),
+          source: 'muse-scheduler',
+        };
+        if (!ids.has(exp.id)) {
+          appendFileSync(jsonlPath, `${JSON.stringify(line)}\n`, 'utf8');
+          ids.add(exp.id);
+        }
+        const day = dayKey(now);
+        const logPath = join(this.sharedMemoryDir, 'logs', `${day}.md`);
+        if (!existsSync(logPath)) writeFileSync(logPath, `# ${day} 共享记忆冷日志\n\n`, 'utf8');
+        appendFileSync(logPath, `- [调度台经验] ${line.title}：${line.detail}（${line.seatId || '调度台'}${line.taskId ? `，${line.taskId}` : ''}，${line.at}）\n`, 'utf8');
+        exp.sharedSyncedAt = iso(now);
+        synced += 1;
+      } catch (error) {
+        failed += 1;
+        this.log({ at: iso(now), action: 'muse-experience-share-failed', error: error.message });
+      }
+    }
+    return { synced, failed, pending: pending.length - synced, dir: this.sharedMemoryDir, jsonl: jsonlPath };
+  }
+
+  readSharedExperiences(limitInput) {
+    const limit = Math.max(1, Math.min(200, Number(limitInput) || 30));
+    const file = this.#sharedExperienceFile();
+    if (!file || !existsSync(file)) return [];
+    try {
+      const out = [];
+      for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try { out.push(JSON.parse(line)); } catch { /* 跳过坏行 */ }
+      }
+      return out.slice(-limit).reverse();
+    } catch { return []; }
+  }
+
+  experienceShareView() {
+    const list = this.state.experiences ?? [];
+    const synced = list.filter((e) => e && e.sharedSyncedAt);
+    const lastSyncedAt = synced.map((e) => e.sharedSyncedAt).sort().at(-1) ?? null;
+    return {
+      dir: this.sharedMemoryDir || null,
+      jsonl: this.sharedMemoryDir ? 'muse-experiences.jsonl' : null,
+      logsDir: this.sharedMemoryDir ? 'logs' : null,
+      total: list.length,
+      synced: synced.length,
+      pending: list.length - synced.length,
+      lastSyncedAt,
+    };
+  }
+
+  // ---------------------------------------------------------------- 空闲自主巡检优化（安全小优化 + 留痕可回滚）
+  listOptimizations(limitInput) {
+    const limit = Math.max(1, Math.min(MAX_OPTIMIZATIONS, Number(limitInput) || 20));
+    return (this.state.optimizations ?? []).slice(0, limit).map(clone);
+  }
+
+  #runInspectionForSeat(seatId, now) {
+    const state = this.state;
+    const checked = SAFE_OPTIMIZATIONS.map((o) => o.id);
+    for (const def of SAFE_OPTIMIZATIONS) {
+      const cand = def.find(state, now);
+      if (!cand) continue;
+      if (state.suppressedOptimizations?.[cand.signature]) continue;
+      const snap = def.apply(state, cand, now);
+      const record = {
+        id: `o-${++state.seq}`,
+        optId: def.id,
+        title: def.title,
+        detail: cand.detail,
+        seatId,
+        at: iso(now),
+        signature: cand.signature,
+        before: snap.before,
+        after: snap.after,
+        status: 'applied',
+        rolledBackAt: null,
+        rolledBackBy: null,
+        rollbackResult: null,
+      };
+      state.optimizations.unshift(record);
+      if (state.optimizations.length > MAX_OPTIMIZATIONS) state.optimizations.length = MAX_OPTIMIZATIONS;
+      state.inspections[seatId] = { at: iso(now), checked, appliedId: record.id, optId: def.id, detail: cand.detail };
+      return record;
+    }
+    state.inspections[seatId] = { at: iso(now), checked, appliedId: null, optId: null, detail: '巡检无异常，无需优化' };
+    return null;
+  }
+
+  /** 空闲席位巡检：每个空闲且无在途任务的席位一轮最多应用一条白名单安全优化。 */
+  runIdleInspection(now = this.now()) {
+    const inspected = [];
+    const applied = [];
+    for (const row of idleSeats(this.state, now)) {
+      if (activeTaskOfSeat(this.state, row.seatId)) continue;
+      const record = this.#runInspectionForSeat(row.seatId, now);
+      inspected.push({ seatId: row.seatId, appliedId: record?.id ?? null, optId: record?.optId ?? null });
+      if (record) applied.push({ seatId: row.seatId, optimizationId: record.id, optId: record.optId, title: record.title, detail: record.detail });
+    }
+    if (applied.length) this.save();
+    return { at: iso(now), inspected, applied };
+  }
+
+  rollbackOptimization(idInput, opts = {}) {
+    const id = str(idInput, 60);
+    if (!id) throw new SchedulerError('缺少 optimizationId', 'optimizationId', 400, 'optimization-id-required');
+    const now = opts.now ?? this.now();
+    const record = (this.state.optimizations ?? []).find((o) => o.id === id);
+    if (!record) throw new SchedulerError(`优化留痕不存在：${id}`, 'optimizationId', 404, 'optimization-not-found');
+    if (record.status !== 'applied') throw new SchedulerError(`优化记录 ${id} 已回滚，不能重复回滚`, 'optimizationId', 409, 'optimization-not-applied');
+    const def = SAFE_OPTIMIZATIONS.find((o) => o.id === record.optId);
+    if (!def) throw new SchedulerError(`未知优化类型：${record.optId}`, 'optimizationId', 400, 'optimization-unknown-kind');
+    const rollbackResult = def.rollback(this.state, record, now);
+    record.status = 'rolled_back';
+    record.rolledBackAt = iso(now);
+    record.rolledBackBy = str(opts.by, 80) || 'console';
+    record.rollbackResult = rollbackResult;
+    this.state.suppressedOptimizations[record.signature] = { at: iso(now), recordId: record.id, optId: record.optId };
+    this.save();
+    return { ok: true, optimization: clone(record), rollback: rollbackResult };
   }
 
   consoleView(now = this.now()) {
@@ -1093,6 +1611,8 @@ export class DynamicScheduler {
       ...effectiveStats(state.scoreboard[seatId]),
       score: scoreOfStats(state.scoreboard[seatId]),
     }));
+    const today = dayKey(now);
+    const todayIssues = this.readIssues(today, { now });
     return {
       at: iso(now),
       status: {
@@ -1115,6 +1635,18 @@ export class DynamicScheduler {
       decisions,
       lastTick: state.lastTick ? clone(state.lastTick) : null,
       experiences: this.listExperiences(30),
+      experienceShare: this.experienceShareView(),
+      optimizations: this.listOptimizations(20),
+      inspections: clone(state.inspections || {}),
+      optimizationRules: { idleMs: IDLE_CLAIM_MS, whitelist: SAFE_OPTIMIZATION_KINDS },
+      issues: {
+        date: today,
+        count: todayIssues.count,
+        byCategory: todayIssues.byCategory,
+        recent: todayIssues.entries.slice(0, 5),
+        dates: todayIssues.dates,
+        file: todayIssues.file,
+      },
       scoreboard,
       counts: {
         todo: columns.todo.length,
@@ -1126,6 +1658,7 @@ export class DynamicScheduler {
         onlineSeats: onlineSeats.length,
         stuckCount: tasks.filter((t) => t.status === TASK_STATES.STUCK).length,
         decisions: decisions.length,
+        issuesToday: todayIssues.count,
       },
       rules: {
         idleClaimMs: IDLE_CLAIM_MS,

@@ -10,7 +10,7 @@
  *  - 灵感引擎页：Muse 助理调度台结构（顶部状态一行/调度四栏/三动作/经验区/细节折叠、
  *    判断卡片处理完移除、动态内容 textContent 渲染无 innerHTML）。
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,8 @@ import {
   SPLIT_PENDING_THRESHOLD,
   STUCK_FACTOR,
   DEFAULT_SCOREBOARD,
+  RESOLVED_DECISION_KEEP,
+  dayKey,
   suggestSeat,
 } from '../src/panel/dynamicScheduler.mjs';
 
@@ -221,6 +223,156 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   ok('迁入幂等：同 externalRef 不重复建', again.created.length === 0 && again.existing.length === 2 && s.state.tasks.filter((t) => t.externalRef === 'task-share:a').length === 1, JSON.stringify(again));
 }
 
+{
+  // 1g 每日问题日志：卡住 / 锁冲突 / 问题按日落文件，可按日查询
+  let now = T0;
+  const issueDir = join(TMP, 'issues-unit');
+  const s = new DynamicScheduler({
+    path: join(TMP, 'issues-state.json'),
+    issueLogDir: issueDir,
+    sharedMemoryDir: join(TMP, 'shared-issues-unit'),
+    now: () => now,
+  });
+  s.heartbeat({ seatId: 'alpha', status: 'idle' }, now);
+  s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
+  const t1 = s.dispatch({ title: '超时任务', etaMinutes: 10, files: ['docs/issue-a.md'] }, now + 1);
+  s.claim(t1.task.id, 'alpha', now + 2);
+  const t2 = s.dispatch({ title: '锁冲突任务', etaMinutes: 10, files: ['docs/issue-a.md'] }, now + 3);
+  let conflictErr = null;
+  try { s.claim(t2.task.id, 'beta', now + 4); } catch (e) { conflictErr = e; }
+  ok('锁冲突准备成功（先占锁后排队）', Boolean(conflictErr) && conflictErr.status === 409);
+  const t3 = s.dispatch({ title: '上报卡住任务', etaMinutes: 30, files: ['docs/issue-b.md'] }, now + 5);
+  s.claim(t3.task.id, 'beta', now + 6);
+  s.report({ taskId: t3.task.id, seatId: 'beta', status: 'stuck', conclusion: '缺依赖' }, now + 7);
+  const t4 = s.dispatch({ title: '上报受阻任务', etaMinutes: 30, files: ['docs/issue-c.md'] }, now + 8);
+  s.claim(t4.task.id, 'beta', now + 9);
+  s.report({ taskId: t4.task.id, seatId: 'beta', status: 'blocked', conclusion: '等上游' }, now + 10);
+  for (let i = 1; i <= 7; i += 1) s.dispatch({ title: `积压 ${i}` }, now + 10 + i);
+  now = T0 + 40 * 60 * 1000;
+  const tick = s.tick(now);
+  ok('150% 超时自动标卡住写入问题日志', tick.stuck.includes(t1.task.id));
+  const day = dayKey(T0);
+  const file = join(issueDir, `${day}.jsonl`);
+  ok('问题日志按日光落 YYYY-MM-DD.jsonl 文件', existsSync(file) && readFileSync(file, 'utf8').trim().split('\n').length === 5, file);
+  const res = s.readIssues(day, { now });
+  ok('按日查询返回分类统计', res.date === day && res.byCategory.stuck === 2 && res.byCategory['lock-conflict'] === 1 && res.byCategory.issue === 2 && res.dates.includes(day), JSON.stringify(res.byCategory));
+  ok('卡住条目带任务与自动/上报类型', res.entries.some((e) => e.category === 'stuck' && e.kind === 'auto-stuck' && e.taskId === t1.task.id) && res.entries.some((e) => e.category === 'stuck' && e.kind === 'report-stuck' && e.taskId === t3.task.id));
+  ok('锁冲突条目带排队位置与等待锁', res.entries.some((e) => e.category === 'lock-conflict' && e.kind === 'claim-conflict' && e.taskId === t2.task.id && /冲突排队第 1 位，前面 0 条/.test(e.detail || '') && e.meta?.waitingFor?.key === 'file:docs/issue-a.md'), JSON.stringify(res.entries.filter((e) => e.category === 'lock-conflict')));
+  ok('问题条目含拆分提示与受阻上报', res.entries.some((e) => e.kind === 'split-hint') && res.entries.some((e) => e.kind === 'report-blocked' && e.taskId === t4.task.id));
+  const filtered = s.readIssues(day, { category: 'stuck', now });
+  ok('按分类过滤只返回卡住', filtered.count === 2 && filtered.entries.every((e) => e.category === 'stuck'));
+  const other = s.readIssues('2026-12-31', { now });
+  ok('无记录日期返回空条目且日期列表仍含当日', other.count === 0 && other.entries.length === 0 && other.dates.includes(day));
+  let badDate = null;
+  try { s.readIssues('2027/01/01', { now }); } catch (e) { badDate = e; }
+  ok('非法日期 → 400', badDate?.status === 400 && badDate?.code === 'bad-issue-date');
+
+  // 空闲领活锁冲突跳过写入日志，且同一跳过组合不重复刷
+  const skipDir = join(TMP, 'issues-skip');
+  let tnow = T0;
+  const s2 = new DynamicScheduler({ path: join(TMP, 'issues-skip-state.json'), issueLogDir: skipDir, now: () => tnow });
+  s2.heartbeat({ seatId: 'holder', status: 'idle' }, tnow);
+  s2.heartbeat({ seatId: 'alpha', status: 'idle' }, tnow);
+  const hold = s2.dispatch({ title: '占锁', etaMinutes: 60, files: ['docs/skip-log.md'] }, tnow + 1);
+  const locked = s2.dispatch({ title: '被锁待办', etaMinutes: 10, files: ['docs/skip-log.md'] }, tnow + 2);
+  s2.claim(hold.task.id, 'holder', tnow + 3);
+  tnow = T0 + IDLE_CLAIM_MS + 1000;
+  s2.heartbeat({ seatId: 'alpha', status: 'idle' }, tnow);
+  s2.tick(tnow);
+  s2.tick(tnow + 1000);
+  const skipRes = s2.readIssues(dayKey(tnow), { now: tnow + 1000 });
+  ok('空闲领活锁冲突跳过写入日志且不重复刷', skipRes.entries.filter((e) => e.kind === 'skip-next' && e.taskId === locked.task.id).length === 1 && skipRes.entries.find((e) => e.kind === 'skip-next')?.seatId === 'alpha', JSON.stringify(skipRes.entries));
+}
+
+{
+  // 1h 空闲自主巡检：安全小优化 + 留痕 + 回滚（回滚后不重复自动应用）
+  let now = T0;
+  const optState = join(TMP, 'opt-state.json');
+  const s = new DynamicScheduler({ path: optState, issueLogDir: join(TMP, 'issues-opt'), sharedMemoryDir: join(TMP, 'shared-opt'), now: () => now });
+  s.heartbeat({ seatId: 'alpha', status: 'idle' }, now);
+  s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
+  const t = s.dispatch({ title: '占锁任务', etaMinutes: 60, files: ['docs/orphan.md'] }, now + 1);
+  s.claim(t.task.id, 'alpha', now + 2);
+  // 模拟状态不一致：任务已结束但锁未释放；gamma 席位忙却指向不存在的任务
+  const rawTask = s.state.tasks.find((x) => x.id === t.task.id);
+  rawTask.status = 'done';
+  rawTask.finishedAt = new Date(now + 3000).toISOString();
+  s.state.seats.gamma = { seatId: 'gamma', at: new Date(now + 3000).toISOString(), status: 'busy', idleSince: null, currentTaskId: 't-missing', note: '' };
+  now = T0 + IDLE_CLAIM_MS + 10000;
+  s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
+  const tick1 = s.tick(now);
+  const rec1 = s.state.optimizations[0];
+  ok('空闲席位自动巡检释放无主锁并留痕', tick1.optimized.length === 1 && tick1.optimized[0].optId === 'orphan-locks' && Object.keys(s.state.locks).length === 0 && /^o-\d+$/.test(rec1?.id || '') && rec1?.id === tick1.optimized[0].optimizationId && rec1?.status === 'applied' && rec1?.seatId === 'beta' && rec1?.before?.locks?.['file:docs/orphan.md']?.taskId === t.task.id, JSON.stringify(tick1.optimized));
+  ok('巡检留痕记录 before/after 与签名', rec1?.signature?.includes('orphan-locks') && rec1?.after?.removedKeys?.length === 2 && s.state.inspections.beta?.appliedId === rec1?.id);
+  const tick2 = s.tick(now + 1);
+  const rec2 = s.state.optimizations.find((o) => o.optId === 'seat-state-repair');
+  ok('空闲巡检修正席位状态（失效 currentTaskId 归位空闲）', tick2.optimized.length === 1 && tick2.optimized[0].optId === 'seat-state-repair' && rec2?.before?.seats?.gamma?.currentTaskId === 't-missing' && s.state.seats.gamma.status === 'idle' && s.state.seats.gamma.currentTaskId === null && s.state.seats.alpha.status === 'idle' && s.state.seats.alpha.currentTaskId === null, JSON.stringify({ opt: tick2.optimized, gamma: s.state.seats.gamma, alpha: s.state.seats.alpha }));
+  const viewOpt = s.consoleView(now + 2);
+  ok('调度台视图含巡检留痕与白名单规则', viewOpt.optimizations.length === 2 && viewOpt.optimizationRules.whitelist.map((x) => x.id).join(',') === 'orphan-locks,seat-state-repair,resolved-decisions-archive' && Boolean(viewOpt.inspections.beta));
+  const rb = s.rollbackOptimization(rec1.id, { by: 'tester', now: now + 3 });
+  ok('回滚优化按 before 快照恢复锁', rb.ok === true && rb.optimization.status === 'rolled_back' && rb.optimization.rolledBackBy === 'tester' && rb.rollback.restored.length === 2 && Object.keys(s.state.locks).length === 2 && s.state.locks['file:docs/orphan.md']?.taskId === t.task.id, JSON.stringify(rb.rollback));
+  const tick3 = s.tick(now + 4);
+  ok('回滚后自动巡检不重复应用同一优化', !tick3.optimized.some((x) => x.optId === 'orphan-locks') && Object.keys(s.state.locks).length === 2, JSON.stringify(tick3.optimized));
+  let rbAgain = null;
+  try { s.rollbackOptimization(rec1.id, { now: now + 5 }); } catch (e) { rbAgain = e; }
+  ok('同一优化重复回滚 → 409', rbAgain?.status === 409 && rbAgain?.code === 'optimization-not-applied');
+  let rbMissing = null;
+  try { s.rollbackOptimization('o-999', { now: now + 6 }); } catch (e) { rbMissing = e; }
+  ok('回滚不存在的优化 → 404', rbMissing?.status === 404 && rbMissing?.code === 'optimization-not-found');
+  const reloaded = new DynamicScheduler({ path: optState, issueLogDir: join(TMP, 'issues-opt'), sharedMemoryDir: join(TMP, 'shared-opt'), now: () => now + 7 });
+  ok('优化留痕与抑制记录落盘可重载', reloaded.state.optimizations.length === 2 && reloaded.state.optimizations.find((o) => o.id === rec1.id)?.status === 'rolled_back' && Boolean(reloaded.state.suppressedOptimizations[rec1.signature]));
+}
+
+{
+  // 1h-2 空闲巡检：归档超额已处理判断卡片 + 回滚恢复
+  let now = T0;
+  const s = new DynamicScheduler({ path: join(TMP, 'opt-decisions.json'), issueLogDir: join(TMP, 'issues-opt2'), now: () => now });
+  s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
+  for (let i = 0; i < RESOLVED_DECISION_KEEP + 5; i += 1) {
+    s.state.decisions.push({
+      id: `d-old-${i}`, kind: 'conflict', title: `旧卡片 ${i}`, detail: '', taskId: null, suggestedAction: 'meeting',
+      createdAt: new Date(now - (100 - i) * 1000).toISOString(),
+      updatedAt: new Date(now - (100 - i) * 1000).toISOString(),
+      status: 'resolved',
+      resolvedAt: new Date(now - (50 - i) * 1000).toISOString(),
+      resolution: 'done',
+    });
+  }
+  now = T0 + IDLE_CLAIM_MS + 1000;
+  s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
+  const tick = s.tick(now);
+  const rec = s.state.optimizations[0];
+  ok('空闲巡检归档超额已处理判断卡片', tick.optimized.length === 1 && rec?.optId === 'resolved-decisions-archive' && s.state.decisions.length === RESOLVED_DECISION_KEEP && rec?.before?.decisions?.length === 5, JSON.stringify({ opt: tick.optimized, decisions: s.state.decisions.length }));
+  const rb = s.rollbackOptimization(rec.id, { now: now + 1 });
+  ok('归档回滚恢复被归档判断卡片', rb.ok === true && s.state.decisions.length === RESOLVED_DECISION_KEEP + 5 && rb.rollback.restored.length === 5);
+}
+
+{
+  // 1i 经验条目同步到共享区（jsonl + 当日冷日志），不重复同步
+  let now = T0;
+  const sharedDir = join(TMP, 'shared-sync-unit');
+  const s = new DynamicScheduler({ path: join(TMP, 'sync-state.json'), issueLogDir: join(TMP, 'issues-sync'), sharedMemoryDir: sharedDir, now: () => now });
+  s.heartbeat({ seatId: 'muse', status: 'idle' }, now);
+  const d = s.dispatch({ title: '经验同步任务', etaMinutes: 10 }, now + 1);
+  s.claim(d.task.id, 'muse', now + 2);
+  const rep = s.report({ taskId: d.task.id, seatId: 'muse', status: 'done', conclusion: '经验要同步到共享区', cost: 1 }, now + 3);
+  ok('经验生成后同步共享区', Boolean(rep.experience?.sharedSyncedAt) && existsSync(join(sharedDir, 'muse-experiences.jsonl')), JSON.stringify(rep.experience));
+  const lines = readFileSync(join(sharedDir, 'muse-experiences.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x));
+  ok('共享区 jsonl 含经验条目与结论', lines.length === 1 && lines[0].id === rep.experience.id && lines[0].detail === '经验要同步到共享区' && lines[0].source === 'muse-scheduler', JSON.stringify(lines[0]));
+  const day = dayKey(now + 3);
+  const md = readFileSync(join(sharedDir, 'logs', `${day}.md`), 'utf8');
+  ok('共享区当日冷日志追加经验条目', md.includes('调度台经验') && md.includes('经验要同步到共享区'));
+  s.tick(now + 10);
+  const lines2 = readFileSync(join(sharedDir, 'muse-experiences.jsonl'), 'utf8').trim().split('\n');
+  ok('重复 tick 不重复同步同一条经验', lines2.length === 1);
+  const sharedList = s.readSharedExperiences(10);
+  ok('共享区经验可读回', sharedList.length === 1 && sharedList[0].detail === '经验要同步到共享区');
+  const meet = s.recordMeeting({ topic: '经验同步会议', roomId: 'room-x', now: now + 20 });
+  ok('会议经验同样同步共享区', Boolean(meet.experience?.sharedSyncedAt) && s.readSharedExperiences(10).some((x) => x.outcome === 'meeting' && /经验同步会议/.test(x.title || '')), JSON.stringify(s.readSharedExperiences(10).map((x) => x.outcome)));
+  const view = s.consoleView(now + 21);
+  ok('调度台视图带经验共享状态', view.experienceShare.synced >= 2 && view.experienceShare.pending === 0 && view.experienceShare.dir === sharedDir && view.experiences.every((e) => Boolean(e.sharedSyncedAt)), JSON.stringify(view.experienceShare));
+}
+
 // ---------------------------------------------------------------- [2] 桥接接口（真实 HTTP）
 console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / 真实链路 / 调度台动作');
 {
@@ -313,6 +465,23 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   ok('调度台只暴露三个动作', JSON.stringify(console1.data?.actions) === JSON.stringify(['dispatch', 'meeting', 'experience']));
   ok('调度台视图含四栏与顶部状态', ['todo', 'doing', 'stuck', 'conflicts'].every((k) => Array.isArray(console1.data?.columns?.[k])) && Boolean(console1.data?.status?.bridge) && Boolean(console1.data?.status?.locks));
   ok('调度台四栏每条带队列序号与前面条数', ['todo', 'doing', 'stuck', 'conflicts'].every((k) => (console1.data?.columns?.[k] || []).every((t, i) => t.queuePosition === i + 1 && t.queueAhead === i && new RegExp(`第 ${i + 1} 位，前面 ${i} 条`).test(t.queueText || ''))), JSON.stringify({ todo: console1.data?.columns?.todo?.map((t) => [t.id, t.queuePosition, t.queueAhead]), stuck: console1.data?.columns?.stuck?.map((t) => [t.id, t.queuePosition, t.queueAhead]) }));
+
+  // 空闲巡检安全优化 + 回滚（真实 HTTP）；测完清理夹具避免影响后续用例
+  const st = panel.scheduler.state;
+  st.locks['file:docs/orphan-http.md'] = { key: 'file:docs/orphan-http.md', kind: 'file', taskId: 't-missing', seatId: 'ghost', acquiredAt: new Date(clock).toISOString() };
+  st.seats.inspector = { seatId: 'inspector', at: new Date(clock).toISOString(), status: 'idle', idleSince: new Date(clock - IDLE_CLAIM_MS - 5000).toISOString(), currentTaskId: null, note: '' };
+  const optView = await call('GET', '/api/muse-console');
+  const optRec = optView.data?.optimizations?.[0];
+  ok('空闲席位自动巡检释放无主锁并留痕', optRec?.optId === 'orphan-locks' && optRec?.seatId === 'inspector' && optRec?.status === 'applied' && !optView.data?.status?.locks?.entries?.some((l) => l.key === 'file:docs/orphan-http.md') && optView.data?.counts?.locks === 0, JSON.stringify({ opt: optRec?.id, locks: optView.data?.counts?.locks }));
+  ok('调度台视图带每日问题日志与经验共享状态', optView.data?.issues?.date === dayKey(clock) && Array.isArray(optView.data?.issues?.recent) && optView.data?.experienceShare?.synced >= 1 && optView.data?.issues?.file === `${dayKey(clock)}.jsonl`, JSON.stringify(optView.data?.experienceShare));
+  const rbHttp = await call('POST', '/api/muse-console/rollback', { body: { optimizationId: optRec.id, by: 'selftest' } });
+  ok('回滚巡检优化 → 200 并恢复锁', rbHttp.status === 200 && rbHttp.data?.optimization?.status === 'rolled_back' && rbHttp.data?.optimization?.rolledBackBy === 'selftest' && Boolean(st.locks['file:docs/orphan-http.md']), rbHttp.text.slice(0, 160));
+  const rbHttpBad = await call('POST', '/api/muse-console/rollback', { body: { optimizationId: optRec.id, by: 'selftest' } });
+  ok('重复回滚 → 409', rbHttpBad.status === 409 && rbHttpBad.data?.code === 'optimization-not-applied', rbHttpBad.text.slice(0, 120));
+  const rbHttpField = await call('POST', '/api/muse-console/rollback', { body: { optimizationId: optRec.id, role: 'admin' } });
+  ok('回滚夹带非白名单字段 → 400', rbHttpField.status === 400 && rbHttpField.data?.code === 'bridge-field-not-allowed');
+  delete st.locks['file:docs/orphan-http.md'];
+  delete st.seats.inspector;
   const unknownAction = await call('POST', '/api/muse-console/action', { body: { action: 'delete-everything' } });
   ok('调度台未知动作 → 400', unknownAction.status === 400 && unknownAction.data?.code === 'unknown-console-action');
 
@@ -373,6 +542,13 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const impBad = await call('POST', '/api/muse-console/import', { body: { source: 'other' } });
   ok('不支持的迁移来源 → 400', impBad.status === 400 && impBad.data?.code === 'import-unsupported-source');
 
+  const issuesRes = await call('GET', `/api/muse-console/issues?date=${dayKey(clock)}`);
+  ok('问题日志接口按日返回锁冲突记录', issuesRes.status === 200 && issuesRes.data?.date === dayKey(clock) && issuesRes.data?.count >= 1 && issuesRes.data?.entries?.some((e) => e.category === 'lock-conflict' && e.kind === 'claim-conflict' && e.taskId === db.data.task.id), issuesRes.text.slice(0, 220));
+  const issuesBad = await call('GET', '/api/muse-console/issues?date=bad-date');
+  ok('问题日志非法日期 → 400', issuesBad.status === 400 && issuesBad.data?.code === 'bad-issue-date');
+  const sharedRes = await call('GET', '/api/muse-console/shared-experiences?limit=10');
+  ok('共享区经验接口返回已同步经验', sharedRes.status === 200 && sharedRes.data?.synced >= 1 && sharedRes.data?.experiences?.some((e) => e.detail === '自检通过' && e.source === 'muse-scheduler'), sharedRes.text.slice(0, 240));
+
   ok('全链路日志不回显令牌', !JSON.stringify(logs).includes(token));
   await panel.close();
 }
@@ -395,6 +571,9 @@ console.log('\n[3] 灵感引擎页（fleet.html）Muse 助理调度台结构');
   ok('判断卡片处理完即移除', script.includes('card.remove()'));
   ok('四栏卡片渲染带队列序号与前面条数', script.includes('queuePosition') && script.includes('queueAhead') && /队列第 \$\{pos\} 位，前面 \$\{ahead\} 条/.test(script) && script.includes('muse-queue'));
   ok('派单提示文案带队列位置', /queue\?\.text \|\| data\.queueText/.test(script) && /已派单 \$\{data\.task\?\.id \|\| ''\}.*（\$\{queueText\}）/.test(script));
+  ok('页面含每日问题日志与巡检留痕挂载点', html.includes('id="muse-issues"') && html.includes('id="muse-optimizations"') && html.includes('id="muse-status-issues"'));
+  ok('页面动态渲染问题日志、优化留痕与经验同步标记', script.includes('function renderIssues') && script.includes('function renderOptimizations') && script.includes('sharedSyncedAt'));
+  ok('页面仍无 form 标签与 innerHTML', !html.includes('<form') && !/innerHTML/.test(script));
 }
 
 for (let i = 0; i < 20; i += 1) {
