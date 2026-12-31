@@ -55,11 +55,18 @@ export function adaptSeat(s = {}, now = Date.now()) {
   const done = s.done ?? s.success ?? 0, failed = s.failed ?? s.fail ?? 0;
   const total = done + failed;
   const lastOkAt = toMs(s.lastOkAt ?? s.lastSeenAt ?? s.heartbeatAt ?? s.timestamp);
+  const p = s.probe && typeof s.probe === 'object' ? s.probe : null;
+  const lastOkSource = s.lastOkAt != null ? 'lastOkAt' : (s.lastSeenAt != null ? 'lastSeenAt' : 'self-report-heartbeat');
   return { ...s, id: s.id ?? s.agentId ?? null, done, failed, offline: s.offline ?? 0,
     free: s.free ?? (s.cost === 0 || s.cost == null),
     idle: s.idle ?? (s.online !== false && s.status !== 'busy' && !(s.busyUntil > now)),
     busyUntil: toMs(s.busyUntil) ?? (s.status === 'busy' ? now + 300e3 : null), // 与桥接对齐+5m；ISO也解析
     lastOkAt,
+    lastHeartbeatAt: toMs(s.lastHeartbeatAt ?? s.at ?? s.heartbeatAt ?? s.timestamp),
+    lastOkSource,
+    probeStatus: s.probeStatus ?? p?.status ?? null,
+    probeOkAt: toMs(s.probeOkAt ?? p?.okAt),
+    probeCheckedAt: toMs(s.probeCheckedAt ?? p?.checkedAt ?? p?.failedAt ?? p?.issuedAt),
     score: s.score ?? { cost: s.free === false ? (s.cost ?? 1) : 0,
                         successRate: total ? done / total : 0.5 } };
 }

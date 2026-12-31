@@ -25,6 +25,7 @@
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { GlobalExperienceLibrary } from './globalExperience.mjs';
 import { evaluate as evaluateStuckRescue } from './dispatch-pack/rescue.mjs';
 
@@ -198,6 +199,72 @@ export const DISPATCH_CLAIM_MODES = Object.freeze({
 /** 卡住互助：自动挑互助席位时要求真探活 okAt 在 2 分钟内（第 3 件席位真探活共用同一 TTL）。 */
 export const RESCUE_PROBE_TTL_MS = 2 * 60 * 1000;
 export const MAX_PENDING_RESCUES = 100;
+// 席位真探活：探活通过结果有效期（2 分钟）与一次性 nonce 挑战回执窗口（60 秒）
+export const SEAT_PROBE_TTL_MS = 2 * 60 * 1000;
+export const SEAT_PROBE_CHALLENGE_TTL_MS = 60 * 1000;
+
+function probeTsOf(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Date.parse(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * 席位真探活健康判定（纯函数，不改席位状态）：
+ * - 最近一次探活 status==='failed' 且未超 ttlMs：一票否决 verifiedOnline=false / presenceSource='probe-failed'（即使自报心跳刚更新也不认）；
+ * - pending 挑战已超 expiresAt：presenceSource='challenge-timeout'，verifiedOnline=false（由 tick 落盘为 failed/challenge-timeout）；
+ * - status==='ok' 且 okAt 在 ttlMs 内：verifiedOnline=true（presenceSource 为 driver-probe 或 challenge-ack，probeSource 记原始来源）；
+ * - 其余仅有自报心跳的：presenceSource='self-report-only'（unverified-self-report），绝不把自报心跳冒充真探活通过；心跳也超 TTL 则 offline。
+ */
+export function seatProbeHealth(seat, now = Date.now(), opts = {}) {
+  const ttlMs = Number.isFinite(Number(opts.ttlMs)) && Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : SEAT_PROBE_TTL_MS;
+  const empty = (over) => ({
+    verifiedOnline: false, dispatchableVerified: false, state: 'offline', presenceSource: 'unknown',
+    probeStatus: null, probeSource: null, probeAgeMs: null, failReason: null,
+    lastHeartbeatAt: null, heartbeatAgeMs: null, challenge: null, ...over,
+  });
+  if (!seat || typeof seat !== 'object') return empty({ reason: 'no-seat' });
+  const p = seat.probe && typeof seat.probe === 'object' ? seat.probe : {};
+  const hbMs = probeTsOf(seat.at);
+  const hbAgeMs = hbMs == null ? null : Math.max(0, now - hbMs);
+  const okMs = probeTsOf(p.okAt);
+  const probeAgeMs = okMs == null ? null : Math.max(0, now - okMs);
+  const failMs = probeTsOf(p.failedAt ?? p.checkedAt);
+  const expMs = probeTsOf(p.expiresAt);
+  const common = {
+    probeStatus: p.status || null,
+    probeSource: p.source || null,
+    probeAgeMs,
+    failReason: p.status === 'failed' ? (p.failReason || 'probe-failed') : null,
+    lastHeartbeatAt: seat.at || null,
+    heartbeatAgeMs: hbAgeMs,
+    challenge: p.status === 'pending' && expMs != null && now < expMs ? { nonce: p.nonce || null, issuedAt: p.issuedAt || null, expiresAt: p.expiresAt } : null,
+  };
+  if (p.status === 'failed' && (failMs == null || now - failMs <= ttlMs)) {
+    return empty({ ...common, state: 'offline', presenceSource: 'probe-failed', reason: p.failReason || 'probe-failed' });
+  }
+  if (p.status === 'pending' && expMs != null && now >= expMs) {
+    return empty({
+      ...common, state: 'offline',
+      presenceSource: 'probe-failed', failReason: 'challenge-timeout', reason: 'challenge-timeout',
+    });
+  }
+  if (p.status === 'ok' && probeAgeMs != null && probeAgeMs <= ttlMs) {
+    const verified = true;
+    return empty({
+      ...common, verifiedOnline: verified, dispatchableVerified: seat.status === 'idle',
+      state: seat.status === 'idle' ? 'verified-idle' : 'verified-busy',
+      presenceSource: p.source === 'driver-probe' ? 'driver-probe' : 'challenge-ack', reason: 'probe-ok',
+    });
+  }
+  if (hbAgeMs != null && hbAgeMs <= HEARTBEAT_TTL_MS) {
+    return empty({
+      ...common, state: 'unverified-self-report', presenceSource: 'self-report-only',
+      reason: p.status === 'ok' ? 'probe-stale' : 'self-report-only',
+    });
+  }
+  return empty({ ...common, state: 'offline', presenceSource: hbMs == null ? 'never-seen' : 'heartbeat-stale', reason: 'heartbeat-stale' });
+}
 
 /** 本地日期键：每日问题日志按本地日落到 issueLogDir/YYYY-MM-DD.jsonl。 */
 export function dayKey(ms) {
@@ -1354,11 +1421,43 @@ export class DynamicScheduler {
     if (!['idle', 'busy', 'online'].includes(rawStatus)) {
       throw new SchedulerError(`不支持的心跳状态：${rawStatus}（可用：idle/busy/online）`, 'status', 400, 'bad-seat-status');
     }
+    if (input.probeNonce !== undefined && input.probeNonce !== null) {
+      if (typeof input.probeNonce !== 'string' || !input.probeNonce.trim() || input.probeNonce.length > 128) {
+        throw new SchedulerError('probeNonce 须为 1~128 字符的非空字符串', 'probeNonce', 400, 'bad-probe-nonce');
+      }
+    }
+    if (input.requestProbe !== undefined && typeof input.requestProbe !== 'boolean') {
+      throw new SchedulerError('requestProbe 须为布尔值', 'requestProbe', 400, 'bad-request-probe');
+    }
     const status = rawStatus === 'online' ? 'idle' : rawStatus;
     const prev = this.state.seats[seatId] || null;
     const idleSince = status === 'idle'
       ? (prev && prev.status === 'idle' && prev.idleSince ? prev.idleSince : iso(now))
       : null;
+    let probe = prev?.probe && typeof prev.probe === 'object' ? { ...prev.probe } : null;
+    let probeAck = null;
+    if (input.probeNonce !== undefined && input.probeNonce !== null) {
+      const sentNonce = input.probeNonce;
+      if (probe && probe.status === 'pending' && probe.nonce) {
+        const expMs = probeTsOf(probe.expiresAt);
+        if (expMs != null && now >= expMs) {
+          probe = { status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'challenge-expired', source: probe.source || 'bridge-challenge', issuedAt: probe.issuedAt || null, failCount: (probe.failCount || 0) + 1 };
+          probeAck = { ok: false, reason: 'challenge-expired' };
+        } else if (sentNonce === probe.nonce) {
+          probe = { status: 'ok', okAt: iso(now), checkedAt: iso(now), issuedAt: probe.issuedAt || iso(now), source: 'challenge-ack', failCount: probe.failCount || 0 };
+          probeAck = { ok: true, reason: 'challenge-ack' };
+        } else {
+          probe = { status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'nonce-mismatch', source: probe.source || 'bridge-challenge', issuedAt: probe.issuedAt || null, failCount: (probe.failCount || 0) + 1 };
+          probeAck = { ok: false, reason: 'nonce-mismatch' };
+        }
+      } else {
+        // 无未过期 pending 挑战（重复回执/重放/过期后迟到）：不篡改已有有效探活结论，明确回报原因
+        probeAck = { ok: false, reason: 'no-pending-challenge-or-replay' };
+      }
+    }
+    if (input.requestProbe === true) {
+      probe = { status: 'pending', nonce: randomUUID(), issuedAt: iso(now), expiresAt: iso(now + SEAT_PROBE_CHALLENGE_TTL_MS), source: 'bridge-challenge' };
+    }
     const seat = {
       seatId,
       at: iso(now),
@@ -1368,6 +1467,9 @@ export class DynamicScheduler {
       lastTaskSize: prev?.lastTaskSize || null,
       note: str(input.note, 300),
     };
+    if (probe) seat.probe = probe;
+    if (prev?.lastRealResponseAt) seat.lastRealResponseAt = prev.lastRealResponseAt;
+    if (probeAck?.ok) seat.lastRealResponseAt = iso(now);
     this.state.seats[seatId] = seat;
     // 拉满模式下空闲席位心跳即领活：不等 30 秒后台 tick、不等再来一轮 tasks 轮询
     const tickNow = [];
@@ -1380,6 +1482,7 @@ export class DynamicScheduler {
     const idleMs = idleMsOfSeat(this.state, seatId, now);
     this.save();
     const autoClaimTaskId = tickNow[0] ?? null;
+    const ph = seatProbeHealth(curSeat, now);
     return {
       seat: clone(curSeat),
       idleMs,
@@ -1387,6 +1490,9 @@ export class DynamicScheduler {
       idleAfterMs: IDLE_CLAIM_MS,
       autoClaimTaskId,
       currentTaskId: curSeat.currentTaskId ?? null,
+      probeAck,
+      probeHealth: ph,
+      probeChallenge: ph.challenge,
       message: autoClaimTaskId ? `空闲心跳即领活：已接 ${autoClaimTaskId}` : null,
     };
   }
@@ -1921,11 +2027,20 @@ export class DynamicScheduler {
   /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办（锁冲突跳过下一条）、冲突队列出队、待办超 6 提示拆分。 */
   tick(now = this.now(), opts = {}) {
     const state = this.state;
-    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], sizeDeferred: [], optimized: [], sharedSynced: 0, thoughts: [], rescues: [] };
+    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], sizeDeferred: [], optimized: [], sharedSynced: 0, thoughts: [], rescues: [], challengeTimeouts: [] };
     // 0) 慢任务/久未回复自动思考（在 150% 判卡住之前、空闲自动领活之前执行；正在 report 的任务由 excludeTaskIds 排除）
     const thoughtRes = this.#scanThoughts(now, new Set(opts.excludeTaskIds || []));
     if (thoughtRes.length) {
       result.thoughts = thoughtRes;
+      result.changed = true;
+    }
+    // 0b) 真探活 nonce 挑战超时未回执 → 落盘为 failed/challenge-timeout（清掉 nonce 防迟到重放）
+    for (const [sid, seat] of Object.entries(state.seats || {})) {
+      if (!seat?.probe || seat.probe.status !== 'pending') continue;
+      const expMs = probeTsOf(seat.probe.expiresAt);
+      if (expMs == null || now < expMs) continue;
+      seat.probe = { status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'challenge-timeout', source: seat.probe.source || 'bridge-challenge', issuedAt: seat.probe.issuedAt || null, failCount: (seat.probe.failCount || 0) + 1 };
+      result.challengeTimeouts.push(sid);
       result.changed = true;
     }
     // 1) 150% 超时 → stuck + 释放锁 + 互助判断卡片 + 每日问题日志
@@ -2324,8 +2439,9 @@ export class DynamicScheduler {
     const out = [];
     for (const r of base) {
       const seat = this.state.seats[r.seatId];
-      const okMs = Date.parse(seat?.probe?.okAt || '');
-      const verified = seat?.probe?.status === 'ok' && Number.isFinite(okMs) && now - okMs <= RESCUE_PROBE_TTL_MS;
+      // 最近探活明确失败的席位一票否决：即使 allowHeartbeatFallback=true 也不作为互助候选
+      if (seatProbeHealth(seat, now, { ttlMs: RESCUE_PROBE_TTL_MS }).presenceSource === 'probe-failed') continue;
+      const verified = seatProbeHealth(seat, now, { ttlMs: RESCUE_PROBE_TTL_MS }).verifiedOnline;
       if (verified || allowHeartbeatFallback) out.push({ seatId: r.seatId, idleMs: r.idleMs, verified });
     }
     return out.sort((a, b) => Number(b.verified) - Number(a.verified) || b.idleMs - a.idleMs);
@@ -2481,8 +2597,9 @@ export class DynamicScheduler {
       const st = state.seats[want];
       if (!st || !seatIsOnline(state, want, now)) throw new SchedulerError(`指定互助席位 ${want} 当前不在线（超心跳 TTL）`, 'seatId', 409, 'rescue-seat-offline');
       if (st.status !== 'idle' || activeTaskOfSeat(state, want)) throw new SchedulerError(`指定互助席位 ${want} 当前正忙（有在途任务）`, 'seatId', 409, 'rescue-seat-busy');
-      const okMs = Date.parse(st.probe?.okAt || '');
-      const verified = st.probe?.status === 'ok' && Number.isFinite(okMs) && now - okMs <= RESCUE_PROBE_TTL_MS;
+      const stPh = seatProbeHealth(st, now, { ttlMs: RESCUE_PROBE_TTL_MS });
+      if (stPh.presenceSource === 'probe-failed') throw new SchedulerError(`指定互助席位 ${want} 最近探活失败（${stPh.failReason || 'probe-failed'}），拒绝派互助`, 'seatId', 409, 'rescue-seat-probe-failed');
+      const verified = stPh.verifiedOnline;
       candidates = [{ seatId: want, idleMs: 0, verified }];
     } else {
       const allowHb = opts.allowHeartbeatFallback !== undefined ? opts.allowHeartbeatFallback !== false : opts.auto !== true;
@@ -2613,6 +2730,118 @@ export class DynamicScheduler {
     return { count: all.length, total: this.state.pendingRescues.length, activeCount: active, byStatus, items: all };
   }
 
+  /**
+   * 发起席位真探活（写状态并落盘）：
+   * - 若 opts.driverProbes 中有 id===seatId 的结果且 opts.includeDrivers!==false：直接采用真实 driver 探活结果（ok→probe.status='ok', source='driver-probe'；失败→'failed', failReason='driver-probe-failed'），driver 探活只证明驱动进程可响应，同时写 lastRealResponseAt；
+   * - 否则签发一次性 bridge nonce 挑战（status='pending'，60s 过期）：已有未过期 pending 时复用原 nonce 不顶掉在途挑战；等待席位在心跳中带 probeNonce 回执。
+   * 注意：不修改 seat.status、不触发任务领取。
+   */
+  probeSeatsNow(opts = {}, now = this.now()) {
+    const state = this.state;
+    const explicitSingle = opts.seatId !== undefined && opts.seatId !== null && String(opts.seatId).trim() !== '';
+    let ids;
+    if (explicitSingle) ids = [str(opts.seatId, 80)];
+    else if (Array.isArray(opts.seatIds)) ids = [...new Set(opts.seatIds.map((s) => str(s, 80)).filter(Boolean))].slice(0, 50);
+    else ids = Object.keys(state.seats || {}).slice(0, 200);
+    if (explicitSingle && !state.seats[ids[0]]) {
+      throw new SchedulerError(`席位不存在（尚未有过心跳或登记）：${ids[0]}`, 'seatId', 404, 'seat-not-found');
+    }
+    const useDrivers = opts.includeDrivers !== false && Array.isArray(opts.driverProbes);
+    const results = [];
+    for (const sid of ids) {
+      const seat = state.seats[sid];
+      if (!seat) {
+        results.push({ seatId: sid, ok: false, mode: null, reason: 'seat-not-found' });
+        continue;
+      }
+      const prevFailCount = Number(seat.probe?.failCount) || 0;
+      const dp = useDrivers ? opts.driverProbes.find((d) => d && (d.id === sid || d.driverId === sid)) : null;
+      let mode = 'bridge-challenge';
+      let reused = false;
+      if (dp) {
+        mode = 'driver-probe';
+        if (dp.ok === false) {
+          seat.probe = {
+            status: 'failed', checkedAt: iso(now), failedAt: iso(now), failReason: 'driver-probe-failed',
+            source: 'driver-probe', driverId: dp.id || sid, failCount: prevFailCount + 1, detail: str(dp.detail || dp.error || '', 200),
+          };
+        } else {
+          seat.probe = {
+            status: 'ok', okAt: iso(now), checkedAt: iso(now), source: 'driver-probe', driverId: dp.id || sid, failCount: prevFailCount,
+            detail: str(dp.detail || '', 200),
+          };
+          seat.lastRealResponseAt = iso(now);
+        }
+      } else {
+        const existing = seat.probe && seat.probe.status === 'pending' ? seat.probe : null;
+        const expMs = existing ? probeTsOf(existing.expiresAt) : null;
+        if (existing && existing.nonce && expMs != null && now < expMs) {
+          reused = true;
+        } else {
+          seat.probe = { status: 'pending', nonce: randomUUID(), issuedAt: iso(now), expiresAt: iso(now + SEAT_PROBE_CHALLENGE_TTL_MS), source: 'bridge-challenge', failCount: prevFailCount };
+        }
+      }
+      const health = seatProbeHealth(seat, now);
+      results.push({
+        seatId: sid,
+        ok: true,
+        mode,
+        reused,
+        probe: clone(seat.probe),
+        challenge: health.challenge,
+        health,
+      });
+    }
+    const allHealth = Object.values(state.seats || {}).map((s) => seatProbeHealth(s, now));
+    this.save();
+    const summary = {
+      total: results.length,
+      ok: results.filter((r) => r.ok !== false).length,
+      driverProbe: results.filter((r) => r.mode === 'driver-probe').length,
+      bridgeChallenge: results.filter((r) => r.mode === 'bridge-challenge').length,
+      verifiedOnline: allHealth.filter((h) => h.verifiedOnline).length,
+      selfReportOnly: allHealth.filter((h) => h.presenceSource === 'self-report-only').length,
+      probeFailed: allHealth.filter((h) => h.presenceSource === 'probe-failed').length,
+    };
+    return { ok: true, at: iso(now), ttlMs: SEAT_PROBE_TTL_MS, challengeTtlMs: SEAT_PROBE_CHALLENGE_TTL_MS, count: results.length, summary, results };
+  }
+
+  /** 只读查询全部席位的真探活状态（不触发 tick、不改状态、不落盘）。 */
+  seatProbeView(now = this.now()) {
+    const items = Object.values(this.state.seats || {}).map((seat) => {
+      const h = seatProbeHealth(seat, now);
+      return {
+        seatId: seat.seatId,
+        seatStatus: seat.status || null,
+        status: h.state,
+        verifiedOnline: h.verifiedOnline,
+        dispatchableVerified: h.dispatchableVerified && !activeTaskOfSeat(this.state, seat.seatId),
+        presenceSource: h.presenceSource,
+        reason: h.reason,
+        probeStatus: h.probeStatus,
+        probeSource: h.probeSource,
+        probeAgeMs: h.probeAgeMs,
+        failReason: h.failReason,
+        lastHeartbeatAt: h.lastHeartbeatAt,
+        heartbeatAgeMs: h.heartbeatAgeMs,
+        lastRealResponseAt: seat.lastRealResponseAt || null,
+        challengePending: Boolean(h.challenge),
+      };
+    }).sort((a, b) => Number(b.verifiedOnline) - Number(a.verifiedOnline) || String(a.seatId).localeCompare(String(b.seatId)));
+    const summary = {
+      total: items.length,
+      verifiedOnline: items.filter((i) => i.verifiedOnline).length,
+      dispatchableVerified: items.filter((i) => i.dispatchableVerified).length,
+      unverifiedSelfReport: items.filter((i) => i.presenceSource === 'self-report-only').length,
+      probeFailed: items.filter((i) => i.presenceSource === 'probe-failed').length,
+      pendingChallenges: items.filter((i) => i.challengePending).length,
+      offline: items.filter((i) => i.status === 'offline').length,
+      ttlMs: SEAT_PROBE_TTL_MS,
+      challengeTtlMs: SEAT_PROBE_CHALLENGE_TTL_MS,
+    };
+    return { at: iso(now), summary, items };
+  }
+
   listTasksForSeat(seatIdInput, limitInput, now = this.now()) {
     this.tick(now);
     const seatId = str(seatIdInput, 80);
@@ -2649,9 +2878,12 @@ export class DynamicScheduler {
     const splitHint = pendingCount + queuedCount > SPLIT_PENDING_THRESHOLD
       ? `待办 ${pendingCount + queuedCount} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，请拆分或请示`
       : null;
+    const ph = seat ? seatProbeHealth(seat, now) : null;
     return {
       seatId: seatId || null,
       seat: seat ? clone(seat) : null,
+      probeHealth: ph,
+      probeChallenge: ph?.challenge || null,
       online: seatId ? seatIsOnline(this.state, seatId, now) : null,
       idleMs,
       canClaim: idleMs >= IDLE_CLAIM_MS,
@@ -3407,6 +3639,7 @@ export class DynamicScheduler {
         todoHeavy: tasks.filter((t) => t.status === TASK_STATES.TODO && (t.size || evaluateTaskSize(t).size) === 'heavy').length,
       },
       rescueSummary: { active: this.listRescues({ limit: 1 }, now).activeCount, byStatus: this.listRescues({ limit: 1 }, now).byStatus, autoRescueDispatch: state.settings.autoRescueDispatch === true },
+      probeSummary: this.seatProbeView(now).summary,
       rescues: this.listRescues({ limit: 10 }, now).items,
       thoughts: this.listThoughts({ limit: 20 }),
       pendingThoughtMeetings: this.pendingThoughtMeetings(),

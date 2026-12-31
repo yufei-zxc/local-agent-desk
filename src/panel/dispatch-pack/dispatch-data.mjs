@@ -79,14 +79,22 @@ export function dataAge(updatedAt,now=Date.now(),staleMs=10*60e3){
   const label=ageMs<60e3?'刚刚':ageMs<3600e3?`${Math.floor(ageMs/60e3)}分钟前`:`${Math.floor(ageMs/3600e3)}小时前`;
   return{ageMs,label,stale:ageMs>staleMs,updatedAtMs:ms};
 }
-// 席位真探活：最近真实响应判定，假在线降级
-export function seatHealth(seat,now=Date.now(),{staleMs=5*60e3}={}){
+// 席位真探活：最近探活明确失败且未超 TTL 一票否决（不能被更新的自报心跳掩盖）；其余保持原型 lastOkAt 判定并附年龄字段
+export function seatHealth(seat,now=Date.now(),{staleMs=5*60e3,probeTtlMs=5*60e3}={}){
+  const p=seat?.probe&&typeof seat.probe==='object'?seat.probe:null;
+  const probeStatus=seat?.probeStatus??p?.status??null;
+  const probeOkAt=toMs(seat?.probeOkAt??p?.okAt);
+  const probeCheckedAt=toMs(seat?.probeCheckedAt??p?.checkedAt??seat?.probeFailedAt??p?.failedAt);
+  const lastOkMs=toMs(seat?.lastOkAt);
+  const extra={ageMs:lastOkMs==null?null:Math.max(0,now-lastOkMs),probeOkAt,probeAgeMs:probeOkAt==null?null:Math.max(0,now-probeOkAt),probeStatus};
   const lastOkAt=seat?.lastOkAt??null;
-  if(seat?.busyUntil&&seat.busyUntil>now)return{state:'busy',dispatchable:false,reason:'busy',lastOkAt};
-  if(!lastOkAt)return{state:'offline',dispatchable:false,reason:'never-responded',lastOkAt};
-  const age=now-lastOkAt;
-  if(age>staleMs)return{state:'offline',dispatchable:false,reason:`stale-${Math.floor(age/60e3)}m`,lastOkAt};
-  return{state:'online',dispatchable:true,reason:'ok',lastOkAt};
+  if(seat?.busyUntil&&toMs(seat.busyUntil)>now)return{state:'busy',dispatchable:false,reason:'busy',lastOkAt,...extra};
+  const failRef=probeCheckedAt??probeOkAt;
+  if(probeStatus==='failed'&&(failRef==null||now-failRef<=probeTtlMs))return{state:'offline',dispatchable:false,reason:'probe-failed',lastOkAt,...extra};
+  if(!lastOkAt)return{state:'offline',dispatchable:false,reason:'never-responded',lastOkAt,...extra};
+  const age=extra.ageMs;
+  if(age==null||age>staleMs)return{state:'offline',dispatchable:false,reason:`stale-${Math.floor((age??Infinity)/60e3)}m`,lastOkAt,...extra};
+  return{state:'online',dispatchable:true,reason:'ok',lastOkAt,...extra};
 }
 export function pickSeat(seats,now=Date.now(),opts){
   return seats.find(s=>seatHealth(s,now,opts).dispatchable)??null;
