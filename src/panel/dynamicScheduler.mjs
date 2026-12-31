@@ -190,6 +190,7 @@ export const DISPATCH_CLAIM_MODES = Object.freeze({
   'idle-auto-claim': '空闲主动领活',
   'think-helper': '思考帮手协助派活',
   'auto-think': '慢任务自动思考',
+  'size-defer': '大小评估重任务暂缓',
 });
 
 /** 本地日期键：每日问题日志按本地日落到 issueLogDir/YYYY-MM-DD.jsonl。 */
@@ -337,6 +338,155 @@ export function classifyTaskLabel(input = {}) {
 
 export function taskLabelText(label) {
   return TASK_LABEL_TEXT[label] || TASK_LABEL_TEXT['non-programming'];
+}
+
+// ---------------------------------------------------------------- 任务大小评估与轻重配比
+export const HEAVY_SCORE_THRESHOLD = 50;
+export const TASK_SIZE_TEXT = Object.freeze({ light: '轻量', heavy: '重量' });
+const HEAVY_WORD_RE = /重构|迁移|全链路|端到端|架构|多模块|压测|全量回归|批量|大型|集成改造|攻坚/;
+const LIGHT_WORD_RE = /一句话|单句|只回|只读|查一下|核对|列出|改文案|翻译|格式|最小|简单|快报|汇总成一句/;
+
+/**
+ * 派发前大小评估（确定性纯函数，不调外部模型）：
+ * 按预计耗时、文件数、说明长度、重/轻关键词与编程标签打分（0~100），≥50 判重量 heavy，否则轻量 light。
+ */
+export function evaluateTaskSize(input = {}) {
+  const etaMinutes = Number.isFinite(Number(input.etaMinutes)) && Number(input.etaMinutes) > 0 ? Number(input.etaMinutes) : 10;
+  const files = Array.isArray(input.files) ? input.files : (input.files ? [input.files] : []);
+  const fileCount = files.filter(Boolean).length;
+  const brief = String(input.brief || '');
+  const text = `${input.title || ''} ${brief} ${(Array.isArray(input.tags) ? input.tags : []).join(' ')}`;
+  const label = input.label === 'programming' || input.label === 'non-programming' ? input.label : classifyTaskLabel({ label: input.label, title: input.title, brief });
+  const factors = [];
+  let score = 0;
+  if (etaMinutes >= 40) { score += 48; factors.push(`预计 ${etaMinutes} 分钟（长耗时 +48）`); }
+  else if (etaMinutes >= 25) { score += 38; factors.push(`预计 ${etaMinutes} 分钟（中高耗时 +38）`); }
+  else if (etaMinutes >= 15) { score += 22; factors.push(`预计 ${etaMinutes} 分钟（中等耗时 +22）`); }
+  else { score += 8; factors.push(`预计 ${etaMinutes} 分钟（短耗时 +8）`); }
+  if (fileCount >= 6) { score += 24; factors.push(`涉及 ${fileCount} 个文件（+24）`); }
+  else if (fileCount >= 3) { score += 16; factors.push(`涉及 ${fileCount} 个文件（+16）`); }
+  else if (fileCount >= 1) { score += 8; factors.push(`涉及 ${fileCount} 个文件（+8）`); }
+  else { factors.push('未指定文件清单（+0）'); }
+  if (brief.length >= 1200) { score += 12; factors.push(`说明 ${brief.length} 字（复杂度高 +12）`); }
+  else if (brief.length >= 500) { score += 6; factors.push(`说明 ${brief.length} 字（+6）`); }
+  if (HEAVY_WORD_RE.test(text)) { score += 16; factors.push('含重构/迁移/全链路/多模块等重任务特征（+16）'); }
+  score += label === 'programming' ? 6 : -4;
+  factors.push(label === 'programming' ? '编程任务（+6）' : '非编程任务（-4）');
+  if (LIGHT_WORD_RE.test(text)) { score -= 16; factors.push('含只读/一句话/核对/最小改动等轻量特征（-16）'); }
+  score = Math.max(0, Math.min(100, score));
+  const size = score >= HEAVY_SCORE_THRESHOLD ? 'heavy' : 'light';
+  return { size, sizeText: TASK_SIZE_TEXT[size], score, threshold: HEAVY_SCORE_THRESHOLD, factors, etaMinutes, fileCount };
+}
+
+/** 确保任务对象带 size/sizeText/sizeEval（兼容旧持久化任务懒回填）。 */
+export function ensureTaskSize(task, now = Date.now()) {
+  if (task.size !== 'light' && task.size !== 'heavy') {
+    const ev = evaluateTaskSize(task);
+    task.size = ev.size;
+    task.sizeText = ev.sizeText;
+    task.sizeEval = { score: ev.score, threshold: ev.threshold, factors: ev.factors, etaMinutes: ev.etaMinutes, fileCount: ev.fileCount, evaluatedAt: iso(now) };
+  } else if (!task.sizeText) {
+    task.sizeText = TASK_SIZE_TEXT[task.size];
+  }
+  return task;
+}
+
+/**
+ * 单个空闲执行位的大小配比选任务（纯函数，被真实 tick 与预览接口共用）：
+ * 1) 同一席位上一单是重任务且有轻任务可选 → 优先轻任务（不连重）；
+ * 2) 批次半数轻量约束：加入本任务后本批须满足 轻量数 ≥ 重任务数，否则尝试本席位后续轻任务候选；
+ * 3) 例外防饿死：仅当本批为空、普通执行位当前没有在跑重任务（activeHeavyOutsideBatch=0）且队列无任何轻任务可搭时，放行 1 个重任务（singleHeavy），
+ *    本轮后续重任务仍受第 2 条约束不再叠加，保证无轻任务时也不会把多个重任务铺满执行位；
+ * 4) 无法派则返回 defer（重任务保留待办原队列位置，不硬塞扎堆）。
+ */
+export function chooseTaskForSeat({
+  freeCandidates = [],
+  batch = [],
+  lastTaskSize = null,
+  hasLightAnywhere = false,
+  activeHeavyOutsideBatch = 0,
+} = {}) {
+  if (!freeCandidates.length) return null;
+  const sizeOf = (t) => (t.size === 'light' || t.size === 'heavy' ? t.size : evaluateTaskSize(t).size);
+  let pool = freeCandidates;
+  if (lastTaskSize === 'heavy') {
+    const lightPool = freeCandidates.filter((t) => sizeOf(t) === 'light');
+    if (lightPool.length) pool = lightPool;
+  }
+  const lightCount = (arr) => arr.filter((x) => x.size === 'light').length;
+  for (const c of pool) {
+    const sz = sizeOf(c);
+    if (sz === 'light') return { task: c, size: 'light', singleHeavy: false, reasonNote: lastTaskSize === 'heavy' ? '上一单为重任务，本轮优先派轻任务交替' : null };
+    const curLight = lightCount(batch);
+    const curHeavy = batch.length - curLight;
+    if (curLight >= curHeavy + 1) return { task: c, size: 'heavy', singleHeavy: false, reasonNote: '本批已有足够轻任务搭配（轻量不少于一半）' };
+    if (batch.length === 0 && activeHeavyOutsideBatch === 0 && !hasLightAnywhere) {
+      return { task: c, size: 'heavy', singleHeavy: true, reasonNote: '当前普通执行位无在跑重任务且队列无轻可搭，放行 1 个重任务兜底防饿死' };
+    }
+  }
+  const heavyCand = freeCandidates.find((t) => sizeOf(t) === 'heavy');
+  if (heavyCand) {
+    const curLight = lightCount(batch);
+    const curHeavy = batch.length - curLight;
+    return {
+      defer: true,
+      candidate: heavyCand,
+      reasonCode: activeHeavyOutsideBatch > 0 && batch.length === 0 ? 'active-heavy-unfinished' : batch.length === 0 ? 'heavy-without-light-mix' : 'heavy-exceeds-light-half',
+      reason: activeHeavyOutsideBatch > 0 && batch.length === 0
+        ? `普通执行位已有 ${activeHeavyOutsideBatch} 个重任务在跑且本轮无轻任务可搭配，重任务暂缓不扎堆`
+        : batch.length === 0
+          ? '本轮尚无轻任务打底（已有单重兜底或轻任务暂被锁占用），重任务不先扎堆占满执行位'
+          : `本批已派轻 ${curLight}/重 ${curHeavy}，再派重任务会使重任务超过半数（违反至少一半轻量）`,
+    };
+  }
+  return null;
+}
+
+/** 给定候选与执行位序列模拟一轮轻重配比分配（纯读，不修改传入任务状态），供 planSizeAllocation 预览与单测使用。 */
+export function simulateSizeAllocation({ candidates = [], seatIds = [], lastTaskSizeBySeat = {}, isConflictFree = () => true, maxCount = seatIds.length, activeHeavyOutsideBatch = 0 } = {}) {
+  const assignments = [];
+  const deferred = [];
+  const lockSkipped = [];
+  const batch = [];
+  for (let si = 0; si < seatIds.length && assignments.length < maxCount; si += 1) {
+    const seatId = seatIds[si];
+    const freeCandidates = [];
+    for (const c of candidates) {
+      if (batch.some((b) => b.task === c)) continue;
+      if (!isConflictFree(c, seatId)) { lockSkipped.push({ taskId: c.id, seatId }); continue; }
+      ensureTaskSize(c);
+      freeCandidates.push(c);
+    }
+    const choice = chooseTaskForSeat({
+      freeCandidates,
+      batch,
+      lastTaskSize: lastTaskSizeBySeat[seatId] || null,
+      hasLightAnywhere: candidates.some((t) => ensureTaskSize(t).size === 'light'),
+      activeHeavyOutsideBatch,
+    });
+    if (!choice) continue;
+    if (choice.defer) {
+      deferred.push({ taskId: choice.candidate.id, title: choice.candidate.title, size: 'heavy', sizeText: '重量', reasonCode: choice.reasonCode, reason: choice.reason, seatId });
+      continue;
+    }
+    const t = choice.task;
+    ensureTaskSize(t);
+    batch.push({ task: t, size: t.size });
+    const light = batch.filter((b) => b.size === 'light').length;
+    const heavy = batch.length - light;
+    assignments.push({
+      taskId: t.id,
+      title: t.title,
+      seatId,
+      size: t.size,
+      sizeText: t.sizeText,
+      sizeScore: t.sizeEval?.score ?? null,
+      singleHeavy: Boolean(choice.singleHeavy),
+      reasonNote: choice.reasonNote || null,
+      batchMix: { light, heavy, total: batch.length, lightShare: Number(((light / batch.length) * 100).toFixed(1)) },
+    });
+  }
+  return { assignments, deferred, lockSkipped: lockSkipped.slice(0, 50) };
 }
 
 /** 计算某溢出任务的路由计划（纯读，不改状态）。返回 { wait:false, seatId, lane, target, reason } 或 { wait:true, reason }。 */
@@ -766,6 +916,7 @@ function emptyState() {
     suppressedOptimizations: {},
     inspections: {},
     lastSkipIssueKeys: [],
+    sizeDeferLogged: {},
     settings: { gear: DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle, executorSlots: DEFAULT_SCHEDULER_SETTINGS.executorSlots },
   };
 }
@@ -1088,6 +1239,7 @@ export class DynamicScheduler {
         base.suppressedOptimizations = raw.suppressedOptimizations && typeof raw.suppressedOptimizations === 'object' ? raw.suppressedOptimizations : {};
         base.inspections = raw.inspections && typeof raw.inspections === 'object' ? raw.inspections : {};
         base.lastSkipIssueKeys = Array.isArray(raw.lastSkipIssueKeys) ? raw.lastSkipIssueKeys : [];
+        base.sizeDeferLogged = raw.sizeDeferLogged && typeof raw.sizeDeferLogged === 'object' ? raw.sizeDeferLogged : {};
         if (raw.settings && typeof raw.settings === 'object') {
           try { base.settings.gear = normalizeGear(raw.settings.gear) || DEFAULT_SCHEDULER_SETTINGS.gear; } catch { base.settings.gear = DEFAULT_SCHEDULER_SETTINGS.gear; }
           base.settings.autoClaimAllIdle = raw.settings.autoClaimAllIdle === undefined ? DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle : raw.settings.autoClaimAllIdle !== false;
@@ -1174,6 +1326,7 @@ export class DynamicScheduler {
       status,
       idleSince,
       currentTaskId: str(input.currentTaskId, 80) || null,
+      lastTaskSize: prev?.lastTaskSize || null,
       note: str(input.note, 300),
     };
     this.state.seats[seatId] = seat;
@@ -1246,6 +1399,7 @@ export class DynamicScheduler {
       helpSuggested: false,
       stuckAt: null,
     };
+    ensureTaskSize(task, now);
     this.state.tasks.unshift(task);
     if (this.experienceLibrary) {
       try {
@@ -1278,11 +1432,14 @@ export class DynamicScheduler {
       labelText: taskLabelText(label),
       isOverflow,
       overflowPlan,
+      size: task.size,
+      sizeText: task.sizeText,
+      sizeEval: clone(task.sizeEval),
       suggestedSeat: suggestion?.seatId ?? null,
-      routing: { ...(suggestion || {}), label, labelText: taskLabelText(label), overflowPlan },
+      routing: { ...(suggestion || {}), label, labelText: taskLabelText(label), overflowPlan, size: task.size, sizeText: task.sizeText, sizeEval: clone(task.sizeEval) },
       queue,
       queueText: queue.text,
-      message: `已派单 ${task.id}（${queue.text}）`,
+      message: `已派单 ${task.id}（${queue.text}）· ${task.sizeText}（${task.sizeEval.score}分）`,
     };
   }
 
@@ -1366,8 +1523,9 @@ export class DynamicScheduler {
         helpSuggested: status === TASK_STATES.BLOCKED || status === TASK_STATES.STUCK,
         stuckAt: status === TASK_STATES.STUCK ? iso(parseTimeOr(raw?.stuckAt, finishedMs)) : null,
       };
+      ensureTaskSize(task, now);
       this.state.tasks.push(task);
-      created.push({ id: task.id, externalRef, status: task.status, title: task.title });
+      created.push({ id: task.id, externalRef, status: task.status, title: task.title, size: task.size, sizeText: task.sizeText });
     }
     this.#trimTasks();
     const splitRes = evaluateSplit(this.state, now);
@@ -1382,7 +1540,8 @@ export class DynamicScheduler {
     return { created, existing, skipped, migrated: created.length };
   }
 
-  #assignToSeat(task, seatId, now, mode = 'manual-claim') {
+  #assignToSeat(task, seatId, now, mode = 'manual-claim', sizeCtx = null) {
+    ensureTaskSize(task, now);
     task.seatId = seatId;
     task.status = TASK_STATES.CLAIMED;
     task.claimedAt = iso(now);
@@ -1404,6 +1563,7 @@ export class DynamicScheduler {
       seat.status = 'busy';
       seat.currentTaskId = task.id;
       seat.idleSince = null;
+      seat.lastTaskSize = task.size;
     }
     resolveDecisionsForTask(this.state, task.id, '任务已领取，冲突解除', now);
     if (this.experienceLibrary) {
@@ -1422,9 +1582,13 @@ export class DynamicScheduler {
       lane: task.lane ?? null,
       label: task.label || null,
       priority: task.priority || null,
+      size: task.size,
+      sizeText: task.sizeText,
+      sizeScore: task.sizeEval?.score ?? null,
+      batchMix: sizeCtx ? { light: sizeCtx.batchLight ?? 0, heavy: sizeCtx.batchHeavy ?? 0 } : null,
       locks: lockRes.keys,
       queueText: doingSlot?.text || null,
-      detail: `${DISPATCH_CLAIM_MODES[mode] || mode}：${seatId} 领到 ${task.id}（${task.title}），${doingSlot?.text || '进行中'}，锁 ${lockRes.keys.join('、') || '无'}`,
+      detail: `${DISPATCH_CLAIM_MODES[mode] || mode}：${seatId} 领到 ${task.id}（${task.title}），${doingSlot?.text || '进行中'}，锁 ${lockRes.keys.join('、') || '无'}｜大小评估：${task.sizeText}（${task.sizeEval?.score ?? '?'}分，${(task.sizeEval?.factors || []).slice(0, 2).join('；')}）${sizeCtx ? `｜本批配比：轻 ${sizeCtx.batchLight ?? 0}/重 ${sizeCtx.batchHeavy ?? 0}${sizeCtx.singleHeavy ? '（单执行位无轻搭配单重）' : ''}${sizeCtx.reasonNote ? '，' + sizeCtx.reasonNote : ''}` : ''}`,
     }, now);
     return lockRes.keys;
   }
@@ -1699,7 +1863,7 @@ export class DynamicScheduler {
   /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办（锁冲突跳过下一条）、冲突队列出队、待办超 6 提示拆分。 */
   tick(now = this.now(), opts = {}) {
     const state = this.state;
-    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], optimized: [], sharedSynced: 0, thoughts: [] };
+    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], sizeDeferred: [], optimized: [], sharedSynced: 0, thoughts: [] };
     // 0) 慢任务/久未回复自动思考（在 150% 判卡住之前、空闲自动领活之前执行；正在 report 的任务由 excludeTaskIds 排除）
     const thoughtRes = this.#scanThoughts(now, new Set(opts.excludeTaskIds || []));
     if (thoughtRes.length) {
@@ -1812,15 +1976,19 @@ export class DynamicScheduler {
     const claimSeats = autoAllIdle ? idleOnlineSeats(state, now) : idle;
     const dedicatedSeatIds = dedicatedOverflowSeatIds();
     const maxExecSlots = gearSettings(state).executorSlots;
-    for (const seatRow of claimSeats) {
+    const sizeBatch = []; // 本轮普通执行位已派任务的大小序列 [{ taskId, size }]
+    const initialHeavyOutsideBatch = state.tasks.filter((t) => ACTIVE_STATES.has(t.status) && t.seatId && !dedicatedSeatIds.has(t.seatId) && ensureTaskSize(t, now).size === 'heavy').length;
+    for (let seatIdx = 0; seatIdx < claimSeats.length; seatIdx += 1) {
+      const seatRow = claimSeats[seatIdx];
       const isDedicated = dedicatedSeatIds.has(seatRow.seatId);
       // 六个普通执行位随时拉满：普通执行席位在跑数达到 executorSlots（默认 6）即停，多余待办留队列等补位
       if (autoAllIdle && !isDedicated && activeExecutorCount(state) >= maxExecSlots) continue;
       if (activeTaskOfSeat(state, seatRow.seatId)) continue;
       const allTodo = queuedTasks(state, 'todo');
       const todo = autoAllIdle ? allTodo : allTodo.filter((t) => !t.isOverflow);
-      let next = null;
+      const freeCandidates = [];
       for (const candidate of todo) {
+        ensureTaskSize(candidate, now);
         const conflicts = findLockConflicts(state, taskLockKeys(candidate), candidate.id);
         if (conflicts.length) {
           result.skipped.push({
@@ -1833,13 +2001,72 @@ export class DynamicScheduler {
           });
           continue;
         }
-        next = candidate;
-        break;
+        freeCandidates.push(candidate);
       }
-      if (!next) continue;
-      const locks = this.#assignToSeat(next, seatRow.seatId, now, 'idle-auto-claim');
+      if (!freeCandidates.length) continue;
+      const hasLightAnywhere = todo.some((t) => ensureTaskSize(t, now).size === 'light');
+      const choice = chooseTaskForSeat({
+        freeCandidates,
+        batch: sizeBatch,
+        lastTaskSize: state.seats[seatRow.seatId]?.lastTaskSize || null,
+        hasLightAnywhere,
+        activeHeavyOutsideBatch: initialHeavyOutsideBatch,
+      });
+      if (!choice) continue;
+      if (choice.defer) {
+        const batchLight = sizeBatch.filter((b) => b.size === 'light').length;
+        const batchHeavy = sizeBatch.length - batchLight;
+        result.sizeDeferred.push({
+          taskId: choice.candidate.id,
+          title: choice.candidate.title,
+          size: choice.candidate.size || 'heavy',
+          sizeText: choice.candidate.sizeText || '重量',
+          reasonCode: choice.reasonCode,
+          reason: choice.reason,
+          batchLight,
+          batchHeavy,
+          signature: `${choice.reasonCode}|${batchLight}|${batchHeavy}`,
+          seatId: seatRow.seatId,
+        });
+        continue;
+      }
+      const next = choice.task;
+      ensureTaskSize(next, now);
+      const batchLight = sizeBatch.filter((b) => b.size === 'light').length + (next.size === 'light' ? 1 : 0);
+      const sizeCtx = {
+        batchLight,
+        batchHeavy: sizeBatch.length + 1 - batchLight,
+        singleHeavy: Boolean(choice.singleHeavy),
+        reasonNote: choice.reasonNote || null,
+      };
+      const locks = this.#assignToSeat(next, seatRow.seatId, now, 'idle-auto-claim', sizeCtx);
       if (!locks) continue;
-      result.autoClaimed.push({ taskId: next.id, seatId: seatRow.seatId, locks });
+      sizeBatch.push({ taskId: next.id, size: next.size });
+      result.autoClaimed.push({ taskId: next.id, seatId: seatRow.seatId, locks, size: next.size, sizeText: next.sizeText, singleHeavy: Boolean(choice.singleHeavy) });
+      result.changed = true;
+    }
+    // 3a) 大小评估重任务暂缓写调度日志（mode=size-defer，按任务+原因+本批配比签名幂等去重，不随每次 tick 刷屏）
+    if (result.sizeDeferred.length) {
+      const deferMap = { ...(state.sizeDeferLogged || {}) };
+      const todoIdSet = new Set(state.tasks.filter((t) => t.status === TASK_STATES.TODO).map((t) => t.id));
+      for (const k of Object.keys(deferMap)) if (!todoIdSet.has(k)) delete deferMap[k];
+      for (const d of result.sizeDeferred) {
+        if (deferMap[d.taskId] === d.signature) continue;
+        deferMap[d.taskId] = d.signature;
+        const dt = state.tasks.find((t) => t.id === d.taskId);
+        this.recordDispatchLog({
+          mode: 'size-defer',
+          taskId: d.taskId,
+          taskTitle: d.title,
+          seatId: null,
+          size: 'heavy',
+          sizeText: '重量',
+          sizeScore: dt?.sizeEval?.score ?? null,
+          detail: `重任务暂缓派发（重任务不扎堆/至少一半轻量）：${d.reason}；本批当前轻 ${d.batchLight}/重 ${d.batchHeavy}，任务保留待办队列位置等待轻任务搭配或后续执行位空出`,
+        }, now);
+        result.changed = true;
+      }
+      state.sizeDeferLogged = deferMap;
       result.changed = true;
     }
     // 3b) 空闲自主巡检：没领到任务（或无可领待办）的空闲席位做一次安全小优化，改动留痕可回滚
@@ -1886,11 +2113,12 @@ export class DynamicScheduler {
       state.lastOverflow = { at: iso(now), assigned: result.overflowAssigned };
       result.changed = true;
     }
-    if (result.skipped.length || result.autoClaimed.length || result.overflowAssigned.length || result.stuck.length || result.promoted.length || result.optimized.length) {
+    if (result.skipped.length || result.autoClaimed.length || result.overflowAssigned.length || result.stuck.length || result.promoted.length || result.optimized.length || result.sizeDeferred.length) {
       state.lastTick = {
         at: iso(now),
         skipped: result.skipped,
         autoClaimed: result.autoClaimed,
+        sizeDeferred: result.sizeDeferred,
         overflowAssigned: result.overflowAssigned,
         stuck: result.stuck,
         promoted: result.promoted,
@@ -1914,6 +2142,91 @@ export class DynamicScheduler {
     }
     if (result.changed) this.save();
     return result;
+  }
+
+  /** 派发前大小评估与分配预览（纯读不改状态、不派活）：传 items 评估拟定任务组，不传则评估当前 todo 队列对当前在线空闲普通执行位的分配。 */
+  planSizeAllocation(opts = {}, now = this.now()) {
+    const items = opts.items;
+    let candidates;
+    if (Array.isArray(items) && items.length) {
+      if (items.length > 100) throw new SchedulerError('单次最多评估 100 条任务', 'items', 400, 'size-plan-too-many');
+      candidates = items.map((raw, i) => {
+        const title = str(raw?.title, 200) || `待评估任务 ${i + 1}`;
+        const brief = str(raw?.brief, 4000);
+        const etaRaw = raw?.etaMinutes === undefined || raw?.etaMinutes === null || raw?.etaMinutes === '' ? 10 : Number(raw.etaMinutes);
+        if (!Number.isFinite(etaRaw) || etaRaw <= 0 || etaRaw > MAX_ETA_MINUTES) {
+          throw new SchedulerError(`第 ${i + 1} 条 etaMinutes 必须是 1~${MAX_ETA_MINUTES} 的分钟数`, 'etaMinutes', 400, 'bad-eta');
+        }
+        const label = classifyTaskLabel({ label: raw?.label, title, brief });
+        const pseudo = {
+          id: str(raw?.id, 60) || `draft-${i + 1}`,
+          title,
+          brief,
+          etaMinutes: etaRaw,
+          files: normalizeFiles(raw?.files),
+          label,
+          tags: Array.isArray(raw?.tags) ? raw.tags.map((x) => str(x, 30)).filter(Boolean).slice(0, 8) : [label],
+          priority: raw?.priority === 'error' ? 'error' : null,
+          status: TASK_STATES.TODO,
+          createdAt: iso(now + i),
+        };
+        ensureTaskSize(pseudo, now);
+        return pseudo;
+      });
+      candidates.sort((a, b) => Number(b.priority === 'error') - Number(a.priority === 'error') || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    } else {
+      const limit = Math.max(1, Math.min(50, Number(opts.limit) || 30));
+      candidates = queuedTasks(this.state, 'todo').slice(0, limit);
+      for (const t of candidates) ensureTaskSize(t, now);
+    }
+    const dedicated = dedicatedOverflowSeatIds();
+    let seatIds;
+    if (Array.isArray(opts.seatIds) && opts.seatIds.length) {
+      seatIds = [...new Set(opts.seatIds.map((s) => str(s, 80)).filter(Boolean))];
+    } else {
+      seatIds = idleOnlineSeats(this.state, now).map((s) => s.seatId).filter((id) => !dedicated.has(id));
+    }
+    const gear = gearSettings(this.state);
+    const activeExec = activeExecutorCount(this.state);
+    const hasExplicitSeats = Array.isArray(opts.seatIds) && opts.seatIds.length > 0;
+    const maxCount = hasExplicitSeats ? Math.min(seatIds.length, gear.executorSlots) : Math.max(0, gear.executorSlots - activeExec);
+    const seatOrderForSim = seatIds.slice(0, maxCount);
+    const lastTaskSizeBySeat = {};
+    for (const sid of seatOrderForSim) lastTaskSizeBySeat[sid] = this.state.seats[sid]?.lastTaskSize || null;
+    const activeHeavyOutsideBatch = this.state.tasks.filter((t) => ACTIVE_STATES.has(t.status) && t.seatId && !dedicated.has(t.seatId) && ensureTaskSize(t, now).size === 'heavy').length;
+    const sim = simulateSizeAllocation({
+      candidates,
+      seatIds: seatOrderForSim,
+      lastTaskSizeBySeat,
+      maxCount: seatOrderForSim.length,
+      activeHeavyOutsideBatch,
+      isConflictFree: (task) => findLockConflicts(this.state, taskLockKeys(task), task.id).length === 0,
+    });
+    const l = sim.assignments.filter((a) => a.size === 'light').length;
+    const h = sim.assignments.filter((a) => a.size === 'heavy').length;
+    return {
+      ok: true,
+      at: iso(now),
+      rules: {
+        heavyThreshold: HEAVY_SCORE_THRESHOLD,
+        heavyText: '评分≥50 判重量：预计耗时、文件数、说明长度、重任务关键词、编程标签加权',
+        mixRule: '重任务不扎堆（同席位上一单重优先派轻，批次内轻重穿插）；单轮多席位派发轻量数不少于重任务数；无轻可搭且仅剩 1 个执行位时单重兜底',
+      },
+      executorSlots: gear.executorSlots,
+      activeExecutors: activeExec,
+      seatIds,
+      candidates: candidates.map((t) => ({ id: t.id, title: t.title, etaMinutes: t.etaMinutes, label: t.label, size: t.size, sizeText: t.sizeText, sizeEval: clone(t.sizeEval), queuePosition: t.queuePosition ?? null })),
+      ...sim,
+      summary: {
+        candidateCount: candidates.length,
+        seatCount: Math.min(seatIds.length, maxCount),
+        assignedCount: sim.assignments.length,
+        lightAssigned: l,
+        heavyAssigned: h,
+        lightShare: l + h > 0 ? Number(((l / (l + h)) * 100).toFixed(1)) : null,
+        deferredCount: sim.deferred.length,
+      },
+    };
   }
 
   listTasksForSeat(seatIdInput, limitInput, now = this.now()) {
@@ -2112,9 +2425,13 @@ export class DynamicScheduler {
       lane: Number.isFinite(Number(input.lane)) && input.lane !== null ? Number(input.lane) : null,
       label: input.label ? str(input.label, 40) : null,
       priority: input.priority ? str(input.priority, 20) : null,
+      size: input.size === 'light' || input.size === 'heavy' ? input.size : null,
+      sizeText: input.sizeText ? str(input.sizeText, 10) : (input.size === 'heavy' ? '重量' : input.size === 'light' ? '轻量' : null),
+      sizeScore: input.sizeScore !== null && input.sizeScore !== undefined && Number.isFinite(Number(input.sizeScore)) ? Number(input.sizeScore) : null,
       locks: Array.isArray(input.locks) ? input.locks.map((k) => str(k, 200)).filter(Boolean) : [],
       queueText: input.queueText ? str(input.queueText, 120) : null,
       detail: str(input.detail, 1000),
+      ...(input.batchMix ? { batchMix: clone(input.batchMix) } : {}),
       ...(input.thought ? { thought: clone(input.thought) } : {}),
     };
     if (this.dispatchLogDir) {
@@ -2416,11 +2733,21 @@ export class DynamicScheduler {
         try { all.push(JSON.parse(line)); } catch { /* 跳过坏行 */ }
       }
     }
-    const byMode = { 'manual-claim': 0, 'overflow-route': 0, 'idle-auto-claim': 0, 'think-helper': 0, 'auto-think': 0 };
+    const byMode = {};
+    for (const m of Object.keys(DISPATCH_CLAIM_MODES)) byMode[m] = 0;
     for (const e of all) {
       if (!Object.prototype.hasOwnProperty.call(byMode, e.mode)) byMode[e.mode] = 0;
       byMode[e.mode] += 1;
     }
+    const assignedWithSize = all.filter((e) => (e.size === 'light' || e.size === 'heavy') && e.mode !== 'size-defer');
+    const sizeLight = assignedWithSize.filter((e) => e.size === 'light').length;
+    const sizeHeavy = assignedWithSize.filter((e) => e.size === 'heavy').length;
+    const sizeStats = {
+      light: sizeLight,
+      heavy: sizeHeavy,
+      lightShare: sizeLight + sizeHeavy > 0 ? Number(((sizeLight / (sizeLight + sizeHeavy)) * 100).toFixed(1)) : null,
+      deferCount: byMode['size-defer'] || 0,
+    };
     const filtered = mode ? all.filter((e) => e.mode === mode) : all;
     return {
       date: day,
@@ -2429,6 +2756,7 @@ export class DynamicScheduler {
       count: filtered.length,
       totalDay: all.length,
       byMode,
+      sizeStats,
       file: this.dispatchLogDir ? `${day}.jsonl` : null,
       entries: filtered.slice(-limit).reverse(),
     };
@@ -2684,9 +3012,15 @@ export class DynamicScheduler {
         date: today,
         count: todayDispatchLog.count,
         byMode: todayDispatchLog.byMode,
+        sizeStats: todayDispatchLog.sizeStats,
         recent: todayDispatchLog.entries,
         modes: DISPATCH_CLAIM_MODES,
         file: todayDispatchLog.file,
+      },
+      taskSize: {
+        heavyThreshold: HEAVY_SCORE_THRESHOLD,
+        todoLight: tasks.filter((t) => t.status === TASK_STATES.TODO && (t.size || evaluateTaskSize(t).size) === 'light').length,
+        todoHeavy: tasks.filter((t) => t.status === TASK_STATES.TODO && (t.size || evaluateTaskSize(t).size) === 'heavy').length,
       },
       thoughts: this.listThoughts({ limit: 20 }),
       pendingThoughtMeetings: this.pendingThoughtMeetings(),

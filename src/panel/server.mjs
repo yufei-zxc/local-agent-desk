@@ -233,6 +233,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/shared-sync/run', body: ['trigger', 'force'], desc: '手动触发共享同步汇总（trigger 仅支持 nightly，缺省即 nightly）：默认守 00:30–08:00 夜间静默窗口与今夜幂等；force=true 可白天立即手动汇总一次（白天手动跑不占用今夜自动窗口）' },
   { method: 'POST', path: '/api/muse-console/think', body: ['taskId', 'force', 'openMeeting', 'limit', 'members', 'format', 'passes'], desc: '调度台慢任务思考（手动触发/补触发）：对 taskId（force=true 可忽略阈值强触一次）或全量符合慢/久未回复条件的在跑任务自动思考原因与解决方式（引用经验库），不确定先派在线空闲普通席位做协助、无空闲席位可派则立会议求助请求；结论落调度日志（mode=auto-think）与判断卡片；openMeeting=true 时把待开会议请求真实开成会议厅房间（可传 members/format/passes）' },
   { method: 'GET', path: '/api/muse-console/thoughts', query: ['taskId', 'limit'], desc: '调度台思考记录（只读）：按任务筛选或取最近思考记录（原因/解决方式/置信度/处置去向）及待开会议求助请求' },
+  { method: 'POST', path: '/api/muse-console/size-plan', body: ['items', 'seatIds', 'limit'], desc: '派发前任务大小评估与轻重配比分配预览（纯读不改状态、不派活）：items 可传拟定任务组（title/brief/etaMinutes/files/label/tags，最多100条），缺省评估当前 todo 队列；返回每条轻/重评分与依据、分配到各空闲普通执行位的结果（重任务不扎堆、至少一半轻量）及重任务暂缓原因' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -2724,6 +2725,16 @@ export function createPanelServer(opts) {
         const imported = scheduler.importItems(items);
         log({ at: new Date().toISOString(), action: 'muse-console-import', source, scanned: liveTasks.length, created: imported.created.length, existing: imported.existing.length, excluded: excluded.length });
         return sendJson(res, 200, { ok: true, source, scanned: liveTasks.length, excluded, ...imported });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/size-plan') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body || {}, ['items', 'seatIds', 'limit'], '大小评估预览');
+        if (body && body.items !== undefined && !Array.isArray(body.items)) {
+          throw new SchedulerError('items 必须是数组', 'items', 400, 'size-plan-bad-items');
+        }
+        return sendJson(res, 200, scheduler.planSizeAllocation(body || {}));
       } catch (error) { return sendBridgeError(res, error); }
     }
     if (req.method === 'GET' && pathname === '/api/muse-console/dispatch-log') {

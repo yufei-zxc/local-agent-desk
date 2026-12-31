@@ -827,6 +827,9 @@ function renderTaskCard(task, colKey, index = 0) {
   head.appendChild(mk('span', `muse-badge muse-st-${safeCls(task.status)}`, task.status));
   head.appendChild(mk('span', 'muse-badge muse-queue', `#${pos}`));
   head.appendChild(mk('span', 'muse-badge muse-label', task.labelText || (task.label === 'programming' ? '编程' : '非编程')));
+  if (task.size === 'light' || task.size === 'heavy') {
+    head.appendChild(mk('span', 'muse-badge muse-label', `${task.sizeText || (task.size === 'heavy' ? '重量' : '轻量')}${task.sizeEval?.score != null ? `·${task.sizeEval.score}` : ''}`));
+  }
   if (task.priority === 'error') head.appendChild(mk('span', 'muse-badge muse-prio-error', '实况error'));
   head.appendChild(mk('strong', 'muse-task-title', task.title || task.id));
   card.appendChild(head);
@@ -1007,17 +1010,20 @@ function renderDispatchLog(logInfo) {
   box.replaceChildren();
   const rows = Array.isArray(logInfo?.recent) ? logInfo.recent : [];
   const by = logInfo?.byMode || {};
+  const ss = logInfo?.sizeStats || null;
   const fileNote = logInfo?.file ? ` · ${logInfo.file}` : '';
-  box.appendChild(mk('div', 'muse-kv', `每日领活与思考调度日志 ${logInfo?.date || ''}（今日记录 ${Number(logInfo?.count) || 0} 条：空闲主动 ${Number(by['idle-auto-claim']) || 0} / 溢出分配 ${Number(by['overflow-route']) || 0} / 手动桥接 ${Number(by['manual-claim']) || 0} / 思考帮手 ${Number(by['think-helper']) || 0} / 自动思考 ${Number(by['auto-think']) || 0}）${fileNote}`));
+  const sizeNote = ss ? `｜大小评估：已派轻量 ${ss.light} / 重量 ${ss.heavy}${ss.lightShare != null ? `（轻量占 ${ss.lightShare}%）` : ''} · 重任务暂缓 ${ss.deferCount}` : '';
+  box.appendChild(mk('div', 'muse-kv', `每日领活与思考调度日志 ${logInfo?.date || ''}（今日记录 ${Number(logInfo?.count) || 0} 条：空闲主动 ${Number(by['idle-auto-claim']) || 0} / 溢出分配 ${Number(by['overflow-route']) || 0} / 手动桥接 ${Number(by['manual-claim']) || 0} / 思考帮手 ${Number(by['think-helper']) || 0} / 自动思考 ${Number(by['auto-think']) || 0}）${sizeNote}${fileNote}`));
   if (!rows.length) {
     box.appendChild(mk('div', 'muse-empty', '今日暂无领活调度记录'));
     return;
   }
   for (const row of rows) {
-    if (row.mode === 'auto-think') {
-      box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || '慢任务自动思考'} · 任务 ${row.taskId || '—'}：${row.detail || ''}`));
+    if (row.mode === 'auto-think' || row.mode === 'size-defer') {
+      box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || row.mode} · 任务 ${row.taskId || '—'}：${row.detail || ''}`));
     } else {
-      box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || row.mode} · ${row.seatId || '—'} 领 ${row.taskId || '—'}${row.queueText ? `（${row.queueText}）` : ''}`));
+      const sizeTag = row.sizeText ? ` [${row.sizeText}${row.sizeScore != null ? row.sizeScore : ''}分]` : '';
+      box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || row.mode}${sizeTag} · ${row.seatId || '—'} 领 ${row.taskId || '—'}${row.queueText ? `（${row.queueText}）` : ''}`));
     }
   }
 }
