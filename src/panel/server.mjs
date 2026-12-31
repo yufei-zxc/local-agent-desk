@@ -239,6 +239,8 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/muse-console/think', body: ['taskId', 'force', 'openMeeting', 'limit', 'members', 'format', 'passes'], desc: '调度台慢任务思考（手动触发/补触发）：对 taskId（force=true 可忽略阈值强触一次）或全量符合慢/久未回复条件的在跑任务自动思考原因与解决方式（引用经验库），不确定先派在线空闲普通席位做协助、无空闲席位可派则立会议求助请求；结论落调度日志（mode=auto-think）与判断卡片；openMeeting=true 时把待开会议请求真实开成会议厅房间（可传 members/format/passes）' },
   { method: 'GET', path: '/api/muse-console/thoughts', query: ['taskId', 'limit'], desc: '调度台思考记录（只读）：按任务筛选或取最近思考记录（原因/解决方式/置信度/处置去向）及待开会议求助请求' },
   { method: 'POST', path: '/api/muse-console/size-plan', body: ['items', 'seatIds', 'limit'], desc: '派发前任务大小评估与轻重配比分配预览（纯读不改状态、不派活）：items 可传拟定任务组（title/brief/etaMinutes/files/label/tags，最多100条），缺省评估当前 todo 队列；返回每条轻/重评分与依据、分配到各空闲普通执行位的结果（重任务不扎堆、至少一半轻量）及重任务暂缓原因' },
+  { method: 'POST', path: '/api/muse-console/rescue', body: ['taskId', 'seatId', 'readOnlyFallback'], desc: '卡住计时互助处置：对 stuck/blocked/failed 任务立即执行互助——优先派互助子任务（mode=rescue-assist）给可用空闲普通席位（优先真探活通过席位；可先占原文件锁，锁冲突自动退只读排查），同任务已有活跃互助单幂等不重复派；无可用席位返回 action=help 互助求助并保留互助卡' },
+  { method: 'GET', path: '/api/muse-console/rescues', query: ['status', 'limit'], desc: '卡住互助记录查询（只读）：按 status（pending/assigned/resolved/closed）筛选，返回实时卡住计时（stuckDurationMs/liveStuckDurationMs/overdueByMs）、互助子任务进展与原任务收到的互助结论 rescueNotes' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -2741,6 +2743,27 @@ export function createPanelServer(opts) {
         }
         return sendJson(res, 200, scheduler.planSizeAllocation(body || {}));
       } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/rescue') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['taskId', 'seatId', 'readOnlyFallback'], '卡住互助');
+        if (!String(body.taskId || '').trim()) return sendJson(res, 400, { ok: false, error: '缺少 taskId', field: 'taskId' });
+        const out = scheduler.rescueTaskNow(body.taskId, {
+          seatId: body.seatId ? String(body.seatId).trim() : undefined,
+          readOnlyFallback: body.readOnlyFallback === undefined ? true : body.readOnlyFallback !== false,
+        }, schedulerNow());
+        return sendJson(res, 200, out);
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/rescues') {
+      const status = q.get('status') ? String(q.get('status')).trim() : null;
+      if (status && !['pending', 'assigned', 'resolved', 'closed'].includes(status)) {
+        return sendJson(res, 400, { ok: false, error: 'status 只支持 pending/assigned/resolved/closed' });
+      }
+      const limitRaw = q.get('limit') == null ? 50 : Number(q.get('limit'));
+      if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 200) return sendJson(res, 400, { ok: false, error: 'limit 须为 1~200 的整数' });
+      return sendJson(res, 200, { ok: true, ...scheduler.listRescues({ status, limit: limitRaw }, schedulerNow()) });
     }
     if (req.method === 'GET' && pathname === '/api/muse-console/dispatch-log') {
       try {

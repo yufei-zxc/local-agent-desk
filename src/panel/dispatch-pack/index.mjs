@@ -74,7 +74,7 @@ export function runDispatchRound({ tasks = [], seats = [], locks = {}, now = Dat
   const idleSeats = ss.filter(s => s.idle && data.seatHealth(s, now).dispatchable);
   const rescues = r.events.filter(e => e.type === 'recovered-blocked').map(e => {
     const t = r.tasks.find(x => x.id === e.task);
-    return { task: e.task, ...rescue.rescue({ ...t, seatId: t.owner }, idleSeats) };
+    return { task: e.task, ...rescue.rescue({ ...t, seatId: t.owner }, idleSeats, now, { skipHealthCheck: true }) };
   });
   return { tasks: r.tasks, suggestions: r.suggestions, locks: r.locks,
            events: r.events, overflow: spillPlan, rescues };
