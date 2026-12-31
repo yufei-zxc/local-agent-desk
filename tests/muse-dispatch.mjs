@@ -25,6 +25,11 @@ import {
   STUCK_FACTOR,
   DEFAULT_SCOREBOARD,
   RESOLVED_DECISION_KEEP,
+  OVERFLOW_POLICY,
+  classifyTaskLabel,
+  planOverflowForTask,
+  buildLiveErrorItems,
+  overflowSummary,
   dayKey,
   suggestSeat,
 } from '../src/panel/dynamicScheduler.mjs';
@@ -373,6 +378,103 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   ok('调度台视图带经验共享状态', view.experienceShare.synced >= 2 && view.experienceShare.pending === 0 && view.experienceShare.dir === sharedDir && view.experiences.every((e) => Boolean(e.sharedSyncedAt)), JSON.stringify(view.experienceShare));
 }
 
+console.log('\n[1g] 溢出执行位：标签分流 neon 六路 / Muse 并行与空闲席位 / 实况 error 先接');
+{
+  ok('编程与非编程关键词自动分类', classifyTaskLabel({ title: '修复登录接口模块报错' }) === 'programming' && classifyTaskLabel({ title: '整理本周会议纪要周报' }) === 'non-programming');
+  ok('显式标签优先于关键词且兼容中文', classifyTaskLabel({ title: '修复登录接口', label: '非编程' }) === 'non-programming' && classifyTaskLabel({ label: '编程' }) === 'programming');
+  let badLabelCode = null;
+  try { classifyTaskLabel({ label: '设计' }); } catch (e) { badLabelCode = e.code; }
+  ok('非法标签抛 bad-label', badLabelCode === 'bad-label');
+
+  let now = T0;
+  const s = new DynamicScheduler({ path: null, now: () => now });
+  s.heartbeat({ seatId: 'gamma', status: 'idle' }, now);
+  s.heartbeat({ seatId: 'delta', status: 'idle' }, now);
+  s.heartbeat({ seatId: 'muse', status: 'idle' }, now);
+  const d1 = s.dispatch({ title: '编程溢出：写接口模块 A', label: 'programming' }, now);
+  ok('显式标签自动标记为溢出任务并回传标签与计划', d1.isOverflow === true && d1.label === 'programming' && d1.labelText === '编程' && d1.task.tags.includes('programming') && d1.overflowPlan?.seatId === 'neon');
+  // 6 个编程溢出填满 neon 六路
+  for (let i = 2; i <= 6; i += 1) s.dispatch({ title: `编程溢出任务 ${i}`, label: 'programming' }, now + i);
+  // 非编程：Muse 4 路并行 → 空闲席位 gamma / delta → 满后等待
+  for (let i = 1; i <= 4; i += 1) s.dispatch({ title: `非编程整理纪要 ${i}`, label: 'non-programming' }, now + 10 + i);
+  s.dispatch({ title: '非编程分流到空闲席位 1', label: 'non-programming' }, now + 20);
+  s.dispatch({ title: '非编程分流到空闲席位 2', label: 'non-programming' }, now + 21);
+  s.dispatch({ title: '编程第 7 路应排队', label: 'programming' }, now + 22);
+  s.dispatch({ title: '非编程无位应等待', label: 'non-programming' }, now + 23);
+  now = T0 + 1000;
+  const tick = s.tick(now);
+  const view = s.consoleView(now);
+  ok('编程积压分流 neon 六路占满 6 路且 lane 1..6 不重复',
+    tick.overflowAssigned.filter((a) => a.label === 'programming').length === 6
+    && new Set(tick.overflowAssigned.filter((a) => a.label === 'programming').map((a) => a.lane)).size === 6
+    && view.overflow.neon.active === 6 && view.overflow.neon.free === 0,
+    JSON.stringify(view.overflow.neon));
+  ok('非编程先占 Muse 4 路并行，再分流在线空闲席位 gamma/delta',
+    view.overflow.muse.active === 4 && view.overflow.muse.free === 0
+    && tick.overflowAssigned.filter((a) => a.label === 'non-programming' && a.seatId === 'muse').length === 4
+    && tick.overflowAssigned.some((a) => a.label === 'non-programming' && a.seatId === 'gamma')
+    && tick.overflowAssigned.some((a) => a.label === 'non-programming' && a.seatId === 'delta'),
+    JSON.stringify(tick.overflowAssigned.filter((a) => a.label === 'non-programming')));
+  ok('执行位满后溢出任务留在待办栏不丢失且带队列序号',
+    view.columns.todo.length === 2 && view.columns.todo.every((t) => t.isOverflow && t.queuePosition >= 1) && view.overflow.pendingOverflow === 2);
+  ok('卡片回写分流信息 overflowRoute（target/lane/reason）',
+    view.columns.doing.filter((t) => t.overflowRoute).length === 12
+    && view.columns.doing.filter((t) => t.seatId === 'neon').every((t) => /neon 六路/.test(t.overflowRoute.target) && /neon 六路第 \d 路/.test(t.overflowRoute.reason)));
+
+  // Muse 并行回报一条 done 不提前把席位置闲
+  const museLane1 = view.columns.doing.find((t) => t.seatId === 'muse' && t.lane === 1);
+  const rep1 = s.report({ taskId: museLane1.id, seatId: 'muse', status: 'done', conclusion: '并行路 1 完成' }, now + 2000);
+  ok('Muse 并行一路完成后其余在途路仍保持 busy 不提前置闲', rep1.task.status === 'done' && s.state.seats.muse.status === 'busy' && overflowSummary(s.state, now + 2000).muse.active === 3);
+
+  // 实况 error：排序置顶 + 优先于普通溢出被接走
+  now = T0 + 10000;
+  const s2 = new DynamicScheduler({ path: null, now: () => now });
+  const normal = s2.dispatch({ title: '普通编程积压接口任务', label: 'programming' }, now);
+  const errItems = buildLiveErrorItems(
+    { drivers: [
+      { id: 'drv-off', ok: false, detail: '连接超时' },
+      { id: 'drv-on', ok: true },
+      { id: 'drv-null', card: { runtime: { health: null } } },
+    ] },
+    { tasks: [
+      { id: 'sh1', agentId: 'muse', title: '修复模块编译报错', state: 'failed', finishNote: '构建失败', etaMinutes: 20 },
+      { id: 'sh2', agentId: 'doubao', title: '整理会议纪要周报', state: 'overdue', overdue: true, etaMinutes: 30 },
+      { id: 'sh3', agentId: 'muse', title: '已完成任务', state: 'done' },
+    ] },
+  );
+  ok('buildLiveErrorItems 只接真实 error（probe null 不误判、done 不迁），全部打 error 优先级与溢出标记',
+    errItems.length === 3 && errItems.every((x) => x.priority === 'error' && x.isOverflow === true && x.status === 'todo' && x.source === 'live-error')
+    && errItems.some((x) => x.externalRef === 'live-error:driver:drv-off') && !errItems.some((x) => x.externalRef.includes('drv-null'))
+    && !errItems.some((x) => x.externalRef.includes('sh3')));
+  const impErr = s2.importItems(errItems, now + 500);
+  const tick2 = s2.tick(now + 600);
+  ok('实况 error 溢出先接：3 条 error 全部排在普通积压之前被分走，编程错误优先占 neon 六路',
+    impErr.created.length === 3
+    && tick2.overflowAssigned.length === 4
+    && tick2.overflowAssigned.slice(0, 3).every((a) => a.priority === 'error')
+    && tick2.overflowAssigned[3].taskId === normal.task.id
+    && tick2.overflowAssigned[3].target === 'neon 六路（第 2/6 路）',
+    JSON.stringify(tick2.overflowAssigned.map((a) => [a.taskId, a.priority, a.target])));
+  const v2 = s2.consoleView(now + 700);
+  ok('调度台回写含 overflow 汇总与卡片 error 徽标字段', Boolean(v2.overflow) && v2.overflow.neon.active === 2 && v2.overflow.muse.active === 2 && v2.columns.doing.filter((t) => t.priority === 'error').length === 3);
+
+  // 排队未分配时 error 待办仍排第 1 位（先补 4 条编程把 neon 从 2/6 填满到 6/6）
+  for (let i = 0; i < 4; i += 1) s2.dispatch({ title: `再填满编程 ${i}`, label: 'programming' }, now + 1000 + i);
+  const fillTick = s2.tick(now + 1100);
+  s2.dispatch({ title: '晚到的普通积压', label: 'programming' }, now + 1200);
+  const errLate = s2.dispatch({ title: '晚到的实况报错排查', label: 'programming', priority: 'error' }, now + 1300);
+  const s2tick = s2.tick(now + 1400);
+  const v3 = s2.consoleView(now + 1500);
+  ok('neon 满员时晚到的实况 error 在待办栏排第 1 位（普通排第 2），且不被普通空闲席位抢走',
+    fillTick.overflowAssigned.length === 4 && errLate.task.queuePosition === 1 && s2tick.overflowAssigned.length === 0
+    && v3.columns.todo.length === 2 && v3.columns.todo[0].id === errLate.task.id
+    && v3.columns.todo[0].queuePosition === 1 && v3.columns.todo[0].queueAhead === 0 && /待办第 1 位，前面 0 条/.test(v3.columns.todo[0].queueText)
+    && v3.columns.todo[1].queuePosition === 2 && v3.columns.todo[1].queueAhead === 1,
+    JSON.stringify(v3.columns.todo.map((t) => [t.id, t.queuePosition, t.priority])));
+  ok('planOverflowForTask 满员返回 wait=true 保留位置', planOverflowForTask(s2.state, s2.state.tasks.find((t) => t.id === errLate.task.id), now + 1600).wait === true);
+  ok('OVERFLOW_POLICY 常量符合规格（neon 6 路、Muse 4 路、error 先接）', OVERFLOW_POLICY.neonLanes === 6 && OVERFLOW_POLICY.museParallel === 4 && OVERFLOW_POLICY.errorFirst === true);
+}
+
 // ---------------------------------------------------------------- [2] 桥接接口（真实 HTTP）
 console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / 真实链路 / 调度台动作');
 {
@@ -542,6 +644,28 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const impBad = await call('POST', '/api/muse-console/import', { body: { source: 'other' } });
   ok('不支持的迁移来源 → 400', impBad.status === 400 && impBad.data?.code === 'import-unsupported-source');
 
+  // 溢出执行位 HTTP：编程一条走 neon 六路，非编程一条走 Muse 并行/空闲席位，标签与回写进调度台
+  const ovBadLabel = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '标签非法测试', label: '不存在的标签' } });
+  ok('HTTP 派单非法 label → 400 bad-label', ovBadLabel.status === 400 && ovBadLabel.data?.code === 'bad-label', ovBadLabel.text.slice(0, 120));
+  const progHttp = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '[实测HTTP] 编程分流接口模块', label: 'programming', files: ['docs/ov-http-prog.md'] } });
+  const nonProgHttp = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '[实测HTTP] 非编程整理会议纪要', label: 'non-programming' } });
+  ok('HTTP 派编程与非编程标签单 → 200 且进入溢出分流', progHttp.status === 200 && progHttp.data?.task?.label === 'programming' && progHttp.data?.isOverflow === true && nonProgHttp.status === 200 && nonProgHttp.data?.task?.label === 'non-programming');
+  const ovView = await call('GET', '/api/muse-console');
+  const progDoing = ovView.data?.columns?.doing?.find((t) => t.id === progHttp.data?.task?.id);
+  const nonProgDoing = ovView.data?.columns?.doing?.find((t) => t.id === nonProgHttp.data?.task?.id);
+  ok('HTTP 调度台回写：编程落 neon 六路并带 lane/target/reason，非编程落 Muse 并行',
+    progDoing?.seatId === 'neon' && typeof progDoing?.lane === 'number' && /neon 六路/.test(progDoing?.overflowRoute?.target || '')
+    && nonProgDoing?.seatId === 'muse' && /Muse 并行/.test(nonProgDoing?.overflowRoute?.target || '')
+    && ovView.data?.overflow?.neon?.active >= 1 && ovView.data?.overflow?.muse?.active >= 1,
+    JSON.stringify({ prog: progDoing && [progDoing.seatId, progDoing.lane, progDoing.queueText], nonProg: nonProgDoing && [nonProgDoing.seatId, nonProgDoing.lane] }));
+  const liveErrImp = await call('POST', '/api/muse-console/import', { body: { source: 'live-error' } });
+  ok('HTTP 导入实况 error（source=live-error）→ 200 返回 overflowAssigned 与 overflow 汇总', liveErrImp.status === 200 && liveErrImp.data?.ok === true && Array.isArray(liveErrImp.data?.overflowAssigned) && Boolean(liveErrImp.data?.overflow), liveErrImp.text.slice(0, 120));
+  // 收尾清掉本段两条 HTTP 溢出任务，避免占住执行位影响后续断言
+  for (const t of [progDoing, nonProgDoing]) {
+    if (!t) continue;
+    await call('POST', '/api/bridge/report', { headers: auth, body: { taskId: t.id, seatId: t.seatId, status: 'done', conclusion: '溢出实测完成' } });
+  }
+
   const issuesRes = await call('GET', `/api/muse-console/issues?date=${dayKey(clock)}`);
   ok('问题日志接口按日返回锁冲突记录', issuesRes.status === 200 && issuesRes.data?.date === dayKey(clock) && issuesRes.data?.count >= 1 && issuesRes.data?.entries?.some((e) => e.category === 'lock-conflict' && e.kind === 'claim-conflict' && e.taskId === db.data.task.id), issuesRes.text.slice(0, 220));
   const issuesBad = await call('GET', '/api/muse-console/issues?date=bad-date');
@@ -573,6 +697,7 @@ console.log('\n[3] 灵感引擎页（fleet.html）Muse 助理调度台结构');
   ok('派单提示文案带队列位置', /queue\?\.text \|\| data\.queueText/.test(script) && /已派单 \$\{data\.task\?\.id \|\| ''\}.*（\$\{queueText\}）/.test(script));
   ok('页面含每日问题日志与巡检留痕挂载点', html.includes('id="muse-issues"') && html.includes('id="muse-optimizations"') && html.includes('id="muse-status-issues"'));
   ok('页面动态渲染问题日志、优化留痕与经验同步标记', script.includes('function renderIssues') && script.includes('function renderOptimizations') && script.includes('sharedSyncedAt'));
+  ok('页面渲染溢出执行位标签与分流去向（textContent）', html.includes('id="muse-overflow"') && script.includes('overflowRoute') && script.includes('muse-prio-error') && script.includes('ov.lastAssigned'));
   ok('页面仍无 form 标签与 innerHTML', !html.includes('<form') && !/innerHTML/.test(script));
 }
 

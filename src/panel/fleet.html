@@ -279,6 +279,7 @@
     <summary>工牌记分牌与锁明细（细节折叠）</summary>
     <div id="muse-scoreboard"></div>
     <div id="muse-locks"></div>
+    <div id="muse-overflow"></div>
     <div id="muse-issues"></div>
     <div id="muse-optimizations"></div>
   </details>
@@ -814,11 +815,14 @@ function renderTaskCard(task, colKey, index = 0) {
   const head = mk('div', 'muse-task-head');
   head.appendChild(mk('span', `muse-badge muse-st-${safeCls(task.status)}`, task.status));
   head.appendChild(mk('span', 'muse-badge muse-queue', `#${pos}`));
+  head.appendChild(mk('span', 'muse-badge muse-label', task.labelText || (task.label === 'programming' ? '编程' : '非编程')));
+  if (task.priority === 'error') head.appendChild(mk('span', 'muse-badge muse-prio-error', '实况error'));
   head.appendChild(mk('strong', 'muse-task-title', task.title || task.id));
   card.appendChild(head);
   const parts = [`队列第 ${pos} 位，前面 ${ahead} 条`];
   parts.push(task.id);
-  if (task.seatId) parts.push(task.seatId);
+  if (task.overflowRoute?.target) parts.push(`分流 ${task.overflowRoute.target}`);
+  else if (task.seatId) parts.push(task.seatId);
   parts.push(`预计 ${task.etaMinutes} 分钟`);
   if (task.elapsedMs != null) parts.push(`已耗 ${fmtDur(task.elapsedMs)}`);
   if (colKey === 'conflicts') parts.push('排队等待文件锁');
@@ -834,6 +838,8 @@ function renderTaskCard(task, colKey, index = 0) {
     if (value === undefined || value === null || value === '') return;
     body.appendChild(mk('div', 'muse-kv', `${label}：${value}`));
   };
+  addKv('标签', `${task.labelText || task.label || ''}${task.tags?.length ? `（${task.tags.join('、')}）` : ''}`);
+  if (task.overflowRoute?.reason) addKv('分流原因', task.overflowRoute.reason);
   addKv('说明', task.brief);
   if (Array.isArray(task.files) && task.files.length) addKv('文件锁', task.files.join('、'));
   if (task.waitingFor) addKv('等待锁', `${task.waitingFor.key}（${task.waitingFor.ownerSeatId || '未知席位'} / ${task.waitingFor.ownerTaskId}）`);
@@ -865,6 +871,20 @@ function renderColumns(data) {
 }
 
 function renderScoreboardAndLocks(data) {
+  const ovBox = byId('muse-overflow');
+  if (ovBox) {
+    ovBox.replaceChildren();
+    const ov = data.overflow;
+    ovBox.appendChild(mk('div', 'muse-kv', '溢出执行位分流（编程 → neon 六路；非编程 → Muse 并行 / 空闲席位；实况 error 先接）'));
+    if (ov) {
+      ovBox.appendChild(mk('div', 'muse-score-row', `${ov.neon?.label || 'neon 六路'}：占用 ${ov.neon?.active ?? 0}/${ov.neon?.max ?? 6}（空闲 ${ov.neon?.free ?? 0} 路）`));
+      ovBox.appendChild(mk('div', 'muse-score-row', `${ov.muse?.label || 'Muse 并行'}：占用 ${ov.muse?.active ?? 0}/${ov.muse?.max ?? 4}（空闲 ${ov.muse?.free ?? 0} 路）`));
+      ovBox.appendChild(mk('div', 'muse-score-row', `待分流溢出 ${Number(ov.pendingOverflow) || 0} 条，其中实况 error ${Number(ov.pendingError) || 0} 条`));
+      for (const item of Array.isArray(ov.lastAssigned) ? ov.lastAssigned.slice(0, 6) : []) {
+        ovBox.appendChild(mk('div', 'muse-kv', `最近分流：${item.taskId} → ${item.target}（${item.labelText}）${item.reason || ''}`));
+      }
+    }
+  }
   const sbBox = byId('muse-scoreboard');
   if (sbBox) {
     sbBox.replaceChildren();

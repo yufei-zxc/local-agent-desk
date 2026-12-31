@@ -64,7 +64,7 @@ import { TaskShareStore } from './taskShare.mjs';
 import { PluginCatalog } from './pluginCatalog.mjs';
 import { SeatSessionStore } from './seatSessions.mjs';
 import { canStartIdleSocial, buildIdleTopic } from './idleSocial.mjs';
-import { DynamicScheduler, SchedulerError } from './dynamicScheduler.mjs';
+import { DynamicScheduler, SchedulerError, buildLiveErrorItems, overflowSummary } from './dynamicScheduler.mjs';
 import { BridgeError, loadOrCreateBridgeToken, verifyBridgeToken, isLoopbackAddress, assertAllowedFields } from './bridgeAuth.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
@@ -215,8 +215,8 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/bridge/claim', body: ['taskId', 'seatId'], desc: 'Muse 桥接领活（仅本机 + 桥接令牌）：同时占任务锁与文件锁；文件锁冲突返回 409 lock-conflict 并进入冲突排队' },
   { method: 'POST', path: '/api/bridge/report', body: ['taskId', 'seatId', 'status', 'conclusion', 'note', 'progress', 'cost'], desc: 'Muse 桥接报状态/结论（仅本机 + 桥接令牌，只接受任务状态字段）：done/failed/stuck/blocked 释放锁并写经验与记分牌' },
   { method: 'GET', path: '/api/muse-console', desc: 'Muse 助理调度台视图（只读）：顶部状态（桥接心跳/空闲席位/锁/卡住数）、调度四栏、判断卡片、经验条目区、工牌记分牌' },
-  { method: 'POST', path: '/api/muse-console/action', body: ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId', 'topic', 'taskId', 'members'], desc: 'Muse 调度台动作：只支持 dispatch（派单）/ meeting（开会议裁决）/ experience（看经验）；判断卡片处理后 resolved，不再出现在页面' },
-  { method: 'POST', path: '/api/muse-console/import', body: ['source'], desc: '从现有任务共享/实况数据迁入真实条目（source=task-share；幂等，不编造；完成/失败终态列入 excluded 缺口清单）' },
+  { method: 'POST', path: '/api/muse-console/action', body: ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId', 'topic', 'taskId', 'members', 'label', 'isOverflow', 'priority', 'tags'], desc: 'Muse 调度台动作：只支持 dispatch（派单，可带 label=programming/non-programming 标签与 isOverflow 分流；编程走 neon 六路、非编程走 Muse 并行/空闲席位）/ meeting（开会议裁决）/ experience（看经验）；判断卡片处理后 resolved，不再出现在页面' },
+  { method: 'POST', path: '/api/muse-console/import', body: ['source'], desc: '从现有任务共享/实况数据迁入真实条目（source=task-share 迁入未结项，终态列 excluded；source=live-error 接实况 error：探活失败驱动与任务共享超时/失败，priority=error 待办置顶并优先由溢出位接走；幂等）' },
   { method: 'GET', path: '/api/muse-console/issues', query: ['date', 'category', 'limit'], desc: '调度台每日问题日志（只读）：按日读取 sessions/muse-issues/YYYY-MM-DD.jsonl 的问题/卡住/锁冲突记录，返回可选日期、分类统计与条目' },
   { method: 'POST', path: '/api/muse-console/rollback', body: ['optimizationId', 'by'], desc: '回滚空闲巡检产生的安全小优化：按留痕 before 快照恢复原状态，并登记抑制签名防自动重复应用' },
   { method: 'GET', path: '/api/muse-console/shared-experiences', query: ['limit'], desc: '共享区经验条目（只读）：读取 shared-memory/muse-experiences.jsonl 最近同步的经验，附同步状态' },
@@ -2554,7 +2554,7 @@ export function createPanelServer(opts) {
           });
         }
         if (action === 'dispatch') {
-          assertAllowedFields(body, ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId'], '派单');
+          assertAllowedFields(body, ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId', 'label', 'isOverflow', 'priority', 'tags'], '派单');
           let title = body.title;
           let brief = body.brief;
           let decision = null;
@@ -2564,7 +2564,18 @@ export function createPanelServer(opts) {
             if (!title) title = decision.kind === 'split' ? '拆分待办清单并分批派发' : `处理判断卡片：${decision.title}`;
             if (!brief) brief = `${decision.title}\n${decision.detail || ''}`;
           }
-          const dispatched = scheduler.dispatch({ title, brief, etaMinutes: body.etaMinutes, files: body.files, seatId: body.seatId, source: 'console' });
+          const dispatched = scheduler.dispatch({
+            title,
+            brief,
+            etaMinutes: body.etaMinutes,
+            files: body.files,
+            seatId: body.seatId,
+            label: body.label,
+            isOverflow: body.isOverflow,
+            priority: body.priority,
+            tags: body.tags,
+            source: 'console',
+          });
           let resolvedDecision = null;
           if (decision) resolvedDecision = scheduler.resolveDecision(decision.id, `已派单 ${dispatched.task.id}（${dispatched.queue.text}）`);
           log({ at: new Date().toISOString(), action: 'muse-console-dispatch', taskId: dispatched.task.id, suggestedSeat: dispatched.suggestedSeat, queuePosition: dispatched.queue.position, queueAhead: dispatched.queue.ahead });
@@ -2611,8 +2622,35 @@ export function createPanelServer(opts) {
         const body = await readBody(req);
         assertAllowedFields(body, ['source'], '导入');
         const source = String(body.source ?? 'task-share').trim() || 'task-share';
+        if (source === 'live-error') {
+          // 实况 error 溢出先接：真实探活失败的驱动 + 任务共享超时/失败条目（不用 probe=0 的 null health 误判）
+          let drivers = [];
+          let driverProbeError = null;
+          try {
+            const probes = typeof controller.probeDrivers === 'function' ? await controller.probeDrivers({ force: false }) : [];
+            drivers = Array.isArray(probes) ? probes : [];
+          } catch (e) { driverProbeError = e?.message || String(e); }
+          const liveShare = taskShare.list({ limit: 50 });
+          const shareTasks = Array.isArray(liveShare.tasks) ? liveShare.tasks : [];
+          const items = buildLiveErrorItems(drivers, shareTasks);
+          const imported = scheduler.importItems(items);
+          const tickRes = scheduler.tick();
+          log({ at: new Date().toISOString(), action: 'muse-console-import-live-error', created: imported.created.length, overflowAssigned: tickRes.overflowAssigned.length });
+          return sendJson(res, 200, {
+            ok: true,
+            source,
+            driverCount: drivers.length,
+            driverProbeError,
+            shareCount: shareTasks.length,
+            scanned: items.length,
+            excluded: [],
+            ...imported,
+            overflowAssigned: tickRes.overflowAssigned,
+            overflow: overflowSummary(scheduler.state),
+          });
+        }
         if (source !== 'task-share') {
-          throw new BridgeError('当前只支持从任务共享迁移：source=task-share', {
+          throw new BridgeError('导入来源只支持 source=task-share 或 source=live-error', {
             status: 400, code: 'import-unsupported-source', field: 'source',
           });
         }

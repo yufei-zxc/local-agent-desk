@@ -26,6 +26,19 @@ import { dirname, join } from 'node:path';
 export const IDLE_CLAIM_MS = 5 * 60 * 1000;
 export const STUCK_FACTOR = 1.5;
 export const SPLIT_PENDING_THRESHOLD = 6;
+// 溢出执行位规则：编程积压 → neon 六路（最多 6 条并发）；非编程 → Muse 并行（最多 4 条）/ 在线空闲席位；实况 error 优先接
+export const OVERFLOW_POLICY = Object.freeze({
+  neonSeatId: 'neon',
+  neonLanes: 6,
+  museSeatId: 'muse',
+  museParallel: 4,
+  errorFirst: true,
+});
+export const TASK_LABEL_TEXT = Object.freeze({
+  programming: '编程',
+  'non-programming': '非编程',
+});
+const PROGRAMMING_HINT = /编程|代码|函数|接口|模块|脚本|编译|调试|报错|仓库|提交|驱动开发|前端|后端|数据库|sql|测试用例|单测|构建|部署|重构|修复|bug|code|git\b|api\b|cli\b/i;
 export const HEARTBEAT_TTL_MS = 2 * 60 * 1000;
 export const DEFAULT_SCOREBOARD = Object.freeze({
   samples: 0,
@@ -192,6 +205,167 @@ function activeTaskOfSeat(state, seatId) {
   return (state.tasks ?? []).find((t) => t.seatId === seatId && ACTIVE_STATES.has(t.status)) || null;
 }
 
+function activeTasksOfSeat(state, seatId) {
+  return (state.tasks ?? []).filter((t) => t.seatId === seatId && ACTIVE_STATES.has(t.status));
+}
+
+/** 标签归一：支持 programming / non-programming / 编程 / 非编程；非法非空值抛 400。 */
+export function normalizeTaskLabel(input) {
+  if (input === undefined || input === null || input === '') return null;
+  const s = String(input).trim();
+  if (s === 'programming' || s === '编程') return 'programming';
+  if (s === 'non-programming' || s === '非编程' || s === 'general') return 'non-programming';
+  throw new SchedulerError('label 只能是 programming（编程）或 non-programming（非编程）', 'label', 400, 'bad-label');
+}
+
+export function classifyTaskLabel(input = {}) {
+  const explicit = normalizeTaskLabel(input.label);
+  if (explicit) return explicit;
+  return PROGRAMMING_HINT.test(`${input.title || ''} ${input.brief || ''}`) ? 'programming' : 'non-programming';
+}
+
+export function taskLabelText(label) {
+  return TASK_LABEL_TEXT[label] || TASK_LABEL_TEXT['non-programming'];
+}
+
+/** 计算某溢出任务的路由计划（纯读，不改状态）。返回 { wait:false, seatId, lane, target, reason } 或 { wait:true, reason }。 */
+export function planOverflowForTask(state, task, now = Date.now()) {
+  const label = task.label || classifyTaskLabel(task);
+  const labelText = taskLabelText(label);
+  const errorPrefix = task.priority === 'error' ? '实况 error 先接；' : '';
+  if (label === 'programming') {
+    const activeNeon = activeTasksOfSeat(state, OVERFLOW_POLICY.neonSeatId);
+    if (activeNeon.length < OVERFLOW_POLICY.neonLanes) {
+      const usedLanes = new Set(activeNeon.map((t) => Number(t.lane) || null).filter(Boolean));
+      let laneNo = 1;
+      while (usedLanes.has(laneNo) && laneNo <= OVERFLOW_POLICY.neonLanes) laneNo += 1;
+      return {
+        wait: false,
+        label,
+        labelText,
+        seatId: OVERFLOW_POLICY.neonSeatId,
+        lane: laneNo,
+        laneKey: `neon-${laneNo}`,
+        target: `neon 六路（第 ${laneNo}/6 路）`,
+        reason: `${errorPrefix}${labelText}任务分流到 neon 六路第 ${laneNo} 路`,
+      };
+    }
+    return { wait: true, label, labelText, reason: `${errorPrefix}neon 六路已满（6/6），溢出待办保留排队位置等待空位` };
+  }
+  const activeMuse = activeTasksOfSeat(state, OVERFLOW_POLICY.museSeatId);
+  if (activeMuse.length < OVERFLOW_POLICY.museParallel) {
+    const usedLanes = new Set(activeMuse.map((t) => Number(t.lane) || null).filter(Boolean));
+    let laneNo = 1;
+    while (usedLanes.has(laneNo) && laneNo <= OVERFLOW_POLICY.museParallel) laneNo += 1;
+    return {
+      wait: false,
+      label,
+      labelText,
+      seatId: OVERFLOW_POLICY.museSeatId,
+      lane: laneNo,
+      laneKey: `muse-${laneNo}`,
+      target: `Muse 并行（第 ${laneNo}/${OVERFLOW_POLICY.museParallel} 路）`,
+      reason: `${errorPrefix}${labelText}任务分流到 Muse 并行第 ${laneNo} 路`,
+    };
+  }
+  // Muse 并行满 → 在线空闲席位（排除 neon 溢出位；按空闲时长降序、seatId 稳定排序）
+  const candidates = Object.values(state.seats || {})
+    .filter((s) => s && s.seatId !== OVERFLOW_POLICY.neonSeatId && s.seatId !== OVERFLOW_POLICY.museSeatId)
+    .filter((s) => seatIsOnline(state, s.seatId, now) && s.status === 'idle' && !activeTaskOfSeat(state, s.seatId))
+    .map((s) => ({ seatId: s.seatId, idleMs: Math.max(0, now - (Date.parse(s.idleSince || s.at) || now)) }))
+    .sort((a, b) => b.idleMs - a.idleMs || a.seatId.localeCompare(b.seatId));
+  if (candidates.length) {
+    const pick = candidates[0].seatId;
+    return {
+      wait: false,
+      label,
+      labelText,
+      seatId: pick,
+      lane: null,
+      laneKey: null,
+      target: `空闲席位 ${pick}`,
+      reason: `${errorPrefix}${labelText}任务在 Muse 并行已满后分流到空闲席位 ${pick}`,
+    };
+  }
+  return { wait: true, label, labelText, reason: `${errorPrefix}Muse 并行已满且暂无在线空闲席位，溢出待办保留排队位置` };
+}
+
+/** 从实况数据提取 error 溢出待办（驱动探活 ok=false；任务共享 overdue/failed），原终态不改，error 任务作为新溢出待办先接。 */
+export function buildLiveErrorItems(driversInput, tasksInput) {
+  const drivers = Array.isArray(driversInput) ? driversInput : (driversInput?.drivers || []);
+  const tasks = Array.isArray(tasksInput) ? tasksInput : (tasksInput?.tasks || []);
+  const items = [];
+  for (const d of drivers) {
+    const health = d?.card?.runtime?.health;
+    const ok = typeof d?.ok === 'boolean' ? d.ok : (health ? Boolean(health.ok) : null);
+    if (ok !== false) continue;
+    const id = String(d.id || d.agentId || '').trim();
+    if (!id) continue;
+    items.push({
+      externalRef: `live-error:driver:${id}`,
+      title: `排查驱动离线：${id}`,
+      brief: `实况 error：驱动 ${id} 探活未通过${d.detail ? `（${d.detail}）` : ''}`,
+      status: 'todo',
+      etaMinutes: 15,
+      source: 'live-error',
+      isOverflow: true,
+      priority: 'error',
+      conclusion: '实况 error 原始来源：驱动探活 health.ok=false',
+    });
+  }
+  for (const t of tasks) {
+    const st = String(t?.state || t?.status || '');
+    const isErr = st === 'failed' || st === 'overdue' || t?.overdue === true;
+    if (!isErr) continue;
+    const id = String(t.id || '').trim();
+    if (!id) continue;
+    items.push({
+      externalRef: `live-error:task:${id}`,
+      title: `排查${st === 'failed' ? '失败' : '超时异常'}：${t.title}`,
+      brief: `实况 error 来自任务共享：原执行者 ${t.agentId || '未知'}，原状态 ${st}，预计 ${t.etaMinutes || 10} 分钟；原记录开始于 ${t.startedAt || '未知'}，先接排查或续办，不直接覆盖原记录。`,
+      status: 'todo',
+      etaMinutes: Math.min(120, Math.max(5, Number(t.etaMinutes) || 15)),
+      source: 'live-error',
+      isOverflow: true,
+      priority: 'error',
+      conclusion: `实况 error 原始来源：任务共享 ${id}（${st}）`,
+      note: t.finishNote || t.note || '',
+    });
+  }
+  return items;
+}
+
+export function overflowSummary(state, now = Date.now()) {
+  const neonActive = activeTasksOfSeat(state, OVERFLOW_POLICY.neonSeatId);
+  const museActive = activeTasksOfSeat(state, OVERFLOW_POLICY.museSeatId);
+  const lanes = Array.from({ length: OVERFLOW_POLICY.neonLanes }, (_, i) => {
+    const no = i + 1;
+    const t = neonActive.find((x) => Number(x.lane) === no) || null;
+    return { lane: `neon-${no}`, no, taskId: t?.id || null, title: t?.title || null };
+  });
+  const pending = (state.tasks || []).filter((t) => t.status === TASK_STATES.TODO && t.isOverflow);
+  return {
+    policy: { ...OVERFLOW_POLICY },
+    neon: {
+      label: '编程积压分流 · neon 六路',
+      max: OVERFLOW_POLICY.neonLanes,
+      active: neonActive.length,
+      free: Math.max(0, OVERFLOW_POLICY.neonLanes - neonActive.length),
+      lanes,
+    },
+    muse: {
+      label: '非编程分流 · Muse 并行',
+      max: OVERFLOW_POLICY.museParallel,
+      active: museActive.length,
+      free: Math.max(0, OVERFLOW_POLICY.museParallel - museActive.length),
+    },
+    pendingOverflow: pending.length,
+    pendingError: pending.filter((t) => t.priority === 'error').length,
+    lastAssigned: Array.isArray(state.lastOverflow?.assigned) ? clone(state.lastOverflow.assigned) : [],
+    lastAt: state.lastOverflow?.at || null,
+  };
+}
+
 export function idleMsOfSeat(state, seatId, now = Date.now()) {
   const seat = state.seats?.[seatId];
   if (!seat || !seatIsOnline(state, seatId, now)) return 0;
@@ -246,8 +420,14 @@ export function taskView(task, now = Date.now()) {
   const ended = task.finishedAt ? Date.parse(task.finishedAt) : now;
   const elapsedMs = Number.isFinite(started) ? Math.max(0, ended - started) : null;
   const etaMs = (Number(task.etaMinutes) || 0) * 60000;
+  const label = task.label || classifyTaskLabel(task);
   return {
     ...clone(task),
+    label,
+    labelText: taskLabelText(label),
+    isOverflow: Boolean(task.isOverflow),
+    priority: task.priority || null,
+    lane: task.lane ?? null,
     files: normalizeFiles(task.files),
     elapsedMs,
     overdueRatio: elapsedMs != null && etaMs > 0 ? Number((elapsedMs / etaMs).toFixed(2)) : null,
@@ -268,7 +448,8 @@ const QUEUE_COLUMN_STATUSES = Object.freeze({
   conflicts: [TASK_STATES.QUEUED],
 });
 const QUEUE_SORTERS = Object.freeze({
-  todo: (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  // 实况 error（priority === 'error'）先接排最前，同级内按 FIFO
+  todo: (a, b) => (Number(b.priority === 'error') - Number(a.priority === 'error')) || (Date.parse(a.createdAt) - Date.parse(b.createdAt)),
   doing: (a, b) => Date.parse(a.claimedAt || a.startedAt || a.createdAt) - Date.parse(b.claimedAt || b.startedAt || b.createdAt),
   stuck: (a, b) => Date.parse(a.stuckAt || a.finishedAt || a.updatedAt || '') - Date.parse(b.stuckAt || b.finishedAt || b.updatedAt || ''),
   conflicts: (a, b) => Date.parse(a.queuedAt || a.createdAt) - Date.parse(b.queuedAt || b.createdAt),
@@ -633,6 +814,7 @@ export class DynamicScheduler {
         base.decisions = Array.isArray(raw.decisions) ? raw.decisions : [];
         base.experiences = Array.isArray(raw.experiences) ? raw.experiences : [];
         base.lastTick = raw.lastTick && typeof raw.lastTick === 'object' ? raw.lastTick : null;
+        base.lastOverflow = raw.lastOverflow && typeof raw.lastOverflow === 'object' ? raw.lastOverflow : null;
         base.optimizations = Array.isArray(raw.optimizations) ? raw.optimizations : [];
         base.suppressedOptimizations = raw.suppressedOptimizations && typeof raw.suppressedOptimizations === 'object' ? raw.suppressedOptimizations : {};
         base.inspections = raw.inspections && typeof raw.inspections === 'object' ? raw.inspections : {};
@@ -703,13 +885,26 @@ export class DynamicScheduler {
     if (!Number.isFinite(etaRaw) || etaRaw <= 0 || etaRaw > MAX_ETA_MINUTES) {
       throw new SchedulerError(`etaMinutes 必须是 1~${MAX_ETA_MINUTES} 的分钟数`, 'etaMinutes', 400, 'bad-eta');
     }
+    const brief = str(input.brief, 4000);
+    const label = classifyTaskLabel({ label: input.label, title, brief });
+    const isOverflow = input.isOverflow === true || input.priority === 'error' || (input.label !== undefined && input.label !== null && input.label !== '');
+    const tags = Array.isArray(input.tags)
+      ? [...new Set(input.tags.map((t) => str(t, 30)).filter(Boolean))].slice(0, 8)
+      : [];
+    if (!tags.includes(label)) tags.push(label);
     const task = {
       id: `t-${++this.state.seq}`,
       title,
-      brief: str(input.brief, 4000),
+      brief,
       etaMinutes: etaRaw,
       files: normalizeFiles(input.files),
       source: str(input.source, 40) || 'console',
+      label,
+      isOverflow,
+      priority: input.priority === 'error' ? 'error' : null,
+      tags,
+      lane: null,
+      overflowRoute: null,
       requestedSeatId: str(input.seatId, 80) || null,
       seatId: null,
       status: TASK_STATES.TODO,
@@ -745,10 +940,15 @@ export class DynamicScheduler {
     const todoList = queuedTasks(this.state, 'todo');
     const idx = todoList.findIndex((t) => t.id === task.id);
     const queue = queueSlot('todo', idx + 1, idx, todoList.length);
+    const overflowPlan = isOverflow ? planOverflowForTask(this.state, task, now) : null;
     return {
       task: withQueue(taskView(task, now), queue),
+      label,
+      labelText: taskLabelText(label),
+      isOverflow,
+      overflowPlan,
       suggestedSeat: suggestion?.seatId ?? null,
-      routing: suggestion,
+      routing: { ...(suggestion || {}), label, labelText: taskLabelText(label), overflowPlan },
       queue,
       queueText: queue.text,
       message: `已派单 ${task.id}（${queue.text}）`,
@@ -800,13 +1000,22 @@ export class DynamicScheduler {
       const etaMinutes = Number.isFinite(etaRaw) && etaRaw > 0 && etaRaw <= MAX_ETA_MINUTES ? etaRaw : 10;
       const startedMs = parseTimeOr(raw?.startedAt, now);
       const finishedMs = parseTimeOr(raw?.finishedAt, now);
+      const brief = str(raw?.brief, 4000);
+      const label = classifyTaskLabel({ label: raw?.label, title, brief });
+      const priority = raw?.priority === 'error' ? 'error' : null;
       const task = {
         id: `t-${++this.state.seq}`,
         title,
-        brief: str(raw?.brief, 4000),
+        brief,
         etaMinutes,
         files: normalizeFiles(raw?.files),
         source: str(raw?.source, 40) || 'migrated',
+        label,
+        isOverflow: raw?.isOverflow === true || priority === 'error',
+        priority,
+        tags: [label, ...(Array.isArray(raw?.tags) ? raw.tags.map((x) => str(x, 30)).filter(Boolean) : [])].filter((x, i, a) => a.indexOf(x) === i).slice(0, 8),
+        lane: null,
+        overflowRoute: null,
         externalRef,
         requestedSeatId: null,
         seatId: str(raw?.seatId, 80) || null,
@@ -1021,10 +1230,17 @@ export class DynamicScheduler {
     if (status === 'stuck' || status === 'blocked') task.helpSuggested = true;
     const releasedLocks = releaseLocksForTask(this.state, task.id);
     const seat = this.state.seats[seatId];
-    if (seat && seat.currentTaskId === task.id) {
-      seat.status = 'idle';
-      seat.currentTaskId = null;
-      seat.idleSince = iso(now);
+    if (seat) {
+      const remaining = activeTasksOfSeat(this.state, seatId);
+      if (remaining.length) {
+        // Muse 并行位还有其他在途任务，不提前置闲
+        seat.status = 'busy';
+        if (seat.currentTaskId === task.id) seat.currentTaskId = remaining[0].id;
+      } else if (seat.currentTaskId === task.id || seat.status === 'busy') {
+        seat.status = 'idle';
+        seat.currentTaskId = null;
+        seat.idleSince = iso(now);
+      }
     }
     updateScoreboard(this.state, task, now);
     const experience = addExperience(this.state, task, now, this.maxExperiences);
@@ -1099,7 +1315,7 @@ export class DynamicScheduler {
   /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办（锁冲突跳过下一条）、冲突队列出队、待办超 6 提示拆分。 */
   tick(now = this.now()) {
     const state = this.state;
-    const result = { changed: false, stuck: [], autoClaimed: [], promoted: [], split: null, skipped: [], optimized: [], sharedSynced: 0 };
+    const result = { changed: false, stuck: [], autoClaimed: [], overflowAssigned: [], promoted: [], split: null, skipped: [], optimized: [], sharedSynced: 0 };
     // 1) 150% 超时 → stuck + 释放锁 + 互助判断卡片 + 每日问题日志
     for (const task of state.tasks) {
       if (!ACTIVE_STATES.has(task.status)) continue;
@@ -1118,10 +1334,16 @@ export class DynamicScheduler {
         task.conclusion = `超过预计时长 ${Math.round(STUCK_FACTOR * 100)}% 未完成，自动标卡住并释放锁`;
       }
       const seat = sid ? state.seats[sid] : null;
-      if (seat && seat.currentTaskId === task.id) {
-        seat.status = 'idle';
-        seat.currentTaskId = null;
-        seat.idleSince = iso(now);
+      if (seat) {
+        const remaining = activeTasksOfSeat(state, sid);
+        if (remaining.length) {
+          seat.status = 'busy';
+          if (seat.currentTaskId === task.id) seat.currentTaskId = remaining[0].id;
+        } else if (seat.currentTaskId === task.id || seat.status === 'busy') {
+          seat.status = 'idle';
+          seat.currentTaskId = null;
+          seat.idleSince = iso(now);
+        }
       }
       updateScoreboard(state, task, now);
       addExperience(state, task, now, this.maxExperiences);
@@ -1151,11 +1373,54 @@ export class DynamicScheduler {
       result.promoted.push(...promoted);
       result.changed = true;
     }
-    // 3) 空闲 5 分钟席位自动匹配待办（每个空闲席位一次只领一条；第一条锁冲突就跳过试下一条）
+    // 2b) 溢出执行位分流（在普通 5 分钟空闲领活之前跑；待办已把 priority='error' 排最前 → 实况 error 先接）
+    for (const candidate of queuedTasks(state, 'todo').filter((t) => t.isOverflow)) {
+      const plan = planOverflowForTask(state, candidate, now);
+      if (plan.wait) continue; // 执行位满：保留在待办栏原队列位置
+      const conflicts = findLockConflicts(state, taskLockKeys(candidate), candidate.id);
+      if (conflicts.length) {
+        result.skipped.push({
+          seatId: plan.seatId,
+          taskId: candidate.id,
+          title: candidate.title,
+          waitingFor: conflicts[0],
+          keys: conflicts.map((c) => c.key),
+          reason: 'overflow-lock-conflict-skip',
+        });
+        continue; // 锁冲突不硬抢，跳过试下一条溢出任务
+      }
+      const locks = this.#assignToSeat(candidate, plan.seatId, now);
+      if (!locks) continue;
+      candidate.lane = plan.lane ?? null;
+      candidate.overflowRoute = {
+        target: plan.target,
+        seatId: plan.seatId,
+        lane: plan.lane ?? null,
+        laneKey: plan.laneKey || null,
+        label: candidate.label,
+        reason: plan.reason,
+        at: iso(now),
+      };
+      candidate.updatedAt = iso(now);
+      result.overflowAssigned.push({
+        taskId: candidate.id,
+        seatId: plan.seatId,
+        lane: plan.lane ?? null,
+        laneKey: plan.laneKey || null,
+        label: candidate.label,
+        labelText: taskLabelText(candidate.label),
+        priority: candidate.priority || null,
+        target: plan.target,
+        reason: plan.reason,
+        locks,
+      });
+      result.changed = true;
+    }
+    // 3) 空闲 5 分钟席位自动匹配普通待办（溢出任务只由上面的溢出分流规则分配；第一条锁冲突就跳过试下一条）
     const idle = idleSeats(state, now);
     for (const seatRow of idle) {
       if (activeTaskOfSeat(state, seatRow.seatId)) continue;
-      const todo = queuedTasks(state, 'todo');
+      const todo = queuedTasks(state, 'todo').filter((t) => !t.isOverflow);
       let next = null;
       for (const candidate of todo) {
         const conflicts = findLockConflicts(state, taskLockKeys(candidate), candidate.id);
@@ -1219,11 +1484,16 @@ export class DynamicScheduler {
         detail: `待办（含冲突排队）${split.pending} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，提示拆分或请示`,
       }, now);
     }
-    if (result.skipped.length || result.autoClaimed.length || result.stuck.length || result.promoted.length || result.optimized.length) {
+    if (result.overflowAssigned.length) {
+      state.lastOverflow = { at: iso(now), assigned: result.overflowAssigned };
+      result.changed = true;
+    }
+    if (result.skipped.length || result.autoClaimed.length || result.overflowAssigned.length || result.stuck.length || result.promoted.length || result.optimized.length) {
       state.lastTick = {
         at: iso(now),
         skipped: result.skipped,
         autoClaimed: result.autoClaimed,
+        overflowAssigned: result.overflowAssigned,
         stuck: result.stuck,
         promoted: result.promoted,
         optimized: result.optimized,
@@ -1633,6 +1903,7 @@ export class DynamicScheduler {
       },
       columns,
       decisions,
+      overflow: overflowSummary(state, now),
       lastTick: state.lastTick ? clone(state.lastTick) : null,
       experiences: this.listExperiences(30),
       experienceShare: this.experienceShareView(),
