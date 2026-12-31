@@ -89,6 +89,12 @@ console.log('\n[3] simulateSizeAllocation 混合任务组分配预览');
     && sim.assignments.filter((a) => a.size === 'heavy').length === 2
     && sim.deferred.length === 2 && sim.deferred.every((d) => d.reasonCode && d.reason),
     JSON.stringify(sim));
+  const sixH = [mkHeavy('a1'), mkHeavy('a2'), mkLight('b1'), mkHeavy('a3'), mkHeavy('a4'), mkLight('b2'), mkHeavy('a5'), mkLight('b3'), mkHeavy('a6')].map((x) => ({ ...x }));
+  const sim9 = simulateSizeAllocation({ candidates: sixH, seatIds: ['s1', 's2', 's3', 's4', 's5', 's6'], maxCount: 6 });
+  ok('6 重 3 轻对满 6 个执行位：虽 6 席全满（3 轻 3 重），被穿插跳过的 3 个重任务仍全部记入 deferred（不漏记）',
+    sim9.assignments.length === 6 && sim9.assignments.filter((a) => a.size === 'heavy').length === 3
+    && sim9.deferred.length === 3 && sim9.deferred.every((d) => d.reasonCode && d.reason && sixH.some((c) => c.id === d.taskId))
+    && !sim9.deferred.some((d) => sim9.assignments.some((a) => a.taskId === d.taskId)));
   ok('重任务分散到不同执行位（e2/e4），每个执行位最多 1 单，无席位扎堆',
     usedSeats.size === 4 && sim.assignments.every((a) => seats.includes(a.seatId))
     && sim.assignments.filter((a) => a.size === 'heavy').every((a) => a.batchMix.light >= a.batchMix.heavy || a.batchMix.total >= 2));

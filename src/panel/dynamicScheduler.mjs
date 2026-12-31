@@ -445,7 +445,7 @@ export function chooseTaskForSeat({
 /** 给定候选与执行位序列模拟一轮轻重配比分配（纯读，不修改传入任务状态），供 planSizeAllocation 预览与单测使用。 */
 export function simulateSizeAllocation({ candidates = [], seatIds = [], lastTaskSizeBySeat = {}, isConflictFree = () => true, maxCount = seatIds.length, activeHeavyOutsideBatch = 0 } = {}) {
   const assignments = [];
-  const deferred = [];
+  const deferredMap = new Map();
   const lockSkipped = [];
   const batch = [];
   for (let si = 0; si < seatIds.length && assignments.length < maxCount; si += 1) {
@@ -466,10 +466,17 @@ export function simulateSizeAllocation({ candidates = [], seatIds = [], lastTask
     });
     if (!choice) continue;
     if (choice.defer) {
-      deferred.push({ taskId: choice.candidate.id, title: choice.candidate.title, size: 'heavy', sizeText: '重量', reasonCode: choice.reasonCode, reason: choice.reason, seatId });
+      for (const c of freeCandidates.filter((x) => x.size === 'heavy')) {
+        if (!deferredMap.has(c.id)) deferredMap.set(c.id, { taskId: c.id, title: c.title, size: 'heavy', sizeText: '重量', reasonCode: choice.reasonCode, reason: choice.reason, seatId });
+      }
       continue;
     }
     const t = choice.task;
+    for (const c of freeCandidates) {
+      if (c.size === 'heavy' && c.id !== t.id && !deferredMap.has(c.id)) {
+        deferredMap.set(c.id, { taskId: c.id, title: c.title, size: 'heavy', sizeText: '重量', reasonCode: 'size-balance-pass-over', reason: '本轮轻重配比优先派轻任务穿插（重任务不扎堆/轻量不少于一半），该重任务暂留待办等轻任务搭配', seatId });
+      }
+    }
     ensureTaskSize(t);
     batch.push({ task: t, size: t.size });
     const light = batch.filter((b) => b.size === 'light').length;
@@ -486,6 +493,8 @@ export function simulateSizeAllocation({ candidates = [], seatIds = [], lastTask
       batchMix: { light, heavy, total: batch.length, lightShare: Number(((light / batch.length) * 100).toFixed(1)) },
     });
   }
+  const assignedIds = new Set(batch.map((b) => b.task.id));
+  const deferred = [...deferredMap.values()].filter((d) => !assignedIds.has(d.taskId));
   return { assignments, deferred, lockSkipped: lockSkipped.slice(0, 50) };
 }
 
@@ -1977,6 +1986,7 @@ export class DynamicScheduler {
     const dedicatedSeatIds = dedicatedOverflowSeatIds();
     const maxExecSlots = gearSettings(state).executorSlots;
     const sizeBatch = []; // 本轮普通执行位已派任务的大小序列 [{ taskId, size }]
+    const passedHeavy = new Map(); // 本轮因轻重配比被穿插跳过的重任务候选 taskId -> { task, reasonCode, reason }
     const initialHeavyOutsideBatch = state.tasks.filter((t) => ACTIVE_STATES.has(t.status) && t.seatId && !dedicatedSeatIds.has(t.seatId) && ensureTaskSize(t, now).size === 'heavy').length;
     for (let seatIdx = 0; seatIdx < claimSeats.length; seatIdx += 1) {
       const seatRow = claimSeats[seatIdx];
@@ -2014,23 +2024,21 @@ export class DynamicScheduler {
       });
       if (!choice) continue;
       if (choice.defer) {
-        const batchLight = sizeBatch.filter((b) => b.size === 'light').length;
-        const batchHeavy = sizeBatch.length - batchLight;
-        result.sizeDeferred.push({
-          taskId: choice.candidate.id,
-          title: choice.candidate.title,
-          size: choice.candidate.size || 'heavy',
-          sizeText: choice.candidate.sizeText || '重量',
-          reasonCode: choice.reasonCode,
-          reason: choice.reason,
-          batchLight,
-          batchHeavy,
-          signature: `${choice.reasonCode}|${batchLight}|${batchHeavy}`,
-          seatId: seatRow.seatId,
-        });
+        for (const c of freeCandidates.filter((x) => x.size === 'heavy')) {
+          if (!passedHeavy.has(c.id)) passedHeavy.set(c.id, { task: c, reasonCode: choice.reasonCode, reason: choice.reason });
+        }
         continue;
       }
       const next = choice.task;
+      for (const c of freeCandidates) {
+        if (c.size === 'heavy' && c.id !== next.id && !passedHeavy.has(c.id)) {
+          passedHeavy.set(c.id, {
+            task: c,
+            reasonCode: 'size-balance-pass-over',
+            reason: '本轮轻重配比优先派轻任务穿插（重任务不扎堆/轻量不少于一半），该重任务暂留待办等轻任务补足搭配',
+          });
+        }
+      }
       ensureTaskSize(next, now);
       const batchLight = sizeBatch.filter((b) => b.size === 'light').length + (next.size === 'light' ? 1 : 0);
       const sizeCtx = {
@@ -2045,7 +2053,24 @@ export class DynamicScheduler {
       result.autoClaimed.push({ taskId: next.id, seatId: seatRow.seatId, locks, size: next.size, sizeText: next.sizeText, singleHeavy: Boolean(choice.singleHeavy) });
       result.changed = true;
     }
-    // 3a) 大小评估重任务暂缓写调度日志（mode=size-defer，按任务+原因+本批配比签名幂等去重，不随每次 tick 刷屏）
+    // 3a) 大小评估重任务暂缓写调度日志（mode=size-defer）：收集本轮被轻重配比穿插跳过且仍留在待办的重任务，按签名幂等去重
+    const finalBatchLight = sizeBatch.filter((b) => b.size === 'light').length;
+    const finalBatchHeavy = sizeBatch.length - finalBatchLight;
+    for (const [tid, info] of passedHeavy) {
+      const cur = state.tasks.find((t) => t.id === tid);
+      if (!cur || cur.status !== TASK_STATES.TODO || result.sizeDeferred.length >= 50) continue;
+      result.sizeDeferred.push({
+        taskId: cur.id,
+        title: cur.title,
+        size: 'heavy',
+        sizeText: '重量',
+        reasonCode: info.reasonCode,
+        reason: info.reason,
+        batchLight: finalBatchLight,
+        batchHeavy: finalBatchHeavy,
+        signature: `${info.reasonCode}|${finalBatchLight}|${finalBatchHeavy}`,
+      });
+    }
     if (result.sizeDeferred.length) {
       const deferMap = { ...(state.sizeDeferLogged || {}) };
       const todoIdSet = new Set(state.tasks.filter((t) => t.status === TASK_STATES.TODO).map((t) => t.id));

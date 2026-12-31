@@ -10,7 +10,6 @@ import { createInitiativeGate } from './spark-initiative-gate.mjs';
 import { createAgentRouter } from './spark-agent-router.mjs';
 import { buildTopic } from './spark-topic-opener.mjs';
 import { convertConclusion } from './spark-conclusion-task.mjs';
-import { buildHandoffPack, renderBrief, listMissingItems } from './spark-handoff-pack.mjs';
 
 /** 班底席位与技能（与 yufei 定下的分工一致；online 由调用方按探活覆盖）。 */
 export const INITIATIVE_AGENTS = [
@@ -104,15 +103,8 @@ export function evaluateInitiative(entry, ctx = {}) {
       dueInDays: 3,
     }],
   });
-  const handoff = buildHandoffPack({
-    id: `spark-${idea.id}`, title: entry.title, summary: entry.detail || entry.title,
-    ownerId: routed.agentId || 'muse', priority: entry.impact === 'high' ? 'high' : 'normal',
-    actions: [{ title: entry.actionHint || entry.title, ownerId: routed.agentId || 'muse' }],
-  });
   return {
     qualified: true,
-    handoffBrief: renderBrief(handoff),
-    handoffMissing: listMissingItems(handoff),
     priority: verdict.priority,
     reasons: [],
     reasonsCn: [],

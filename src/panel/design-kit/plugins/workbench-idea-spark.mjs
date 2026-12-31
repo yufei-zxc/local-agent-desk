@@ -8,12 +8,6 @@ import {
 } from './spark-core.mjs';
 import { acquireSparkStyles } from './spark-styles.mjs';
 import { evaluateInitiative } from './spark-initiative.mjs';
-import { findSimilarIdeas } from './spark-idea-dedupe.mjs';
-import { truncateSections } from './spark-prompt-composer.mjs';
-import { rankContextItems } from './spark-context-ranker.mjs';
-import { SparkPriorityQueue } from './spark-priority-queue.mjs';
-import { searchArchive } from './spark-archive-search.mjs';
-import { buildDigest } from './spark-daily-digest.mjs';
 
 export const STORAGE_KEY = 'workbench-idea-spark.archive.v1';
 export const CONTROL_STORAGE_KEY = 'workbench-idea-spark.control.v1';
@@ -436,13 +430,9 @@ export function parseBrainIdeas(text) {
 function brainPrompt(snapshot, archive) {
   const ctx = { batch: snapshot?.batchSummary || '', room: snapshot?.roomSummary || '',
     activeRoom: snapshot?.activeRoom || '', warn: snapshot?.activeRoomWarn || '',
-    existing: rankContextItems(archive.entries, snapshot?.batchSummary || '', {}).slice(0, 20).map(r => r.item?.title ?? r.title) };
-  const sections = truncateSections([
-    { heading: '', required: true, priority: 10,
-      content: '你是工作台灵感引擎。基于上下文给 3 条可执行灵感，只输出 JSON 数组，每项字段 category(wild|optimize|bug-hint|collab)、title、detail、actionHint、impact(high|mid|low)、effort(small|mid|large)、tags(字符串数组)。具体、半天内可启动第一步、不重复已有、不编造数据。' },
-    { heading: '上下文', priority: 1, content: JSON.stringify(ctx) },
-  ], 4000);
-  return sections.map(sec => (sec.heading ? sec.heading + ': ' : '') + sec.content).join('\n');
+    existing: archive.entries.slice(0, 20).map(e => e.title) };
+  return ['你是工作台灵感引擎。基于上下文给 3 条可执行灵感，只输出 JSON 数组，每项字段 category(wild|optimize|bug-hint|collab)、title、detail、actionHint、impact(high|mid|low)、effort(small|mid|large)、tags(字符串数组)。具体、半天内可启动第一步、不重复已有、不编造数据。',
+    '上下文: ' + JSON.stringify(ctx).slice(0, 4000)].join('\n');
 }
 
 export function mount(root, api = {}) {
@@ -631,9 +621,7 @@ export function mount(root, api = {}) {
           if (!ideas.length) throw new Error('brain-parse-empty');
           if (ticket !== drawRequest || disposed) return;
           brainFails = 0;
-          const cjk = t => String(t ?? '').replace(/([\u4e00-\u9fff])/g, '$1 ');
-          const asText = it => ({ title: cjk(it.title) + ' ' + cjk(it.detail) });
-          const spark = ideas.find(it => !findSimilarIdeas(asText(it), archive.entries.map(asText), { threshold: 0.6 }).length) || ideas[0];
+          const spark = ideas[0];
           wrapped = false;
           commit(addSparkEntry(archive, spark));
           // 档案层会重写非种子条目的 id，按标题找回实际入档条目再定位 hero。
@@ -706,29 +694,11 @@ export function mount(root, api = {}) {
   }
 
   // 主动发起判定（神经链四模块）：只读判定 + 两个手动按钮，不自动派活。
-  let onlineIdsCache = null;
-  function refreshOnlineIds() {
-    if (onlineIdsCache) return;
-    onlineIdsCache = ['muse'];
-    fetch('/api/drivers?probe=0', { cache: 'no-store' })
-      .then(r => r.json())
-      .then(j => {
-        const ids = (Array.isArray(j?.drivers) ? j.drivers : [])
-          .filter(x => x.card?.runtime?.health?.ok)
-          .map(x => x.card?.card?.agentId || x.id)
-          .filter(Boolean);
-        onlineIdsCache = [...new Set([...ids, 'muse'])];
-        renderHero();
-      })
-      .catch(() => {});
-  }
-
   function initiativeRow(entry) {
     const row = node('div', 'wis-line wis-initiative');
-    refreshOnlineIds();
     let verdict;
     try {
-      verdict = evaluateInitiative(entry, { archiveEntries: archive.entries, onlineIds: onlineIdsCache });
+      verdict = evaluateInitiative(entry, { archiveEntries: archive.entries });
     } catch {
       row.appendChild(node('span', 'wis-subtle', '主动发起判定不可用'));
       return row;
@@ -911,21 +881,12 @@ export function mount(root, api = {}) {
     showMetric();
     const stats = summarizeArchiveStats(archive);
     count.textContent = String(stats.total);
-    try { const digest = buildDigest(archive.entries);
-      if (digest.total) count.title = `今日灵感 ${digest.total} 条`; } catch {}
     progress.replaceChildren(totalBadge, ...archiveProgressLabels(stats).map(label => node('span', 'wis-stat', label)));
     for (const [key, tab] of tabButtons) {
       tab.setAttribute('aria-pressed', String(key === filters.status));
       tab.title = `${statuses[key]} ${key === 'all' ? stats.total : stats.byStatus[key]} 条`;
     }
-    const IMP = { high: 3, mid: 2, low: 1 }, EFF = { small: 1, mid: 2, large: 3 };
-    const pq = new SparkPriorityQueue({ capacity: Math.max(archive.entries.length, 1) });
-    const baseItems = filters.query
-      ? searchArchive(filterArchive(archive, { ...filters, query: '' }), { query: filters.query, page: 1, pageSize: 200 }).items
-      : filterArchive(archive, filters);
-    for (const e of baseItems)
-      pq.enqueue({ id: e.id, impact: IMP[e.impact] ?? 2, effort: EFF[e.effort] ?? 2, entry: e });
-    const items = pq.toArray().map(x => x.entry ?? x);
+    const items = filterArchive(archive, filters);
     if (!items.some(e => e.id === expanded)) expanded = '';
     records.replaceChildren(...items.slice(0, visibleCount).map(renderRecord));
     if (!archive.entries.length) {
