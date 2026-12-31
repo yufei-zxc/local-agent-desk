@@ -1,29 +1,45 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>手机实况 · 只本机</title>
-<style>body{font-family:system-ui,sans-serif;margin:16px;background:#111;color:#eee}h1{font-size:18px}
-.card{background:#1d1d1d;border-radius:10px;padding:10px 12px;margin:8px 0}.t{font-weight:600}
-.d{color:#aaa;font-size:13px;margin-top:4px;white-space:pre-wrap}.meta{color:#888;font-size:12px}</style></head>
-<body><h1>手机实况（只本机）</h1><div class="meta" id="meta">加载中…</div><div id="list"></div>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务实况 · 只读</title>
+<style>body{font-family:system-ui,sans-serif;margin:16px;background:#111;color:#eee}h1{font-size:18px}.card{background:#1c1c1e;border-radius:12px;padding:12px;margin:10px 0}.sub{color:#999;font-size:13px}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#facc15}</style>
+</head><body>
+<h1>任务实况（只读）</h1>
+<div class="sub" id="sync">同步中…</div>
+<div id="seats"></div>
+<h1>共享任务</h1>
+<div id="tasks"></div>
 <script>
-let since = 0; const seen = [];
-async function poll() {
-  try {
-    const r = await fetch('/api/mobile/notifications?since=' + since);
-    const data = await r.json();
-    for (const n of data.items || []) seen.unshift(n);
-    if (data.latestMs) since = data.latestMs;
-    document.getElementById('meta').textContent = '通知 ' + seen.length + ' 条 · ' + new Date().toLocaleTimeString();
-    const list = document.getElementById('list'); list.textContent = '';
-    for (const n of seen.slice(0, 50)) {
-      const card = document.createElement('div'); card.className = 'card';
-      const t = document.createElement('div'); t.className = 't'; t.textContent = n.title;
-      const d = document.createElement('div'); d.className = 'd';
-      d.textContent = [n.at, n.detail].filter(Boolean).join(' · ');
-      card.append(t, d); list.append(card);
-    }
-  } catch (e) { document.getElementById('meta').textContent = '拉取失败：' + e.message; }
+// 只读页：只 GET 席位在线与共享任务，不暴露凭据/路径/会话内容，无任何写操作。
+async function sync(){
+  try{
+    const [d,t]=await Promise.all([fetch('/api/drivers?probe=0').then(r=>r.json()),fetch('/api/task-share').then(r=>r.json())]);
+    const seats=(d.drivers||[]).map(x=>{
+      const c=x.card?.card||{}, ok=Boolean(x.card?.runtime?.health?.ok);
+      return `<div class="card"><b>${c.name||x.id}</b> <span class="${ok?'ok':'bad'}">${ok?'在线':'离线'}</span></div>`;
+    }).join('');
+    document.getElementById('seats').innerHTML=seats||'<div class="card">暂无席位</div>';
+    const tasks=(t.tasks||[]).slice(0,20).map(x=>`<div class="card"><b>${x.title}</b><div class="sub">${x.agentId} · ${x.state==='overdue'?'<span class="warn">超时异常</span>':x.state} · 已跑 ${Math.round((x.elapsedMs||0)/60000)} 分 / 预计 ${x.etaMinutes} 分</div></div>`).join('');
+    document.getElementById('tasks').innerHTML=tasks||'<div class="card">暂无共享任务</div>';
+    document.getElementById('sync').textContent='上次同步 '+new Date().toLocaleTimeString()+' · 每 15s 自动刷新';
+  }catch(e){document.getElementById('sync').textContent='同步失败，稍后重试';}
 }
-poll(); setInterval(poll, 15000);
-</script></body></html>
+sync();setInterval(sync,15000);
+</script><h1>通知</h1>
+<div id="notes"></div>
+<script>
+let since=0;
+async function pollNotes(){
+  try{
+    const r=await fetch('/api/mobile/notifications?since='+since).then(x=>x.json());
+    const box=document.getElementById('notes');
+    for(const n of (r.notifications||[])){
+      const d=document.createElement('div');d.className='card';
+      d.textContent=(n.title||n.type||'通知')+' · '+new Date(n.at).toLocaleTimeString();
+      box.prepend(d); since=Math.max(since,Date.parse(n.at)||since);
+    }
+  }catch(e){}
+}
+pollNotes();setInterval(pollNotes,15000);
+</script>
+</body></html>
