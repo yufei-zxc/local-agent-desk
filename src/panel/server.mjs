@@ -53,9 +53,14 @@ import {
   sendJsonOptimized,
 } from './panel-perf-cache.mjs';
 import { createHealthSnapshotProvider } from './health-snapshot.mjs';
+import { createPerfMetricsCollector, formatMetricsMarkdown } from './perf-metrics-ring.mjs';
+import { createStableJsonResponder, DEFAULT_VOLATILE_KEYS, sendStableJson } from './stable-etag.mjs';
+import { isSubpathWithin } from '../shared/safe-id-path.mjs';
+import { buildRoomDeltaResponse } from '../room/room-event-delta.mjs';
 import { redactSensitiveMeta } from '../drivers/driver-url-guard.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
+import { TaskShareStore } from './taskShare.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
 import { AutoReviewer } from './autoReview.mjs';
@@ -109,6 +114,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/fleet', query: ['limit'], desc: '编队视图数据（只读）：读最近若干会话的 ledger.jsonl，按成员归成泳道，给出每单的开始/结束/状态/耗时。不读 results.json。limit 默认 80，上限 300' },
   { method: 'GET', path: '/api/health', desc: '存活探测：进程号、会话根目录、桌面锁快照' },
   { method: 'GET', path: '/api/health-snapshot', desc: '本机资源与运行态健康快照（只读）；采集不可用时返回 503 snapshot_unavailable' },
+  { method: 'GET', path: '/api/perf', query: ['format', 'topN'], desc: '接口延迟环形采集只读快照（P50/P95/P99、错误率、慢请求）；format=md 返回 Markdown 摘要' },
   { method: 'GET', path: '/api/sessions', desc: '会话摘要列表。每条带 job：本面板进程登记过的执行阶段，没有则为 null' },
   { method: 'GET', path: '/api/session', query: ['id', 'tail'], desc: '单个会话：任务、结果、批准记录、账本尾部、总结、讨论终稿、动态 activity（谁分派、谁改了哪些文件、受阻或失败、留言、人工决定）、autoReview（执行通过后自动派审查单的状态，没有要求自动审查时为 null）' },
   { method: 'POST', path: '/api/session/notes', body: ['sessionId', 'text', 'by', 'taskId'], desc: '给会话写一条留言。人和 agent 都能写；署名只是提示，不代表身份。下一位成员接单时会在指令开头看到' },
@@ -192,6 +198,9 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/agent-tasks', query: ['id'], desc: '助手自己的任务拆解与进度' },
   { method: 'POST', path: '/api/agent-tasks', body: ['id', 'title', 'note', 'tasks'], desc: '新建或合并一个进度批次' },
   { method: 'POST', path: '/api/agent-tasks/status', body: ['runId', 'taskId', 'status', 'detail'], desc: '更新一条进度的状态' },
+  { method: 'GET', path: '/api/task-share', query: ['limit'], desc: '任务共享列表（只读）：各 agent 报的开始/预计时长/完成，超过预计 150% 未报完成标 overdue（防断链）' },
+  { method: 'POST', path: '/api/task-share/start', body: ['agentId', 'title', 'etaMinutes', 'note'], desc: '任务共享：报开始。etaMinutes 是预计分钟数，返回任务 id，报完成时凭 id' },
+  { method: 'POST', path: '/api/task-share/finish', body: ['id', 'status', 'note'], desc: '任务共享：报完成。status 只认 done/failed，重复报完成幂等' },
   { method: 'GET', path: '/api/presets', desc: '方案、团队、角色位和已注册的成员' },
   { method: 'GET', path: '/api/teams', desc: '团队列表' },
   { method: 'POST', path: '/api/teams', body: ['id', 'name', 'members'], desc: '新建或修改团队' },
@@ -257,7 +266,7 @@ export function resolveSessionDir(sessionsRoot, id) {
   }
   const root = resolve(sessionsRoot);
   const dir = resolve(root, id);
-  if (dir !== root && !dir.startsWith(root + sep)) {
+  if (dir !== root && !isSubpathWithin(root, dir)) {
     const err = new Error(`会话目录越界：${id}`);
     err.status = 400;
     err.code = 'path-escape';
@@ -1034,6 +1043,12 @@ export function createPanelServer(opts) {
     cacheControl: 'no-cache',
   });
   const getHealthSnapshot = createHealthSnapshotProvider();
+  const perfMetrics = createPerfMetricsCollector({ maxRoutes: 64, maxSamplesPerRoute: 128 });
+  const dynamicOverviewResponder = createStableJsonResponder({
+    maxEntries: 32,
+    maxBytes: 1024 * 1024,
+    volatileKeys: [...DEFAULT_VOLATILE_KEYS, 'updatedAt'],
+  });
   /** 同一会话的 resume 串行锁：双击「批准并续跑」不能跑两遍。 */
   const locks = new Map();
   /** 正在续跑的会话目录。与 locks 的区别：locks 让后来的排队，这里让后来的直接 409。 */
@@ -1490,6 +1505,11 @@ export function createPanelServer(opts) {
   const agentTasks = new AgentTaskStore(opts.agentTasksPath ?? join(sessionsRoot, '.agent-tasks.json'), {
     log,
     onChange: (run) => hub.broadcast('agentTasks.updated', { runId: run.id, progress: run.progress }),
+  });
+  // 任务共享：各 agent 报开始/预计时长/完成，超时未报完成标 overdue（防断链）
+  const taskShare = new TaskShareStore(opts.taskSharePath ?? join(sessionsRoot, '.task-share.json'), {
+    log,
+    onChange: (task) => hub.broadcast('taskShare.updated', { id: task.id, agentId: task.agentId, state: task.state }),
   });
   // 成员 ↔ 对话绑定：落服务端，浏览器 localStorage 只当缓存（端口顺延/换浏览器都不该掉）
   const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join(sessionsRoot, '.member-bindings.json'), { log });
@@ -2425,6 +2445,17 @@ export function createPanelServer(opts) {
         return sendJson(res, 503, { error: 'snapshot_unavailable' });
       }
     }
+    if (req.method === 'GET' && pathname === '/api/perf') {
+      const snap = perfMetrics.snapshot();
+      if (q.get('format') === 'md') {
+        const topN = Math.max(0, Math.min(64, Math.floor(Number(q.get('topN')) || 10)));
+        const md = formatMetricsMarkdown(snap, { topN });
+        res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(md);
+        return;
+      }
+      return sendJson(res, 200, { ok: true, ...snap });
+    }
     if (req.method === 'GET' && pathname === '/api/rooms') {
       return sendJsonOptimized(req, res, 200, { rooms: listRooms(sessionsRoot) }, {
         cacheControl: 'no-cache',
@@ -2498,7 +2529,41 @@ export function createPanelServer(opts) {
           failures: failures.slice(),
         }
         : { live: false };
-      return sendJson(res, 200, detail);
+      const clientSig = String(q.get('clientSig') ?? '').trim();
+      const wantDelta = q.get('delta') === '1' || q.get('delta') === 'true' || Boolean(clientSig);
+      if (wantDelta) {
+        const delta = buildRoomDeltaResponse(detail.events, {
+          roomId,
+          afterSeq,
+          maxItems: Math.max(1, Math.min(500, Number(q.get('maxItems')) || 200)),
+          clientSig,
+        });
+        if (delta.mode === 'noop') {
+          return sendJsonOptimized(req, res, 200, {
+            ok: true,
+            roomId,
+            mode: 'noop',
+            sig: delta.sig,
+            total: delta.total,
+            run: detail.run,
+            manualPending: detail.manualPending,
+          }, { cacheControl: 'no-store' });
+        }
+        return sendJsonOptimized(req, res, 200, {
+          ...detail,
+          mode: delta.mode,
+          sig: delta.sig,
+          total: delta.total,
+          nextAfterSeq: delta.nextAfterSeq,
+          truncated: delta.truncated,
+          events: delta.items,
+        }, { cacheControl: 'no-cache', etag: true, gzipMinBytes: 1024 });
+      }
+      return sendJsonOptimized(req, res, 200, detail, {
+        cacheControl: 'no-cache',
+        etag: true,
+        gzipMinBytes: 1024,
+      });
     }
     if (req.method === 'GET' && pathname === '/api/room/manual') {
       return sendJson(res, 200, readManualPending(sessionsRoot, q.get('id')));
@@ -2616,7 +2681,11 @@ export function createPanelServer(opts) {
     if (req.method === 'GET' && pathname === '/api/fleet') {
       const limit = Number(q.get('limit') ?? 80);
       const labelOf = (id) => controller.agentDirectory?.get(id)?.name ?? null;
-      return sendJson(res, 200, readFleet(sessionsRoot, { limit, labelOf }));
+      return sendJsonOptimized(req, res, 200, readFleet(sessionsRoot, { limit, labelOf }), {
+        cacheControl: 'no-cache',
+        etag: true,
+        gzipMinBytes: 1024,
+      });
     }
     if (req.method === 'GET' && pathname === '/api/health') {      // pid 供启动器做存活校验：只认端口指纹会在进程将死时误判（复审 Q6）。
       return sendJson(res, 200, { ok: true, pid: process.pid, sessionsRoot, at: new Date().toISOString(), lock: lock.snapshot() });
@@ -2685,6 +2754,23 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       const run = agentTasks.setStatus(String(body.runId ?? ''), String(body.taskId ?? ''), body.status, body.detail);
       return sendJson(res, 200, { ok: true, run });
+    }
+
+    // ---- 任务共享（开始/预计时长/完成上报 + 超时标异常） -------------------
+    if (req.method === 'GET' && pathname === '/api/task-share') {
+      return sendJson(res, 200, { ok: true, ...taskShare.list({ limit: q.get('limit') }) });
+    }
+    if (req.method === 'POST' && pathname === '/api/task-share/start') {
+      const body = await readBody(req);
+      const task = taskShare.start(body);
+      log({ at: new Date().toISOString(), action: 'task-share-start', id: task.id, agentId: task.agentId, etaMinutes: task.etaMinutes });
+      return sendJson(res, 200, { ok: true, task });
+    }
+    if (req.method === 'POST' && pathname === '/api/task-share/finish') {
+      const body = await readBody(req);
+      const task = taskShare.finish(body);
+      log({ at: new Date().toISOString(), action: 'task-share-finish', id: task.id, agentId: task.agentId, state: task.state });
+      return sendJson(res, 200, { ok: true, task });
     }
 
     if (req.method === 'GET' && pathname === '/api/member-bindings') {
@@ -3346,7 +3432,7 @@ export function createPanelServer(opts) {
       }
       const col = getDynamicCollab();
       await col.tick().catch(() => {});
-      return sendJson(res, 200, {
+      return sendStableJson(req, res, {
         ok: true, enabled: true, configPath: v23ConfigPath,
         ...col.snapshot({
           limit: Math.max(1, Math.min(200, Number(q.get('limit')) || 50)),
@@ -3354,6 +3440,10 @@ export function createPanelServer(opts) {
           requestId: q.get('requestId') || null,
           subtaskId: q.get('subtaskId') || null,
         }),
+      }, {
+        responder: dynamicOverviewResponder,
+        cacheKey: `v23-overview:${q.get('limit') || 50}:${q.get('parentTaskId') || ''}:${q.get('requestId') || ''}:${q.get('subtaskId') || ''}`,
+        cacheControl: 'no-cache',
       });
     }
     if (req.method === 'GET' && pathname === '/api/formation/dynamic/settings') {
@@ -3669,7 +3759,23 @@ export function createPanelServer(opts) {
     }
 
     if (req.method === 'GET' && pathname === '/api/drivers') {
-      const probes = await controller.probeDrivers();
+      const noProbe = q.get('probe') === '0' || q.get('probe') === 'false';
+      const forceRefresh = q.get('refresh') === '1' || q.get('force') === '1';
+      let probes;
+      if (noProbe && typeof controller.describeAgents === 'function') {
+        probes = controller.describeAgents().map((card) => ({
+          id: card.id,
+          kind: card.kind,
+          cost: card.cost,
+          creditProbe: card.creditProbe ?? 'none',
+          card,
+          ok: null,
+          detail: '跳过探活（probe=0）',
+          circuit: controller.circuit?.describe?.(card.id) ?? null,
+        }));
+      } else {
+        probes = await controller.probeDrivers({ force: forceRefresh });
+      }
       const safeProbes = Array.isArray(probes)
         ? probes.map((p) => (p && typeof p === 'object' && p.meta ? { ...p, meta: redactSensitiveMeta(p.meta) } : p))
         : probes;
@@ -3896,6 +4002,20 @@ export function createPanelServer(opts) {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname.startsWith('/api/') && url.pathname !== '/api/stream') {
+      const perfT0 = performance.now();
+      const routeKey = `${req.method} ${url.pathname}`;
+      res.once('finish', () => {
+        try {
+          perfMetrics.record(routeKey, Math.max(0, performance.now() - perfT0), {
+            status: res.statusCode,
+            ok: res.statusCode < 400,
+          });
+        } catch {
+          // 指标采集异常绝不影响主响应
+        }
+      });
+    }
     try {
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
         const blocked = checkRequestSource(req);
@@ -3918,7 +4038,9 @@ export function createPanelServer(opts) {
   });
 
   async function serveStatic(req, res, url) {
-    const name = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
+    const name = url.pathname === '/'
+      ? 'index.html'
+      : (url.pathname === '/favicon.ico' ? 'design-kit/assets/mark.svg' : url.pathname.replace(/^\/+/, ''));
     // 静态文件严格白名单：panel 顶层文件或 design-kit 下受控资源（拒绝任何 .. 穿越）
     const isTop = /^[\w.-]+$/.test(name);
     const isKit = /^design-kit\/(?:(?:assets|registry|src|plugins)\/)?[\w.-]+$/.test(name) && !name.includes('..');
@@ -3934,7 +4056,7 @@ export function createPanelServer(opts) {
       '.json': 'application/json; charset=utf-8',
       '.svg': 'image/svg+xml',
     }[extname(name)] ?? 'application/octet-stream';
-    if (!file.startsWith(resolve(HERE)) || !existsSync(file) || !statSync(file).isFile()) {
+    if (!isSubpathWithin(HERE, file) || !existsSync(file) || !statSync(file).isFile()) {
       // 单文件分发时磁盘上没有 panel 目录，回退内嵌页（白名单校验已在上面做过）
       const emb = embeddedAsset(`panel/${name}`);
       if (emb == null) return sendJson(res, 404, { error: `未找到 ${name}` });
