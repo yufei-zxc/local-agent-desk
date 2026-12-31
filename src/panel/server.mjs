@@ -216,6 +216,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/bridge/report', body: ['taskId', 'seatId', 'status', 'conclusion', 'note', 'progress', 'cost'], desc: 'Muse 桥接报状态/结论（仅本机 + 桥接令牌，只接受任务状态字段）：done/failed/stuck/blocked 释放锁并写经验与记分牌' },
   { method: 'GET', path: '/api/muse-console', desc: 'Muse 助理调度台视图（只读）：顶部状态（桥接心跳/空闲席位/锁/卡住数）、调度四栏、判断卡片、经验条目区、工牌记分牌' },
   { method: 'POST', path: '/api/muse-console/action', body: ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId', 'topic', 'taskId', 'members'], desc: 'Muse 调度台动作：只支持 dispatch（派单）/ meeting（开会议裁决）/ experience（看经验）；判断卡片处理后 resolved，不再出现在页面' },
+  { method: 'POST', path: '/api/muse-console/import', body: ['source'], desc: '从现有任务共享/实况数据迁入真实条目（source=task-share；幂等，不编造；完成/失败终态列入 excluded 缺口清单）' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
@@ -2595,6 +2596,53 @@ export function createPanelServer(opts) {
         // experience：看经验
         assertAllowedFields(body, ['action', 'limit'], '看经验');
         return sendJson(res, 200, { ok: true, action, experiences: scheduler.listExperiences(body.limit) });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/import') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['source'], '导入');
+        const source = String(body.source ?? 'task-share').trim() || 'task-share';
+        if (source !== 'task-share') {
+          throw new BridgeError('当前只支持从任务共享迁移：source=task-share', {
+            status: 400, code: 'import-unsupported-source', field: 'source',
+          });
+        }
+        const live = taskShare.list({ limit: 50 });
+        const liveTasks = Array.isArray(live.tasks) ? live.tasks : [];
+        const items = [];
+        const excluded = [];
+        for (const t of liveTasks) {
+          const ref = `task-share:${t.id}`;
+          if (t.state === 'done') { excluded.push({ ref, title: t.title, state: t.state, reason: '已完成（终态）' }); continue; }
+          if (t.state === 'failed') { excluded.push({ ref, title: t.title, state: t.state, reason: '已失败（终态）', finishNote: t.finishNote || '' }); continue; }
+          const overdueMin = Math.round((Number(t.overdueByMs) || 0) / 60000);
+          const note = String(t.note || '').trim();
+          const wanted = note.includes('[待做]');
+          const status = t.overdue ? 'stuck' : (wanted ? 'todo' : 'doing');
+          const briefParts = [`来源：任务共享（${t.agentId}，${t.state === 'overdue' ? '超时异常' : '进行中'}）`];
+          if (note) briefParts.push(note);
+          briefParts.push(`原开始 ${t.startedAt}`);
+          briefParts.push(`预计 ${t.etaMinutes} 分钟`);
+          if (overdueMin > 0) briefParts.push(`已超时 ${overdueMin} 分钟`);
+          items.push({
+            externalRef: ref,
+            title: t.title,
+            brief: briefParts.join('；'),
+            etaMinutes: t.etaMinutes,
+            status,
+            seatId: t.agentId || null,
+            source: 'task-share',
+            startedAt: t.startedAt,
+            conclusion: status === 'stuck'
+              ? `任务共享标记超时：已跑 ${Math.round((Number(t.elapsedMs) || 0) / 60000)} 分钟 / 预计 ${t.etaMinutes} 分钟`
+              : '',
+            note: note || '',
+          });
+        }
+        const imported = scheduler.importItems(items);
+        log({ at: new Date().toISOString(), action: 'muse-console-import', source, scanned: liveTasks.length, created: imported.created.length, existing: imported.existing.length, excluded: excluded.length });
+        return sendJson(res, 200, { ok: true, source, scanned: liveTasks.length, excluded, ...imported });
       } catch (error) { return sendBridgeError(res, error); }
     }
 

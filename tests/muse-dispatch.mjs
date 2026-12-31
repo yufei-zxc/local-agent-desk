@@ -159,6 +159,68 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   ok('卡住栏每条带序号', stuckView.columns.stuck.some((t) => t.id === tContend1.id && t.queuePosition >= 1 && t.queueAhead === t.queuePosition - 1 && /卡住第 \d+ 位，前面 \d+ 条/.test(t.queueText || '')), JSON.stringify(stuckView.columns.stuck.map((t) => [t.id, t.queuePosition])));
 }
 
+{
+  // 1e 空闲 5 分钟自动匹配：锁冲突跳过下一条，记录跳过证据与下一条可领
+  let now = T0;
+  const s = new DynamicScheduler({ now: () => now });
+  s.heartbeat({ seatId: 'holder', status: 'idle' });
+  s.heartbeat({ seatId: 'alpha', status: 'idle' });
+  const hold = s.dispatch({ title: '占锁任务', etaMinutes: 60, files: ['docs/locked.md'] }, now + 1);
+  const lockedTodo = s.dispatch({ title: '被锁的待办', etaMinutes: 10, files: ['docs/locked.md'] }, now + 2);
+  const freeTodo = s.dispatch({ title: '可领的下一条', etaMinutes: 10, files: ['docs/free.md'] }, now + 3);
+  s.claim(hold.task.id, 'holder', now + 4);
+  now = T0 + IDLE_CLAIM_MS;
+  s.heartbeat({ seatId: 'alpha', status: 'idle' }, now - 1);
+  const tick = s.tick(now);
+  ok('空闲5分钟自动匹配跳过锁冲突的下一条', tick.autoClaimed.length === 1 && tick.autoClaimed[0].taskId === freeTodo.task.id && tick.autoClaimed[0].seatId === 'alpha', JSON.stringify(tick.autoClaimed));
+  ok('跳过证据记录被锁任务与等待锁', tick.skipped.some((x) => x.taskId === lockedTodo.task.id && x.seatId === 'alpha' && x.waitingFor?.key === 'file:docs/locked.md' && x.reason === 'lock-conflict-skip-next'), JSON.stringify(tick.skipped));
+  const v = s.consoleView(now);
+  const lockedView = v.columns.todo.find((t) => t.id === lockedTodo.task.id);
+  ok('被锁待办留在待办栏且标明不可领', lockedView?.claimable === false && lockedView?.lockConflict?.key === 'file:docs/locked.md' && lockedView?.queuePosition === 1 && lockedView?.queueAhead === 0, JSON.stringify(lockedView));
+  ok('consoleView 带最近一次 tick 的跳过与自动领取证据', v.lastTick?.autoClaimed?.[0]?.taskId === freeTodo.task.id && v.lastTick?.skipped?.some((x) => x.taskId === lockedTodo.task.id && x.reason === 'lock-conflict-skip-next'), JSON.stringify(v.lastTick));
+  const autoView = v.columns.doing.find((t) => t.id === freeTodo.task.id);
+  ok('自动领取的下一条进入进行中栏', autoView?.seatId === 'alpha' && autoView?.queuePosition === 2 && autoView?.queueAhead === 1, JSON.stringify(autoView));
+
+  // 2 桥接拉待办：锁冲突任务标 claimable=false，给出 nextClaimableTaskId；显式 claim 冲突后仍可领下一条
+  const s2 = new DynamicScheduler({ now: () => now });
+  s2.heartbeat({ seatId: 'holder', status: 'idle' }, now);
+  s2.heartbeat({ seatId: 'beta', status: 'idle' }, now);
+  const h2 = s2.dispatch({ title: '占锁二', etaMinutes: 60, files: ['docs/locked2.md'] }, now + 1);
+  const l2 = s2.dispatch({ title: '被锁待办二', etaMinutes: 10, files: ['docs/locked2.md'] }, now + 2);
+  const f2 = s2.dispatch({ title: '自由待办二', etaMinutes: 10, files: ['docs/free2.md'] }, now + 3);
+  s2.claim(h2.task.id, 'holder', now + 4);
+  const pulled = s2.listTasksForSeat('beta', 20, now + 4);
+  const pulledLocked = pulled.tasks.find((t) => t.id === l2.task.id);
+  const pulledFree = pulled.tasks.find((t) => t.id === f2.task.id);
+  ok('桥接拉待办标出锁冲突与可领下一条', pulledLocked?.claimable === false && pulledLocked?.lockConflict?.key === 'file:docs/locked2.md' && pulledFree?.claimable === true && pulled.skippedByLock.some((x) => x.taskId === l2.task.id) && pulled.nextClaimableTaskId === f2.task.id, JSON.stringify({ skipped: pulled.skippedByLock, next: pulled.nextClaimableTaskId }));
+  let conflictErr = null;
+  try { s2.claim(l2.task.id, 'beta', now + 5); } catch (e) { conflictErr = e; }
+  ok('显式领被锁任务 409 并指路下一条可领', conflictErr?.status === 409 && conflictErr?.details?.nextClaimableTaskId === f2.task.id && /可跳过改领下一条/.test(conflictErr?.message || ''), conflictErr?.message);
+  const nextClaim = s2.claim(f2.task.id, 'beta', now + 6);
+  ok('跳过冲突后领下一条成功', nextClaim.ok === true && nextClaim.task.seatId === 'beta' && nextClaim.queue?.column === 'doing' && nextClaim.queue?.position === 2, JSON.stringify(nextClaim.queue));
+}
+
+{
+  // 1f 从任务共享/实况数据迁入真实条目（幂等、按真实状态进栏、不补造）
+  const s = new DynamicScheduler({ now: () => T0 });
+  const res = s.importItems([
+    { externalRef: 'task-share:a', title: '迁入待办', etaMinutes: 10, status: 'todo', source: 'task-share' },
+    { externalRef: 'task-share:b', title: '迁入进行中', etaMinutes: 40, status: 'doing', seatId: 'Muse-看门狗', startedAt: '2026-12-31T23:59:00.000Z', source: 'task-share' },
+    { externalRef: 'task-share:c', title: '迁入超时', etaMinutes: 120, status: 'overdue', seatId: 'doubao', startedAt: '2025-12-31T22:13:06.000Z', conclusion: '任务共享标记超时', source: 'task-share' },
+    { externalRef: 'task-share:d', status: 'todo' },
+  ], T0);
+  ok('迁入真实条目按状态进栏并跳过缺标题项', res.created.length === 3 && res.skipped.length === 1 && res.created.some((x) => x.status === 'todo') && res.created.some((x) => x.status === 'claimed') && res.created.some((x) => x.status === 'stuck'), JSON.stringify(res));
+  const v = s.consoleView(T0 + 1000);
+  ok('迁入待办进待办栏带序号与来源标记', v.columns.todo.length === 1 && v.columns.todo[0].externalRef === 'task-share:a' && v.columns.todo[0].queuePosition === 1 && v.columns.todo[0].source === 'task-share');
+  ok('迁入进行中进进行中栏并保留原席位', v.columns.doing.length === 1 && v.columns.doing[0].externalRef === 'task-share:b' && v.columns.doing[0].seatId === 'Muse-看门狗' && v.columns.doing[0].source === 'task-share');
+  ok('迁入超时进卡住栏并保留结论', v.columns.stuck.length === 1 && v.columns.stuck[0].externalRef === 'task-share:c' && /超时/.test(v.columns.stuck[0].conclusion || '') && v.columns.stuck[0].seatId === 'doubao');
+  const again = s.importItems([
+    { externalRef: 'task-share:a', title: '重复迁入', etaMinutes: 10, status: 'todo' },
+    { externalRef: 'task-share:c', title: '重复迁入超时', etaMinutes: 120, status: 'overdue' },
+  ], T0 + 2000);
+  ok('迁入幂等：同 externalRef 不重复建', again.created.length === 0 && again.existing.length === 2 && s.state.tasks.filter((t) => t.externalRef === 'task-share:a').length === 1, JSON.stringify(again));
+}
+
 // ---------------------------------------------------------------- [2] 桥接接口（真实 HTTP）
 console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / 真实链路 / 调度台动作');
 {
@@ -297,6 +359,19 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   }
   const exp = await call('POST', '/api/muse-console/action', { body: { action: 'experience', limit: 10 } });
   ok('看经验动作 → 200 返回经验列表', exp.status === 200 && Array.isArray(exp.data?.experiences) && exp.data.experiences.some((e) => e.outcome === 'meeting'));
+
+  // 从任务共享迁入真实待办（[待做] 标记条目）+ 幂等 + 来源白名单
+  const shareStart = await call('POST', '/api/task-share/start', { body: { agentId: 'muse', title: '自检共享待做', etaMinutes: 15, note: '[待做] 自检迁移来源' } });
+  ok('任务共享自检条目标记 [待做]', shareStart.status === 200 && Boolean(shareStart.data?.task?.id), shareStart.text.slice(0, 120));
+  const shareRef = `task-share:${shareStart.data.task.id}`;
+  const imp1 = await call('POST', '/api/muse-console/import', { body: { source: 'task-share' } });
+  ok('迁移接口把任务共享 [待做] 条目迁入待办栏', imp1.status === 200 && imp1.data?.created?.some((x) => x.externalRef === shareRef && x.status === 'todo'), imp1.text.slice(0, 240));
+  const consoleImp = await call('GET', '/api/muse-console');
+  ok('迁移后调度台待办栏带序号与来源', consoleImp.data?.columns?.todo?.some((t) => t.externalRef === shareRef && t.source === 'task-share' && t.queuePosition >= 1 && t.queueAhead === t.queuePosition - 1), JSON.stringify(consoleImp.data?.columns?.todo?.map((t) => [t.id, t.externalRef, t.queuePosition])));
+  const imp2 = await call('POST', '/api/muse-console/import', { body: { source: 'task-share' } });
+  ok('重复迁移幂等不新增', imp2.status === 200 && imp2.data?.created?.length === 0 && imp2.data?.existing?.some((x) => x.externalRef === shareRef), imp2.text.slice(0, 200));
+  const impBad = await call('POST', '/api/muse-console/import', { body: { source: 'other' } });
+  ok('不支持的迁移来源 → 400', impBad.status === 400 && impBad.data?.code === 'import-unsupported-source');
 
   ok('全链路日志不回显令牌', !JSON.stringify(logs).includes(token));
   await panel.close();

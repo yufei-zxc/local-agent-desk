@@ -303,8 +303,14 @@ function emptyState() {
     scoreboard: {},
     decisions: [],
     experiences: [],
+    lastTick: null,
   };
 }
+
+const parseTimeOr = (v, fallback) => {
+  const ms = Date.parse(String(v ?? ''));
+  return Number.isFinite(ms) ? ms : fallback;
+};
 
 function addDecision(state, { kind, title, detail, taskId = null, suggestedAction = 'meeting' }, now, maxDecisions = MAX_DECISIONS) {
   const dup = state.decisions.find((d) => d.status === 'open' && d.kind === kind && (taskId ? d.taskId === taskId : true));
@@ -474,6 +480,7 @@ export class DynamicScheduler {
         base.scoreboard = raw.scoreboard && typeof raw.scoreboard === 'object' ? raw.scoreboard : {};
         base.decisions = Array.isArray(raw.decisions) ? raw.decisions : [];
         base.experiences = Array.isArray(raw.experiences) ? raw.experiences : [];
+        base.lastTick = raw.lastTick && typeof raw.lastTick === 'object' ? raw.lastTick : null;
       }
       this.state = base;
     } catch (error) {
@@ -583,6 +590,86 @@ export class DynamicScheduler {
     };
   }
 
+  /**
+   * 从任务共享/实况数据迁入真实条目（幂等：同 externalRef 只建一次）。
+   * 只带原始记录里的真实字段，不补造锁、不伪造进度；status 支持 todo/doing/running/stuck/overdue/blocked/failed/queued。
+   */
+  importItems(items, now = this.now()) {
+    if (!Array.isArray(items)) throw new SchedulerError('items 必须是数组', 'items', 400, 'import-bad-request');
+    if (items.length > 100) throw new SchedulerError('单次最多导入 100 条', 'items', 400, 'import-too-many');
+    const STATUS_MAP = {
+      todo: TASK_STATES.TODO,
+      doing: TASK_STATES.CLAIMED,
+      claimed: TASK_STATES.CLAIMED,
+      running: TASK_STATES.RUNNING,
+      stuck: TASK_STATES.STUCK,
+      overdue: TASK_STATES.STUCK,
+      blocked: TASK_STATES.BLOCKED,
+      failed: TASK_STATES.FAILED,
+      queued: TASK_STATES.QUEUED,
+    };
+    const created = [];
+    const existing = [];
+    const skipped = [];
+    for (const raw of items) {
+      const externalRef = str(raw?.externalRef, 200);
+      const title = str(raw?.title, 200);
+      if (!externalRef || !title) {
+        skipped.push({ externalRef: externalRef || null, reason: '缺少 externalRef 或 title' });
+        continue;
+      }
+      const prev = this.state.tasks.find((t) => t.externalRef === externalRef);
+      if (prev) {
+        existing.push({ id: prev.id, externalRef, status: prev.status });
+        continue;
+      }
+      const statusKey = str(raw?.status, 20) || 'todo';
+      const status = STATUS_MAP[statusKey];
+      if (!status) {
+        skipped.push({ externalRef, reason: `不支持的导入状态：${statusKey}` });
+        continue;
+      }
+      const etaRaw = raw?.etaMinutes === undefined || raw?.etaMinutes === null || raw?.etaMinutes === ''
+        ? 10
+        : Number(raw.etaMinutes);
+      const etaMinutes = Number.isFinite(etaRaw) && etaRaw > 0 && etaRaw <= MAX_ETA_MINUTES ? etaRaw : 10;
+      const startedMs = parseTimeOr(raw?.startedAt, now);
+      const finishedMs = parseTimeOr(raw?.finishedAt, now);
+      const task = {
+        id: `t-${++this.state.seq}`,
+        title,
+        brief: str(raw?.brief, 4000),
+        etaMinutes,
+        files: normalizeFiles(raw?.files),
+        source: str(raw?.source, 40) || 'migrated',
+        externalRef,
+        requestedSeatId: null,
+        seatId: str(raw?.seatId, 80) || null,
+        status,
+        createdAt: iso(startedMs),
+        updatedAt: iso(now),
+        queuedAt: status === TASK_STATES.QUEUED ? iso(now) : null,
+        claimedAt: status === TASK_STATES.CLAIMED || status === TASK_STATES.RUNNING ? iso(startedMs) : null,
+        startedAt: status === TASK_STATES.CLAIMED || status === TASK_STATES.RUNNING ? iso(startedMs) : null,
+        finishedAt: [TASK_STATES.STUCK, TASK_STATES.BLOCKED, TASK_STATES.FAILED].includes(status) ? iso(finishedMs) : null,
+        waitingFor: null,
+        queuedBy: null,
+        conclusion: str(raw?.conclusion, 4000),
+        note: str(raw?.note, 2000),
+        progress: '',
+        cost: null,
+        helpSuggested: status === TASK_STATES.BLOCKED || status === TASK_STATES.STUCK,
+        stuckAt: status === TASK_STATES.STUCK ? iso(parseTimeOr(raw?.stuckAt, finishedMs)) : null,
+      };
+      this.state.tasks.push(task);
+      created.push({ id: task.id, externalRef, status: task.status, title: task.title });
+    }
+    this.#trimTasks();
+    evaluateSplit(this.state, now);
+    if (created.length) this.save();
+    return { created, existing, skipped, migrated: created.length };
+  }
+
   #assignToSeat(task, seatId, now) {
     task.seatId = seatId;
     task.status = TASK_STATES.CLAIMED;
@@ -660,13 +747,16 @@ export class DynamicScheduler {
         .sort((a, b) => Date.parse(a.queuedAt || a.createdAt) - Date.parse(b.queuedAt || b.createdAt));
       const queuePosition = queued.findIndex((t) => t.id === task.id) + 1;
       const slot = queueSlot('conflicts', queuePosition, queuePosition - 1, queued.length);
-      throw new SchedulerError(`文件锁冲突，任务已排队（${slot.text}）`, 'files', 409, 'lock-conflict', {
+      const nextClaimable = queuedTasks(this.state, 'todo')
+        .find((t) => t.id !== task.id && !findLockConflicts(this.state, taskLockKeys(t), t.id).length) || null;
+      throw new SchedulerError(`文件锁冲突，任务已排队（${slot.text}）；可跳过改领下一条${nextClaimable ? ` ${nextClaimable.id}` : '（当前无）'}`, 'files', 409, 'lock-conflict', {
         conflicts,
         queuePosition,
         waitingFor: conflicts[0],
         task: withQueue(taskView(task, now), slot),
         queue: slot,
         queueText: slot.text,
+        nextClaimableTaskId: nextClaimable?.id ?? null,
       });
     }
     const locks = this.#assignToSeat(task, seatId, now);
@@ -789,10 +879,10 @@ export class DynamicScheduler {
     };
   }
 
-  /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办、冲突队列出队、待办超 6 提示拆分。 */
+  /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办（锁冲突跳过下一条）、冲突队列出队、待办超 6 提示拆分。 */
   tick(now = this.now()) {
     const state = this.state;
-    const result = { changed: false, stuck: [], autoClaimed: [], promoted: [], split: null };
+    const result = { changed: false, stuck: [], autoClaimed: [], promoted: [], split: null, skipped: [] };
     // 1) 150% 超时 → stuck + 释放锁 + 互助判断卡片
     for (const task of state.tasks) {
       if (!ACTIVE_STATES.has(task.status)) continue;
@@ -834,15 +924,29 @@ export class DynamicScheduler {
       result.promoted.push(...promoted);
       result.changed = true;
     }
-    // 3) 空闲 5 分钟席位领待办（每个空闲席位一次只领一条）
+    // 3) 空闲 5 分钟席位自动匹配待办（每个空闲席位一次只领一条；第一条锁冲突就跳过试下一条）
     const idle = idleSeats(state, now);
     for (const seatRow of idle) {
       if (activeTaskOfSeat(state, seatRow.seatId)) continue;
-      const todo = state.tasks
-        .filter((t) => t.status === TASK_STATES.TODO && !findLockConflicts(state, taskLockKeys(t), t.id).length)
-        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-      const next = todo[0];
-      if (!next) break;
+      const todo = queuedTasks(state, 'todo');
+      let next = null;
+      for (const candidate of todo) {
+        const conflicts = findLockConflicts(state, taskLockKeys(candidate), candidate.id);
+        if (conflicts.length) {
+          result.skipped.push({
+            seatId: seatRow.seatId,
+            taskId: candidate.id,
+            title: candidate.title,
+            waitingFor: conflicts[0],
+            keys: conflicts.map((c) => c.key),
+            reason: 'lock-conflict-skip-next',
+          });
+          continue;
+        }
+        next = candidate;
+        break;
+      }
+      if (!next) continue;
       const locks = this.#assignToSeat(next, seatRow.seatId, now);
       if (!locks) continue;
       result.autoClaimed.push({ taskId: next.id, seatId: seatRow.seatId, locks });
@@ -852,6 +956,16 @@ export class DynamicScheduler {
     const split = evaluateSplit(state, now);
     result.split = split.decision;
     if (split.changed) result.changed = true;
+    if (result.skipped.length || result.autoClaimed.length || result.stuck.length || result.promoted.length) {
+      state.lastTick = {
+        at: iso(now),
+        skipped: result.skipped,
+        autoClaimed: result.autoClaimed,
+        stuck: result.stuck,
+        promoted: result.promoted,
+      };
+      result.changed = true;
+    }
     if (result.changed) this.save();
     return result;
   }
@@ -863,9 +977,20 @@ export class DynamicScheduler {
     const pendingCount = this.state.tasks.filter((t) => t.status === TASK_STATES.TODO).length;
     const queuedCount = this.state.tasks.filter((t) => t.status === TASK_STATES.QUEUED).length;
     const todoAll = queuedTasks(this.state, 'todo');
-    const tasks = todoAll
-      .slice(0, limit)
-      .map((t, i) => withQueue(taskView(t, now), queueSlot('todo', i + 1, i, todoAll.length)));
+    const annotated = todoAll.map((t, i) => {
+      const queue = queueSlot('todo', i + 1, i, todoAll.length);
+      const conflicts = findLockConflicts(this.state, taskLockKeys(t), t.id);
+      return {
+        ...withQueue(taskView(t, now), queue),
+        claimable: conflicts.length === 0,
+        lockConflict: conflicts[0] ?? null,
+      };
+    });
+    const tasks = annotated.slice(0, limit);
+    const skippedByLock = annotated
+      .filter((t) => !t.claimable)
+      .map((t) => ({ taskId: t.id, title: t.title, waitingFor: t.lockConflict }));
+    const nextClaimableTaskId = annotated.find((t) => t.claimable)?.id ?? null;
     const mine = seatId
       ? this.state.tasks
         .filter((t) => t.seatId === seatId && ACTIVE_STATES.has(t.status))
@@ -887,6 +1012,8 @@ export class DynamicScheduler {
       pendingCount,
       queuedCount,
       splitHint,
+      nextClaimableTaskId,
+      skippedByLock,
     };
   }
 
@@ -940,7 +1067,10 @@ export class DynamicScheduler {
       return list.map((t, i) => withQueue(taskView(t, now), queueSlot(column, i + 1, i, list.length)));
     };
     const columns = {
-      todo: columnViews('todo'),
+      todo: columnViews('todo').map((t) => {
+        const conflicts = findLockConflicts(state, taskLockKeys(t), t.id);
+        return { ...t, claimable: conflicts.length === 0, lockConflict: conflicts[0] ?? null };
+      }),
       doing: columnViews('doing'),
       stuck: columnViews('stuck'),
       conflicts: columnViews('conflicts'),
@@ -983,6 +1113,7 @@ export class DynamicScheduler {
       },
       columns,
       decisions,
+      lastTick: state.lastTick ? clone(state.lastTick) : null,
       experiences: this.listExperiences(30),
       scoreboard,
       counts: {
