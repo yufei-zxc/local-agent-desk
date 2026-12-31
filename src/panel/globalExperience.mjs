@@ -256,7 +256,7 @@ export class GlobalExperienceLibrary {
     this.path = opts.path || null;
     this.now = typeof opts.now === 'function' ? opts.now : () => Date.now();
     this.log = opts.log ?? (() => {});
-    this.state = { seq: 0, items: [] };
+    this.state = { seq: 0, items: [], injections: [] };
     this.load();
     const now = this.now();
     let dirty = false;
@@ -278,12 +278,13 @@ export class GlobalExperienceLibrary {
       if (raw && typeof raw === 'object') {
         this.state.seq = Number.isFinite(raw.seq) ? raw.seq : 0;
         this.state.items = Array.isArray(raw.items) ? raw.items : [];
+        this.state.injections = Array.isArray(raw.injections) ? raw.injections : [];
         this.seededBefore = Boolean(raw.seededAt);
       }
     } catch (error) {
       try { copyFileSync(this.path, `${this.path}.corrupt-${Date.now()}`); } catch { /* 不阻断 */ }
       this.log({ at: iso(this.now()), action: 'global-experience-load-failed', error: error.message });
-      this.state = { seq: 0, items: [] };
+      this.state = { seq: 0, items: [], injections: [] };
     }
     return this.state;
   }
@@ -300,6 +301,7 @@ export class GlobalExperienceLibrary {
       seededAt: this.state.items.length ? (this.state.seededAt || iso(this.now())) : (this.state.seededAt || null),
       seq: this.state.seq,
       items: this.state.items,
+      injections: (this.state.injections || []).slice(-500),
     };
     this.state.seededAt = payload.seededAt;
     const tmp = `${this.path}.tmp-${process.pid}`;
@@ -449,6 +451,20 @@ export class GlobalExperienceLibrary {
         item.lastUsedAt = iso(now);
       }
     }
+    if (task && typeof task === 'object' && task.id && picked.tips.length) {
+      if (!Array.isArray(this.state.injections)) this.state.injections = [];
+      this.state.injections.push({
+        taskId: String(task.id),
+        entryIds: picked.tips.map((t) => t.id),
+        tags: Array.isArray(task.tags) ? clone(task.tags) : [],
+        label: task.label || null,
+        domain: task.domain || null,
+        at: iso(now),
+        outcome: null,
+        outcomeAt: null,
+      });
+      if (this.state.injections.length > 500) this.state.injections = this.state.injections.slice(-500);
+    }
     if (task && typeof task === 'object') {
       task.experienceTips = clone(picked.tips);
       task.experienceBlock = picked.block;
@@ -458,6 +474,54 @@ export class GlobalExperienceLibrary {
     }
     this.save();
     return { ...picked, injectedAt: iso(now) };
+  }
+
+  /** 任务完成回报：该任务未结算的注入记录记命中(success=true)/未命中，幂等（已结算不重复记）。 */
+  recordOutcome(taskId, success, now = this.now()) {
+    const id = String(taskId ?? '');
+    if (!id || !Array.isArray(this.state.injections)) return { recorded: 0 };
+    let recorded = 0;
+    for (const rec of this.state.injections) {
+      if (rec.taskId === id && rec.outcome === null) {
+        rec.outcome = success === true;
+        rec.outcomeAt = iso(now);
+        recorded++;
+      }
+    }
+    if (recorded) this.save();
+    return { recorded };
+  }
+
+  /** 注入命中率统计：总注入（记录数/条目数）、已结算命中率、按条目 id 明细。 */
+  stats() {
+    const recs = Array.isArray(this.state.injections) ? this.state.injections : [];
+    const byEntry = {};
+    let injectedEntries = 0, hits = 0, misses = 0, pending = 0;
+    for (const rec of recs) {
+      if (rec.outcome === true) hits++;
+      else if (rec.outcome === false) misses++;
+      else pending++;
+      for (const eid of rec.entryIds || []) {
+        injectedEntries++;
+        const row = byEntry[eid] ?? (byEntry[eid] = { injected: 0, hits: 0, misses: 0, pending: 0, hitRate: null });
+        row.injected++;
+        if (rec.outcome === true) row.hits++;
+        else if (rec.outcome === false) row.misses++;
+        else row.pending++;
+      }
+    }
+    for (const row of Object.values(byEntry)) {
+      const settled = row.hits + row.misses;
+      row.hitRate = settled ? row.hits / settled : null;
+    }
+    const settled = hits + misses;
+    return {
+      totalInjections: recs.length,
+      injectedEntries,
+      settled, hits, misses, pending,
+      hitRate: settled ? hits / settled : null,
+      byEntry,
+    };
   }
 
   /** 给未领取任务做只读预览（不改 useCount、不落盘）。 */

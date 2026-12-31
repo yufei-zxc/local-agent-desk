@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机实况 · 只本机</title>
+<style>body{font-family:system-ui,sans-serif;margin:16px;background:#111;color:#eee}h1{font-size:18px}
+.card{background:#1d1d1d;border-radius:10px;padding:10px 12px;margin:8px 0}.t{font-weight:600}
+.d{color:#aaa;font-size:13px;margin-top:4px;white-space:pre-wrap}.meta{color:#888;font-size:12px}</style></head>
+<body><h1>手机实况（只本机）</h1><div class="meta" id="meta">加载中…</div><div id="list"></div>
+<script>
+let since = 0; const seen = [];
+async function poll() {
+  try {
+    const r = await fetch('/api/mobile/notifications?since=' + since);
+    const data = await r.json();
+    for (const n of data.items || []) seen.unshift(n);
+    if (data.latestMs) since = data.latestMs;
+    document.getElementById('meta').textContent = '通知 ' + seen.length + ' 条 · ' + new Date().toLocaleTimeString();
+    const list = document.getElementById('list'); list.textContent = '';
+    for (const n of seen.slice(0, 50)) {
+      const card = document.createElement('div'); card.className = 'card';
+      const t = document.createElement('div'); t.className = 't'; t.textContent = n.title;
+      const d = document.createElement('div'); d.className = 'd';
+      d.textContent = [n.at, n.detail].filter(Boolean).join(' · ');
+      card.append(t, d); list.append(card);
+    }
+  } catch (e) { document.getElementById('meta').textContent = '拉取失败：' + e.message; }
+}
+poll(); setInterval(poll, 15000);
+</script></body></html>

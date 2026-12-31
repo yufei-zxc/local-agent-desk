@@ -104,6 +104,7 @@ import { TURN_TIMEOUT_PLACEHOLDER, TURN_FAILED_PLACEHOLDER } from '../room/runne
 import { balancedRound } from './dispatch-pack/load-balance.mjs';
 import { groupByColumn, taskShareToLedger } from './dispatch-pack/ledger-sync.mjs';
 import { ledgerTimestamps } from './dispatch-pack/dispatch-data.mjs';
+import { convertConclusion } from './design-kit/plugins/spark-conclusion-task.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 // 会话 id 允许中文：自动生成的 label 会进目录名（如「启动动效v12」「代码审查-1740」）。
@@ -211,13 +212,16 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/task-share', query: ['limit'], desc: '任务共享列表（只读）：各 agent 报的开始/预计时长/完成，超过预计 150% 未报完成标 overdue（防断链）' },
   { method: 'GET', path: '/api/ledger/timestamps', query: ['source', 'limit'], desc: '账本标准字段与时间戳视图（只读不改状态）：source=scheduler（默认，读调度台任务）或 task-share（读任务共享），返回统一 10 项时间戳的 epoch ms 与 ISO 双格式及实况数据年龄，时间戳取自持久化原始值不随读取漂移' },
   { method: 'GET', path: '/api/dispatch-round', desc: '调度建议（只读）：balancedRound 轻重搭配建议+延后+四栏计数，不真派单' },
+  { method: 'GET', path: '/api/seats/health-forecast', desc: '席位健康预测（只读）：心跳间隔/失败卡住率/近期坏率→风险等级与可用性，高风险席位选席避让' },
+  { method: 'GET', path: '/api/dispatch/cost-route', query: ['taskId'], desc: '成本路由预览（只读）：按任务轻重与席位成本档位推荐席位，轻走免费、重可走付费、赶时间按分优先，免费全忙兜底' },
+  { method: 'GET', path: '/api/mobile/notifications', query: ['since'], desc: '手机实况通知队列（只读、只本机）：任务完成/失败/卡住/待点头事件，since 为 epoch ms 或 ISO，只返回其后新通知，不外发' },
   { method: 'POST', path: '/api/task-share/start', body: ['agentId', 'title', 'etaMinutes', 'note'], desc: '任务共享：报开始。etaMinutes 是预计分钟数，返回任务 id，报完成时凭 id' },
   { method: 'POST', path: '/api/task-share/finish', body: ['id', 'status', 'note'], desc: '任务共享：报完成。status 只认 done/failed，重复报完成幂等' },
   { method: 'GET', path: '/api/seat-sessions', desc: '席位会话配置卡清单（只读）：每席位模型/思考强度/会话/上下文上限/换会话阈值，附旧会话归档记录' },
   { method: 'POST', path: '/api/seat-sessions/update', body: ['seatId', 'model', 'thinking', 'sessionId', 'contextLimit', 'rotateAt'], desc: '更新某席位配置卡的可调字段（model / thinking / sessionId / contextLimit / rotateAt），落服务端 sessions/.seat-sessions.json' },
   { method: 'POST', path: '/api/seat-sessions/rotate', body: ['seatId', 'newSessionId', 'handoffCard'], desc: '换席位会话：交接卡不合格拒绝；旧会话归档只读不删，新会话写入配置卡' },
   { method: 'POST', path: '/api/idle-social/check', body: ['seats', 'todayCount', 'lastStartedAt', 'idea'], desc: '闲时社交前置判定（只读）：夜间静默 00:30–08:00、每日上限、冷却、在线闲置席位是否够 2 个；返回 verdict（ok/reasons/eligible）及够格时的话题稿' },
-  { method: 'POST', path: '/api/bridge/heartbeat', body: ['seatId', 'status', 'currentTaskId', 'note', 'probeNonce', 'requestProbe'], desc: 'Muse 桥接心跳（仅本机 127.0.0.1 + 桥接令牌）：上报席位在线/忙闲；拉满模式（autoClaimAllIdle=true，默认）空闲心跳立即自动领活并返回 autoClaimTaskId，关闭时退回空闲满 5 分钟领活；支持真探活回执 probeNonce（一次性防重放）与 requestProbe=true 主动请挑战' },
+  { method: 'POST', path: '/api/bridge/heartbeat', body: ['seatId', 'status', 'currentTaskId', 'note'], desc: 'Muse 桥接心跳（仅本机 127.0.0.1 + 桥接令牌）：上报席位在线/忙闲；拉满模式（autoClaimAllIdle=true，默认）空闲心跳立即自动领活并返回 autoClaimTaskId，关闭时退回空闲满 5 分钟领活' },
   { method: 'GET', path: '/api/bridge/tasks', query: ['seatId', 'limit'], desc: 'Muse 桥接拉待办（仅本机 + 桥接令牌）：返回 todo 待办与已领在途任务，待办超过 6 条带 splitHint' },
   { method: 'POST', path: '/api/bridge/claim', body: ['taskId', 'seatId'], desc: 'Muse 桥接领活（仅本机 + 桥接令牌）：同时占任务锁与文件锁；文件锁冲突返回 409 lock-conflict 并进入冲突排队' },
   { method: 'POST', path: '/api/bridge/report', body: ['taskId', 'seatId', 'status', 'conclusion', 'note', 'progress', 'cost'], desc: 'Muse 桥接报状态/结论（仅本机 + 桥接令牌，只接受任务状态字段）：done/failed/stuck/blocked 释放锁并写经验与记分牌；拉满模式下席位释放后立即自动接下一活并返回 nextAssignedTaskId' },
@@ -239,15 +243,13 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/muse-console/think', body: ['taskId', 'force', 'openMeeting', 'limit', 'members', 'format', 'passes'], desc: '调度台慢任务思考（手动触发/补触发）：对 taskId（force=true 可忽略阈值强触一次）或全量符合慢/久未回复条件的在跑任务自动思考原因与解决方式（引用经验库），不确定先派在线空闲普通席位做协助、无空闲席位可派则立会议求助请求；结论落调度日志（mode=auto-think）与判断卡片；openMeeting=true 时把待开会议请求真实开成会议厅房间（可传 members/format/passes）' },
   { method: 'GET', path: '/api/muse-console/thoughts', query: ['taskId', 'limit'], desc: '调度台思考记录（只读）：按任务筛选或取最近思考记录（原因/解决方式/置信度/处置去向）及待开会议求助请求' },
   { method: 'POST', path: '/api/muse-console/size-plan', body: ['items', 'seatIds', 'limit'], desc: '派发前任务大小评估与轻重配比分配预览（纯读不改状态、不派活）：items 可传拟定任务组（title/brief/etaMinutes/files/label/tags，最多100条），缺省评估当前 todo 队列；返回每条轻/重评分与依据、分配到各空闲普通执行位的结果（重任务不扎堆、至少一半轻量）及重任务暂缓原因' },
-  { method: 'POST', path: '/api/muse-console/rescue', body: ['taskId', 'seatId', 'readOnlyFallback'], desc: '卡住计时互助处置：对 stuck/blocked/failed 任务立即执行互助——优先派互助子任务（mode=rescue-assist）给可用空闲普通席位（优先真探活通过席位；可先占原文件锁，锁冲突自动退只读排查），同任务已有活跃互助单幂等不重复派；无可用席位返回 action=help 互助求助并保留互助卡' },
-  { method: 'GET', path: '/api/muse-console/rescues', query: ['status', 'limit'], desc: '卡住互助记录查询（只读）：按 status（pending/assigned/resolved/closed）筛选，返回实时卡住计时（stuckDurationMs/liveStuckDurationMs/overdueByMs）、互助子任务进展与原任务收到的互助结论 rescueNotes' },
-  { method: 'POST', path: '/api/muse-console/seat-probe', body: ['seatId', 'seatIds', 'includeDrivers'], desc: '席位真探活发起：对指定席位（缺省全部已知席位）优先匹配真实 driver 探活（includeDrivers≠false 时调 probeDrivers），否则签发一次性 nonce 挑战（60s 有效，心跳带 probeNonce 核销，防重放）；返回逐席位探活方式与当前真探活判定' },
-  { method: 'GET', path: '/api/muse-console/seat-probes', desc: '席位真探活状态查询（只读，不触发探活与 tick）：返回 verifiedOnline/dispatchableVerified/presenceSource（challenge-ack/driver-probe/self-report-only/probe-failed）与探活年龄，纯自报心跳不冒充真在线' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
   { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
   { method: 'POST', path: '/api/plugin-catalog/restore', body: ['id'], desc: '把归档的插件文件移回原位' },
   { method: 'GET', path: '/api/room-conclusions', query: ['limit', 'q'], desc: '会议厅结论库（只读）：各房间结论汇总（圆桌复盘终稿/发言汇总），可按关键词过滤，不含 driverId' },
+  { method: 'POST', path: '/api/room-conclusions/to-tasks', body: ['roomId', 'text', 'topic'], desc: '会议结论转任务入队：传 roomId 读该房间结论，或传 text+topic 直接转；同 roomId 重复转返回已转任务不重复入队，空结论不入队' },
+  { method: 'GET', path: '/api/experience/stats', desc: '经验注入命中率统计（只读）：总注入/已结算命中率/按条目 id 注入与命中数' },
   { method: 'GET', path: '/api/presets', desc: '方案、团队、角色位和已注册的成员' },
   { method: 'GET', path: '/api/teams', desc: '团队列表' },
   { method: 'POST', path: '/api/teams', body: ['id', 'name', 'members'], desc: '新建或修改团队' },
@@ -2552,7 +2554,7 @@ export function createPanelServer(opts) {
     if (req.method === 'POST' && pathname === '/api/bridge/heartbeat') {
       try {
         const body = await readBody(req);
-        assertAllowedFields(body, ['seatId', 'status', 'currentTaskId', 'note', 'probeNonce', 'requestProbe'], '心跳');
+        assertAllowedFields(body, ['seatId', 'status', 'currentTaskId', 'note'], '心跳');
         const hb = scheduler.heartbeat(body);
         log({ at: new Date().toISOString(), action: 'bridge-heartbeat', seatId: hb.seat.seatId, status: hb.seat.status });
         return sendJson(res, 200, { ok: true, ...hb });
@@ -2746,52 +2748,6 @@ export function createPanelServer(opts) {
         return sendJson(res, 200, scheduler.planSizeAllocation(body || {}));
       } catch (error) { return sendBridgeError(res, error); }
     }
-    if (req.method === 'POST' && pathname === '/api/muse-console/rescue') {
-      try {
-        const body = await readBody(req);
-        assertAllowedFields(body, ['taskId', 'seatId', 'readOnlyFallback'], '卡住互助');
-        if (!String(body.taskId || '').trim()) return sendJson(res, 400, { ok: false, error: '缺少 taskId', field: 'taskId' });
-        const out = scheduler.rescueTaskNow(body.taskId, {
-          seatId: body.seatId ? String(body.seatId).trim() : undefined,
-          readOnlyFallback: body.readOnlyFallback === undefined ? true : body.readOnlyFallback !== false,
-        }, schedulerNow());
-        return sendJson(res, 200, out);
-      } catch (error) { return sendBridgeError(res, error); }
-    }
-    if (req.method === 'GET' && pathname === '/api/muse-console/rescues') {
-      const status = q.get('status') ? String(q.get('status')).trim() : null;
-      if (status && !['pending', 'assigned', 'resolved', 'closed'].includes(status)) {
-        return sendJson(res, 400, { ok: false, error: 'status 只支持 pending/assigned/resolved/closed' });
-      }
-      const limitRaw = q.get('limit') == null ? 50 : Number(q.get('limit'));
-      if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 200) return sendJson(res, 400, { ok: false, error: 'limit 须为 1~200 的整数' });
-      return sendJson(res, 200, { ok: true, ...scheduler.listRescues({ status, limit: limitRaw }, schedulerNow()) });
-    }
-    if (req.method === 'POST' && pathname === '/api/muse-console/seat-probe') {
-      try {
-        const body = await readBody(req);
-        assertAllowedFields(body, ['seatId', 'seatIds', 'includeDrivers'], '席位真探活');
-        if (body.seatIds !== undefined && (!Array.isArray(body.seatIds) || body.seatIds.some((s) => typeof s !== 'string' || !s.trim()))) {
-          return sendJson(res, 400, { ok: false, error: 'seatIds 须为非空字符串数组', field: 'seatIds' });
-        }
-        if (body.includeDrivers !== undefined && typeof body.includeDrivers !== 'boolean') {
-          return sendJson(res, 400, { ok: false, error: 'includeDrivers 须为布尔值', field: 'includeDrivers' });
-        }
-        let driverProbes;
-        if (body.includeDrivers !== false && typeof controller.probeDrivers === 'function') {
-          driverProbes = await controller.probeDrivers({ force: false });
-        }
-        return sendJson(res, 200, scheduler.probeSeatsNow({
-          seatId: body.seatId ? String(body.seatId).trim() : undefined,
-          seatIds: body.seatIds,
-          includeDrivers: body.includeDrivers !== false,
-          driverProbes,
-        }, schedulerNow()));
-      } catch (error) { return sendBridgeError(res, error); }
-    }
-    if (req.method === 'GET' && pathname === '/api/muse-console/seat-probes') {
-      return sendJson(res, 200, { ok: true, ...scheduler.seatProbeView(schedulerNow()) });
-    }
     if (req.method === 'GET' && pathname === '/api/muse-console/dispatch-log') {
       try {
         const logView = scheduler.readDispatchLog(q.get('date') || undefined, {
@@ -2966,6 +2922,9 @@ export function createPanelServer(opts) {
         const picked = globalExperience.previewForTask(taskLike);
         return sendJson(res, 200, { ok: true, taskId: taskId || null, ...picked });
       } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/experience/stats') {
+      return sendJson(res, 200, { ok: true, ...globalExperience.stats() });
     }
     if (req.method === 'GET' && pathname === '/api/shared-sync') {
       try {
@@ -3383,6 +3342,49 @@ export function createPanelServer(opts) {
       return sendJson(res, 200, { ok: true, conclusions });
     }
 
+    if (req.method === 'POST' && pathname === '/api/room-conclusions/to-tasks') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['roomId', 'text', 'topic'], '结论转任务');
+        let roomId = String(body.roomId ?? '').trim() || null;
+        let text = String(body.text ?? '').trim();
+        let topic = String(body.topic ?? '').trim();
+        if (roomId) {
+          let detail;
+          try { detail = readRoom(sessionsRoot, roomId); } catch (e) {
+            return sendJson(res, e.status || 404, { ok: false, error: e.message, code: e.code || 'room-not-found' });
+          }
+          const c = detail.conclusion ?? {};
+          topic = topic || detail.room?.topic || '';
+          text = (c.source && c.source !== 'empty' && c.validSpeechCount > 0) ? String(c.text ?? '').trim() : '';
+        }
+        if (!roomId && !text) throw new SchedulerError('缺少 roomId 或结论 text', 'roomId', 400, 'conclusion-required');
+        const lines = text.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(Boolean);
+        if (!lines.length) return sendJson(res, 200, { ok: true, roomId, created: [], existing: [], skipped: [{ reason: 'empty-conclusion' }], message: '空结论，不入队' });
+        const { tasks: converted } = convertConclusion({
+          id: roomId || 'conclusion-text',
+          topicId: topic || roomId || 'conclusion',
+          summary: text,
+          actionItems: lines.map((title) => ({ title: title.slice(0, 120), ownerId: 'scheduler' })),
+        });
+        let hash = 0;
+        for (const ch of text) hash = ((hash * 31) + ch.codePointAt(0)) >>> 0;
+        const refBase = roomId ? `room-conclusion:${roomId}` : `room-conclusion:text:${hash.toString(16)}`;
+        const items = converted.map((t, i) => ({
+          externalRef: `${refBase}:${i}`,
+          sourceRoomId: roomId,
+          title: t.title,
+          brief: `会议结论转任务${topic ? `（${topic}）` : ''}：\n${text}`,
+          status: 'todo',
+          source: 'room-conclusion',
+          tags: ['meeting-conclusion'],
+        }));
+        const imported = scheduler.importItems(items);
+        log({ at: new Date().toISOString(), action: 'room-conclusion-to-tasks', roomId, created: imported.created.length, existing: imported.existing.length });
+        return sendJson(res, 200, { ok: true, roomId, topic: topic || null, ...imported, duplicate: imported.created.length === 0 && imported.existing.length > 0 });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+
     if (req.method === 'GET' && pathname === '/api/task-share') {
       return sendJson(res, 200, { ok: true, ...taskShare.list({ limit: q.get('limit') }) });
     }
@@ -3445,6 +3447,21 @@ export function createPanelServer(opts) {
       return sendJson(res, 200, { ok: true, suggestions: round.suggestions,
         deferred: round.deferred.map(d => ({ id: d.task.id, reason: d.reason })),
         columns: groupByColumn(tasks.map(t => ({ id: t.id, status: t.state, overdue: t.overdue }))).counts });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/seats/health-forecast') {
+      return sendJson(res, 200, { ok: true, ...scheduler.healthForecast() });
+    }
+    if (req.method === 'GET' && pathname === '/api/dispatch/cost-route') {
+      try {
+        const taskId = String(q.get('taskId') || '').trim();
+        if (!taskId) return sendJson(res, 400, { ok: false, error: '缺少 taskId' });
+        return sendJson(res, 200, { ok: true, ...scheduler.costRoute(taskId) });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/mobile/notifications') {
+      try { return sendJson(res, 200, { ok: true, ...scheduler.mobileNotifications(q.get('since')) }); }
+      catch (error) { return sendBridgeError(res, error); }
     }
 
     if (req.method === 'GET' && pathname === '/api/member-bindings') {
