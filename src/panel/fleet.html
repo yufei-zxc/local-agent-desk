@@ -53,7 +53,7 @@
   .lane-head { padding-right: 10px; }
   .lane-head .nm { display: block; font-weight: 600; }
   .lane-head .meta { display: block; color: var(--dim); font-size: 11px; }
-  .lane-track { position: relative; height: 34px; background: linear-gradient(90deg, rgba(255,255,255,.02), rgba(255,255,255,0)); border-radius: 4px; }
+  .lane-track { position: relative; height: 34px; overflow: hidden; background: linear-gradient(90deg, rgba(255,255,255,.02), rgba(255,255,255,0)); border-radius: 4px; }
   .seg {
     position: absolute; top: 9px; height: 16px; border-radius: 3px; min-width: 3px;
     cursor: pointer; opacity: .9;
@@ -88,6 +88,20 @@
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   }
   .ro-section h2 .sub { font-weight: 400; color: var(--dim); font-size: 12px; }
+  #spark-core-section {
+    margin: 14px 18px 10px; padding: 14px 16px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px;
+  }
+  #spark-core-section .spark-head {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+  }
+  #spark-core-section .spark-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  #spark-core-section .spark-pill {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid var(--ok); color: var(--ok);
+  }
+  #spark-core-section .spark-sub { color: var(--dim); font-size: 12px; flex: 1; }
+  #spark-core-mount { min-height: 120px; }
   .ro-empty { color: var(--dim); font-size: 12px; padding: 8px 0; }
   .ro-table-wrap { overflow-x: auto; }
   .ro-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
@@ -154,40 +168,27 @@
 </head>
 <body id="fleet-page">
 <header>
-  <h1>编队</h1>
-  <span class="stat" id="range">读取中…</span>
+  <h1>编队与灵感引擎</h1>
   <span class="spacer"></span>
-  <span class="stat" id="count"></span>
-  <button id="w-all" class="on" type="button">全部</button>
-  <button id="w-2h" type="button">近 2 小时</button>
-  <button id="w-30m" type="button">近 30 分钟</button>
   <button id="reload" type="button">刷新</button>
   <div class="jade-nav-group" role="navigation" aria-label="主导航">
     <a href="/room.html?edit=1">会议厅</a>
-    <a href="/fleet.html" aria-current="page">编队与任务</a>
+    <a href="/live.html">任务实况</a>
+    <a href="/fleet.html" aria-current="page">灵感引擎</a>
     <a href="/">总览工作台</a>
   </div>
   <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
 </header>
 
-<div id="legend">
-  <span><i style="background:var(--ok)"></i>完成</span>
-  <span><i style="background:var(--bad)"></i>失败 / 打回</span>
-  <span><i style="background:var(--warn)"></i>卡住 / 待批</span>
-  <span><i style="background:var(--run)"></i>在跑</span>
-  <span><i style="background:var(--skip)"></i>跳过</span>
-  <span>横向一根时间轴，一列一个成员；点方块看详情</span>
-</div>
-
-<div id="chart"></div>
-<div id="empty" hidden>还没有账本记录。派一单之后这里就会长出泳道。</div>
-<div id="err" hidden></div>
-
-<div id="detail">
-  <div class="title" id="d-title"></div>
-  <div class="row" id="d-row"></div>
-  <div class="verdict" id="d-verdict"></div>
-</div>
+<section id="spark-core-section" aria-label="灵感引擎第三重核">
+  <div class="spark-head">
+    <h2>灵感引擎</h2>
+    <span class="spark-pill">第三重核 · 已从插件抽屉独立挂载</span>
+    <span class="spark-sub" id="spark-toast">直接结合编队任务、锁冲突与会议室状态做灵感生成与辅助决策</span>
+    <span class="badge" id="spark-ctrl-pill" hidden></span>
+  </div>
+  <div id="spark-core-mount"></div>
+</section>
 
 <section class="ro-section" id="ro-batches-section">
   <h2>并发任务与物理锁（只读）<span class="sub" id="ro-batch-stat">读取中…</span></h2>
@@ -294,9 +295,9 @@ function render() {
     track.className = 'lane-track';
     for (const t of inWindow) {
       const start = Math.max(t.start, t0);
-      const end = Math.max(t.end ?? Date.now(), start);
-      const left = ((start - t0) / span) * 100;
-      const width = Math.max(((end - start) / span) * 100, 0.12);
+      const end = Math.min(Math.max(t.end ?? Date.now(), start), t0 + span);
+      const left = Math.max(0, Math.min(100, ((start - t0) / span) * 100));
+      const width = Math.min(Math.max(((end - start) / span) * 100, 0.12), Math.max(0, 100 - left));
       const seg = document.createElement('div');
       seg.className = `seg ${safeCls(t.status)}`;
       seg.style.left = `${left}%`;
@@ -508,21 +509,131 @@ async function loadRoomsReadOnly() {
 }
 
 function loadAll() {
-  load();
   loadBatchesAndLocks();
   loadRoomsReadOnly();
 }
 
-for (const [id, w] of [['w-all', 'all'], ['w-2h', '2h'], ['w-30m', '30m']]) {
-  $(id).addEventListener('click', () => {
-    WINDOW = w;
-    for (const x of ['w-all', 'w-2h', 'w-30m']) $(x).classList.toggle('on', x === id);
-    render();
-  });
-}
 $('reload').addEventListener('click', loadAll);
 loadAll();
 setInterval(loadAll, 15000);
+</script>
+<script type="module">
+const mountEl = document.getElementById('spark-core-mount');
+if (mountEl) {
+  try {
+    const mod = await import('/design-kit/plugins/workbench-idea-spark.mjs');
+    const storageApi = {
+      async get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+      async set(k, v) { try { localStorage.setItem(k, String(v)); } catch {} },
+      async remove(k) { try { localStorage.removeItem(k); } catch {} },
+    };
+    let toastTimer = null;
+    const toastEl = document.getElementById('spark-toast');
+    const defaultSub = toastEl ? toastEl.textContent : '';
+    const ctrlPill = document.getElementById('spark-ctrl-pill');
+    const api = {
+      storage: storageApi,
+      getTheme: () => document.documentElement.dataset.theme || 'paper',
+      onThemeChange: () => () => {},
+      getContext: () => ({
+        page: 'fleet',
+        core: 'spark-third-core',
+        batchSummary: document.getElementById('ro-batch-stat')?.textContent?.trim() || '',
+        roomSummary: document.getElementById('ro-room-stat')?.textContent?.trim() || '',
+        activeRoom: document.querySelector('#ro-room-list .ro-room-item.active .topic')?.textContent?.trim() || '',
+        activeRoomWarn: document.querySelector('#ro-room-detail .ro-warn')?.textContent?.trim() || '',
+        timestamp: Date.now(),
+      }),
+      toast: (msg) => {
+        if (!toastEl) return;
+        toastEl.textContent = String(msg ?? '');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.textContent = defaultSub; }, 6000);
+      },
+      copy: async (text) => {
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(String(text ?? ''));
+            return true;
+          }
+        } catch {}
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = String(text ?? '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          ta.remove();
+          return ok;
+        } catch { return false; }
+      },
+      onControlStateChange: (state) => {
+        if (!ctrlPill || !state) return;
+        ctrlPill.hidden = false;
+        ctrlPill.textContent = state.emergencyStop ? '已急停' : `权限 ${state.level ?? 'L1'}`;
+      },
+      notify: (msg) => console.info('[spark-core]', msg),
+      probeDoubao: async () => {
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 5000);
+        try {
+          const r = await fetch('/api/drivers?probe=0', { signal: ctl.signal });
+          if (!r.ok) return { online: false, reason: 'http-' + r.status };
+          const data = await r.json();
+          const rows = Array.isArray(data) ? data : (data.drivers || data.items || []);
+          const idOf = x => x && (x.id || x.driverId || x.kind || x.card?.card?.agentId || x.card?.agentId || x.agentId);
+          const d = rows.find(x => idOf(x) === 'doubao');
+          if (!d) return { online: false, reason: 'not-found' };
+          const circuit = d.circuit || d.circuitState || d.card?.circuit || d.card?.runtime?.circuit || null;
+          const open = circuit === 'open' || (circuit && (circuit.open === true || circuit.state === 'open' || circuit.status === 'open'));
+          const health = d.card?.runtime?.health || d.runtime?.health || d.health || d.card?.health || null;
+          const healthOk = health && typeof health.ok === 'boolean' ? health.ok : null;
+          const enabled = [d.enabled, d.card?.enabled, d.card?.card?.enabled].find(v => typeof v === 'boolean');
+          const onlineFlag = [d.online, d.card?.online, d.card?.runtime?.online].find(v => typeof v === 'boolean');
+          let reason = '';
+          if (open) reason = 'circuit-open';
+          else if (enabled === false) reason = 'disabled';
+          else if (healthOk === false) reason = 'health-not-ok' + (health?.reason || health?.detail || health?.message ? ':' + String(health.reason || health.detail || health.message).slice(0, 80) : '');
+          else if (onlineFlag === false) reason = 'offline';
+          const online = !reason && (healthOk !== null ? healthOk : true);
+          return { online, circuit, health, reason };
+        } catch (e) { return { online: false, reason: String(e && e.name || e) }; }
+        finally { clearTimeout(t); }
+      },
+      dispatchDoubao: async ({ objective, brief, timeoutMs = 180000 } = {}) => {
+        const deadline = Date.now() + Math.max(10000, timeoutMs);
+        const post = await fetch('/api/dispatch', { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ objective: String(objective || '灵感生成'), tasks: [{ title: '灵感生成', brief: String(brief || '') }],
+            driverId: 'doubao', sessionLabel: 'spark-brain', skipDiscussion: true, autoReview: false }) });
+        if (post.status === 409) throw Object.assign(new Error('gui-busy'), { code: 'gui-busy' });
+        if (!post.ok) throw new Error('dispatch-http-' + post.status);
+        const job = await post.json(); const id = job.sessionId || job.id;
+        if (!id) throw new Error('dispatch-no-session');
+        while (Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, 3000));
+          const jr = await fetch('/api/job?id=' + encodeURIComponent(id));
+          if (!jr.ok) continue;
+          const j = await jr.json(); const phase = j.phase || j.status;
+          if (phase === 'done' || phase === 'completed' || phase === 'succeeded') {
+            const ar = await fetch('/api/artifact?id=' + encodeURIComponent(id) + '&taskId=task-1');
+            if (!ar.ok) throw new Error('artifact-http-' + ar.status);
+            return await ar.text();
+          }
+          if (phase === 'failed' || phase === 'error') throw new Error('job-failed');
+        }
+        throw Object.assign(new Error('timeout'), { code: 'timeout' });
+      },
+    };
+    if (typeof mod.mount === 'function') {
+      await mod.mount(mountEl, api);
+    } else if (typeof mod.default === 'function') {
+      await mod.default(mountEl, api);
+    }
+  } catch (err) {
+    mountEl.textContent = `灵感引擎挂载失败：${err?.message || err}`;
+  }
+}
 </script>
 </body>
 </html>

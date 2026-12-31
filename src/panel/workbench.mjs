@@ -22,6 +22,7 @@ import { promisify } from 'node:util';
 import { normalizeTask, TaskProtocolError, validateTaskGraph } from '../protocol/task.mjs';
 import { createSessionDir } from '../controller/CollabController.mjs';
 import { readActivity } from './activity.mjs';
+import { createSseFanoutHub, attachHttpClient } from './sse-fanout-guard.mjs';
 
 /** GUI 附着成员的 kind（占用真人桌面）。workbuddy-cli 是子进程路线，不占桌面。 */
 export const GUI_KINDS = new Set(['doubao', 'workbuddy', 'qwenwork', 'dsh']);
@@ -271,64 +272,70 @@ export class GuiLock {
  * 保证「某个连接卡住」不会反压到 controller 的派单路径。
  */
 export class SseHub {
-  constructor({ pingMs = 15000, maxBuffered = 1024 * 1024, log = () => {} } = {}) {
+  constructor({ pingMs = 15000, maxBuffered = 1024 * 1024, maxClients = 64, log = () => {} } = {}) {
     this.pingMs = pingMs;
     this.maxBuffered = maxBuffered;
     this.log = log;
-    this.clients = new Set();
-    this.timer = null;
+    this._seq = 0;
+    this._handles = new Map(); // res -> { id, detach }
+    this._hub = createSseFanoutHub({
+      maxClients,
+      maxPendingBytes: maxBuffered,
+      heartbeatMs: pingMs,
+      writeTimeoutMs: 5000,
+    });
   }
 
   start() {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      for (const res of [...this.clients]) this.#write(res, ': ping\n\n');
-    }, this.pingMs);
-    this.timer.unref?.();
+    this._hub.startHeartbeat();
   }
 
   add(req, res) {
-    res.writeHead(200, {
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-store',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
-    res.write('retry: 3000\n\n');
-    this.clients.add(res);
-    const drop = () => this.remove(res);
-    req.on('close', drop);
-    res.on('close', drop);
-    res.on('error', drop);
+    const id = `sse-${++this._seq}`;
+    const result = attachHttpClient(this._hub, req, res, { id, retryMs: 3000 });
+    if (!result?.ok) {
+      this.log({ at: new Date().toISOString(), action: 'sse-client-rejected', code: result?.code ?? 'MAX_CLIENTS' });
+      return result;
+    }
+    const detach = () => {
+      this._handles.delete(res);
+      try { result.detach?.(); } catch { /* 已清理 */ }
+    };
+    this._handles.set(res, { id, detach });
+    res.once?.('close', () => this._handles.delete(res));
+    req.once?.('close', () => this._handles.delete(res));
+    return result;
   }
 
   remove(res) {
-    if (!this.clients.delete(res)) return;
-    try { res.end(); } catch { /* 已断开 */ }
+    const handle = this._handles.get(res);
+    if (!handle) {
+      try { res?.end?.(); } catch { /* 已断开 */ }
+      return;
+    }
+    this._handles.delete(res);
+    try { handle.detach?.(); } catch { /* 已清理 */ }
+    this._hub.remove(handle.id);
   }
 
   broadcast(type, payload) {
-    const frame = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
-    for (const res of [...this.clients]) this.#write(res, frame);
+    const id = String(++this._seq);
+    this._hub.broadcast({ event: String(type ?? 'message'), id, data: payload });
   }
 
-  #write(res, frame) {
-    if (res.writableLength > this.maxBuffered) {
-      this.log({ at: new Date().toISOString(), action: 'sse-client-dropped', reason: 'backpressure' });
-      this.clients.delete(res);
-      try { res.destroy(); } catch { /* 已断开 */ }
-      return;
-    }
-    try { res.write(frame); } catch { this.remove(res); }
+  stats() {
+    return this._hub.stats();
   }
 
   close() {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    for (const res of [...this.clients]) this.remove(res);
+    for (const handle of this._handles.values()) {
+      try { handle.detach?.(); } catch { /* 已清理 */ }
+    }
+    this._handles.clear();
+    this._hub.closeAll();
   }
 
-  get size() { return this.clients.size; }
+  get size() { return this._hub.stats().clients; }
 }
 
 // ------------------------------------------------------------------ 派单任务登记

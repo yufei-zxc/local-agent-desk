@@ -178,9 +178,9 @@ const styles = `
 .wis .wis-stat:first-child { color: var(--active); background: var(--tint); }
 .wis .wis-stat:last-child { color: var(--team); background: var(--team-bg); font-weight: 600; }
 .wis .wis-tools { gap: 4px; }
-.wis .wis-filters { margin-top: 13px; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.wis .wis-filters { margin-top: 13px; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .wis .wis-tabs { gap: 16px; margin-right: auto; }
-.wis .wis-tab { position: relative; padding-inline: 1px; color: var(--muted); font-weight: 500; }
+.wis .wis-tab { position: relative; height: auto; min-height: 32px; padding: 4px 2px; color: var(--muted); font-weight: 500; background: transparent; border: 0; border-radius: 0; }
 .wis .wis-tab[aria-pressed='true'] { font-weight: 650; color: var(--brand); }
 .wis .wis-tab[aria-pressed='true']::after { content: ''; position: absolute; height: 3px; border-radius: 3px; background: currentColor; left: 0; right: 0; bottom: -12px; }
 .wis .wis-search { position: relative; display: flex; flex: 0 1 218px; min-width: 0; }
@@ -188,11 +188,11 @@ const styles = `
 .wis .wis-search .wis-field { padding-left: 32px; }
 .wis .wis-filters select { width: 112px; }
 .wis .wis-record + .wis-record { border-top: 1px solid var(--line); }
-.wis .wis-row { display: flex; gap: 12px; text-align: left; white-space: normal; width: 100%; padding: 15px 0; background: transparent; border: 0; border-radius: 6px; }
-.wis .wis-row-icon { display: grid; place-items: center; flex: none; height: 36px; width: 36px; color: var(--kind); background: var(--soft); border-radius: 10px; }
+.wis .wis-row { display: flex; align-items: center; gap: 14px; text-align: left; white-space: normal; width: 100%; height: auto; min-height: 62px; padding: 14px 4px; background: transparent; border: 0; border-radius: 8px; line-height: 1.5; }
+.wis .wis-row-icon { display: grid; place-items: center; flex: none; height: 38px; width: 38px; color: var(--kind); background: var(--soft); border-radius: 10px; }
 .wis .wis-row-info { flex: 1; min-width: 0; }
-.wis .wis-row-info strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.6; color: var(--ink); }
-.wis .wis-row-caption { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 4px; }
+.wis .wis-row-info strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+.wis .wis-row-caption { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.45; margin-top: 5px; }
 .wis .wis-row-caption span + span::before { content: '·'; margin-right: 6px; }
 .wis .wis-status { font-size: 12px; font-weight: 500; background: var(--wash); color: var(--muted); border-radius: 6px; padding: 4px 8px; flex: none; }
 .wis .wis-status-saved { color: var(--brand); background: var(--tint); }

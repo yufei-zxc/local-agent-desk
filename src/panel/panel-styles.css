@@ -137,18 +137,18 @@
     display: flex; flex-direction: column; overflow: hidden;
   }
   a { color: var(--accent); text-decoration: none; }
-  button {
+  button:where(:not(.jade-plugin-mount *, .wis *)) {
     font: inherit; color: var(--text); cursor: pointer;
     background: var(--panel-2); border: 1px solid var(--line);
     border-radius: 6px; padding: 5px 11px; transition: .15s;
   }
-  button:hover:not(:disabled) { border-color: var(--line-2); background: var(--row-hover); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
-  button.danger { color: var(--bad-text); border-color: var(--bad-line); }
-  button.danger:hover:not(:disabled) { background: var(--bad-bg); }
-  button.ghost { background: transparent; }
+  button:where(:not(.jade-plugin-mount *, .wis *)):hover:not(:disabled) { border-color: var(--line-2); background: var(--row-hover); }
+  button:where(:not(.jade-plugin-mount *, .wis *)):disabled { opacity: .45; cursor: not-allowed; }
+  button.primary:where(:not(.jade-plugin-mount *, .wis *)) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.primary:where(:not(.jade-plugin-mount *, .wis *)):hover:not(:disabled) { filter: brightness(1.08); }
+  button.danger:where(:not(.jade-plugin-mount *, .wis *)) { color: var(--bad-text); border-color: var(--bad-line); }
+  button.danger:where(:not(.jade-plugin-mount *, .wis *)):hover:not(:disabled) { background: var(--bad-bg); }
+  button.ghost:where(:not(.jade-plugin-mount *, .wis *)) { background: transparent; }
   code, .mono { font-family: var(--mono); font-size: 12px; }
   input, select, textarea {
     font: inherit; color: var(--text); background: var(--panel-2);
@@ -1102,26 +1102,26 @@
   .approval .acts { justify-content: flex-end; }
 
   /* ---- 按钮体系：七种固定数值（primary / 次要 / ghost / danger / sm / pill / icon） ---- */
-  button:not(.tab):not(.link), .head-actions a.ghost {
+  button:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)), .head-actions a.ghost {
     height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-xs);
     background: var(--panel-2); color: var(--text);
     font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap;
     transition: background var(--ease), border-color var(--ease), box-shadow var(--ease), transform var(--ease);
   }
-  button:not(.tab):not(.link):hover:not(:disabled), .head-actions a.ghost:hover {
+  button:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)):hover:not(:disabled), .head-actions a.ghost:hover {
     background: var(--row-hover); border-color: var(--line-2);
   }
-  button:not(.tab):not(.link):active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
-  button:not(.tab):not(.link):focus-visible, .head-actions a.ghost:focus-visible {
+  button:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)):active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+  button:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)):focus-visible, .head-actions a.ghost:focus-visible {
     outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring);
   }
-  button:not(.tab):not(.link):disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
-  button.primary:not(.tab):not(.link) {
+  button:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)):disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
+  button.primary:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)) {
     border-color: var(--accent); background: var(--accent); color: var(--accent-text);
     font-weight: 600; box-shadow: 0 4px 12px var(--deco-soft);
   }
-  button.primary:not(.tab):not(.link):hover:not(:disabled) {
+  button.primary:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)):hover:not(:disabled) {
     background: var(--accent); border-color: var(--accent); color: var(--accent-text);
     filter: brightness(1.06); box-shadow: 0 6px 16px var(--deco-soft);
   }
@@ -1276,8 +1276,8 @@
   .count.is-bump { animation: count-bump var(--dur-base) var(--ease-out) both; }
 
   /* ---- 交互反馈 ---- */
-  button:not(.tab):not(.link):hover:not(:disabled) { transform: translate3d(0, -1px, 0); }
-  button:not(.tab):not(.link):active:not(:disabled) { transform: translate3d(0, 1px, 0) scale(.98); }
+  button:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)):hover:not(:disabled) { transform: translate3d(0, -1px, 0); }
+  button:not(.tab):not(.link):where(:not(.jade-plugin-mount *, .wis *)):active:not(:disabled) { transform: translate3d(0, 1px, 0) scale(.98); }
   .session { transition: background var(--ease), border-color var(--ease), transform var(--ease); }
   .session:hover { transform: translate3d(0, -1px, 0); }
 

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务实况 · agent-collab</title>
+<script>try{var _t=localStorage.getItem('agent-collab-theme');document.documentElement.dataset.theme=(_t==='obsidian'||_t==='dark')?'obsidian':'paper';}catch{document.documentElement.dataset.theme='paper';}</script>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #161b22; --line: #232b36;
+    --text: #d7dee8; --muted: #8b97a8; --dim: #5d6879;
+    --ok: #3fb950; --bad: #f85149; --warn: #d29922; --run: #388bfd;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .spacer { flex: 1; }
+  header button, header a { color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; text-decoration: none; }
+  .wrap { padding: 16px 18px; max-width: 1200px; margin: 0 auto; }
+  .summary { padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .summary .line { font-weight: 600; flex: 1; }
+  .summary .meta { color: var(--dim); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card .hd { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .card .name { font-weight: 600; font-size: 14px; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .badge.running, .badge.ok { border-color: var(--ok); color: var(--ok); }
+  .badge.idle { border-color: var(--dim); color: var(--muted); }
+  .badge.stale { border-color: var(--warn); color: var(--warn); }
+  .badge.stuck, .badge.error, .badge.overdue, .badge.failed { border-color: var(--bad); color: var(--bad); }
+  .badge.done { border-color: var(--ok); color: var(--ok); }
+  h2.sec { font-size: 14px; margin: 22px 0 10px; }
+  .task-row { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .task-row .who { font-weight: 600; }
+  .task-row .what { flex: 1; min-width: 180px; }
+  .task-row .meta { color: var(--muted); font-size: 12px; }
+  .card .sub { color: var(--muted); font-size: 12px; }
+  .err { color: var(--bad); font-size: 12px; margin-top: 8px; }
+</style>
+<link rel="stylesheet" href="/design-kit/tokens.css">
+<link rel="stylesheet" href="/design-kit/jade-theme.css">
+<link rel="stylesheet" href="/design-kit/wb-perf-overrides.css">
+<script type="module" src="/design-kit/jade-shell.mjs"></script>
+</head>
+<body id="live-page">
+<header>
+  <h1>任务实况</h1>
+  <span class="spacer"></span>
+  <button id="refresh-btn" type="button">立即同步</button>
+  <div class="jade-nav-group" role="navigation" aria-label="主导航">
+    <a href="/room.html?edit=1">会议厅</a>
+    <a href="/live.html" aria-current="page">任务实况</a>
+    <a href="/fleet.html">灵感引擎</a>
+    <a href="/">总览工作台</a>
+  </div>
+  <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
+</header>
+
+<div class="wrap">
+  <div class="summary">
+    <span class="line" id="board-line">正在同步全员 Agent 进度…</span>
+    <span class="meta" id="sync-meta">每 15s 自动同步</span>
+  </div>
+  <div class="grid" id="cards-grid"></div>
+  <div class="err" id="err-box" hidden></div>
+  <h2 class="sec">共享任务 <span class="meta" id="share-meta" style="color:var(--dim);font-size:12px;font-weight:400"></span></h2>
+  <div id="share-list"><div class="meta" style="color:var(--dim)">读取中…</div></div>
+</div>
+
+<script type="module">
+import { buildStatusCards, summarizeBoardCounts, formatBoardLine } from './live-status-board.mjs';
+
+const grid = document.getElementById('cards-grid');
+const lineEl = document.getElementById('board-line');
+const metaEl = document.getElementById('sync-meta');
+const errEl = document.getElementById('err-box');
+
+function renderCard(card) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  const hd = document.createElement('div');
+  hd.className = 'hd';
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.textContent = card.name || card.id || '未知席位';
+  const badge = document.createElement('span');
+  badge.className = `badge ${card.status || 'idle'}`;
+  badge.textContent = card.status || 'idle';
+  hd.append(name, badge);
+
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  sub.textContent = card.detail || `ID: ${card.id || '—'}`;
+  el.append(hd, sub);
+  return el;
+}
+
+async function syncLive() {
+  errEl.hidden = true;
+  const now = Date.now();
+  try {
+    const [drvRes, perfRes] = await Promise.all([
+      fetch('/api/drivers?probe=0', { cache: 'no-store' }),
+      fetch('/api/perf', { cache: 'no-store' }).catch(() => null),
+    ]);
+    const drvJson = await drvRes.json();
+    const list = Array.isArray(drvJson?.drivers) ? drvJson.drivers : [];
+    const agents = list.map((x) => {
+      const c = x.card?.card || {};
+      const h = x.card?.runtime?.health || {};
+      const id = c.agentId || x.id || 'unknown';
+      const ok = Boolean(h.ok);
+      return {
+        id,
+        name: c.name || id,
+        team: c.execution?.pool || 'default',
+        phase: ok ? 'online' : 'offline',
+        status: ok ? 'running' : 'error',
+        lastUpdatedAt: now,
+        updatedAt: now,
+        detail: `${c.kind || 'unknown'} · ${c.transport?.endpoint || 'CLI / 本地'} · ${ok ? '在线' : '离线 / 未挂端口'}`,
+      };
+    });
+
+    const cards = buildStatusCards(agents, { now, staleMs: 60000, stuckMs: 180000 });
+    const counts = summarizeBoardCounts(cards);
+    lineEl.textContent = formatBoardLine(counts);
+
+    let perfHint = '';
+    if (perfRes && perfRes.ok) {
+      const p = await perfRes.json();
+      perfHint = ` · 累计请求 ${p.totalCount ?? 0} / 慢请求 ${p.slowCount ?? 0}`;
+    }
+    metaEl.textContent = `上次同步 ${new Date(now).toLocaleTimeString('zh-CN')}${perfHint} · 每 15s 自动同步`;
+
+    grid.textContent = '';
+    for (let i = 0; i < cards.length; i += 1) {
+      const raw = agents.find((a) => a.id === cards[i].id) || agents[i] || {};
+      grid.append(renderCard({ ...cards[i], name: raw.name, detail: raw.detail }));
+    }
+  } catch (err) {
+    errEl.hidden = false;
+    errEl.textContent = `同步失败：${err?.message || err}`;
+  }
+}
+
+const shareList = document.getElementById('share-list');
+const shareMeta = document.getElementById('share-meta');
+const STATE_LABEL = { running: '进行中', overdue: '超时异常', done: '已完成', failed: '失败' };
+function fmtDur(ms) {
+  if (ms == null) return '—';
+  const m = Math.round(ms / 60000);
+  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+}
+async function syncShare() {
+  try {
+    const r = await fetch('/api/task-share?limit=30', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+    const c = d.counts || {};
+    shareMeta.textContent = tasks.length
+      ? `进行中 ${c.running || 0} · 超时异常 ${c.overdue || 0} · 已完成 ${c.done || 0} · 失败 ${c.failed || 0}（超过预计 150% 未报完成标异常）`
+      : '还没有 agent 上报任务（POST /api/task-share/start 报开始）';
+    shareList.textContent = '';
+    for (const t of tasks) {
+      const row = document.createElement('div');
+      row.className = 'task-row';
+      const who = document.createElement('span'); who.className = 'who'; who.textContent = t.agentId;
+      const what = document.createElement('span'); what.className = 'what'; what.textContent = t.title;
+      const badge = document.createElement('span'); badge.className = `badge ${t.state}`; badge.textContent = STATE_LABEL[t.state] || t.state;
+      const meta = document.createElement('span'); meta.className = 'meta';
+      meta.textContent = `已跑 ${fmtDur(t.elapsedMs)} / 预计 ${t.etaMinutes} 分钟` + (t.overdue ? ` · 超时 ${fmtDur(t.overdueByMs)}` : '');
+      row.append(who, what, badge, meta);
+      shareList.append(row);
+    }
+  } catch (err) {
+    shareMeta.textContent = `共享任务读取失败：${err?.message || err}（服务重启后生效）`;
+  }
+}
+
+document.getElementById('refresh-btn').addEventListener('click', () => { syncLive(); syncShare(); });
+syncLive();
+syncShare();
+setInterval(() => { syncLive(); syncShare(); }, 15000);
+</script>
+</body>
+</html>
