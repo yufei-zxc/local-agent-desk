@@ -281,6 +281,7 @@
     <div id="muse-locks"></div>
     <div id="muse-overflow"></div>
     <div id="muse-issues"></div>
+    <div id="muse-dispatch-log"></div>
     <div id="muse-optimizations"></div>
   </details>
   <div class="muse-experiences" id="muse-experiences-section">
@@ -989,6 +990,23 @@ function renderIssues(issues) {
   }
 }
 
+function renderDispatchLog(logInfo) {
+  const box = byId('muse-dispatch-log');
+  if (!box) return;
+  box.replaceChildren();
+  const rows = Array.isArray(logInfo?.recent) ? logInfo.recent : [];
+  const by = logInfo?.byMode || {};
+  const fileNote = logInfo?.file ? ` · ${logInfo.file}` : '';
+  box.appendChild(mk('div', 'muse-kv', `每日领活调度日志 ${logInfo?.date || ''}（今日共 ${Number(logInfo?.count) || 0} 次：空闲主动 ${Number(by['idle-auto-claim']) || 0} / 溢出分配 ${Number(by['overflow-route']) || 0} / 手动桥接 ${Number(by['manual-claim']) || 0}）${fileNote}`));
+  if (!rows.length) {
+    box.appendChild(mk('div', 'muse-empty', '今日暂无领活调度记录'));
+    return;
+  }
+  for (const row of rows) {
+    box.appendChild(mk('div', 'muse-lock-row', `${fmtClock(row.at)} · ${row.modeText || row.mode} · ${row.seatId || '—'} 领 ${row.taskId || '—'}${row.queueText ? `（${row.queueText}）` : ''}`));
+  }
+}
+
 function renderOptimizations(list, inspections) {
   const box = byId('muse-optimizations');
   if (!box) return;
@@ -1017,6 +1035,7 @@ function renderConsole(data) {
   renderColumns(data);
   renderScoreboardAndLocks(data);
   renderIssues(data.issues);
+  renderDispatchLog(data.dispatchLog);
   renderOptimizations(data.optimizations, data.inspections);
   renderExperiences(data.experiences);
 }

@@ -27,6 +27,7 @@ import {
   RESOLVED_DECISION_KEEP,
   OVERFLOW_POLICY,
   OVERFLOW_GEARS,
+  DISPATCH_CLAIM_MODES,
   gearSettings,
   classifyTaskLabel,
   planOverflowForTask,
@@ -832,6 +833,25 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const sharedRes = await call('GET', '/api/muse-console/shared-experiences?limit=10');
   ok('共享区经验接口返回已同步经验', sharedRes.status === 200 && sharedRes.data?.synced >= 1 && sharedRes.data?.experiences?.some((e) => e.detail === '自检通过' && e.source === 'muse-scheduler'), sharedRes.text.slice(0, 240));
 
+  // 领活调度日志 HTTP：空闲主动领活必落日志且可按日/来源查询
+  await call('POST', '/api/muse-console/overflow-config', { body: { gear: 'paused', autoClaimAllIdle: true } });
+  await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: 'http-dl-seat', status: 'idle' } });
+  const dlTask = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '调度日志HTTP验证普通积压', files: ['docs/http-dl-unique.md'] } });
+  const dlBoardAfterTick = await call('GET', '/api/muse-console'); // 触发 tick 让在线空闲席位主动领活
+  const dlCard = dlBoardAfterTick.data?.columns?.doing?.find((t) => t.id === dlTask.data?.task?.id);
+  const dlView = await call('GET', '/api/muse-console/dispatch-log');
+  ok('GET /api/muse-console/dispatch-log → 200 且含刚才空闲主动领活的调度记录（席位与板面一致，带队列位置与锁）',
+    Boolean(dlCard) && dlView.status === 200 && dlView.data?.ok === true && dlView.data?.entries?.some((e) => e.taskId === dlTask.data?.task?.id && e.seatId === dlCard.seatId && e.mode === 'idle-auto-claim' && e.modeText === '空闲主动领活' && /第 \d+ 位/.test(e.queueText || '') && Array.isArray(e.locks)),
+    JSON.stringify({ dlCard: dlCard && [dlCard.id, dlCard.seatId], log: dlView.data?.entries?.slice(0, 2) }));
+  const dlFiltered = await call('GET', '/api/muse-console/dispatch-log?mode=manual-claim');
+  ok('调度日志按 mode=manual-claim 过滤返回的全部是该来源', dlFiltered.status === 200 && dlFiltered.data.entries.every((e) => e.mode === 'manual-claim'));
+  const dlBadDate = await call('GET', '/api/muse-console/dispatch-log?date=2027-1-1');
+  ok('调度日志非法 date → 400 bad-dispatch-date', dlBadDate.status === 400 && dlBadDate.data?.code === 'bad-dispatch-date');
+  const dlBadMode = await call('GET', '/api/muse-console/dispatch-log?mode=unknown');
+  ok('调度日志非法 mode → 400 bad-dispatch-mode', dlBadMode.status === 400 && dlBadMode.data?.code === 'bad-dispatch-mode');
+  const dlBoard = await call('GET', '/api/muse-console');
+  ok('调度台视图带 dispatchLog 摘要与 rules.dispatchLogEveryClaim=true', dlBoard.status === 200 && Boolean(dlBoard.data?.dispatchLog) && Array.isArray(dlBoard.data.dispatchLog.recent) && dlBoard.data?.rules?.dispatchLogEveryClaim === true);
+
   ok('全链路日志不回显令牌', !JSON.stringify(logs).includes(token));
   await panel.close();
 }
@@ -857,7 +877,62 @@ console.log('\n[3] 灵感引擎页（fleet.html）Muse 助理调度台结构');
   ok('页面含每日问题日志与巡检留痕挂载点', html.includes('id="muse-issues"') && html.includes('id="muse-optimizations"') && html.includes('id="muse-status-issues"'));
   ok('页面动态渲染问题日志、优化留痕与经验同步标记', script.includes('function renderIssues') && script.includes('function renderOptimizations') && script.includes('sharedSyncedAt'));
   ok('页面渲染溢出执行位标签、档位与分流去向（textContent）', html.includes('id="muse-overflow"') && script.includes('overflowRoute') && script.includes('muse-prio-error') && script.includes('ov.lastAssigned') && script.includes('ov?.gear') && script.includes('ov.astra'));
+  ok('页面含领活调度日志只读区块且用 textContent 渲染', html.includes('id="muse-dispatch-log"') && script.includes('function renderDispatchLog') && script.includes('renderDispatchLog(data.dispatchLog)'));
   ok('页面仍无 form 标签与 innerHTML', !html.includes('<form') && !/innerHTML/.test(script));
+}
+
+console.log('\n[1i] 每次领活记调度日志 + 空闲拉满看全部积压 + neon 单路');
+{
+  let now = T0 + 500000;
+  const logDir = join(TMP, 'dl-unit-logs');
+  const statePath = join(TMP, 'dl-unit-state.json');
+  const s = new DynamicScheduler({ path: statePath, dispatchLogDir: logDir, now: () => now });
+  s.setOverflowConfig({ gear: 'paused', autoClaimAllIdle: false });
+  s.heartbeat({ seatId: 'alpha', status: 'idle' }, now);
+  const manualTask = s.dispatch({ title: '手动领活验证接口', files: ['docs/dl-manual.md'] }, now + 1).task;
+  const mc = s.claim(manualTask.id, 'alpha', now + 2);
+  ok('手动桥接领活成功记 1 条调度日志（manual-claim，含 doing 队列位置与双锁）',
+    mc.ok === true && s.readDispatchLog(undefined, { now }).count === 1
+    && s.readDispatchLog(undefined, { now }).entries[0].mode === 'manual-claim'
+    && s.readDispatchLog(undefined, { now }).entries[0].locks.includes('task:' + manualTask.id)
+    && /进行中第 1 位/.test(s.readDispatchLog(undefined, { now }).entries[0].queueText || ''));
+  s.claim(manualTask.id, 'alpha', now + 3);
+  ok('同一任务幂等重复 claim 不重复记领活日志', s.readDispatchLog(undefined, { now }).count === 1);
+
+  // 空闲拉满 + neon 单路：3 条编程溢出任务，第 1 条进 neon 第 1 路，其余拉满 beta/gamma，全部记 overflow-route
+  now = T0 + 600000;
+  const s2 = new DynamicScheduler({ path: join(TMP, 'dl-neon-state.json'), dispatchLogDir: join(TMP, 'dl-neon-logs'), now: () => now });
+  ok('默认档位即暂停期 neon 单路 + 空闲拉满（无需手工开配置）',
+    s2.overflowConfigView().gear === 'paused' && s2.overflowConfigView().policy.neonLanes === 1 && s2.overflowConfigView().autoClaimAllIdle === true);
+  for (const id of ['beta', 'gamma']) s2.heartbeat({ seatId: id, status: 'idle' }, now);
+  for (let i = 1; i <= 3; i += 1) s2.dispatch({ title: `编程溢出拉满验证 ${i}`, label: 'programming', files: [`docs/dl-prog-${i}.md`] }, now + i);
+  // neon 空闲席位不依赖普通空闲领活，另派 1 条普通非溢出积压验证 idle-auto-claim
+  s2.heartbeat({ seatId: 'delta', status: 'idle' }, now + 4);
+  const normalIdle = s2.dispatch({ title: '普通积压由新空闲席位主动接走', files: ['docs/dl-normal.md'] }, now + 5).task;
+  const view2 = s2.consoleView(now + 10);
+  const logView2 = s2.readDispatchLog(undefined, { now: now + 10 });
+  ok('neon 单路只吃第 1 路（lane 数组长度 1、active=1），其余编程积压拉满 beta/gamma，普通积压由 delta 主动领走',
+    view2.overflow.neon.max === 1 && view2.overflow.neon.lanes.length === 1 && view2.overflow.neon.active === 1
+    && view2.overflow.neon.lanes[0].taskId !== null
+    && ['beta', 'gamma', 'neon'].every((seat) => view2.columns.doing.some((t) => t.seatId === seat && t.label === 'programming'))
+    && view2.columns.doing.some((t) => t.id === normalIdle.id && t.seatId === 'delta'),
+    JSON.stringify(view2.columns.doing.map((t) => [t.id, t.seatId, t.lane])));
+  ok('每次领活全部落调度日志：4 条 = 3 条 overflow-route + 1 条 idle-auto-claim，每条都有队列位置/锁/明细文案',
+    logView2.count === 4 && logView2.byMode['overflow-route'] === 3 && logView2.byMode['idle-auto-claim'] === 1
+    && logView2.entries.some((e) => e.mode === 'overflow-route' && e.seatId === 'neon' && e.lane === 1)
+    && logView2.entries.every((e) => /第 \d+ 位/.test(e.queueText || '') && e.locks.length >= 1 && e.detail.includes(e.taskId) && e.modeText === DISPATCH_CLAIM_MODES[e.mode]),
+    JSON.stringify(logView2.entries.map((e) => [e.mode, e.taskId, e.queueText])));
+  ok('持久化重载后调度日志仍可查，且支持 mode 过滤与非法参数 400 错误码',
+    (() => {
+      const reloaded = new DynamicScheduler({ path: s2.path, dispatchLogDir: join(TMP, 'dl-neon-logs'), now: () => now + 20 });
+      const r = reloaded.readDispatchLog(undefined, { mode: 'idle-auto-claim', now: now + 20 });
+      let badDate = null; let badMode = null;
+      try { reloaded.readDispatchLog('2027/01/01'); } catch (e) { badDate = e.code; }
+      try { reloaded.readDispatchLog(undefined, { mode: 'bad' }); } catch (e) { badMode = e.code; }
+      return r.count === 1 && r.entries[0].taskId === normalIdle.id && r.byMode['overflow-route'] === 3 && badDate === 'bad-dispatch-date' && badMode === 'bad-dispatch-mode';
+    })());
+  ok('consoleView 返回 dispatchLog 摘要（count/recent/modes/file）',
+    view2.dispatchLog.count === 4 && view2.dispatchLog.recent.length === 4 && view2.dispatchLog.modes['idle-auto-claim'] === '空闲主动领活' && view2.dispatchLog.file.endsWith('.jsonl'));
 }
 
 for (let i = 0; i < 20; i += 1) {

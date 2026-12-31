@@ -146,6 +146,12 @@ export const ISSUE_CATEGORIES = Object.freeze({
   ISSUE: 'issue',
 });
 const ISSUE_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+// 领活调度日志来源：所有真正领到任务的入口都收敛在 #assignToSeat 记日志（幂等重领不重复记）
+export const DISPATCH_CLAIM_MODES = Object.freeze({
+  'manual-claim': '手动桥接领活',
+  'overflow-route': '溢出规则分配',
+  'idle-auto-claim': '空闲主动领活',
+});
 
 /** 本地日期键：每日问题日志按本地日落到 issueLogDir/YYYY-MM-DD.jsonl。 */
 export function dayKey(ms) {
@@ -917,11 +923,12 @@ export const SAFE_OPTIMIZATION_KINDS = Object.freeze(SAFE_OPTIMIZATIONS.map((o) 
 
 export class DynamicScheduler {
   /**
-   * @param {{path?: string|null, issueLogDir?: string|null, sharedMemoryDir?: string|null, log?: Function, maxTasks?: number, maxExperiences?: number, maxDecisions?: number, now?: () => number}} [opts]
+   * @param {{path?: string|null, issueLogDir?: string|null, dispatchLogDir?: string|null, sharedMemoryDir?: string|null, log?: Function, maxTasks?: number, maxExperiences?: number, maxDecisions?: number, now?: () => number}} [opts]
    */
   constructor(opts = {}) {
     this.path = opts.path || null;
     this.issueLogDir = opts.issueLogDir ?? (opts.path ? join(dirname(opts.path), 'muse-issues') : null);
+    this.dispatchLogDir = opts.dispatchLogDir ?? (opts.path ? join(dirname(opts.path), 'muse-dispatch-log') : null);
     this.sharedMemoryDir = opts.sharedMemoryDir || null;
     this.sharedSyncedIds = null;
     this.log = opts.log ?? (() => {});
@@ -1216,7 +1223,7 @@ export class DynamicScheduler {
     return { created, existing, skipped, migrated: created.length };
   }
 
-  #assignToSeat(task, seatId, now) {
+  #assignToSeat(task, seatId, now, mode = 'manual-claim') {
     task.seatId = seatId;
     task.status = TASK_STATES.CLAIMED;
     task.claimedAt = iso(now);
@@ -1240,6 +1247,19 @@ export class DynamicScheduler {
       seat.idleSince = null;
     }
     resolveDecisionsForTask(this.state, task.id, '任务已领取，冲突解除', now);
+    const doingSlot = slotOfTask(this.state, task, 'doing');
+    this.recordDispatchLog({
+      mode,
+      taskId: task.id,
+      taskTitle: task.title,
+      seatId,
+      lane: task.lane ?? null,
+      label: task.label || null,
+      priority: task.priority || null,
+      locks: lockRes.keys,
+      queueText: doingSlot?.text || null,
+      detail: `${DISPATCH_CLAIM_MODES[mode] || mode}：${seatId} 领到 ${task.id}（${task.title}），${doingSlot?.text || '进行中'}，锁 ${lockRes.keys.join('、') || '无'}`,
+    }, now);
     return lockRes.keys;
   }
 
@@ -1554,9 +1574,9 @@ export class DynamicScheduler {
         });
         continue; // 锁冲突不硬抢，跳过试下一条溢出任务
       }
-      const locks = this.#assignToSeat(candidate, plan.seatId, now);
-      if (!locks) continue;
       candidate.lane = plan.lane ?? null;
+      const locks = this.#assignToSeat(candidate, plan.seatId, now, 'overflow-route');
+      if (!locks) { candidate.lane = null; continue; }
       candidate.overflowRoute = {
         target: plan.target,
         seatId: plan.seatId,
@@ -1581,13 +1601,14 @@ export class DynamicScheduler {
       });
       result.changed = true;
     }
-    // 3) 拉满所有在线空闲 AI 席位自动领普通待办（autoClaimAllIdle=true 默认：不等 5 分钟把空闲席位铺满；false 退回 5 分钟空闲领活）
+    // 3) 拉满所有在线空闲 AI 席位主动接活（autoClaimAllIdle=true 默认：看全部待办积压、不等 5 分钟/不等点名派单；false 退回 5 分钟且只领普通待办）
     const idle = idleSeats(state, now);
     const autoAllIdle = gearSettings(state).autoClaimAllIdle;
     const claimSeats = autoAllIdle ? idleOnlineSeats(state, now) : idle;
     for (const seatRow of claimSeats) {
       if (activeTaskOfSeat(state, seatRow.seatId)) continue;
-      const todo = queuedTasks(state, 'todo').filter((t) => !t.isOverflow);
+      const allTodo = queuedTasks(state, 'todo');
+      const todo = autoAllIdle ? allTodo : allTodo.filter((t) => !t.isOverflow);
       let next = null;
       for (const candidate of todo) {
         const conflicts = findLockConflicts(state, taskLockKeys(candidate), candidate.id);
@@ -1606,7 +1627,7 @@ export class DynamicScheduler {
         break;
       }
       if (!next) continue;
-      const locks = this.#assignToSeat(next, seatRow.seatId, now);
+      const locks = this.#assignToSeat(next, seatRow.seatId, now, 'idle-auto-claim');
       if (!locks) continue;
       result.autoClaimed.push({ taskId: next.id, seatId: seatRow.seatId, locks });
       result.changed = true;
@@ -1846,6 +1867,88 @@ export class DynamicScheduler {
     };
   }
 
+  // ---------------------------------------------------------------- 每日领活调度日志
+  dispatchLogFile(day) {
+    return this.dispatchLogDir ? join(this.dispatchLogDir, `${day}.jsonl`) : null;
+  }
+
+  /** 每次实际领到任务（#assignToSeat 成功加锁）追加一条到 dispatchLogDir/YYYY-MM-DD.jsonl；幂等重领不走这里。 */
+  recordDispatchLog(input = {}, now = this.now()) {
+    const day = dayKey(now);
+    const mode = Object.prototype.hasOwnProperty.call(DISPATCH_CLAIM_MODES, input.mode) ? input.mode : 'manual-claim';
+    const entry = {
+      at: iso(now),
+      day,
+      mode,
+      modeText: DISPATCH_CLAIM_MODES[mode],
+      taskId: input.taskId ? str(input.taskId, 100) : null,
+      taskTitle: input.taskTitle ? str(input.taskTitle, 200) : null,
+      seatId: input.seatId ? str(input.seatId, 80) : null,
+      lane: Number.isFinite(Number(input.lane)) && input.lane !== null ? Number(input.lane) : null,
+      label: input.label ? str(input.label, 40) : null,
+      priority: input.priority ? str(input.priority, 20) : null,
+      locks: Array.isArray(input.locks) ? input.locks.map((k) => str(k, 200)).filter(Boolean) : [],
+      queueText: input.queueText ? str(input.queueText, 120) : null,
+      detail: str(input.detail, 1000),
+    };
+    if (this.dispatchLogDir) {
+      try {
+        mkdirSync(this.dispatchLogDir, { recursive: true });
+        appendFileSync(this.dispatchLogFile(day), `${JSON.stringify(entry)}\n`, 'utf8');
+      } catch (error) {
+        this.log({ at: iso(now), action: 'muse-dispatch-log-failed', error: error.message });
+      }
+    }
+    this.log({ at: iso(now), action: 'muse-dispatch-claim', mode: entry.mode, taskId: entry.taskId, seatId: entry.seatId, queueText: entry.queueText });
+    return entry;
+  }
+
+  listDispatchLogDates() {
+    if (!this.dispatchLogDir || !existsSync(this.dispatchLogDir)) return [];
+    try {
+      return readdirSync(this.dispatchLogDir)
+        .filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
+        .map((name) => name.slice(0, 10))
+        .sort()
+        .reverse();
+    } catch { return []; }
+  }
+
+  /** 按日查询领活调度日志：返回该日条目（最新在前）、可选来源筛选与统计。 */
+  readDispatchLog(dayInput, opts = {}) {
+    const now = opts.now ?? this.now();
+    const day = dayInput === undefined || dayInput === null || String(dayInput).trim() === '' ? dayKey(now) : String(dayInput).trim();
+    if (!ISSUE_DAY_RE.test(day)) throw new SchedulerError('date 必须是 YYYY-MM-DD', 'date', 400, 'bad-dispatch-date');
+    const mode = opts.mode ? String(opts.mode).trim() : null;
+    if (mode && !Object.prototype.hasOwnProperty.call(DISPATCH_CLAIM_MODES, mode)) {
+      throw new SchedulerError(`mode 只能是 ${Object.keys(DISPATCH_CLAIM_MODES).join('/')}`, 'mode', 400, 'bad-dispatch-mode');
+    }
+    const limit = Math.max(1, Math.min(500, Number(opts.limit) || 200));
+    const all = [];
+    const file = this.dispatchLogFile(day);
+    if (file && existsSync(file)) {
+      let text = '';
+      try { text = readFileSync(file, 'utf8'); } catch (error) { this.log({ at: iso(now), action: 'muse-dispatch-log-read-failed', error: error.message }); }
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try { all.push(JSON.parse(line)); } catch { /* 跳过坏行 */ }
+      }
+    }
+    const byMode = { 'manual-claim': 0, 'overflow-route': 0, 'idle-auto-claim': 0 };
+    for (const e of all) if (byMode[e.mode] !== undefined) byMode[e.mode] += 1;
+    const filtered = mode ? all.filter((e) => e.mode === mode) : all;
+    return {
+      date: day,
+      dates: this.listDispatchLogDates(),
+      mode,
+      count: filtered.length,
+      totalDay: all.length,
+      byMode,
+      file: this.dispatchLogDir ? `${day}.jsonl` : null,
+      entries: filtered.slice(-limit).reverse(),
+    };
+  }
+
   // ---------------------------------------------------------------- 经验同步共享区
   #sharedExperienceFile() {
     return this.sharedMemoryDir ? join(this.sharedMemoryDir, 'muse-experiences.jsonl') : null;
@@ -2052,6 +2155,7 @@ export class DynamicScheduler {
     }));
     const today = dayKey(now);
     const todayIssues = this.readIssues(today, { now });
+    const todayDispatchLog = this.readDispatchLog(today, { now, limit: 10 });
     return {
       at: iso(now),
       status: {
@@ -2088,6 +2192,14 @@ export class DynamicScheduler {
         dates: todayIssues.dates,
         file: todayIssues.file,
       },
+      dispatchLog: {
+        date: today,
+        count: todayDispatchLog.count,
+        byMode: todayDispatchLog.byMode,
+        recent: todayDispatchLog.entries,
+        modes: DISPATCH_CLAIM_MODES,
+        file: todayDispatchLog.file,
+      },
       scoreboard,
       counts: {
         todo: columns.todo.length,
@@ -2107,6 +2219,7 @@ export class DynamicScheduler {
         overflowGear: gearSettings(state).gear,
         stuckFactor: STUCK_FACTOR,
         splitPendingThreshold: SPLIT_PENDING_THRESHOLD,
+        dispatchLogEveryClaim: true,
         heartbeatTtlMs: HEARTBEAT_TTL_MS,
         defaults: DEFAULT_SCOREBOARD,
       },

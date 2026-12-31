@@ -218,6 +218,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/muse-console/action', body: ['action', 'title', 'brief', 'etaMinutes', 'files', 'seatId', 'decisionId', 'topic', 'taskId', 'members', 'label', 'isOverflow', 'priority', 'tags'], desc: 'Muse 调度台动作：只支持 dispatch（派单，可带 label=programming/non-programming 标签与 isOverflow 分流；编程走 neon 六路、非编程走 Muse 并行/空闲席位）/ meeting（开会议裁决）/ experience（看经验）；判断卡片处理后 resolved，不再出现在页面' },
   { method: 'POST', path: '/api/muse-console/import', body: ['source'], desc: '从现有任务共享/实况数据迁入真实条目（source=task-share 迁入未结项，终态列 excluded；source=live-error 接实况 error：探活失败驱动与任务共享超时/失败，priority=error 待办置顶并优先由溢出位接走；幂等）' },
   { method: 'GET', path: '/api/muse-console/issues', query: ['date', 'category', 'limit'], desc: '调度台每日问题日志（只读）：按日读取 sessions/muse-issues/YYYY-MM-DD.jsonl 的问题/卡住/锁冲突记录，返回可选日期、分类统计与条目' },
+  { method: 'GET', path: '/api/muse-console/dispatch-log', query: ['date', 'mode', 'limit'], desc: '调度台每日领活调度日志（只读）：每次实际领活（手动桥接 manual-claim / 溢出分配 overflow-route / 空闲主动领活 idle-auto-claim）落 sessions/muse-dispatch-log/YYYY-MM-DD.jsonl，带队列位置与锁明细' },
   { method: 'POST', path: '/api/muse-console/rollback', body: ['optimizationId', 'by'], desc: '回滚空闲巡检产生的安全小优化：按留痕 before 快照恢复原状态，并登记抑制签名防自动重复应用' },
   { method: 'GET', path: '/api/muse-console/overflow-config', desc: '读取溢出档位配置（只读）：gear=paused（Pirten 暂停期，默认 neon 单路）/ S（恢复 S 档 neon 六路+astra），autoClaimAllIdle（拉满所有 AI 空闲自动领活），当前生效 policy' },
   { method: 'POST', path: '/api/muse-console/overflow-config', body: ['gear', 'autoClaimAllIdle'], desc: '切换溢出档位配置：gear=paused（neon 单路、astra 关闭）或 S（neon 六路+astra 补充位），autoClaimAllIdle 控制是否拉满所有在线空闲 AI 席位自动领活；只改配置与上限，本接口不触发任务分配（不真开六路）' },
@@ -1558,6 +1559,7 @@ export function createPanelServer(opts) {
   const scheduler = new DynamicScheduler({
     path: opts.dynamicSchedulerPath ?? join(sessionsRoot, '.dynamic-scheduler.json'),
     issueLogDir: opts.dynamicIssueLogDir ?? join(sessionsRoot, 'muse-issues'),
+    dispatchLogDir: opts.dynamicDispatchLogDir ?? join(sessionsRoot, 'muse-dispatch-log'),
     sharedMemoryDir,
     log,
     now: schedulerNow,
@@ -2691,6 +2693,15 @@ export function createPanelServer(opts) {
         const imported = scheduler.importItems(items);
         log({ at: new Date().toISOString(), action: 'muse-console-import', source, scanned: liveTasks.length, created: imported.created.length, existing: imported.existing.length, excluded: excluded.length });
         return sendJson(res, 200, { ok: true, source, scanned: liveTasks.length, excluded, ...imported });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/dispatch-log') {
+      try {
+        const logView = scheduler.readDispatchLog(q.get('date') || undefined, {
+          mode: q.get('mode') || null,
+          limit: q.get('limit') || undefined,
+        });
+        return sendJson(res, 200, { ok: true, ...logView });
       } catch (error) { return sendBridgeError(res, error); }
     }
     if (req.method === 'GET' && pathname === '/api/muse-console/issues') {
