@@ -18,6 +18,12 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install esbuild for single-file build
+        run: npm install --no-save esbuild@0.28.2
+
+      - name: Build single-file bundle
+        run: npm run build:single
+
       - name: Run headless test suite
         run: npm test
 
