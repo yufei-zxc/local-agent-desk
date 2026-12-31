@@ -1,10 +1,47 @@
-# agent-collab
+# local-agent-desk
 
-[![CI](https://github.com/yufei-zxc/agent-collab/actions/workflows/ci.yml/badge.svg)](https://github.com/yufei-zxc/agent-collab/actions/workflows/ci.yml)
+[![CI](https://github.com/yufei-zxc/local-agent-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/yufei-zxc/local-agent-desk/actions/workflows/ci.yml)
 
-把「讨论结论」变成「可验收的真任务」——零运行时依赖的本地多 Agent 协作工作台。
+本地优先的多 AI 协作工作台：会议厅、编队与任务、灵感引擎三核；统一编排桌面端 / CLI / OpenAI 兼容接口，任务共享防断链，灵感引擎主动发起，内置审批闸门与零泄露脱敏预检。
 
 > **第一次用请读 [`USER-GUIDE.md`](./USER-GUIDE.md)**：上手路线、客户端调试端口启动、面板操作与常见问题，不需要懂代码。
+
+## 三核（Three Cores）
+
+| 核 | 入口 | 说明 |
+|---|---|---|
+| **会议厅** | `/room.html`、`src/room/` | 多 Agent 圆桌 / 直聊 / 快聊 / 狼人杀会议引擎；发言按序号增量下发（`/api/room?delta=1` / `clientSig`） |
+| **编队与任务** | `/fleet.html`、`/formation.html`、`/live.html` | 动态编队与自主求助、并发任务与物理锁；`/live.html` 任务实况页一屏汇总成员探活、接口延迟（`/api/perf`）与任务共享看板 |
+| **灵感引擎** | `fleet.html` 内 `#spark-core-section`（`/design-kit/plugins/workbench-idea-spark.mjs`） | 从插件抽屉独立挂载为「编队与灵感引擎」页的常驻区块，直接读取编队任务、锁冲突与会议厅状态生成灵感，可复制任务单、复制会议话题或转共享任务 |
+
+三核共享同一套面板后端（`src/panel/server.mjs`）、审批闸门与脱敏预检；顶部导航互通：会议厅 / 任务实况 / 灵感引擎 / 总览工作台。
+
+### 任务共享接口（防断链）
+
+各 agent 通过任务共享上报「我开始了 / 预计多久 / 我做完了」，`/live.html` 任务实况页据此显示真实进度：
+
+```
+POST /api/task-share/start     {agentId, title, etaMinutes, note?}  → 返回任务 id
+POST /api/task-share/finish    {id, status: "done"|"failed", note?} → 重复报完成幂等
+GET  /api/task-share?limit=30  只读列表：state(running/overdue/done/failed)、elapsedMs、overdueByMs、counts
+```
+
+- 时间戳由服务端记录，不信调用方传的时间；`etaMinutes` 夹在合理区间；数据落 `sessions/.task-share.json`（原子写 + `.bak`），状态变化经 SSE `taskShare.updated` 广播。
+- **150% 超时判异常**：读时计算 `elapsed > eta × 1.5` 且未报完成即标 `overdue`（不写回状态，改阈值无需迁移，晚报完成自动恢复正常）。
+- 前端入口：`/live.html` 任务实况页的共享任务看板；灵感引擎「转共享任务」按钮直接调 `POST /api/task-share/start`。
+
+### 主动发起（神经链）
+
+灵感引擎对当前灵感做只读判定，够格才允许「主动敲门」，不自动派活：
+
+- 链路：`initiative-gate`（够格判定：分数 / 新颖度 / 工作量 / 同类冷却 / 每日上限）→ `agent-router`（按技能与负载选席位）→ `topic-opener`（会议厅话题稿）→ `conclusion-task`（结论转任务形状），由 `spark-initiative.mjs` 粘合，四模块本体不改。
+- 界面只给两个手动按钮：**复制会议话题**（粘到会议厅开题）与 **转共享任务**（按工作量换算 `etaMinutes` 后上报任务共享，任务实况页可见）。
+- 判定只读，不落状态；未够格显示中文原因（影响不够高 / 和已有灵感太像 / 工作量太大 / 冷却中 / 今日已达上限）。
+
+### 豆包脑（灵感引擎手动生成）
+
+- 手动换灵感时优先走豆包脑：`fleet.html` 挂载层提供 `probeDoubao`（`/api/drivers?probe=0` 查熔断 / 启停 / 健康）与 `dispatchDoubao`（`/api/dispatch` 派给 `doubao`，`sessionLabel: spark-brain`，轮询 `/api/job` 取 `/api/artifact?id=<id>&taskId=task-1`），回复按 JSON 数组解析入档（`source: 'brain'`）。
+- **自动启发不走豆包脑**（防占桌面），失败一律回落规则灵感并 toast 原因；连续失败 3 次冷却 5 分钟。
 
 ## 快速开始（Quick Start）
 
@@ -13,10 +50,7 @@
 ### 路线 1：Mock 快速体验（推荐，30 秒跑通，无需任何桌面客户端）
 
 ```bash
-# 方式 A：单文件分发（约 1.69 MB，拷到任何目录都能跑）
-node agent-collab.single.mjs panel
-
-# 方式 B：从源码运行（无 config/collab.json 时自动回退使用 config/collab.example.json）
+# 从源码运行（无 config/collab.json 时自动回退使用 config/collab.example.json）
 cp config/collab.example.json config/collab.json   # 可选：想自定义成员与权重时再复制
 node src/cli.mjs demo
 ```
@@ -32,7 +66,7 @@ node src/cli.mjs demo
 - **核心链路**：统一 `MemberDriver` 契约 + 三因子能力路由 + 机器产物验收 + 指纹绑定人工批准 + 桌面串行锁 + 企业微信机器人通知（飞书通道代码保留、默认禁用）。
 - **轻量扩展底座（`src/core/`）**：进程内 `EventBus`、`PluginRegistry`（4 类插槽：`driver` / `ruleset` / `notify` / `verifier`）及只读深冻结 `AgentCard` 目录（自动发现 `config/agents/*.card.json`，提供零 CDP 探活接口 `GET /api/agent-cards` 与 `GET /api/plugins`）。
 - **协作子模块**：动态编队与自主求助（`src/formation/`）、多 Agent 圆桌/直聊/快聊会议厅（`src/room/`）、MCP Stdio Server（`src/mcp/`）、统一原子 JSON 存储（`src/store/`）。
-- **60 套自动化测试**：零依赖直接运行 `npm test`。
+- **63 套自动化测试**：零依赖直接运行 `npm test`。
 
 ## 边界
 
@@ -65,7 +99,7 @@ agent-collab/
 │  ├─ room/                    多 Agent 会议厅引擎与规则集（roundtable / direct / quick / werewolf）
 │  ├─ mcp/                     MCP Stdio Server
 │  ├─ notify/                  通知通道（console / json / wecom / wecom-cli / 飞书审批桥）
-│  ├─ panel/                   零依赖 HTTP/SSE 面板后端与前端页面（index / room / fleet / formation-center / workflow）
+│  ├─ panel/                   零依赖 HTTP/SSE 面板后端与前端页面（index / room / fleet / live / formation-center / workflow）与任务共享 taskShare.mjs
 │  ├─ store/                   统一原子 JSON 存储（含损坏锁保护）
 │  ├─ shared/                  共享元数据与辅助函数
 │  ├─ debateBridge.mjs         可选复用 dsh-debate core（缺失自动退化内置 mock）
@@ -73,9 +107,8 @@ agent-collab/
 │  ├─ assets.mjs               内嵌资产读取（单文件回退）
 │  └─ cli.mjs                  命令行入口
 ├─ scripts/                    单文件打包、冒烟测试、令牌管理、诊断与运行脚本
-├─ tests/                      自动化测试套件（npm test 共 60 套）
+├─ tests/                      自动化测试套件（npm test 共 63 套）
 ├─ ops/sentinel/               可选账本哨兵脚本
-├─ agent-collab.single.mjs     单文件分发产物（npm run build:single 生成，约 1.69 MB）
 └─ sessions/                   运行期会话目录（已加入 .gitignore，自包含）
 ```
 
@@ -107,9 +140,7 @@ node tests/mock-e2e.mjs               # P1：21 项
 node tests/p2-routing-approval.mjs    # P2：29 项
 node tests/p3-panel-notify.mjs        # P3：54 项
 
-npm test                              # 全量验收（60 套测试套件）
-npm run build:single                  # 产出单文件 agent-collab.single.mjs（需 esbuild）
-npm run smoke:single                  # 单文件六组冒烟（含空目录内嵌回退、fleet 与工牌校验）
+npm test                              # 全量验收（63 套测试套件）
 ```
 
 会话产物：
@@ -126,26 +157,6 @@ sessions/<时间戳>-<标签>/
 ├─ artifacts/        各任务产物
 └─ summary.md        汇总
 ```
-
-## 单文件分发
-
-`agent-collab.single.mjs`（仓库根，约 1.69 MB）把全部源码与内嵌资产
-（`config/collab.json`、`config/agents/*.card.json`、三份 selectors、`panel/{index,room,fleet,formation,formation-center,workflow}.html`）打成一个 ESM 文件，
-拷到任何有 Node ≥22 的机器即可跑，**不需要仓库其余文件**：
-
-```bash
-node agent-collab.single.mjs drivers          # 无配置时回退内嵌默认配置（mock 成员）
-AGENT_COLLAB_CONFIG=/path/collab.json node agent-collab.single.mjs run tasks.json
-node agent-collab.single.mjs panel            # 面板页走内嵌 HTML
-```
-
-- **路径环境变量化（P1-A）**：`AGENT_COLLAB_CONFIG`（配置）、`AGENT_COLLAB_SESSIONS`（会话根）、
-  `WORKBUDDY_CLI_PATH`（CLI）、`DSH_DEBATE_PLUGIN`（讨论插件根）。磁盘资产优先，缺失回退内嵌。
-- **讨论退化**：目标机器没装 dsh-debate 时，讨论桥退化为内置 mock 终稿并显式标注
-  `fallback:'builtin-mock'`；`allowBuiltinMock:false` 可关闭退化改为如实报失败。不假装真讨论。
-- **构建**：`scripts/build-single.mjs` 用 esbuild（仅构建期依赖，不进项目 package.json）。
-  本机 esbuild 装在工作区 scratch 目录时用 `ESBUILD_PACKAGE=<包目录>` 指定；否则 `require('esbuild')` 自解析。
-- 真成员派单仍需对应桌面端开着调试端口；单文件只解决「代码与资产的分发」，不解决「对端在线」。
 
 ## 依赖与调度
 
