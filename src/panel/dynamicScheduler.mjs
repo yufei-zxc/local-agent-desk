@@ -2,8 +2,9 @@
  * 动态调度规则（Muse 助理调度台）—— 规则与状态都收在这个模块里，路由只做转发。
  *
  * 规则：
- *  1. 席位空闲 5 分钟领待办：心跳为 idle 且无在途任务的席位，空闲满 5 分钟后
- *     由 tick 自动领一条最老的 todo（或由席位自己通过 bridge claim 主动领）；
+ *  1. 拉满所有 AI 空闲自动领活：心跳为 idle、在线且无在途任务的 AI 席位（默认不等 5 分钟），
+ *     由 tick 拉满所有在线空闲席位各自动领一条可领 todo（锁冲突跳过试下一条）；
+ *     可通过 overflow-config 关闭 autoClaimAllIdle 退回「空闲满 5 分钟才自动领」。
  *  2. 任务锁 + 文件锁：领取时同时占 task:<id> 与 file:<path>；预计时长 150% 未完成
  *     自动标 stuck、释放全部锁、置 helpSuggested（互助）并生成判断卡片；
  *  3. 待办超过 6 条：生成 split 判断卡片，提示拆分或请示；
@@ -26,14 +27,79 @@ import { dirname, join } from 'node:path';
 export const IDLE_CLAIM_MS = 5 * 60 * 1000;
 export const STUCK_FACTOR = 1.5;
 export const SPLIT_PENDING_THRESHOLD = 6;
-// 溢出执行位规则：编程积压 → neon 六路（最多 6 条并发）；非编程 → Muse 并行（最多 4 条）/ 在线空闲席位；实况 error 优先接
+// 溢出执行位基础常量：neonSeatId/neonLanes(6) 为恢复 S 档上限；当前实际上限由 gearSettings 按档位解析（默认 Pirten 暂停期 neon 单路）
 export const OVERFLOW_POLICY = Object.freeze({
   neonSeatId: 'neon',
   neonLanes: 6,
+  astraSeatId: 'astra',
+  astraLanes: 1,
   museSeatId: 'muse',
   museParallel: 4,
   errorFirst: true,
 });
+// Pirten 档位配置：paused（暂停期，默认，neon 只单路、astra 不启用）/ S（恢复 S 档，neon 六路 + astra）
+export const OVERFLOW_GEARS = Object.freeze({
+  paused: Object.freeze({
+    id: 'paused',
+    label: 'Pirten 暂停期（neon 单路）',
+    gearText: 'Pirten 暂停期',
+    neonTag: 'neon 单路',
+    neonLabel: '编程溢出分流 · neon 单路（Pirten 暂停期）',
+    neonLanes: 1,
+    astraEnabled: false,
+    astraMax: 0,
+  }),
+  S: Object.freeze({
+    id: 'S',
+    label: '恢复 S 档（neon 六路 + astra）',
+    gearText: '恢复 S 档',
+    neonTag: 'neon 六路',
+    neonLabel: '编程溢出分流 · neon 六路（恢复 S 档）',
+    neonLanes: 6,
+    astraEnabled: true,
+    astraMax: 1,
+  }),
+});
+export const DEFAULT_SCHEDULER_SETTINGS = Object.freeze({
+  gear: 'paused',
+  autoClaimAllIdle: true,
+});
+
+/** 档位归一：paused（暂停期）/ S（恢复 S 档）；非法非空值抛 400。 */
+export function normalizeGear(input) {
+  if (input === undefined || input === null || input === '') return null;
+  const s = String(input).trim();
+  if (['paused', 'pause', 'pirten-paused', '暂停期', 'pirten暂停期'].includes(s.toLowerCase())) return 'paused';
+  if (['s', 's-tier', 'pirten-s'].includes(s.toLowerCase()) || s === 'S档' || s === '恢复S档') return 'S';
+  throw new SchedulerError('gear 只能是 paused（Pirten 暂停期）或 S（恢复 S 档）', 'gear', 400, 'bad-gear');
+}
+
+export function gearSettings(state) {
+  const raw = state?.settings || {};
+  let gear = DEFAULT_SCHEDULER_SETTINGS.gear;
+  try { gear = normalizeGear(raw.gear) || DEFAULT_SCHEDULER_SETTINGS.gear; } catch { gear = DEFAULT_SCHEDULER_SETTINGS.gear; }
+  return {
+    gear,
+    autoClaimAllIdle: raw.autoClaimAllIdle === undefined ? DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle : raw.autoClaimAllIdle !== false,
+  };
+}
+
+export function gearProfile(state) {
+  return OVERFLOW_GEARS[gearSettings(state).gear] || OVERFLOW_GEARS.paused;
+}
+
+/** 所有当前在线、心跳 idle 且无在途任务的 AI 席位（不限 5 分钟），按空闲时长降序稳定排序。 */
+export function idleOnlineSeats(state, now = Date.now()) {
+  const out = [];
+  for (const seat of Object.values(state?.seats || {})) {
+    if (!seat || seat.status !== 'idle') continue;
+    if (!seatIsOnline(state, seat.seatId, now)) continue;
+    if (activeTaskOfSeat(state, seat.seatId)) continue;
+    const idleMs = Math.max(0, now - (Date.parse(seat.idleSince || seat.at) || now));
+    out.push({ seatId: seat.seatId, idleMs, idleSince: seat.idleSince || seat.at, at: seat.at, status: seat.status });
+  }
+  return out.sort((a, b) => b.idleMs - a.idleMs || a.seatId.localeCompare(b.seatId));
+}
 export const TASK_LABEL_TEXT = Object.freeze({
   programming: '编程',
   'non-programming': '非编程',
@@ -233,24 +299,66 @@ export function planOverflowForTask(state, task, now = Date.now()) {
   const label = task.label || classifyTaskLabel(task);
   const labelText = taskLabelText(label);
   const errorPrefix = task.priority === 'error' ? '实况 error 先接；' : '';
+  const prof = gearProfile(state);
+  const cfg = gearSettings(state);
   if (label === 'programming') {
     const activeNeon = activeTasksOfSeat(state, OVERFLOW_POLICY.neonSeatId);
-    if (activeNeon.length < OVERFLOW_POLICY.neonLanes) {
+    if (activeNeon.length < prof.neonLanes) {
       const usedLanes = new Set(activeNeon.map((t) => Number(t.lane) || null).filter(Boolean));
       let laneNo = 1;
-      while (usedLanes.has(laneNo) && laneNo <= OVERFLOW_POLICY.neonLanes) laneNo += 1;
+      while (usedLanes.has(laneNo) && laneNo <= prof.neonLanes) laneNo += 1;
       return {
         wait: false,
         label,
         labelText,
+        gear: prof.id,
         seatId: OVERFLOW_POLICY.neonSeatId,
         lane: laneNo,
         laneKey: `neon-${laneNo}`,
-        target: `neon 六路（第 ${laneNo}/6 路）`,
-        reason: `${errorPrefix}${labelText}任务分流到 neon 六路第 ${laneNo} 路`,
+        target: `${prof.neonTag}（第 ${laneNo}/${prof.neonLanes} 路）`,
+        reason: `${errorPrefix}${labelText}任务分流到 ${prof.neonTag}第 ${laneNo} 路（${prof.gearText}）`,
       };
     }
-    return { wait: true, label, labelText, reason: `${errorPrefix}neon 六路已满（6/6），溢出待办保留排队位置等待空位` };
+    // S 档专属：neon 六路满后由 astra 补充位接 1 路（暂停期 astraEnabled=false 绝不分给 astra）
+    if (prof.astraEnabled) {
+      const activeAstra = activeTasksOfSeat(state, OVERFLOW_POLICY.astraSeatId);
+      if (activeAstra.length < prof.astraMax) {
+        const usedLanes = new Set(activeAstra.map((t) => Number(t.lane) || null).filter(Boolean));
+        let laneNo = 1;
+        while (usedLanes.has(laneNo) && laneNo <= prof.astraMax) laneNo += 1;
+        return {
+          wait: false,
+          label,
+          labelText,
+          gear: prof.id,
+          seatId: OVERFLOW_POLICY.astraSeatId,
+          lane: laneNo,
+          laneKey: `astra-${laneNo}`,
+          target: `astra 补充位（S 档第 ${laneNo}/${prof.astraMax} 路）`,
+          reason: `${errorPrefix}${prof.neonTag}已满，${labelText}任务分流到 astra 第 ${laneNo} 路（恢复 S 档）`,
+        };
+      }
+    }
+    // 拉满所有 AI 空闲：编程专用位（暂停期 neon 单路 / S 档 neon+astra）满后，溢给在线空闲 AI 席位（排除 Pirten 专用位 neon/astra 与 muse）
+    if (cfg.autoClaimAllIdle) {
+      const candidates = idleOnlineSeats(state, now)
+        .filter((s) => s.seatId !== OVERFLOW_POLICY.neonSeatId && s.seatId !== OVERFLOW_POLICY.astraSeatId && s.seatId !== OVERFLOW_POLICY.museSeatId);
+      if (candidates.length) {
+        const pick = candidates[0].seatId;
+        return {
+          wait: false,
+          label,
+          labelText,
+          gear: prof.id,
+          seatId: pick,
+          lane: null,
+          laneKey: null,
+          target: `空闲席位 ${pick}`,
+          reason: `${errorPrefix}${prof.neonTag}已满（${activeNeon.length}/${prof.neonLanes}），${labelText}任务溢流拉满空闲席位 ${pick}`,
+        };
+      }
+    }
+    return { wait: true, label, labelText, reason: `${errorPrefix}${prof.neonTag}已满（${activeNeon.length}/${prof.neonLanes}）${prof.astraEnabled ? '且 astra 满' : ''}，溢出待办保留排队位置等待空位` };
   }
   const activeMuse = activeTasksOfSeat(state, OVERFLOW_POLICY.museSeatId);
   if (activeMuse.length < OVERFLOW_POLICY.museParallel) {
@@ -261,6 +369,7 @@ export function planOverflowForTask(state, task, now = Date.now()) {
       wait: false,
       label,
       labelText,
+      gear: prof.id,
       seatId: OVERFLOW_POLICY.museSeatId,
       lane: laneNo,
       laneKey: `muse-${laneNo}`,
@@ -268,18 +377,16 @@ export function planOverflowForTask(state, task, now = Date.now()) {
       reason: `${errorPrefix}${labelText}任务分流到 Muse 并行第 ${laneNo} 路`,
     };
   }
-  // Muse 并行满 → 在线空闲席位（排除 neon 溢出位；按空闲时长降序、seatId 稳定排序）
-  const candidates = Object.values(state.seats || {})
-    .filter((s) => s && s.seatId !== OVERFLOW_POLICY.neonSeatId && s.seatId !== OVERFLOW_POLICY.museSeatId)
-    .filter((s) => seatIsOnline(state, s.seatId, now) && s.status === 'idle' && !activeTaskOfSeat(state, s.seatId))
-    .map((s) => ({ seatId: s.seatId, idleMs: Math.max(0, now - (Date.parse(s.idleSince || s.at) || now)) }))
-    .sort((a, b) => b.idleMs - a.idleMs || a.seatId.localeCompare(b.seatId));
+  // Muse 并行满 → 在线空闲 AI 席位（排除 neon / astra / muse 专用位；按空闲时长降序、seatId 稳定排序）
+  const candidates = idleOnlineSeats(state, now)
+    .filter((s) => s.seatId !== OVERFLOW_POLICY.neonSeatId && s.seatId !== OVERFLOW_POLICY.museSeatId && s.seatId !== OVERFLOW_POLICY.astraSeatId);
   if (candidates.length) {
     const pick = candidates[0].seatId;
     return {
       wait: false,
       label,
       labelText,
+      gear: prof.id,
       seatId: pick,
       lane: null,
       laneKey: null,
@@ -336,22 +443,47 @@ export function buildLiveErrorItems(driversInput, tasksInput) {
 }
 
 export function overflowSummary(state, now = Date.now()) {
+  const prof = gearProfile(state);
+  const cfg = gearSettings(state);
   const neonActive = activeTasksOfSeat(state, OVERFLOW_POLICY.neonSeatId);
+  const astraActive = activeTasksOfSeat(state, OVERFLOW_POLICY.astraSeatId);
   const museActive = activeTasksOfSeat(state, OVERFLOW_POLICY.museSeatId);
-  const lanes = Array.from({ length: OVERFLOW_POLICY.neonLanes }, (_, i) => {
+  const lanes = Array.from({ length: prof.neonLanes }, (_, i) => {
     const no = i + 1;
     const t = neonActive.find((x) => Number(x.lane) === no) || null;
     return { lane: `neon-${no}`, no, taskId: t?.id || null, title: t?.title || null };
   });
   const pending = (state.tasks || []).filter((t) => t.status === TASK_STATES.TODO && t.isOverflow);
   return {
-    policy: { ...OVERFLOW_POLICY },
+    gear: prof.id,
+    gearText: prof.gearText,
+    autoClaimAllIdle: cfg.autoClaimAllIdle,
+    gears: Object.values(OVERFLOW_GEARS).map((g) => ({ id: g.id, label: g.label, neonLanes: g.neonLanes, astraEnabled: g.astraEnabled, astraMax: g.astraMax })),
+    policy: {
+      neonSeatId: OVERFLOW_POLICY.neonSeatId,
+      neonLanes: prof.neonLanes,
+      astraSeatId: OVERFLOW_POLICY.astraSeatId,
+      astraEnabled: prof.astraEnabled,
+      astraMax: prof.astraMax,
+      museSeatId: OVERFLOW_POLICY.museSeatId,
+      museParallel: OVERFLOW_POLICY.museParallel,
+      errorFirst: OVERFLOW_POLICY.errorFirst,
+      gear: prof.id,
+      autoClaimAllIdle: cfg.autoClaimAllIdle,
+    },
     neon: {
-      label: '编程积压分流 · neon 六路',
-      max: OVERFLOW_POLICY.neonLanes,
+      label: prof.neonLabel,
+      max: prof.neonLanes,
       active: neonActive.length,
-      free: Math.max(0, OVERFLOW_POLICY.neonLanes - neonActive.length),
+      free: Math.max(0, prof.neonLanes - neonActive.length),
       lanes,
+    },
+    astra: {
+      enabled: prof.astraEnabled,
+      label: '编程溢出补充位 · astra',
+      max: prof.astraMax,
+      active: astraActive.length,
+      free: prof.astraEnabled ? Math.max(0, prof.astraMax - astraActive.length) : 0,
     },
     muse: {
       label: '非编程分流 · Muse 并行',
@@ -510,6 +642,7 @@ function emptyState() {
     suppressedOptimizations: {},
     inspections: {},
     lastSkipIssueKeys: [],
+    settings: { gear: DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle },
   };
 }
 
@@ -819,6 +952,10 @@ export class DynamicScheduler {
         base.suppressedOptimizations = raw.suppressedOptimizations && typeof raw.suppressedOptimizations === 'object' ? raw.suppressedOptimizations : {};
         base.inspections = raw.inspections && typeof raw.inspections === 'object' ? raw.inspections : {};
         base.lastSkipIssueKeys = Array.isArray(raw.lastSkipIssueKeys) ? raw.lastSkipIssueKeys : [];
+        if (raw.settings && typeof raw.settings === 'object') {
+          try { base.settings.gear = normalizeGear(raw.settings.gear) || DEFAULT_SCHEDULER_SETTINGS.gear; } catch { base.settings.gear = DEFAULT_SCHEDULER_SETTINGS.gear; }
+          base.settings.autoClaimAllIdle = raw.settings.autoClaimAllIdle === undefined ? DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle : raw.settings.autoClaimAllIdle !== false;
+        }
       }
       this.state = base;
     } catch (error) {
@@ -827,6 +964,34 @@ export class DynamicScheduler {
       this.state = emptyState();
     }
     return this.state;
+  }
+
+  /** 切换档位/拉满空闲配置（只改配置并落盘，绝不触发 tick 或分配任务 → 切 S 档不真开六路）。 */
+  setOverflowConfig(input = {}) {
+    const cfg = gearSettings(this.state);
+    const nextGear = input.gear !== undefined ? normalizeGear(input.gear) : cfg.gear;
+    if (input.autoClaimAllIdle !== undefined && typeof input.autoClaimAllIdle !== 'boolean') {
+      throw new SchedulerError('autoClaimAllIdle 必须是布尔值 true/false', 'autoClaimAllIdle', 400, 'bad-auto-claim-config');
+    }
+    const nextAuto = input.autoClaimAllIdle === undefined ? cfg.autoClaimAllIdle : input.autoClaimAllIdle;
+    this.state.settings = { gear: nextGear || DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: nextAuto };
+    this.save();
+    this.log({ at: iso(this.now()), action: 'overflow-config-change', gear: this.state.settings.gear, autoClaimAllIdle: nextAuto });
+    return { ok: true, ...this.overflowConfigView(), overflow: overflowSummary(this.state, this.now()) };
+  }
+
+  /** 只读配置视图（纯读，不触发 tick / 分配）。 */
+  overflowConfigView() {
+    const cfg = gearSettings(this.state);
+    const prof = OVERFLOW_GEARS[cfg.gear] || OVERFLOW_GEARS.paused;
+    const summary = overflowSummary(this.state, this.now());
+    return {
+      gear: prof.id,
+      gearText: prof.gearText,
+      autoClaimAllIdle: cfg.autoClaimAllIdle,
+      gears: summary.gears,
+      policy: summary.policy,
+    };
   }
 
   save() {
@@ -1416,9 +1581,11 @@ export class DynamicScheduler {
       });
       result.changed = true;
     }
-    // 3) 空闲 5 分钟席位自动匹配普通待办（溢出任务只由上面的溢出分流规则分配；第一条锁冲突就跳过试下一条）
+    // 3) 拉满所有在线空闲 AI 席位自动领普通待办（autoClaimAllIdle=true 默认：不等 5 分钟把空闲席位铺满；false 退回 5 分钟空闲领活）
     const idle = idleSeats(state, now);
-    for (const seatRow of idle) {
+    const autoAllIdle = gearSettings(state).autoClaimAllIdle;
+    const claimSeats = autoAllIdle ? idleOnlineSeats(state, now) : idle;
+    for (const seatRow of claimSeats) {
       if (activeTaskOfSeat(state, seatRow.seatId)) continue;
       const todo = queuedTasks(state, 'todo').filter((t) => !t.isOverflow);
       let next = null;
@@ -1545,6 +1712,7 @@ export class DynamicScheduler {
       online: seatId ? seatIsOnline(this.state, seatId, now) : null,
       idleMs,
       canClaim: idleMs >= IDLE_CLAIM_MS,
+      canAutoClaimNow: Boolean(seat && seat.status === 'idle' && (idleMs >= IDLE_CLAIM_MS || gearSettings(this.state).autoClaimAllIdle) && !activeTaskOfSeat(this.state, seatId)),
       tasks,
       mine,
       pendingCount,
@@ -1864,7 +2032,8 @@ export class DynamicScheduler {
       conflicts: columnViews('conflicts'),
     };
     const onlineSeats = Object.values(state.seats).filter((s) => seatIsOnline(state, s.seatId, now));
-    const idle = idleSeats(state, now);
+    const idle5m = idleSeats(state, now);
+    const idle = idleOnlineSeats(state, now);
     const lockEntries = Object.values(state.locks).map(clone);
     const lastHeartbeatAt = onlineSeats
       .map((s) => s.at)
@@ -1893,6 +2062,7 @@ export class DynamicScheduler {
           heartbeatTtlMs: HEARTBEAT_TTL_MS,
         },
         idleSeats: idle,
+        idle5mSeats: idle5m,
         locks: {
           total: lockEntries.length,
           taskLocks: lockEntries.filter((l) => l.kind === 'task').length,
@@ -1933,6 +2103,8 @@ export class DynamicScheduler {
       },
       rules: {
         idleClaimMs: IDLE_CLAIM_MS,
+        autoClaimAllIdle: gearSettings(state).autoClaimAllIdle,
+        overflowGear: gearSettings(state).gear,
         stuckFactor: STUCK_FACTOR,
         splitPendingThreshold: SPLIT_PENDING_THRESHOLD,
         heartbeatTtlMs: HEARTBEAT_TTL_MS,

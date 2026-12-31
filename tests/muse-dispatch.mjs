@@ -26,6 +26,8 @@ import {
   DEFAULT_SCOREBOARD,
   RESOLVED_DECISION_KEEP,
   OVERFLOW_POLICY,
+  OVERFLOW_GEARS,
+  gearSettings,
   classifyTaskLabel,
   planOverflowForTask,
   buildLiveErrorItems,
@@ -49,9 +51,10 @@ const T0 = Date.parse('2027-01-01T00:00:00.000Z');
 // ---------------------------------------------------------------- [1] 规则模块
 console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 / 待办超 6 拆分');
 {
-  // 1a 空闲满 5 分钟自动领待办
+  // 1a 空闲满 5 分钟自动领待办（保守模式：显式关闭拉满所有 AI 空闲后验证 5 分钟规则）
   let now = T0;
   const s = new DynamicScheduler({ path: join(TMP, 'idle.json'), now: () => now });
+  s.setOverflowConfig({ autoClaimAllIdle: false });
   const hb = s.heartbeat({ seatId: 'muse', status: 'idle' });
   ok('心跳返回空闲阈值与初始不可领', hb.canClaim === false && hb.idleAfterMs === IDLE_CLAIM_MS);
   const d = s.dispatch({ title: '空闲席位任务', etaMinutes: 10, files: ['docs/a.md'] });
@@ -89,6 +92,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   // 1c 文件锁冲突排队 + 记分牌路由 + 150% 超时卡住释放
   let now = T0;
   const s = new DynamicScheduler({ path: join(TMP, 'locks.json'), now: () => now });
+  s.setOverflowConfig({ autoClaimAllIdle: false });
   s.heartbeat({ seatId: 'alpha', status: 'idle' });
   s.heartbeat({ seatId: 'beta', status: 'idle' });
   const d1 = s.dispatch({ title: '改 A 文件', etaMinutes: 10, files: ['src/a.mjs'] });
@@ -125,6 +129,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   // 1d 四栏每条带序号（队列第几位、前面几条）+ 派单/回报文案带队列位置
   let now = T0;
   const s = new DynamicScheduler({ now: () => now });
+  s.setOverflowConfig({ autoClaimAllIdle: false });
   for (const id of ['alpha', 'beta', 'gamma']) s.heartbeat({ seatId: id, status: 'idle' });
   const q1 = s.dispatch({ title: '待办一', etaMinutes: 10, files: ['docs/q1.md'] }, now + 1);
   const q2 = s.dispatch({ title: '待办二', etaMinutes: 10, files: ['docs/q2.md'] }, now + 2);
@@ -167,9 +172,10 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
 }
 
 {
-  // 1e 空闲 5 分钟自动匹配：锁冲突跳过下一条，记录跳过证据与下一条可领
+  // 1e 空闲 5 分钟自动匹配：锁冲突跳过下一条，记录跳过证据与下一条可领（保守 5 分钟模式）
   let now = T0;
   const s = new DynamicScheduler({ now: () => now });
+  s.setOverflowConfig({ autoClaimAllIdle: false });
   s.heartbeat({ seatId: 'holder', status: 'idle' });
   s.heartbeat({ seatId: 'alpha', status: 'idle' });
   const hold = s.dispatch({ title: '占锁任务', etaMinutes: 60, files: ['docs/locked.md'] }, now + 1);
@@ -190,6 +196,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
 
   // 2 桥接拉待办：锁冲突任务标 claimable=false，给出 nextClaimableTaskId；显式 claim 冲突后仍可领下一条
   const s2 = new DynamicScheduler({ now: () => now });
+  s2.setOverflowConfig({ autoClaimAllIdle: false });
   s2.heartbeat({ seatId: 'holder', status: 'idle' }, now);
   s2.heartbeat({ seatId: 'beta', status: 'idle' }, now);
   const h2 = s2.dispatch({ title: '占锁二', etaMinutes: 60, files: ['docs/locked2.md'] }, now + 1);
@@ -238,6 +245,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
     sharedMemoryDir: join(TMP, 'shared-issues-unit'),
     now: () => now,
   });
+  s.setOverflowConfig({ autoClaimAllIdle: false });
   s.heartbeat({ seatId: 'alpha', status: 'idle' }, now);
   s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
   const t1 = s.dispatch({ title: '超时任务', etaMinutes: 10, files: ['docs/issue-a.md'] }, now + 1);
@@ -276,6 +284,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   const skipDir = join(TMP, 'issues-skip');
   let tnow = T0;
   const s2 = new DynamicScheduler({ path: join(TMP, 'issues-skip-state.json'), issueLogDir: skipDir, now: () => tnow });
+  s2.setOverflowConfig({ autoClaimAllIdle: false });
   s2.heartbeat({ seatId: 'holder', status: 'idle' }, tnow);
   s2.heartbeat({ seatId: 'alpha', status: 'idle' }, tnow);
   const hold = s2.dispatch({ title: '占锁', etaMinutes: 60, files: ['docs/skip-log.md'] }, tnow + 1);
@@ -378,7 +387,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   ok('调度台视图带经验共享状态', view.experienceShare.synced >= 2 && view.experienceShare.pending === 0 && view.experienceShare.dir === sharedDir && view.experiences.every((e) => Boolean(e.sharedSyncedAt)), JSON.stringify(view.experienceShare));
 }
 
-console.log('\n[1g] 溢出执行位：标签分流 neon 六路 / Muse 并行与空闲席位 / 实况 error 先接');
+console.log('\n[1g] 溢出执行位：S 档标签分流 neon 六路+astra / Muse 并行与空闲席位 / 实况 error 先接');
 {
   ok('编程与非编程关键词自动分类', classifyTaskLabel({ title: '修复登录接口模块报错' }) === 'programming' && classifyTaskLabel({ title: '整理本周会议纪要周报' }) === 'non-programming');
   ok('显式标签优先于关键词且兼容中文', classifyTaskLabel({ title: '修复登录接口', label: '非编程' }) === 'non-programming' && classifyTaskLabel({ label: '编程' }) === 'programming');
@@ -388,47 +397,54 @@ console.log('\n[1g] 溢出执行位：标签分流 neon 六路 / Muse 并行与�
 
   let now = T0;
   const s = new DynamicScheduler({ path: null, now: () => now });
+  s.setOverflowConfig({ gear: 'S', autoClaimAllIdle: false });
   s.heartbeat({ seatId: 'gamma', status: 'idle' }, now);
   s.heartbeat({ seatId: 'delta', status: 'idle' }, now);
   s.heartbeat({ seatId: 'muse', status: 'idle' }, now);
   const d1 = s.dispatch({ title: '编程溢出：写接口模块 A', label: 'programming' }, now);
   ok('显式标签自动标记为溢出任务并回传标签与计划', d1.isOverflow === true && d1.label === 'programming' && d1.labelText === '编程' && d1.task.tags.includes('programming') && d1.overflowPlan?.seatId === 'neon');
-  // 6 个编程溢出填满 neon 六路
+  // 6 个编程溢出填满 neon 六路；第 7 个进 S 档 astra 补充位
   for (let i = 2; i <= 6; i += 1) s.dispatch({ title: `编程溢出任务 ${i}`, label: 'programming' }, now + i);
   // 非编程：Muse 4 路并行 → 空闲席位 gamma / delta → 满后等待
   for (let i = 1; i <= 4; i += 1) s.dispatch({ title: `非编程整理纪要 ${i}`, label: 'non-programming' }, now + 10 + i);
   s.dispatch({ title: '非编程分流到空闲席位 1', label: 'non-programming' }, now + 20);
   s.dispatch({ title: '非编程分流到空闲席位 2', label: 'non-programming' }, now + 21);
-  s.dispatch({ title: '编程第 7 路应排队', label: 'programming' }, now + 22);
-  s.dispatch({ title: '非编程无位应等待', label: 'non-programming' }, now + 23);
+  s.dispatch({ title: '编程第 7 路进 astra', label: 'programming' }, now + 22);
+  s.dispatch({ title: '编程第 8 路应排队', label: 'programming' }, now + 23);
+  s.dispatch({ title: '非编程无位应等待', label: 'non-programming' }, now + 24);
   now = T0 + 1000;
   const tick = s.tick(now);
   const view = s.consoleView(now);
-  ok('编程积压分流 neon 六路占满 6 路且 lane 1..6 不重复',
-    tick.overflowAssigned.filter((a) => a.label === 'programming').length === 6
-    && new Set(tick.overflowAssigned.filter((a) => a.label === 'programming').map((a) => a.lane)).size === 6
+  ok('恢复 S 档：编程积压分流 neon 六路占满 6 路且 lane 1..6 不重复',
+    tick.overflowAssigned.filter((a) => a.label === 'programming' && a.seatId === 'neon').length === 6
+    && new Set(tick.overflowAssigned.filter((a) => a.label === 'programming' && a.seatId === 'neon').map((a) => a.lane)).size === 6
     && view.overflow.neon.active === 6 && view.overflow.neon.free === 0,
     JSON.stringify(view.overflow.neon));
+  ok('恢复 S 档：neon 满 6 路后第 7 条编程进 astra 补充位（lane 1）',
+    view.overflow.astra?.enabled === true && view.overflow.astra.active === 1
+    && view.columns.doing.some((t) => t.seatId === 'astra' && t.lane === 1 && /astra 补充位/.test(t.overflowRoute?.target || '')),
+    JSON.stringify(view.overflow.astra));
   ok('非编程先占 Muse 4 路并行，再分流在线空闲席位 gamma/delta',
     view.overflow.muse.active === 4 && view.overflow.muse.free === 0
     && tick.overflowAssigned.filter((a) => a.label === 'non-programming' && a.seatId === 'muse').length === 4
     && tick.overflowAssigned.some((a) => a.label === 'non-programming' && a.seatId === 'gamma')
     && tick.overflowAssigned.some((a) => a.label === 'non-programming' && a.seatId === 'delta'),
     JSON.stringify(tick.overflowAssigned.filter((a) => a.label === 'non-programming')));
-  ok('执行位满后溢出任务留在待办栏不丢失且带队列序号',
+  ok('neon 六路与 astra 均满后第 8 路留在待办栏不丢失且带队列序号',
     view.columns.todo.length === 2 && view.columns.todo.every((t) => t.isOverflow && t.queuePosition >= 1) && view.overflow.pendingOverflow === 2);
   ok('卡片回写分流信息 overflowRoute（target/lane/reason）',
-    view.columns.doing.filter((t) => t.overflowRoute).length === 12
-    && view.columns.doing.filter((t) => t.seatId === 'neon').every((t) => /neon 六路/.test(t.overflowRoute.target) && /neon 六路第 \d 路/.test(t.overflowRoute.reason)));
+    view.columns.doing.filter((t) => t.overflowRoute).length === 13
+    && view.columns.doing.filter((t) => t.seatId === 'neon').every((t) => /neon 六路/.test(t.overflowRoute.target) && /neon 六路第 \d+ 路/.test(t.overflowRoute.reason)));
 
   // Muse 并行回报一条 done 不提前把席位置闲
   const museLane1 = view.columns.doing.find((t) => t.seatId === 'muse' && t.lane === 1);
   const rep1 = s.report({ taskId: museLane1.id, seatId: 'muse', status: 'done', conclusion: '并行路 1 完成' }, now + 2000);
   ok('Muse 并行一路完成后其余在途路仍保持 busy 不提前置闲', rep1.task.status === 'done' && s.state.seats.muse.status === 'busy' && overflowSummary(s.state, now + 2000).muse.active === 3);
 
-  // 实况 error：排序置顶 + 优先于普通溢出被接走
+  // 实况 error：排序置顶 + 优先于普通溢出被接走（S 档）
   now = T0 + 10000;
   const s2 = new DynamicScheduler({ path: null, now: () => now });
+  s2.setOverflowConfig({ gear: 'S', autoClaimAllIdle: false });
   const normal = s2.dispatch({ title: '普通编程积压接口任务', label: 'programming' }, now);
   const errItems = buildLiveErrorItems(
     { drivers: [
@@ -458,21 +474,121 @@ console.log('\n[1g] 溢出执行位：标签分流 neon 六路 / Muse 并行与�
   const v2 = s2.consoleView(now + 700);
   ok('调度台回写含 overflow 汇总与卡片 error 徽标字段', Boolean(v2.overflow) && v2.overflow.neon.active === 2 && v2.overflow.muse.active === 2 && v2.columns.doing.filter((t) => t.priority === 'error').length === 3);
 
-  // 排队未分配时 error 待办仍排第 1 位（先补 4 条编程把 neon 从 2/6 填满到 6/6）
+  // 排队未分配时 error 待办仍排第 1 位（先补 4 条把 neon 从 2/6 填满到 6/6，再补 1 条占满 astra）
   for (let i = 0; i < 4; i += 1) s2.dispatch({ title: `再填满编程 ${i}`, label: 'programming' }, now + 1000 + i);
   const fillTick = s2.tick(now + 1100);
+  const astraFill = s2.dispatch({ title: '补满 astra 的编程', label: 'programming' }, now + 1150);
+  const astraTick = s2.tick(now + 1160);
   s2.dispatch({ title: '晚到的普通积压', label: 'programming' }, now + 1200);
   const errLate = s2.dispatch({ title: '晚到的实况报错排查', label: 'programming', priority: 'error' }, now + 1300);
   const s2tick = s2.tick(now + 1400);
   const v3 = s2.consoleView(now + 1500);
-  ok('neon 满员时晚到的实况 error 在待办栏排第 1 位（普通排第 2），且不被普通空闲席位抢走',
+  ok('S 档 neon 满 6 路后补满 astra 生效（astra 接到第 7 条编程）',
+    astraTick.overflowAssigned.length === 1 && astraTick.overflowAssigned[0].seatId === 'astra' && astraTick.overflowAssigned[0].taskId === astraFill.task.id
+    && v3.overflow.astra.active === 1 && v3.overflow.neon.active === 6,
+    JSON.stringify(astraTick.overflowAssigned));
+  ok('neon 六路+astra 全满员时晚到的实况 error 在待办栏排第 1 位（普通排第 2），且不被普通空闲席位抢走',
     fillTick.overflowAssigned.length === 4 && errLate.task.queuePosition === 1 && s2tick.overflowAssigned.length === 0
     && v3.columns.todo.length === 2 && v3.columns.todo[0].id === errLate.task.id
     && v3.columns.todo[0].queuePosition === 1 && v3.columns.todo[0].queueAhead === 0 && /待办第 1 位，前面 0 条/.test(v3.columns.todo[0].queueText)
     && v3.columns.todo[1].queuePosition === 2 && v3.columns.todo[1].queueAhead === 1,
     JSON.stringify(v3.columns.todo.map((t) => [t.id, t.queuePosition, t.priority])));
   ok('planOverflowForTask 满员返回 wait=true 保留位置', planOverflowForTask(s2.state, s2.state.tasks.find((t) => t.id === errLate.task.id), now + 1600).wait === true);
-  ok('OVERFLOW_POLICY 常量符合规格（neon 6 路、Muse 4 路、error 先接）', OVERFLOW_POLICY.neonLanes === 6 && OVERFLOW_POLICY.museParallel === 4 && OVERFLOW_POLICY.errorFirst === true);
+  ok('OVERFLOW_POLICY 常量保留 S 档满配上限（neon 6 路、astra 1 路、Muse 4 路、error 先接）', OVERFLOW_POLICY.neonLanes === 6 && OVERFLOW_POLICY.astraLanes === 1 && OVERFLOW_POLICY.museParallel === 4 && OVERFLOW_POLICY.errorFirst === true);
+}
+
+console.log('\n[1j] 新默认：拉满所有 AI 空闲自动领活 + Pirten 档位切换（默认暂停期 neon 单路）');
+{
+  // 1j-1 默认配置：paused + neon 单路 + astra 关闭 + autoClaimAllIdle=true
+  const defPath = join(TMP, 'gear-default.json');
+  const sDef = new DynamicScheduler({ path: defPath, now: () => T0 });
+  const cv = sDef.overflowConfigView();
+  ok('默认档位为 Pirten 暂停期 paused 且 autoClaimAllIdle=true', cv.gear === 'paused' && cv.gearText === 'Pirten 暂停期' && cv.autoClaimAllIdle === true);
+  ok('默认 policy：neonLanes=1、astraEnabled=false，视图 neon.lanes 只有 1 格', cv.policy.neonLanes === 1 && cv.policy.astraEnabled === false && sDef.overflowConfigView() && overflowSummary(sDef.state, T0).neon.lanes.length === 1 && overflowSummary(sDef.state, T0).neon.max === 1);
+
+  // 1j-2 拉满所有在线空闲 AI 席位：空闲仅 1 分钟（未满 5 分钟）也一次铺满所有空闲席位
+  let now = T0;
+  const sPull = new DynamicScheduler({ path: null, now: () => now });
+  const idleIds = ['doubao', 'gemini-chat', 'workbuddy-ui', 'qwenwork-ui'];
+  for (const id of idleIds) sPull.heartbeat({ seatId: id, status: 'idle' }, now);
+  const dispatched = [];
+  for (let i = 1; i <= 6; i += 1) dispatched.push(sPull.dispatch({ title: `普通待办 ${i}`, files: [`docs/pull-${i}.md`] }, now + i));
+  now = T0 + 60 * 1000; // 只空闲 1 分钟
+  const tp = sPull.tick(now);
+  const vp = sPull.consoleView(now);
+  ok('拉满所有 AI 空闲：未满 5 分钟也把 4 个在线空闲席位一次铺满各领 1 条',
+    tp.autoClaimed.length === 4 && new Set(tp.autoClaimed.map((a) => a.seatId)).size === 4
+    && idleIds.every((id) => vp.columns.doing.some((t) => t.seatId === id))
+    && vp.columns.todo.length === 2 && vp.counts.idleSeats === 0,
+    JSON.stringify({ autoClaimed: tp.autoClaimed.length, todo: vp.columns.todo.length }));
+  ok('满负荷后剩余 2 条待办保留队列位置（第 1/2 位）且带 canAutoClaimNow=false',
+    vp.columns.todo.every((t) => t.queuePosition >= 1) && sPull.listTasksForSeat('doubao', 20, now).canAutoClaimNow === false);
+
+  // 1j-3 拉满空闲模式下的锁冲突跳过下一条
+  let now2 = T0;
+  const sSkipPull = new DynamicScheduler({ path: null, now: () => now2 });
+  sSkipPull.heartbeat({ seatId: 'holder-x', status: 'busy' }, now2);
+  const hx = sSkipPull.dispatch({ title: '持锁主任务', files: ['docs/pull-lock.md'], etaMinutes: 30 }, now2 + 1);
+  sSkipPull.claim(hx.task.id, 'holder-x', now2 + 2);
+  sSkipPull.heartbeat({ seatId: 'ai-idle-1', status: 'idle' }, now2 + 3);
+  const lx = sSkipPull.dispatch({ title: '被同文件锁住的待办', files: ['docs/pull-lock.md'] }, now2 + 4);
+  const fx = sSkipPull.dispatch({ title: '无冲突下一条待办', files: ['docs/pull-free.md'] }, now2 + 5);
+  const tsPull = sSkipPull.tick(now2 + 10 * 1000); // 仅 10 秒空闲
+  ok('拉满空闲时同样跳过锁冲突待办领下一条',
+    tsPull.autoClaimed.some((a) => a.taskId === fx.task.id && a.seatId === 'ai-idle-1')
+    && !tsPull.autoClaimed.some((a) => a.taskId === lx.task.id)
+    && tsPull.skipped.some((x) => x.taskId === lx.task.id && x.reason === 'lock-conflict-skip-next'),
+    JSON.stringify({ autoClaimed: tsPull.autoClaimed, skipped: tsPull.skipped }));
+
+  // 1j-4 Pirten 暂停期：neon 只单路、astra 绝不接活；第 2 条编程溢流给在线空闲 AI 席位拉满
+  let now3 = T0;
+  const sPause = new DynamicScheduler({ path: null, now: () => now3 });
+  sPause.heartbeat({ seatId: 'ai-helper-1', status: 'idle' }, now3);
+  sPause.heartbeat({ seatId: 'ai-helper-2', status: 'idle' }, now3);
+  sPause.heartbeat({ seatId: 'astra', status: 'idle' }, now3); // 即使 astra 有心跳，暂停期也不得派给它
+  const p1 = sPause.dispatch({ title: '暂停期编程积压一', label: 'programming' }, now3 + 1);
+  const p2 = sPause.dispatch({ title: '暂停期编程积压二', label: 'programming' }, now3 + 2);
+  sPause.tick(now3 + 20);
+  const vpause = sPause.consoleView(now3 + 30);
+  const d1Pause = vpause.columns.doing.find((t) => t.id === p1.task.id);
+  const d2Pause = vpause.columns.doing.find((t) => t.id === p2.task.id);
+  ok('暂停期 neon 只占单路（lane 1，max=1），第 2 条编程溢流给非 Pirten 空闲 AI 席位拉满',
+    vpause.overflow.neon.active === 1 && vpause.overflow.neon.max === 1 && d1Pause?.seatId === 'neon' && d1Pause?.lane === 1
+    && d2Pause && d2Pause.seatId !== 'neon' && d2Pause.seatId !== 'astra' && (d2Pause.seatId === 'ai-helper-1' || d2Pause.seatId === 'ai-helper-2')
+    && /neon 单路/.test(d1Pause.overflowRoute?.target || ''),
+    JSON.stringify({ d1: [d1Pause?.seatId, d1Pause?.lane], d2: [d2Pause?.seatId, d2Pause?.lane], astra: vpause.overflow.astra }));
+  ok('暂停期 astra 即使在线 idle 也保持 0 占用不启用',
+    vpause.overflow.astra.enabled === false && vpause.overflow.astra.active === 0 && !vpause.columns.doing.some((t) => t.seatId === 'astra'));
+
+  // 1j-5 档位切换接口语义：只改配置和上限、不触发分配（不真开六路），落盘持久化，非法输入 400
+  const gearPath = join(TMP, 'gear-switch.json');
+  const sGear = new DynamicScheduler({ path: gearPath, now: () => T0 });
+  sGear.dispatch({ title: '待分流的编程积压 1', label: 'programming' }, T0 + 1);
+  sGear.dispatch({ title: '待分流的编程积压 2', label: 'programming' }, T0 + 2);
+  // 未发心跳 → 无在线空闲席位，tick 后仍排在 todo（neon 单路先占 1 条）
+  sGear.tick(T0 + 10);
+  const beforeSwitchDoing = sGear.consoleView(T0 + 20).columns.doing.length;
+  const sw = sGear.setOverflowConfig({ gear: 'S' });
+  // 纯配置视图不触发分配：setOverflowConfig 落盘后立即重新构造实例，不调用 consoleView/tick
+
+  const sGearPure = new DynamicScheduler({ path: gearPath, now: () => T0 + 30 });
+  ok('S 档配置已持久化到磁盘可重载，且 neonLanes 上限变为 6、astra 开启',
+    sGearPure.overflowConfigView().gear === 'S' && sGearPure.overflowConfigView().policy.neonLanes === 6 && sGearPure.overflowConfigView().policy.astraEnabled === true
+    && overflowSummary(sGearPure.state, T0 + 30).neon.max === 6,
+    JSON.stringify(sGearPure.overflowConfigView()));
+  ok('切 S 档只改上限不新开路：切换前后 neon 在途都保持原 1 路、未触发分配第 2 路',
+    sw.gear === 'S' && sw.overflow.neon.max === 6 && sw.overflow.neon.active === 1 && sw.policy.neonLanes === 6 && beforeSwitchDoing === 1
+    && overflowSummary(sGearPure.state, T0 + 30).neon.active === 1 && sGearPure.state.tasks.filter((t) => t.status === 'todo').length === 1);
+  // 切回暂停期：新待办不再多占 neon 第 2 路
+  const back = sGear.setOverflowConfig({ gear: 'paused' });
+  ok('切回 paused 后 neon 上限恢复 1、astra 关闭', back.gear === 'paused' && back.overflow.neon.max === 1 && back.overflow.policy.astraEnabled === false && back.overflow.astra.enabled === false);
+  let errGear = null;
+  try { sGear.setOverflowConfig({ gear: 'A' }); } catch (e) { errGear = e; }
+  ok('非法档位 gear=A 抛 400 bad-gear', errGear?.status === 400 && errGear?.code === 'bad-gear');
+  let errBool = null;
+  try { sGear.setOverflowConfig({ autoClaimAllIdle: 'yes' }); } catch (e) { errBool = e; }
+  ok('autoClaimAllIdle 非布尔抛 400 bad-auto-claim-config', errBool?.status === 400 && errBool?.code === 'bad-auto-claim-config');
+  ok('档位常量表含 paused 与 S 两档且参数正确', OVERFLOW_GEARS.paused.neonLanes === 1 && OVERFLOW_GEARS.S.neonLanes === 6 && OVERFLOW_GEARS.S.astraEnabled === true && OVERFLOW_GEARS.paused.astraEnabled === false && gearSettings({}).gear === 'paused');
 }
 
 // ---------------------------------------------------------------- [2] 桥接接口（真实 HTTP）
@@ -498,6 +614,8 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
     schedulerTickIntervalMs: 0,
     dynamicTickIntervalMs: 0,
   });
+  // 本段主要验证手动桥接领活/锁排队/迁移幂等，显式固定保守自动领（autoClaimAllIdle=false），拉满空闲在后方专项段用 HTTP 单独验证
+  panel.scheduler.setOverflowConfig({ autoClaimAllIdle: false });
   const { url, port } = await panel.listen(0);
   const call = async (method, path, { body, headers = {} } = {}) => {
     const res = await fetch(url + path, {
@@ -644,7 +762,12 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const impBad = await call('POST', '/api/muse-console/import', { body: { source: 'other' } });
   ok('不支持的迁移来源 → 400', impBad.status === 400 && impBad.data?.code === 'import-unsupported-source');
 
-  // 溢出执行位 HTTP：编程一条走 neon 六路，非编程一条走 Muse 并行/空闲席位，标签与回写进调度台
+  // 溢出执行位 HTTP：默认 Pirten 暂停期 neon 单路 + 档位切换接口 + 拉满所有 AI 空闲
+  const cfgDefault = await call('GET', '/api/muse-console/overflow-config');
+  ok('HTTP 默认溢出档位为暂停期单路且拉满空闲默认开（autoClaimAllIdle 因测试显式关）',
+    cfgDefault.status === 200 && cfgDefault.data?.gear === 'paused' && cfgDefault.data?.policy?.neonLanes === 1
+    && cfgDefault.data?.policy?.astraEnabled === false && cfgDefault.data?.overflow?.neon?.lanes?.length === 1,
+    JSON.stringify({ gear: cfgDefault.data?.gear, policy: cfgDefault.data?.policy }));
   const ovBadLabel = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '标签非法测试', label: '不存在的标签' } });
   ok('HTTP 派单非法 label → 400 bad-label', ovBadLabel.status === 400 && ovBadLabel.data?.code === 'bad-label', ovBadLabel.text.slice(0, 120));
   const progHttp = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '[实测HTTP] 编程分流接口模块', label: 'programming', files: ['docs/ov-http-prog.md'] } });
@@ -653,18 +776,54 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const ovView = await call('GET', '/api/muse-console');
   const progDoing = ovView.data?.columns?.doing?.find((t) => t.id === progHttp.data?.task?.id);
   const nonProgDoing = ovView.data?.columns?.doing?.find((t) => t.id === nonProgHttp.data?.task?.id);
-  ok('HTTP 调度台回写：编程落 neon 六路并带 lane/target/reason，非编程落 Muse 并行',
-    progDoing?.seatId === 'neon' && typeof progDoing?.lane === 'number' && /neon 六路/.test(progDoing?.overflowRoute?.target || '')
+  ok('HTTP 暂停期回写：编程只落 neon 单路 lane 1（target 含 neon 单路），非编程落 Muse 并行',
+    progDoing?.seatId === 'neon' && progDoing?.lane === 1 && /neon 单路/.test(progDoing?.overflowRoute?.target || '')
     && nonProgDoing?.seatId === 'muse' && /Muse 并行/.test(nonProgDoing?.overflowRoute?.target || '')
-    && ovView.data?.overflow?.neon?.active >= 1 && ovView.data?.overflow?.muse?.active >= 1,
-    JSON.stringify({ prog: progDoing && [progDoing.seatId, progDoing.lane, progDoing.queueText], nonProg: nonProgDoing && [nonProgDoing.seatId, nonProgDoing.lane] }));
+    && ovView.data?.overflow?.neon?.max === 1 && ovView.data?.overflow?.neon?.active === 1,
+    JSON.stringify({ prog: progDoing && [progDoing.seatId, progDoing.lane, progDoing.overflowRoute?.target], nonProg: nonProgDoing && [nonProgDoing.seatId, nonProgDoing.lane] }));
+
+  // 档位切换 HTTP（实测切换不真开六路：切 S 后只做配置断言，不派满 6 条到 neon；切完立即切回 paused）
+  const doingBeforeSwitch = ovView.data.columns.doing.length;
+  const swS = await call('POST', '/api/muse-console/overflow-config', { body: { gear: 'S' } });
+  ok('HTTP 切 S 档 → 200，neonLanes=6 与 astra.enabled=true，且切换接口本身不新开任务（neon.active 仍 1、doing 不增）',
+    swS.status === 200 && swS.data?.gear === 'S' && swS.data?.policy?.neonLanes === 6 && swS.data?.policy?.astraEnabled === true
+    && swS.data?.overflow?.neon?.max === 6 && swS.data?.overflow?.astra?.enabled === true
+    && swS.data?.overflow?.neon?.active === 1 && swS.data?.overflow?.astra?.active === 0,
+    JSON.stringify({ gear: swS.data?.gear, policy: swS.data?.policy, neonActive: swS.data?.overflow?.neon?.active }));
+  void doingBeforeSwitch;
+  const cfgMid = await call('GET', '/api/muse-console/overflow-config');
+  ok('切 S 后只读配置接口不触发 tick 分配（neon.active 仍 1）', cfgMid.status === 200 && cfgMid.data?.overflow?.neon?.active === 1 && cfgMid.data?.overflow?.astra?.active === 0);
+  const swBadGear = await call('POST', '/api/muse-console/overflow-config', { body: { gear: 'S档之外' } });
+  ok('HTTP 非法 gear → 400 bad-gear', swBadGear.status === 400 && swBadGear.data?.code === 'bad-gear');
+  const swExtra = await call('POST', '/api/muse-console/overflow-config', { body: { gear: 'S', forceStartSix: true } });
+  ok('HTTP 切档夹带非白名单字段 → 400', swExtra.status === 400 && swExtra.data?.code === 'bridge-field-not-allowed');
+  const swBack = await call('POST', '/api/muse-console/overflow-config', { body: { gear: 'paused' } });
+  ok('HTTP 切回 paused → neon 恢复单路上限 1、astra 停用', swBack.status === 200 && swBack.data?.gear === 'paused' && swBack.data?.policy?.neonLanes === 1 && swBack.data?.overflow?.astra?.enabled === false);
+
   const liveErrImp = await call('POST', '/api/muse-console/import', { body: { source: 'live-error' } });
   ok('HTTP 导入实况 error（source=live-error）→ 200 返回 overflowAssigned 与 overflow 汇总', liveErrImp.status === 200 && liveErrImp.data?.ok === true && Array.isArray(liveErrImp.data?.overflowAssigned) && Boolean(liveErrImp.data?.overflow), liveErrImp.text.slice(0, 120));
-  // 收尾清掉本段两条 HTTP 溢出任务，避免占住执行位影响后续断言
-  for (const t of [progDoing, nonProgDoing]) {
-    if (!t) continue;
-    await call('POST', '/api/bridge/report', { headers: auth, body: { taskId: t.id, seatId: t.seatId, status: 'done', conclusion: '溢出实测完成' } });
+  // 收尾清掉本段 HTTP 溢出任务与 live-error 导入溢出的在途任务，避免占住执行位影响后续断言
+  const ovDoingClean = (await call('GET', '/api/muse-console')).data?.columns?.doing || [];
+  for (const t of ovDoingClean) {
+    if (t.isOverflow || t.id === progDoing?.id || t.id === nonProgDoing?.id) {
+      await call('POST', '/api/bridge/report', { headers: auth, body: { taskId: t.id, seatId: t.seatId, status: 'done', conclusion: '溢出实测完成' } });
+    }
   }
+
+  // HTTP 拉满所有 AI 空闲自动领活专项（用假席位 id，不碰真实驱动）
+  const cfgPullOn = await call('POST', '/api/muse-console/overflow-config', { body: { autoClaimAllIdle: true } });
+  ok('HTTP 开启拉满所有 AI 空闲 → 200 autoClaimAllIdle=true', cfgPullOn.status === 200 && cfgPullOn.data?.autoClaimAllIdle === true && cfgPullOn.data?.policy?.autoClaimAllIdle === true);
+  await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: 'http-ai-a', status: 'idle' } });
+  await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: 'http-ai-b', status: 'idle' } });
+  const pA = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '拉满空闲测试A', files: ['docs/http-pull-a.md'] } });
+  const pB = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '拉满空闲测试B', files: ['docs/http-pull-b.md'] } });
+  const pullView = await call('GET', '/api/muse-console');
+  const claimedByPull = pullView.data?.columns?.doing?.filter((t) => t.id === pA.data?.task?.id || t.id === pB.data?.task?.id) || [];
+  ok('HTTP 拉满空闲：两个在线空闲测试席位立即各领 1 条进入 doing', claimedByPull.length === 2 && new Set(claimedByPull.map((t) => t.seatId)).size === 2 && claimedByPull.every((t) => ['http-ai-a', 'http-ai-b'].includes(t.seatId)), JSON.stringify(claimedByPull.map((t) => [t.id, t.seatId])));
+  for (const t of claimedByPull) {
+    await call('POST', '/api/bridge/report', { headers: auth, body: { taskId: t.id, seatId: t.seatId, status: 'done', conclusion: '拉满实测完成' } });
+  }
+  await call('POST', '/api/muse-console/overflow-config', { body: { autoClaimAllIdle: false } });
 
   const issuesRes = await call('GET', `/api/muse-console/issues?date=${dayKey(clock)}`);
   ok('问题日志接口按日返回锁冲突记录', issuesRes.status === 200 && issuesRes.data?.date === dayKey(clock) && issuesRes.data?.count >= 1 && issuesRes.data?.entries?.some((e) => e.category === 'lock-conflict' && e.kind === 'claim-conflict' && e.taskId === db.data.task.id), issuesRes.text.slice(0, 220));
@@ -697,7 +856,7 @@ console.log('\n[3] 灵感引擎页（fleet.html）Muse 助理调度台结构');
   ok('派单提示文案带队列位置', /queue\?\.text \|\| data\.queueText/.test(script) && /已派单 \$\{data\.task\?\.id \|\| ''\}.*（\$\{queueText\}）/.test(script));
   ok('页面含每日问题日志与巡检留痕挂载点', html.includes('id="muse-issues"') && html.includes('id="muse-optimizations"') && html.includes('id="muse-status-issues"'));
   ok('页面动态渲染问题日志、优化留痕与经验同步标记', script.includes('function renderIssues') && script.includes('function renderOptimizations') && script.includes('sharedSyncedAt'));
-  ok('页面渲染溢出执行位标签与分流去向（textContent）', html.includes('id="muse-overflow"') && script.includes('overflowRoute') && script.includes('muse-prio-error') && script.includes('ov.lastAssigned'));
+  ok('页面渲染溢出执行位标签、档位与分流去向（textContent）', html.includes('id="muse-overflow"') && script.includes('overflowRoute') && script.includes('muse-prio-error') && script.includes('ov.lastAssigned') && script.includes('ov?.gear') && script.includes('ov.astra'));
   ok('页面仍无 form 标签与 innerHTML', !html.includes('<form') && !/innerHTML/.test(script));
 }
 

@@ -219,6 +219,8 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/muse-console/import', body: ['source'], desc: '从现有任务共享/实况数据迁入真实条目（source=task-share 迁入未结项，终态列 excluded；source=live-error 接实况 error：探活失败驱动与任务共享超时/失败，priority=error 待办置顶并优先由溢出位接走；幂等）' },
   { method: 'GET', path: '/api/muse-console/issues', query: ['date', 'category', 'limit'], desc: '调度台每日问题日志（只读）：按日读取 sessions/muse-issues/YYYY-MM-DD.jsonl 的问题/卡住/锁冲突记录，返回可选日期、分类统计与条目' },
   { method: 'POST', path: '/api/muse-console/rollback', body: ['optimizationId', 'by'], desc: '回滚空闲巡检产生的安全小优化：按留痕 before 快照恢复原状态，并登记抑制签名防自动重复应用' },
+  { method: 'GET', path: '/api/muse-console/overflow-config', desc: '读取溢出档位配置（只读）：gear=paused（Pirten 暂停期，默认 neon 单路）/ S（恢复 S 档 neon 六路+astra），autoClaimAllIdle（拉满所有 AI 空闲自动领活），当前生效 policy' },
+  { method: 'POST', path: '/api/muse-console/overflow-config', body: ['gear', 'autoClaimAllIdle'], desc: '切换溢出档位配置：gear=paused（neon 单路、astra 关闭）或 S（neon 六路+astra 补充位），autoClaimAllIdle 控制是否拉满所有在线空闲 AI 席位自动领活；只改配置与上限，本接口不触发任务分配（不真开六路）' },
   { method: 'GET', path: '/api/muse-console/shared-experiences', query: ['limit'], desc: '共享区经验条目（只读）：读取 shared-memory/muse-experiences.jsonl 最近同步的经验，附同步状态' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
   { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
@@ -2706,6 +2708,21 @@ export function createPanelServer(opts) {
         assertAllowedFields(body, ['optimizationId', 'by'], '回滚优化');
         const result = scheduler.rollbackOptimization(body.optimizationId, { by: body.by || 'console' });
         log({ at: new Date().toISOString(), action: 'muse-console-rollback', optimizationId: result.optimization.id, optId: result.optimization.optId, by: result.optimization.rolledBackBy });
+        return sendJson(res, 200, result);
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/muse-console/overflow-config') {
+      try {
+        return sendJson(res, 200, { ok: true, ...scheduler.overflowConfigView(), overflow: overflowSummary(scheduler.state) });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/muse-console/overflow-config') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['gear', 'autoClaimAllIdle'], '溢出档位配置');
+        // 注意：只改档位/拉满配置与容量上限，不调用 scheduler.tick() —— 切到 S 档不立即分配任务、不真开六路
+        const result = scheduler.setOverflowConfig(body);
+        log({ at: new Date().toISOString(), action: 'muse-console-overflow-config', gear: result.gear, autoClaimAllIdle: result.autoClaimAllIdle });
         return sendJson(res, 200, result);
       } catch (error) { return sendBridgeError(res, error); }
     }

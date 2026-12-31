@@ -875,9 +875,15 @@ function renderScoreboardAndLocks(data) {
   if (ovBox) {
     ovBox.replaceChildren();
     const ov = data.overflow;
-    ovBox.appendChild(mk('div', 'muse-kv', '溢出执行位分流（编程 → neon 六路；非编程 → Muse 并行 / 空闲席位；实况 error 先接）'));
+    const gearText = ov?.gear === 'S' ? '恢复 S 档（neon 六路 + astra）' : 'Pirten 暂停期（默认 neon 单路）';
+    ovBox.appendChild(mk('div', 'muse-kv', `溢出执行位分流 · 当前档位：${gearText}；${ov?.autoClaimAllIdle === false ? '空闲满 5 分钟自动领活' : '拉满所有 AI 空闲自动领活'}`));
     if (ov) {
-      ovBox.appendChild(mk('div', 'muse-score-row', `${ov.neon?.label || 'neon 六路'}：占用 ${ov.neon?.active ?? 0}/${ov.neon?.max ?? 6}（空闲 ${ov.neon?.free ?? 0} 路）`));
+      ovBox.appendChild(mk('div', 'muse-score-row', `${ov.neon?.label || gearText}：占用 ${ov.neon?.active ?? 0}/${ov.neon?.max ?? 1}（空闲 ${ov.neon?.free ?? 0} 路）`));
+      if (ov.astra) {
+        ovBox.appendChild(mk('div', 'muse-score-row', ov.astra.enabled
+          ? `${ov.astra.label}：已启用，占用 ${ov.astra.active ?? 0}/${ov.astra.max ?? 1}`
+          : `${ov.astra.label}：暂停期停用（仅恢复 S 档后启用）`));
+      }
       ovBox.appendChild(mk('div', 'muse-score-row', `${ov.muse?.label || 'Muse 并行'}：占用 ${ov.muse?.active ?? 0}/${ov.muse?.max ?? 4}（空闲 ${ov.muse?.free ?? 0} 路）`));
       ovBox.appendChild(mk('div', 'muse-score-row', `待分流溢出 ${Number(ov.pendingOverflow) || 0} 条，其中实况 error ${Number(ov.pendingError) || 0} 条`));
       for (const item of Array.isArray(ov.lastAssigned) ? ov.lastAssigned.slice(0, 6) : []) {
