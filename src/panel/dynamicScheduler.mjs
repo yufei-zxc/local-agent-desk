@@ -233,6 +233,66 @@ export function taskView(task, now = Date.now()) {
   };
 }
 
+/** 四栏有序队列的展示名与排序规则（FIFO：先进入队列的排前面，第 1 位最先被处理）。 */
+const QUEUE_LABELS = Object.freeze({
+  todo: '待办',
+  doing: '进行中',
+  stuck: '卡住',
+  conflicts: '冲突排队',
+});
+const QUEUE_COLUMN_STATUSES = Object.freeze({
+  todo: [TASK_STATES.TODO],
+  doing: [TASK_STATES.CLAIMED, TASK_STATES.RUNNING],
+  stuck: [TASK_STATES.STUCK, TASK_STATES.BLOCKED, TASK_STATES.FAILED],
+  conflicts: [TASK_STATES.QUEUED],
+});
+const QUEUE_SORTERS = Object.freeze({
+  todo: (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  doing: (a, b) => Date.parse(a.claimedAt || a.startedAt || a.createdAt) - Date.parse(b.claimedAt || b.startedAt || b.createdAt),
+  stuck: (a, b) => Date.parse(a.stuckAt || a.finishedAt || a.updatedAt || '') - Date.parse(b.stuckAt || b.finishedAt || b.updatedAt || ''),
+  conflicts: (a, b) => Date.parse(a.queuedAt || a.createdAt) - Date.parse(b.queuedAt || b.createdAt),
+});
+
+/** 队列槽位：第几位、前面几条，文案带位置。 */
+export function queueSlot(column, position, ahead, total) {
+  const label = QUEUE_LABELS[column] || column;
+  return {
+    column,
+    label,
+    position,
+    ahead,
+    total,
+    text: `${label}第 ${position} 位，前面 ${ahead} 条`,
+  };
+}
+
+function queuedTasks(state, column) {
+  const statuses = QUEUE_COLUMN_STATUSES[column] || [];
+  const sorter = QUEUE_SORTERS[column] || (() => 0);
+  return (state.tasks ?? []).filter((t) => statuses.includes(t.status)).sort(sorter);
+}
+
+function slotOfTask(state, task, column) {
+  const list = queuedTasks(state, column);
+  const idx = list.findIndex((t) => t.id === task.id);
+  if (idx < 0) return null;
+  return queueSlot(column, idx + 1, idx, list.length);
+}
+
+function withQueue(view, slot) {
+  if (!slot) return view;
+  return {
+    ...view,
+    queueColumn: slot.column,
+    queuePosition: slot.position,
+    queueAhead: slot.ahead,
+    queueTotal: slot.total,
+    queueText: slot.text,
+  };
+}
+
+const LEFT_QUEUE = Object.freeze({ column: null, label: '', position: null, ahead: null, total: 0, left: true, text: '已离队，不在四栏队列中' });
+
 function emptyState() {
   return {
     version: 1,
@@ -510,7 +570,17 @@ export class DynamicScheduler {
     const suggestion = suggestSeat(this.state, now);
     evaluateSplit(this.state, now);
     this.save();
-    return { task: taskView(task, now), suggestedSeat: suggestion?.seatId ?? null, routing: suggestion };
+    const todoList = queuedTasks(this.state, 'todo');
+    const idx = todoList.findIndex((t) => t.id === task.id);
+    const queue = queueSlot('todo', idx + 1, idx, todoList.length);
+    return {
+      task: withQueue(taskView(task, now), queue),
+      suggestedSeat: suggestion?.seatId ?? null,
+      routing: suggestion,
+      queue,
+      queueText: queue.text,
+      message: `已派单 ${task.id}（${queue.text}）`,
+    };
   }
 
   #assignToSeat(task, seatId, now) {
@@ -550,7 +620,15 @@ export class DynamicScheduler {
     if (!task) throw new SchedulerError(`任务不存在：${taskId}`, 'taskId', 404, 'task-not-found');
     if (ACTIVE_STATES.has(task.status)) {
       if (task.seatId === seatId) {
-        return { ok: true, task: taskView(task, now), locks: taskLockKeys(task), idempotent: true };
+        const slot = slotOfTask(this.state, task, 'doing');
+        return {
+          ok: true,
+          task: withQueue(taskView(task, now), slot),
+          locks: taskLockKeys(task),
+          idempotent: true,
+          queue: slot,
+          queueText: slot?.text ?? null,
+        };
       }
       throw new SchedulerError(`任务已被 ${task.seatId} 领取`, 'taskId', 409, 'task-claimed');
     }
@@ -581,18 +659,29 @@ export class DynamicScheduler {
         .filter((t) => t.status === TASK_STATES.QUEUED)
         .sort((a, b) => Date.parse(a.queuedAt || a.createdAt) - Date.parse(b.queuedAt || b.createdAt));
       const queuePosition = queued.findIndex((t) => t.id === task.id) + 1;
-      throw new SchedulerError(`文件锁冲突，任务已排队（第 ${queuePosition} 位）`, 'files', 409, 'lock-conflict', {
+      const slot = queueSlot('conflicts', queuePosition, queuePosition - 1, queued.length);
+      throw new SchedulerError(`文件锁冲突，任务已排队（${slot.text}）`, 'files', 409, 'lock-conflict', {
         conflicts,
         queuePosition,
         waitingFor: conflicts[0],
-        task: taskView(task, now),
+        task: withQueue(taskView(task, now), slot),
+        queue: slot,
+        queueText: slot.text,
       });
     }
     const locks = this.#assignToSeat(task, seatId, now);
     if (!locks) throw new SchedulerError('领取失败：锁冲突', 'files', 409, 'lock-conflict');
     evaluateSplit(this.state, now);
     this.save();
-    return { ok: true, task: taskView(task, now), locks, idempotent: false };
+    const slot = slotOfTask(this.state, task, 'doing');
+    return {
+      ok: true,
+      task: withQueue(taskView(task, now), slot),
+      locks,
+      idempotent: false,
+      queue: slot,
+      queueText: slot?.text ?? null,
+    };
   }
 
   report(input = {}, now = this.now()) {
@@ -611,13 +700,24 @@ export class DynamicScheduler {
     if (task.seatId !== seatId) throw new SchedulerError(`任务由 ${task.seatId} 领取，不能由 ${seatId} 上报`, 'seatId', 409, 'seat-mismatch');
     if (TERMINAL_STATES.has(task.status)) {
       if (task.status === status) {
-        return { ok: true, task: taskView(task, now), releasedLocks: [], experience: null, idempotent: true };
+        return {
+          ok: true,
+          task: taskView(task, now),
+          releasedLocks: [],
+          experience: null,
+          idempotent: true,
+          queue: null,
+          queueText: '已结束，不在四栏队列中',
+          message: `已回报 ${status}：${task.id}（已结束，不在四栏队列中）`,
+        };
       }
       const late = task.status === 'stuck' && (status === 'done' || status === 'failed');
       if (!late) {
         throw new SchedulerError(`任务已结束（${task.status}），不能再报 ${status}`, 'status', 409, 'task-already-finished');
       }
     }
+    const beforeColumn = ['todo', 'doing', 'stuck', 'conflicts'].find((c) => QUEUE_COLUMN_STATUSES[c].includes(task.status)) || null;
+    const beforeSlot = beforeColumn ? slotOfTask(this.state, task, beforeColumn) : null;
     const applyText = () => {
       if (input.conclusion !== undefined) task.conclusion = str(input.conclusion, 4000);
       if (input.note !== undefined) task.note = str(input.note, 2000);
@@ -632,7 +732,16 @@ export class DynamicScheduler {
       task.status = TASK_STATES.RUNNING;
       applyText();
       this.save();
-      return { ok: true, task: taskView(task, now), releasedLocks: [], experience: null };
+      const slot = slotOfTask(this.state, task, 'doing');
+      return {
+        ok: true,
+        task: withQueue(taskView(task, now), slot),
+        releasedLocks: [],
+        experience: null,
+        queue: slot,
+        queueText: slot?.text ?? null,
+        message: `已回报 running：${task.id}（${slot?.text ?? '进行中'}）`,
+      };
     }
     const wasStuck = task.status === 'stuck';
     task.status = status;
@@ -661,7 +770,23 @@ export class DynamicScheduler {
     promoteQueued(this.state, now);
     evaluateSplit(this.state, now);
     this.save();
-    return { ok: true, task: taskView(task, now), releasedLocks, experience };
+    const afterColumn = status === 'running'
+      ? 'doing'
+      : (['stuck', 'blocked', 'failed'].includes(status) ? 'stuck' : null);
+    const afterSlot = afterColumn ? slotOfTask(this.state, task, afterColumn) : null;
+    let queue;
+    if (afterSlot) queue = { ...afterSlot, left: false };
+    else if (beforeSlot) queue = { ...beforeSlot, left: true, text: `原${beforeSlot.text}，已离队` };
+    else queue = LEFT_QUEUE;
+    return {
+      ok: true,
+      task: withQueue(taskView(task, now), afterSlot || undefined),
+      releasedLocks,
+      experience,
+      queue,
+      queueText: queue.text,
+      message: `已回报 ${status}：${task.id}（${queue.text}）`,
+    };
   }
 
   /** 周期推进：150% 超时标卡住并释放锁、空闲 5 分钟席位自动领待办、冲突队列出队、待办超 6 提示拆分。 */
@@ -737,11 +862,10 @@ export class DynamicScheduler {
     const limit = Math.max(1, Math.min(50, Number(limitInput) || 20));
     const pendingCount = this.state.tasks.filter((t) => t.status === TASK_STATES.TODO).length;
     const queuedCount = this.state.tasks.filter((t) => t.status === TASK_STATES.QUEUED).length;
-    const tasks = this.state.tasks
-      .filter((t) => t.status === TASK_STATES.TODO)
-      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    const todoAll = queuedTasks(this.state, 'todo');
+    const tasks = todoAll
       .slice(0, limit)
-      .map((t) => taskView(t, now));
+      .map((t, i) => withQueue(taskView(t, now), queueSlot('todo', i + 1, i, todoAll.length)));
     const mine = seatId
       ? this.state.tasks
         .filter((t) => t.seatId === seatId && ACTIVE_STATES.has(t.status))
@@ -811,14 +935,15 @@ export class DynamicScheduler {
     this.tick(now);
     const state = this.state;
     const tasks = state.tasks;
-    const byStatus = (...statuses) => tasks
-      .filter((t) => statuses.includes(t.status))
-      .map((t) => taskView(t, now));
+    const columnViews = (column) => {
+      const list = queuedTasks(state, column);
+      return list.map((t, i) => withQueue(taskView(t, now), queueSlot(column, i + 1, i, list.length)));
+    };
     const columns = {
-      todo: byStatus(TASK_STATES.TODO),
-      doing: byStatus(TASK_STATES.CLAIMED, TASK_STATES.RUNNING),
-      stuck: byStatus(TASK_STATES.STUCK, TASK_STATES.BLOCKED, TASK_STATES.FAILED),
-      conflicts: byStatus(TASK_STATES.QUEUED).sort((a, b) => Date.parse(a.queuedAt || a.createdAt) - Date.parse(b.queuedAt || b.createdAt)),
+      todo: columnViews('todo'),
+      doing: columnViews('doing'),
+      stuck: columnViews('stuck'),
+      conflicts: columnViews('conflicts'),
     };
     const onlineSeats = Object.values(state.seats).filter((s) => seatIsOnline(state, s.seatId, now));
     const idle = idleSeats(state, now);

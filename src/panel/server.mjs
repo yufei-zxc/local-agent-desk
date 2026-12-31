@@ -2524,7 +2524,7 @@ export function createPanelServer(opts) {
         const body = await readBody(req);
         assertAllowedFields(body, ['taskId', 'seatId', 'status', 'conclusion', 'note', 'progress', 'cost'], '任务状态');
         const reported = scheduler.report(body);
-        log({ at: new Date().toISOString(), action: 'bridge-report', taskId: reported.task.id, seatId: reported.task.seatId, status: reported.task.status });
+        log({ at: new Date().toISOString(), action: 'bridge-report', taskId: reported.task.id, seatId: reported.task.seatId, status: reported.task.status, queuePosition: reported.queue?.position ?? null });
         return sendJson(res, 200, { ok: true, ...reported });
       } catch (error) { return sendBridgeError(res, error); }
     }
@@ -2557,8 +2557,8 @@ export function createPanelServer(opts) {
           }
           const dispatched = scheduler.dispatch({ title, brief, etaMinutes: body.etaMinutes, files: body.files, seatId: body.seatId, source: 'console' });
           let resolvedDecision = null;
-          if (decision) resolvedDecision = scheduler.resolveDecision(decision.id, `已派单 ${dispatched.task.id}`);
-          log({ at: new Date().toISOString(), action: 'muse-console-dispatch', taskId: dispatched.task.id, suggestedSeat: dispatched.suggestedSeat });
+          if (decision) resolvedDecision = scheduler.resolveDecision(decision.id, `已派单 ${dispatched.task.id}（${dispatched.queue.text}）`);
+          log({ at: new Date().toISOString(), action: 'muse-console-dispatch', taskId: dispatched.task.id, suggestedSeat: dispatched.suggestedSeat, queuePosition: dispatched.queue.position, queueAhead: dispatched.queue.ahead });
           return sendJson(res, 200, { ok: true, action, ...dispatched, decision: resolvedDecision });
         }
         if (action === 'meeting') {

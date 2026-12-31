@@ -189,6 +189,7 @@
   .muse-task-title { font-size: 12px; overflow-wrap: anywhere; }
   .muse-task-meta { color: var(--dim); font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
   .muse-badge { font-size: 10.5px; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); }
+  .muse-queue { color: var(--text); border-color: var(--run); font-weight: 600; }
   .muse-st-done { color: var(--ok); border-color: var(--ok); }
   .muse-st-stuck, .muse-st-failed, .muse-st-blocked { color: var(--bad); border-color: var(--bad); }
   .muse-st-claimed, .muse-st-running { color: var(--run); border-color: var(--run); }
@@ -799,13 +800,19 @@ function renderStatus(data) {
   byId('muse-status-stuck').textContent = String(Number(data.counts?.stuckCount ?? data.status?.stuckCount) || 0);
 }
 
-function renderTaskCard(task, colKey) {
+function renderTaskCard(task, colKey, index = 0) {
   const card = mk('article', 'muse-task');
+  const pos = Number(task.queuePosition) || (index + 1);
+  const ahead = Number.isFinite(Number(task.queueAhead)) && task.queueAhead !== null && task.queueAhead !== undefined
+    ? Number(task.queueAhead)
+    : Math.max(0, pos - 1);
   const head = mk('div', 'muse-task-head');
   head.appendChild(mk('span', `muse-badge muse-st-${safeCls(task.status)}`, task.status));
+  head.appendChild(mk('span', 'muse-badge muse-queue', `#${pos}`));
   head.appendChild(mk('strong', 'muse-task-title', task.title || task.id));
   card.appendChild(head);
-  const parts = [task.id];
+  const parts = [`队列第 ${pos} 位，前面 ${ahead} 条`];
+  parts.push(task.id);
   if (task.seatId) parts.push(task.seatId);
   parts.push(`预计 ${task.etaMinutes} 分钟`);
   if (task.elapsedMs != null) parts.push(`已耗 ${fmtDur(task.elapsedMs)}`);
@@ -848,7 +855,7 @@ function renderColumns(data) {
       box.appendChild(mk('div', 'muse-empty', '暂无'));
       continue;
     }
-    for (const task of list) box.appendChild(renderTaskCard(task, key));
+    for (let i = 0; i < list.length; i += 1) box.appendChild(renderTaskCard(list[i], key, i));
   }
 }
 
@@ -896,7 +903,11 @@ function renderDecisions(list) {
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        await runMuseAction(btnAction, { decisionId: d.id });
+        const res = await runMuseAction(btnAction, { decisionId: d.id });
+        if (btnAction === 'dispatch' && res?.task) {
+          const queueText = res.queue?.text || res.queueText || res.task?.queueText || '';
+          museMsg(`已派单 ${res.task.id}${queueText ? `（${queueText}）` : ''}${res.suggestedSeat ? `，记分牌建议席位 ${res.suggestedSeat}` : ''}`);
+        }
         card.remove();
         await loadMuseConsole();
       } catch (error) {
@@ -982,7 +993,9 @@ if (dispatchForm) {
         etaMinutes: Number(field('etaMinutes')?.value) || 10,
         files,
       });
-      museMsg(`已派单 ${data.task?.id || ''}${data.suggestedSeat ? `，记分牌建议席位 ${data.suggestedSeat}` : ''}`);
+      const queueText = data.queue?.text || data.queueText || data.task?.queueText || '';
+      const taskLabel = `已派单 ${data.task?.id || ''}${queueText ? `（${queueText}）` : ''}`;
+      museMsg(`${taskLabel}${data.suggestedSeat ? `，记分牌建议席位 ${data.suggestedSeat}` : ''}`);
       for (const name of ['title', 'brief', 'files']) {
         const input = field(name);
         if (input) input.value = '';

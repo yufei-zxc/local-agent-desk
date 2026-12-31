@@ -114,6 +114,51 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   ok('调度状态落盘可重载', reloaded.state.scoreboard.alpha?.success === 1 && reloaded.state.experiences.length === s.state.experiences.length);
 }
 
+{
+  // 1d 四栏每条带序号（队列第几位、前面几条）+ 派单/回报文案带队列位置
+  let now = T0;
+  const s = new DynamicScheduler({ now: () => now });
+  for (const id of ['alpha', 'beta', 'gamma']) s.heartbeat({ seatId: id, status: 'idle' });
+  const q1 = s.dispatch({ title: '待办一', etaMinutes: 10, files: ['docs/q1.md'] }, now + 1);
+  const q2 = s.dispatch({ title: '待办二', etaMinutes: 10, files: ['docs/q2.md'] }, now + 2);
+  const q3 = s.dispatch({ title: '待办三', etaMinutes: 10, files: ['docs/q3.md'] }, now + 3);
+  ok('派单文案带待办队列位置与前面条数', q1.queue?.position === 1 && q1.queue?.ahead === 0 && /待办第 1 位，前面 0 条/.test(q1.queueText || '') && /已派单 .*（待办第 1 位，前面 0 条）/.test(q1.message || ''), JSON.stringify(q1.queue));
+  ok('第二单派单文案排第 2 位前面 1 条', q2.queue?.position === 2 && q2.queue?.ahead === 1 && /待办第 2 位，前面 1 条/.test(q2.queue?.text || '') && q2.task?.queuePosition === 2, JSON.stringify(q2.queue));
+  let v = s.consoleView(now + 4);
+  ok('待办栏按先来后到排序且每条带序号', v.columns.todo.length === 3 && v.columns.todo[0].id === q1.task.id && v.columns.todo[0].queuePosition === 1 && v.columns.todo[0].queueAhead === 0 && v.columns.todo[1].queuePosition === 2 && v.columns.todo[1].queueAhead === 1 && v.columns.todo[2].queuePosition === 3 && v.columns.todo[2].queueAhead === 2, JSON.stringify(v.columns.todo.map((t) => [t.id, t.queuePosition, t.queueAhead])));
+  ok('待办栏每条 queueText 写明第几位前面几条', v.columns.todo.every((t) => t.queueText === `待办第 ${t.queuePosition} 位，前面 ${t.queueAhead} 条`));
+  const pulled = s.listTasksForSeat('alpha', 20, now + 4);
+  ok('桥接拉待办同样带队列序号', pulled.tasks[0]?.queuePosition === 1 && pulled.tasks[2]?.queueAhead === 2 && /前面 2 条/.test(pulled.tasks[2]?.queueText || ''), JSON.stringify(pulled.tasks.map((t) => [t.id, t.queuePosition, t.queueAhead])));
+
+  // 三单抢同一个文件：第 1 单占锁，后两单排队，冲突栏带序号
+  const a = s.claim(q1.task.id, 'alpha', now + 10);
+  ok('领活成功返回进行中队列位置', a.queue?.column === 'doing' && a.queue?.position === 1 && a.queue?.ahead === 0 && /进行中第 1 位，前面 0 条/.test(a.queueText || ''), JSON.stringify(a.queue));
+  s.dispatch({ title: '抢锁一', etaMinutes: 10, files: ['docs/contend.md'] }, now + 11);
+  const c1 = s.dispatch({ title: '抢锁二', etaMinutes: 10, files: ['docs/contend.md'] }, now + 12);
+  const c2 = s.dispatch({ title: '抢锁三', etaMinutes: 10, files: ['docs/contend.md'] }, now + 13);
+  const tContend1 = s.state.tasks.find((t) => t.title === '抢锁一');
+  s.claim(tContend1.id, 'beta', now + 20);
+  let e1 = null;
+  let e2 = null;
+  try { s.claim(c1.task.id, 'alpha', now + 21); } catch (e) { e1 = e; }
+  try { s.claim(c2.task.id, 'gamma', now + 22); } catch (e) { e2 = e; }
+  ok('冲突排队错误文案带队列位置', e1?.status === 409 && /冲突排队第 1 位，前面 0 条/.test(e1?.message || '') && e1?.details?.queue?.position === 1, e1?.message);
+  ok('第二个冲突排队错误文案排第 2 位前面 1 条', e2?.status === 409 && /冲突排队第 2 位，前面 1 条/.test(e2?.message || '') && e2?.details?.queue?.ahead === 1, e2?.message);
+  v = s.consoleView(now + 23);
+  ok('冲突排队栏每条带序号与前面条数', v.columns.conflicts.length === 2 && v.columns.conflicts[0].queuePosition === 1 && v.columns.conflicts[0].queueAhead === 0 && v.columns.conflicts[1].queuePosition === 2 && v.columns.conflicts[1].queueAhead === 1 && v.columns.conflicts[1].queueText === '冲突排队第 2 位，前面 1 条', JSON.stringify(v.columns.conflicts.map((t) => [t.id, t.queuePosition, t.queueAhead])));
+  ok('进行中栏每条带序号', v.columns.doing.length === 2 && v.columns.doing[0].queuePosition === 1 && v.columns.doing[1].queuePosition === 2 && v.columns.doing[1].queueAhead === 1 && /进行中第 2 位，前面 1 条/.test(v.columns.doing[1].queueText || ''), JSON.stringify(v.columns.doing.map((t) => [t.id, t.queuePosition, t.queueAhead])));
+
+  // 回报文案：running 在进行中队列的位置；done 带离队前的队列位置
+  const repRun = s.report({ taskId: q1.task.id, seatId: 'alpha', status: 'running', progress: '一半' }, now + 30);
+  ok('回报 running 文案带进行中队列位置', repRun.queue?.column === 'doing' && repRun.queue?.position === 1 && repRun.queue?.ahead === 0 && /已回报 running：.*（进行中第 1 位，前面 0 条）/.test(repRun.message || '') && /进行中第 1 位，前面 0 条/.test(repRun.queueText || ''), repRun.message);
+  const repDone = s.report({ taskId: q1.task.id, seatId: 'alpha', status: 'done', conclusion: '完成', cost: 1 }, now + 40);
+  ok('回报 done 文案带离队前队列位置', repDone.queue?.left === true && repDone.queue?.position === 1 && /原进行中第 1 位，前面 0 条，已离队/.test(repDone.queueText || '') && /已回报 done：.*（原进行中第 1 位，前面 0 条，已离队）/.test(repDone.message || ''), repDone.message);
+  const repStuck = s.report({ taskId: tContend1.id, seatId: 'beta', status: 'stuck', conclusion: '卡住求助' }, now + 50);
+  ok('回报 stuck 文案带卡住栏队列位置', repStuck.queue?.column === 'stuck' && repStuck.queue?.position === 1 && repStuck.queue?.ahead === 0 && /已回报 stuck：.*（卡住第 1 位，前面 0 条）/.test(repStuck.message || ''), repStuck.message);
+  const stuckView = s.consoleView(now + 51);
+  ok('卡住栏每条带序号', stuckView.columns.stuck.some((t) => t.id === tContend1.id && t.queuePosition >= 1 && t.queueAhead === t.queuePosition - 1 && /卡住第 \d+ 位，前面 \d+ 条/.test(t.queueText || '')), JSON.stringify(stuckView.columns.stuck.map((t) => [t.id, t.queuePosition])));
+}
+
 // ---------------------------------------------------------------- [2] 桥接接口（真实 HTTP）
 console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / 真实链路 / 调度台动作');
 {
@@ -183,6 +228,7 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const dispatched = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '自检任务', brief: '把结论写清楚', etaMinutes: 10, files: ['docs/self-check.md'] } });
   const taskId = dispatched.data?.task?.id;
   ok('调度台派单 → 200 且返回任务与建议席位', dispatched.status === 200 && Boolean(taskId) && dispatched.data?.suggestedSeat === 'muse', dispatched.text.slice(0, 120));
+  ok('调度台派单响应文案带队列位置', dispatched.data?.queue?.position === 1 && dispatched.data?.queue?.ahead === 0 && /待办第 1 位，前面 0 条/.test(dispatched.data?.queueText || '') && /已派单 .*（待办第 1 位，前面 0 条）/.test(dispatched.data?.message || ''), JSON.stringify(dispatched.data?.queue));
 
   const pulled = await call('GET', '/api/bridge/tasks?seatId=muse', { headers: auth });
   ok('桥接拉待办返回 todo 任务', pulled.status === 200 && pulled.data?.tasks?.some((t) => t.id === taskId) && pulled.data?.pendingCount === 1);
@@ -196,12 +242,15 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
 
   const running = await call('POST', '/api/bridge/report', { headers: auth, body: { taskId, seatId: 'muse', status: 'running', progress: '写了一半' } });
   ok('上报 running → 200', running.status === 200 && running.data?.task?.status === 'running' && running.data?.task?.progress === '写了一半');
+  ok('上报 running 响应文案带队列位置', running.data?.queue?.column === 'doing' && running.data?.queue?.position === 1 && /已回报 running：.*（进行中第 1 位，前面 0 条）/.test(running.data?.message || ''), running.data?.message);
   const done = await call('POST', '/api/bridge/report', { headers: auth, body: { taskId, seatId: 'muse', status: 'done', conclusion: '自检通过', note: '无阻塞', cost: 2 } });
   ok('上报 done → 200 释放锁', done.status === 200 && done.data?.task?.status === 'done' && done.data?.releasedLocks?.length === 2);
+  ok('上报 done 响应文案带离队前队列位置', done.data?.queue?.left === true && done.data?.queue?.position === 1 && /原进行中第 1 位，前面 0 条，已离队/.test(done.data?.queueText || '') && /已回报 done：.*（原进行中第 1 位，前面 0 条，已离队）/.test(done.data?.message || ''), done.data?.message);
   const console1 = await call('GET', '/api/muse-console');
   ok('调度台可见经验条目与记分牌', console1.status === 200 && console1.data?.experiences?.some((e) => e.taskId === taskId && /自检通过/.test(e.detail)) && console1.data?.scoreboard?.find((r) => r.seatId === 'muse')?.samples === 1);
   ok('调度台只暴露三个动作', JSON.stringify(console1.data?.actions) === JSON.stringify(['dispatch', 'meeting', 'experience']));
   ok('调度台视图含四栏与顶部状态', ['todo', 'doing', 'stuck', 'conflicts'].every((k) => Array.isArray(console1.data?.columns?.[k])) && Boolean(console1.data?.status?.bridge) && Boolean(console1.data?.status?.locks));
+  ok('调度台四栏每条带队列序号与前面条数', ['todo', 'doing', 'stuck', 'conflicts'].every((k) => (console1.data?.columns?.[k] || []).every((t, i) => t.queuePosition === i + 1 && t.queueAhead === i && new RegExp(`第 ${i + 1} 位，前面 ${i} 条`).test(t.queueText || ''))), JSON.stringify({ todo: console1.data?.columns?.todo?.map((t) => [t.id, t.queuePosition, t.queueAhead]), stuck: console1.data?.columns?.stuck?.map((t) => [t.id, t.queuePosition, t.queueAhead]) }));
   const unknownAction = await call('POST', '/api/muse-console/action', { body: { action: 'delete-everything' } });
   ok('调度台未知动作 → 400', unknownAction.status === 400 && unknownAction.data?.code === 'unknown-console-action');
 
@@ -212,9 +261,10 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const ca = await call('POST', '/api/bridge/claim', { headers: auth, body: { taskId: da.data.task.id, seatId: 'muse' } });
   const cb = await call('POST', '/api/bridge/claim', { headers: auth, body: { taskId: db.data.task.id, seatId: 'beta' } });
   ok('文件锁冲突 → 409 并排队', ca.status === 200 && cb.status === 409 && cb.data?.code === 'lock-conflict' && cb.data?.queuePosition === 1, cb.text.slice(0, 160));
+  ok('冲突排队响应文案带队列位置', /冲突排队第 1 位，前面 0 条/.test(cb.data?.queueText || '') && /（冲突排队第 1 位，前面 0 条）/.test(cb.data?.error || cb.data?.message || ''), `${cb.data?.queueText} / ${cb.data?.error || cb.data?.message}`);
   const console2 = await call('GET', '/api/muse-console');
   const conflictCard = console2.data?.decisions?.find((d) => d.kind === 'conflict' && d.taskId === db.data.task.id);
-  ok('冲突进入冲突排队栏并出现判断卡片', console2.data?.columns?.conflicts?.some((t) => t.id === db.data.task.id) && Boolean(conflictCard));
+  ok('冲突进入冲突排队栏并出现判断卡片', console2.data?.columns?.conflicts?.some((t) => t.id === db.data.task.id && t.queuePosition === 1 && t.queueAhead === 0) && Boolean(conflictCard));
 
   const meeting = await call('POST', '/api/muse-console/action', {
     body: {
@@ -268,6 +318,8 @@ console.log('\n[3] 灵感引擎页（fleet.html）Muse 助理调度台结构');
   const script = start >= 0 && end > start ? html.slice(start, end) : '';
   ok('调度台脚本动态内容用 textContent 且无 innerHTML', script.length > 0 && script.includes('textContent') && !/innerHTML/.test(script));
   ok('判断卡片处理完即移除', script.includes('card.remove()'));
+  ok('四栏卡片渲染带队列序号与前面条数', script.includes('queuePosition') && script.includes('queueAhead') && /队列第 \$\{pos\} 位，前面 \$\{ahead\} 条/.test(script) && script.includes('muse-queue'));
+  ok('派单提示文案带队列位置', /queue\?\.text \|\| data\.queueText/.test(script) && /已派单 \$\{data\.task\?\.id \|\| ''\}.*（\$\{queueText\}）/.test(script));
 }
 
 for (let i = 0; i < 20; i += 1) {
