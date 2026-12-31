@@ -1043,9 +1043,26 @@ export class DynamicScheduler {
       note: str(input.note, 300),
     };
     this.state.seats[seatId] = seat;
+    // 拉满模式下空闲席位心跳即领活：不等 30 秒后台 tick、不等再来一轮 tasks 轮询
+    const tickNow = [];
+    if (status === 'idle' && gearSettings(this.state).autoClaimAllIdle) {
+      const t = this.tick(now);
+      for (const a of t.autoClaimed) if (a.seatId === seatId) tickNow.push(a.taskId);
+      for (const a of t.overflowAssigned) if (a.seatId === seatId) tickNow.push(a.taskId);
+    }
+    const curSeat = this.state.seats[seatId];
     const idleMs = idleMsOfSeat(this.state, seatId, now);
     this.save();
-    return { seat: clone(seat), idleMs, canClaim: idleMs >= IDLE_CLAIM_MS, idleAfterMs: IDLE_CLAIM_MS };
+    const autoClaimTaskId = tickNow[0] ?? null;
+    return {
+      seat: clone(curSeat),
+      idleMs,
+      canClaim: idleMs >= IDLE_CLAIM_MS,
+      idleAfterMs: IDLE_CLAIM_MS,
+      autoClaimTaskId,
+      currentTaskId: curSeat.currentTaskId ?? null,
+      message: autoClaimTaskId ? `空闲心跳即领活：已接 ${autoClaimTaskId}` : null,
+    };
   }
 
   dispatch(input = {}, now = this.now()) {
@@ -1468,6 +1485,13 @@ export class DynamicScheduler {
       }, now);
     }
     promoteQueued(this.state, now);
+    // 完成即接下一活：拉满模式下席位刚释放就立即触发一轮自动领活，不在原地空等下一轮 tick
+    let nextAssignedTaskId = null;
+    if (gearSettings(this.state).autoClaimAllIdle) {
+      this.tick(now);
+      const mineNow = activeTasksOfSeat(this.state, seatId);
+      nextAssignedTaskId = mineNow[0]?.id ?? null;
+    }
     const splitRes = evaluateSplit(this.state, now);
     if (splitRes.created) {
       this.recordIssue({
@@ -1491,9 +1515,10 @@ export class DynamicScheduler {
       task: withQueue(taskView(task, now), afterSlot || undefined),
       releasedLocks,
       experience,
+      nextAssignedTaskId,
       queue,
       queueText: queue.text,
-      message: `已回报 ${status}：${task.id}（${queue.text}）`,
+      message: `已回报 ${status}：${task.id}（${queue.text}）${nextAssignedTaskId ? `；已自动接下一活 ${nextAssignedTaskId}` : ''}`,
     };
   }
 
@@ -2220,6 +2245,7 @@ export class DynamicScheduler {
         stuckFactor: STUCK_FACTOR,
         splitPendingThreshold: SPLIT_PENDING_THRESHOLD,
         dispatchLogEveryClaim: true,
+        claimOnIdleHeartbeatAndReport: gearSettings(state).autoClaimAllIdle,
         heartbeatTtlMs: HEARTBEAT_TTL_MS,
         defaults: DEFAULT_SCOREBOARD,
       },

@@ -18,6 +18,7 @@ import { MockDriver } from '../src/drivers/MockDriver.mjs';
 import { CollabController } from '../src/controller/CollabController.mjs';
 import { Notifier } from '../src/notify/channels.mjs';
 import { createPanelServer } from '../src/panel/server.mjs';
+import { canStartIdleSocial, IDLE_SOCIAL_DEFAULTS } from '../src/panel/idleSocial.mjs';
 import {
   DynamicScheduler,
   IDLE_CLAIM_MS,
@@ -304,6 +305,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   let now = T0;
   const optState = join(TMP, 'opt-state.json');
   const s = new DynamicScheduler({ path: optState, issueLogDir: join(TMP, 'issues-opt'), sharedMemoryDir: join(TMP, 'shared-opt'), now: () => now });
+  s.setOverflowConfig({ autoClaimAllIdle: false }); // 专测 5 分钟空闲巡检，隔离心跳即领活干扰
   s.heartbeat({ seatId: 'alpha', status: 'idle' }, now);
   s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
   const t = s.dispatch({ title: '占锁任务', etaMinutes: 60, files: ['docs/orphan.md'] }, now + 1);
@@ -342,6 +344,7 @@ console.log('\n[1] 动态调度规则：空闲 5 分钟领待办 / 150% 超时 /
   // 1h-2 空闲巡检：归档超额已处理判断卡片 + 回滚恢复
   let now = T0;
   const s = new DynamicScheduler({ path: join(TMP, 'opt-decisions.json'), issueLogDir: join(TMP, 'issues-opt2'), now: () => now });
+  s.setOverflowConfig({ autoClaimAllIdle: false });
   s.heartbeat({ seatId: 'beta', status: 'idle' }, now);
   for (let i = 0; i < RESOLVED_DECISION_KEEP + 5; i += 1) {
     s.state.decisions.push({
@@ -852,6 +855,30 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
   const dlBoard = await call('GET', '/api/muse-console');
   ok('调度台视图带 dispatchLog 摘要与 rules.dispatchLogEveryClaim=true', dlBoard.status === 200 && Boolean(dlBoard.data?.dispatchLog) && Array.isArray(dlBoard.data.dispatchLog.recent) && dlBoard.data?.rules?.dispatchLogEveryClaim === true);
 
+  // 事件驱动拉满 HTTP：先把其余已知席位发 busy 心跳腾出独占条件，空闲心跳即领任务 A，报 done 即自动接任务 B
+  for (const sRow of dlBoard.data.scoreboard || []) {
+    if (sRow.seatId !== 'http-chain-ai') {
+      await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: sRow.seatId, status: 'busy' } });
+    }
+  }
+  const chA = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '事件链验证任务A普通事项', files: ['docs/http-chain-a.md'] } });
+  const chB = await call('POST', '/api/muse-console/action', { body: { action: 'dispatch', title: '事件链验证任务B普通事项', files: ['docs/http-chain-b.md'] } });
+  const hbChain = await call('POST', '/api/bridge/heartbeat', { headers: auth, body: { seatId: 'http-chain-ai', status: 'idle' } });
+  const chainFirstId = hbChain.data?.autoClaimTaskId;
+  const chainBoard1 = await call('GET', '/api/muse-console');
+  const chainCard1 = chainBoard1.data?.columns?.doing?.find((t) => t.id === chainFirstId && t.seatId === 'http-chain-ai');
+  ok('HTTP 空闲心跳不等轮询立即按 FIFO 领活：200 直接返回 autoClaimTaskId 且该任务在板面属于本席位、席位已 busy',
+    hbChain.status === 200 && Boolean(chainFirstId) && Boolean(chainCard1) && hbChain.data?.seat?.status === 'busy',
+    JSON.stringify(hbChain.data).slice(0, 200));
+  const repChain = await call('POST', '/api/bridge/report', { headers: auth, body: { taskId: chainFirstId, seatId: 'http-chain-ai', status: 'done', conclusion: '链式1完成' } });
+  const chainNextId = repChain.data?.nextAssignedTaskId;
+  const chainBoard2 = await call('GET', '/api/muse-console');
+  const chainCard2 = chainBoard2.data?.columns?.doing?.find((t) => t.id === chainNextId && t.seatId === 'http-chain-ai');
+  ok('HTTP 报 done 不等下一轮 tick 立即接下一活：nextAssignedTaskId 非空、板面确属本席位且与上一任务不同',
+    repChain.status === 200 && repChain.data?.task?.status === 'done' && Boolean(chainNextId) && chainNextId !== chainFirstId && Boolean(chainCard2) && repChain.data.message.includes('已自动接下一活'),
+    JSON.stringify({ rep: repChain.data, nextCard: chainCard2 && chainCard2.id }).slice(0, 300));
+  await call('POST', '/api/bridge/report', { headers: auth, body: { taskId: chainNextId, seatId: 'http-chain-ai', status: 'done', conclusion: '链式2完成' } });
+
   ok('全链路日志不回显令牌', !JSON.stringify(logs).includes(token));
   await panel.close();
 }
@@ -933,6 +960,63 @@ console.log('\n[1i] 每次领活记调度日志 + 空闲拉满看全部积压 + 
     })());
   ok('consoleView 返回 dispatchLog 摘要（count/recent/modes/file）',
     view2.dispatchLog.count === 4 && view2.dispatchLog.recent.length === 4 && view2.dispatchLog.modes['idle-auto-claim'] === '空闲主动领活' && view2.dispatchLog.file.endsWith('.jsonl'));
+}
+
+console.log('\n[1j] 空闲心跳即领 + 完成即接下一活 + neon 单路持续 + 夜间静默边界不变');
+{
+  let now = T0 + 900000;
+  const s = new DynamicScheduler({ path: join(TMP, 'chain-state.json'), dispatchLogDir: join(TMP, 'chain-logs'), now: () => now });
+  ok('默认拉满配置即开启事件驱动即领（claimOnIdleHeartbeatAndReport=true）', s.consoleView(now).rules.claimOnIdleHeartbeatAndReport === true);
+  // 先备好 3 条积压再上线心跳：A 普通、B 编程溢出（占 neon 单路）、C 普通
+  const tA = s.dispatch({ title: '链式普通事项甲', files: ['docs/ch-a.md'] }, now).task;
+  const tProg = s.dispatch({ title: '链式编程模块开发', label: 'programming', files: ['docs/ch-prog.md'] }, now + 1).task;
+  const tC = s.dispatch({ title: '链式普通事项丙', files: ['docs/ch-c.md'] }, now + 2).task;
+  const hb = s.heartbeat({ seatId: 'solo-ai', status: 'idle' }, now + 10); // 全程不调 tick()
+  ok('空闲心跳不等 30s tick 即领积压：心跳响应直接带回 autoClaimTaskId 且席位转 busy',
+    Boolean(hb.autoClaimTaskId) && hb.seat.status === 'busy' && s.state.tasks.find((t) => t.id === hb.autoClaimTaskId)?.seatId === 'solo-ai',
+    JSON.stringify(hb));
+  // 若心跳领走的是普通任务，neon 单路也应已被溢出规则分到编程任务；分别核对两条路径均不闲置
+  const v1 = s.consoleView(now + 20);
+  ok('neon 单路持续到恢复：neon 仅 1 路且活跃=1，solo-ai 领 1 条，3 条积压分到 2 个执行体剩 1 条待续接',
+    v1.overflow.neon.max === 1 && v1.overflow.neon.lanes.length === 1 && v1.overflow.neon.active === 1 && v1.columns.todo.length === 1,
+    JSON.stringify({ todo: v1.columns.todo.length, neon: v1.overflow.neon, doing: v1.columns.doing.map((t) => [t.seatId, t.lane]) }));
+  const soloCur = s.state.seats['solo-ai'].currentTaskId;
+  const repChainU = s.report({ taskId: soloCur, seatId: 'solo-ai', status: 'done', conclusion: '续接验证' }, now + 30);
+  ok('solo-ai 报 done 后立即接走剩余第 3 条积压：待办清零且 neon 始终只 1 路',
+    Boolean(repChainU.nextAssignedTaskId) && s.consoleView(now + 31).columns.todo.length === 0 && s.consoleView(now + 31).overflow.neon.active === 1);
+
+  // 完成即接下一活：构造单席位串行链（neon 单路限制下普通席位逐个完成普通任务）
+  let now2 = T0 + 1000000;
+  const s2 = new DynamicScheduler({ path: join(TMP, 'chain2.json'), dispatchLogDir: join(TMP, 'chain2-logs'), now: () => now2 });
+  s2.setOverflowConfig({ gear: 'paused', autoClaimAllIdle: true });
+  const c1 = s2.dispatch({ title: '普通链任务 1', files: ['docs/c2-1.md'] }, now2).task;
+  const c2 = s2.dispatch({ title: '普通链任务 2', files: ['docs/c2-2.md'] }, now2 + 1).task;
+  const hb2 = s2.heartbeat({ seatId: 'solo', status: 'idle' }, now2 + 2);
+  ok('单席位心跳即领到第 1 条（c1）', hb2.autoClaimTaskId === c1.id);
+  now2 += 1000;
+  const rep1 = s2.report({ taskId: c1.id, seatId: 'solo', status: 'done', conclusion: '1完成' }, now2);
+  ok('报 done 后立即在同一调用内接到第 2 条（c2）：nextAssignedTaskId=c2、席位仍 busy、领活日志已记 2 条',
+    rep1.nextAssignedTaskId === c2.id && s2.state.seats.solo.status === 'busy' && s2.readDispatchLog(undefined, { now: now2 }).count === 2 && /已自动接下一活/.test(rep1.message),
+    JSON.stringify(rep1));
+  // 无更多待办时完成回报：正常回 idle 不报错
+  now2 += 1000;
+  const rep2 = s2.report({ taskId: c2.id, seatId: 'solo', status: 'done', conclusion: '2完成' }, now2);
+  ok('积压清空后再报 done：正常回 idle 且 nextAssignedTaskId 为 null', rep2.nextAssignedTaskId === null && s2.state.seats.solo.status === 'idle');
+
+  // 保守模式关闭时心跳/完成不立即领
+  const s3 = new DynamicScheduler({ path: null, now: () => now2 });
+  s3.setOverflowConfig({ autoClaimAllIdle: false });
+  s3.dispatch({ title: '保守模式积压', files: ['docs/c3.md'] }, now2);
+  const hb3 = s3.heartbeat({ seatId: 'slow', status: 'idle' }, now2 + 1);
+  ok('关闭 autoClaimAllIdle 后空闲心跳不立即领活（保留 5 分钟规则）', hb3.autoClaimTaskId === null && hb3.seat.status === 'idle');
+
+  // 夜间静默边界不变（本地 04:05 落在 00:30–08:00 内；08:01 不受夜间静默拦截）
+  const nightCheck = canStartIdleSocial({ now: new Date(2027, 0, 1, 4, 5, 0), seats: [{ id: 'doubao', online: true }, { id: 'gemini-chat', online: true }] });
+  const morningCheck = canStartIdleSocial({ now: new Date(2027, 0, 1, 8, 1, 0), seats: [{ id: 'doubao', online: true }, { id: 'gemini-chat', online: true }] });
+  ok('夜间静默边界不变：00:30–08:00 配置未改，04:05 仍返回「夜间静默」且 ok=false',
+    IDLE_SOCIAL_DEFAULTS.quietStart === '00:30' && IDLE_SOCIAL_DEFAULTS.quietEnd === '08:00'
+    && nightCheck.ok === false && nightCheck.reasons.includes('夜间静默')
+    && !morningCheck.reasons.includes('夜间静默'));
 }
 
 for (let i = 0; i < 20; i += 1) {
