@@ -101,6 +101,8 @@ import { readConversationUsage } from './conversations-usage.mjs';
 import { driverLabel } from '../shared/driverMeta.mjs';
 import { readJsonFile, writeJsonAtomic } from '../store/json-store.mjs';
 import { TURN_TIMEOUT_PLACEHOLDER, TURN_FAILED_PLACEHOLDER } from '../room/runner.mjs';
+import { balancedRound } from './dispatch-pack/load-balance.mjs';
+import { groupByColumn } from './dispatch-pack/ledger-sync.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 // 会话 id 允许中文：自动生成的 label 会进目录名（如「启动动效v12」「代码审查-1740」）。
@@ -3362,6 +3364,17 @@ export function createPanelServer(opts) {
         }
       }
       return sendJson(res, 200, { ok: true, task, helpRoom });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/dispatch-round') {
+      const { tasks } = taskShare.list({ limit: 100 });
+      const now = Date.now();
+      const round = balancedRound({ now, locks: {}, seats: [], tasks: tasks.map(t => ({
+        id: t.id, title: t.title, status: t.state === 'overdue' ? 'blocked' : t.state,
+        etaMinutes: t.etaMinutes, enqueuedAt: now - (t.elapsedMs || 0), tags: t.tags || [] })) });
+      return sendJson(res, 200, { ok: true, suggestions: round.suggestions,
+        deferred: round.deferred.map(d => ({ id: d.task.id, reason: d.reason })),
+        columns: groupByColumn(tasks.map(t => ({ id: t.id, status: t.state, overdue: t.overdue }))).counts });
     }
 
     if (req.method === 'GET' && pathname === '/api/member-bindings') {

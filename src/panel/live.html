@@ -51,7 +51,7 @@
   <button id="refresh-btn" type="button">立即同步</button>
   <div class="jade-nav-group" role="navigation" aria-label="主导航">
     <a href="/room.html?edit=1">会议厅</a>
-    <a href="/live.html" aria-current="page">任务实况</a>
+    <a href="/live.html" aria-current="page">灵感引擎·实况</a>
     <a href="/fleet.html">灵感引擎</a>
     <a href="/agents.html">席位与结论</a>
     <a href="/plugins.html">插件</a>
@@ -67,12 +67,18 @@
   </div>
   <div class="grid" id="cards-grid"></div>
   <div class="err" id="err-box" hidden></div>
-  <h2 class="sec">共享任务 <span class="meta" id="share-meta" style="color:var(--dim);font-size:12px;font-weight:400"></span></h2>
+  <h2 class="sec">待办清单（四栏）</h2><div id="four-cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px"></div><h2 class="sec">共享任务 <span class="meta" id="share-meta" style="color:var(--dim);font-size:12px;font-weight:400"></span></h2>
   <div id="share-list"><div class="meta" style="color:var(--dim)">读取中…</div></div>
 </div>
 
 <script type="module">
 import { buildStatusCards, summarizeBoardCounts, formatBoardLine } from './live-status-board.mjs';
+import { createRefreshGuard } from './live-refresh-guard.mjs';
+import { buildAttentionList, summarizeTasks } from './live-task-tracker.mjs';
+import { toAgentCards, summarizeAgentFleet, sortAgentCards } from './live-agent-card.mjs';
+import { evaluateBudget } from './budget-meter.mjs';
+import { diffSnapshots } from './snapshot-diff.mjs';
+import { buildSessionTimelines } from './session-timeline.mjs';
 
 const grid = document.getElementById('cards-grid');
 const lineEl = document.getElementById('board-line');
@@ -129,7 +135,8 @@ async function syncLive() {
 
     const cards = buildStatusCards(agents, { now, staleMs: 60000, stuckMs: 180000 });
     const counts = summarizeBoardCounts(cards);
-    lineEl.textContent = formatBoardLine(counts);
+    let fleet = null; try { fleet = summarizeAgentFleet(sortAgentCards(toAgentCards(agents, now)), now); } catch {}
+    lineEl.textContent = formatBoardLine(counts) + (fleet?.total ? ` · 席位 ${fleet.total}（需关注 ${fleet.attentionCount ?? 0}）` : '');
 
     let perfHint = '';
     if (perfRes && perfRes.ok) {
@@ -137,6 +144,13 @@ async function syncLive() {
       perfHint = ` · 累计请求 ${p.totalCount ?? 0} / 慢请求 ${p.slowCount ?? 0}`;
     }
     metaEl.textContent = `上次同步 ${new Date(now).toLocaleTimeString('zh-CN')}${perfHint} · 每 15s 自动同步`;
+    try { const b = evaluateBudget([{ id: 'perf', at: now, used: perfHint ? 1 : 0 }], {});
+      if (b?.level) metaEl.textContent += ` · 用量档 ${b.level}`; } catch {}
+    try { const snap = agents.map(a => ({ id: a.id, title: a.name, status: a.status }));
+      if (window.__prevSnap) { const diff = diffSnapshots(window.__prevSnap, snap);
+        const changed = (diff.added?.length || 0) + (diff.removed?.length || 0) + (diff.changed?.length || 0);
+        if (changed) metaEl.textContent += ` · 席位变化 ${changed}`; }
+      window.__prevSnap = snap; } catch {}
 
     grid.textContent = '';
     for (let i = 0; i < cards.length; i += 1) {
@@ -167,8 +181,31 @@ async function syncShare() {
     shareMeta.textContent = tasks.length
       ? `进行中 ${c.running || 0} · 超时异常 ${c.overdue || 0} · 已完成 ${c.done || 0} · 失败 ${c.failed || 0}（超过预计 150% 未报完成标异常）`
       : '还没有 agent 上报任务（POST /api/task-share/start 报开始）';
+    const cols={doing:[],todo:[],blocked:[],done:[]};
+    for(const t of tasks){if(t.state==='done')cols.done.push(t);else if(t.overdue||t.state==='failed')cols.blocked.push(t);else if(String(t.note||'').includes('[待做]'))cols.todo.push(t);else cols.doing.push(t);}
+    const fc=document.getElementById('four-cols');fc.textContent='';
+    for(const [k,label] of [['doing','在做'],['todo','待做'],['blocked','卡住（卡谁看负责人）'],['done','已完成']]){
+      const col=document.createElement('div');const h=document.createElement('h3');h.textContent=label+' '+cols[k].length;col.append(h);
+      for(const t of cols[k].slice(0,20)){const r=document.createElement('div');r.className='task-row';r.textContent=t.agentId+' · '+t.title;col.append(r);}
+      if(!cols[k].length){const r=document.createElement('div');r.className='meta';r.textContent='—';col.append(r);}
+      fc.append(col);}
     shareList.textContent = '';
-    for (const t of tasks) {
+    const mapped = tasks.map(t => ({ ...t, agentId: t.agentId || 'unknown', title: t.title || t.id || '任务', status: { running: 'running', overdue: 'blocked', done: 'completed', failed: 'failed' }[t.state] || 'queued',
+      startedAt: Date.now() - (t.elapsedMs || 0), etaMs: (t.etaMinutes || 30) * 60000 }));
+    let attentionIds = new Set(); try { attentionIds = new Set(buildAttentionList(mapped, Date.now()).map(a => a.id ?? a.task?.id)); } catch {}
+    const ordered = [...tasks].sort((a, b) => (attentionIds.has(b.id) ? 1 : 0) - (attentionIds.has(a.id) ? 1 : 0));
+    let summary = null; try { summary = summarizeTasks(mapped, Date.now()); } catch {}
+    if (summary?.needsAttention) shareMeta.textContent += ` · 需关注 ${summary.needsAttention}`;
+    try {
+      const events = tasks.flatMap(t => [
+        { id: t.id + '-s', agentId: t.agentId || 'unknown', type: 'start', at: Date.now() - (t.elapsedMs || 0) },
+        ...(t.state === 'done' || t.state === 'failed' ? [{ id: t.id + '-e', agentId: t.agentId || 'unknown', type: 'end', at: Date.now() }] : []),
+      ]);
+      const timelines = buildSessionTimelines(events);
+      const segCount = Array.isArray(timelines) ? timelines.length : Object.keys(timelines || {}).length;
+      if (segCount) shareMeta.textContent += ` · 时间线 ${segCount} 席`;
+    } catch {}
+    for (const t of ordered) {
       const row = document.createElement('div');
       row.className = 'task-row';
       const who = document.createElement('span'); who.className = 'who'; who.textContent = t.agentId;
@@ -184,10 +221,17 @@ async function syncShare() {
   }
 }
 
-document.getElementById('refresh-btn').addEventListener('click', () => { syncLive(); syncShare(); });
-syncLive();
-syncShare();
-setInterval(() => { syncLive(); syncShare(); }, 15000);
+const guard = createRefreshGuard({ minIntervalMs: 10000, baseBackoffMs: 15000, maxBackoffMs: 120000 });
+async function guardedSync() {
+  const s = guard.begin();
+  if (!s.allowed) return;
+  try { await Promise.allSettled([syncLive(), syncShare()]); guard.complete(s.token); }
+  catch { guard.fail(s.token); }
+}
+document.addEventListener('visibilitychange', () => document.hidden ? guard.pause() : guard.resume());
+document.getElementById('refresh-btn').addEventListener('click', guardedSync);
+guardedSync();
+setInterval(guardedSync, 15000);
 </script>
 </body>
 </html>

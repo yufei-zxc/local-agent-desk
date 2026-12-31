@@ -1136,5 +1136,89 @@
       "clipboard:write",
       "ui:toast"
     ]
+  },
+  {
+    "id": "spark-idea-dedupe",
+    "name": "灵感语义去重",
+    "version": "1.0.0",
+    "description": "豆包脑灵感入档前语义近似去重（中文分字适配）。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/spark-idea-dedupe.mjs",
+    "enabled": true,
+    "order": 730,
+    "permissions": []
+  },
+  {
+    "id": "spark-prompt-composer",
+    "name": "灵感 Prompt 封顶",
+    "version": "1.0.0",
+    "description": "豆包脑 prompt 分段封顶 4000，指令段不截。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/spark-prompt-composer.mjs",
+    "enabled": true,
+    "order": 740,
+    "permissions": []
+  },
+  {
+    "id": "spark-context-ranker",
+    "name": "灵感上下文排序",
+    "version": "1.0.0",
+    "description": "喂豆包脑前按相关性筛已有灵感。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/spark-context-ranker.mjs",
+    "enabled": true,
+    "order": 750,
+    "permissions": []
+  },
+  {
+    "id": "spark-priority-queue",
+    "name": "灵感优先级排序",
+    "version": "1.0.0",
+    "description": "impact/effort 评分排序档案列表。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/spark-priority-queue.mjs",
+    "enabled": true,
+    "order": 760,
+    "permissions": []
+  },
+  {
+    "id": "spark-archive-search",
+    "name": "灵感档案搜索",
+    "version": "1.0.0",
+    "description": "档案关键词搜索分页。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/spark-archive-search.mjs",
+    "enabled": true,
+    "order": 770,
+    "permissions": []
+  },
+  {
+    "id": "spark-handoff-pack",
+    "name": "结论交接包",
+    "version": "1.0.0",
+    "description": "主动发起结论转交接包+缺字段检查。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/spark-handoff-pack.mjs",
+    "enabled": true,
+    "order": 780,
+    "permissions": []
+  },
+  {
+    "id": "spark-daily-digest",
+    "name": "灵感每日汇总",
+    "version": "1.0.0",
+    "description": "今日灵感计数汇总。",
+    "icon": "puzzle",
+    "slot": "drawer",
+    "entry": "./plugins/spark-daily-digest.mjs",
+    "enabled": true,
+    "order": 790,
+    "permissions": []
   }
 ]
