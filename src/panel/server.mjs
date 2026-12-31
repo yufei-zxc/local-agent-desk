@@ -101,6 +101,8 @@ import { readConversationUsage } from './conversations-usage.mjs';
 import { driverLabel } from '../shared/driverMeta.mjs';
 import { readJsonFile, writeJsonAtomic } from '../store/json-store.mjs';
 import { TURN_TIMEOUT_PLACEHOLDER, TURN_FAILED_PLACEHOLDER } from '../room/runner.mjs';
+import { balancedRound } from './dispatch-pack/load-balance.mjs';
+import { groupByColumn } from './dispatch-pack/ledger-sync.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 // 会话 id 允许中文：自动生成的 label 会进目录名（如「启动动效v12」「代码审查-1740」）。
@@ -206,6 +208,7 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/agent-tasks', body: ['id', 'title', 'note', 'tasks'], desc: '新建或合并一个进度批次' },
   { method: 'POST', path: '/api/agent-tasks/status', body: ['runId', 'taskId', 'status', 'detail'], desc: '更新一条进度的状态' },
   { method: 'GET', path: '/api/task-share', query: ['limit'], desc: '任务共享列表（只读）：各 agent 报的开始/预计时长/完成，超过预计 150% 未报完成标 overdue（防断链）' },
+  { method: 'GET', path: '/api/dispatch-round', desc: '调度建议（只读）：balancedRound 轻重搭配建议+延后+四栏计数，不真派单' },
   { method: 'POST', path: '/api/task-share/start', body: ['agentId', 'title', 'etaMinutes', 'note'], desc: '任务共享：报开始。etaMinutes 是预计分钟数，返回任务 id，报完成时凭 id' },
   { method: 'POST', path: '/api/task-share/finish', body: ['id', 'status', 'note'], desc: '任务共享：报完成。status 只认 done/failed，重复报完成幂等' },
   { method: 'GET', path: '/api/seat-sessions', desc: '席位会话配置卡清单（只读）：每席位模型/思考强度/会话/上下文上限/换会话阈值，附旧会话归档记录' },
@@ -3362,6 +3365,17 @@ export function createPanelServer(opts) {
         }
       }
       return sendJson(res, 200, { ok: true, task, helpRoom });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/dispatch-round') {
+      const { tasks } = taskShare.list({ limit: 100 });
+      const now = Date.now();
+      const round = balancedRound({ now, locks: {}, seats: [], tasks: tasks.map(t => ({
+        id: t.id, title: t.title, status: t.state === 'overdue' ? 'blocked' : t.state,
+        etaMinutes: t.etaMinutes, enqueuedAt: now - (t.elapsedMs || 0), tags: t.tags || [] })) });
+      return sendJson(res, 200, { ok: true, suggestions: round.suggestions,
+        deferred: round.deferred.map(d => ({ id: d.task.id, reason: d.reason })),
+        columns: groupByColumn(tasks.map(t => ({ id: t.id, status: t.state, overdue: t.overdue }))).counts });
     }
 
     if (req.method === 'GET' && pathname === '/api/member-bindings') {
