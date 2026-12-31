@@ -1,3 +1,5 @@
+import { buildInvokeInputSchema, resolveInvokeArgs } from './invoke-args.mjs';
+
 // 表中只有不可变的字符串值，冻结这一层即可。
 export const ADAPTER_ERROR_CODES = Object.freeze({
   KILL_SWITCH: 'KILL_SWITCH',
@@ -38,6 +40,11 @@ function inputError({ properties, required }, args) {
     const field = properties[key];
     const value = args[key];
     if (field.type === 'object' && !isObject(value)) return `参数 ${key} 必须是对象。`;
+    if (Array.isArray(field.type)) {
+      const okObj = field.type.includes('object') && isObject(value);
+      const okArr = field.type.includes('array') && Array.isArray(value);
+      if (!okObj && !okArr) return `参数 ${key} 必须是对象或数组。`;
+    }
     if (field.type === 'string' && (typeof value !== 'string' || !identifier.test(value))) {
       return `参数 ${key} 必须是非空且不含空白的字符串。`;
     }
@@ -86,7 +93,7 @@ export function registerCoreToolsOnMcp({
     tool('wb_invoke_tool', '按 ID 和函数名调用工具，权限由宿主决定。', {
       id,
       fnName: { ...id, description: '要调用的函数名' },
-      args: { type: 'object', description: '传给插件的参数，默认空对象' },
+      args: buildInvokeInputSchema(),
     }, ['id', 'fnName']),
     tool('wb_build_assistant_brief', '生成可发往云端的助手简报。', {
       mode: { type: 'string', enum: ['cloud'], default: 'cloud' },
@@ -122,12 +129,14 @@ export function registerCoreToolsOnMcp({
     }
   }
 
-  async function invoke({ id, fnName, args = {} }, permission) {
+  async function invoke({ id, fnName, args }, permission) {
+    const resolved = resolveInvokeArgs(args);
+    if (!resolved.ok) return error(resolved.message, ADAPTER_ERROR_CODES.INVALID_ARGS);
     const start = performance.now();
     let timer;
     let ok = false;
     try {
-      const task = hub.invokeTool(id, fnName, args, { permissionLevel: permission });
+      const task = hub.invokeTool(id, fnName, resolved.args, { permissionLevel: permission, mode: resolved.mode });
       const result = timeoutMs === 0 ? await task : await Promise.race([
         task,
         new Promise(resolve => { timer = setTimeout(resolve, timeoutMs, timedOut); }),

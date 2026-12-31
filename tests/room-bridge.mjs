@@ -719,7 +719,7 @@ console.log('\n[23] 默认 sleep 必须是活句柄：等待 job 时进程不能
   let out = '';
   let code = 0;
   try {
-    out = execFileSync('node', ['tests/room-live-wait.mjs'], { encoding: 'utf8', timeout: 10000, cwd: process.cwd() });
+    out = execFileSync('node', ['tests/room-live-wait.mjs'], { encoding: 'utf8', timeout: 10000, cwd: new URL('..', import.meta.url) });
   } catch (e) {
     code = e.status ?? -1;
     out = String(e.stdout ?? '') + String(e.stderr ?? '');

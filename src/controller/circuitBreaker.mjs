@@ -14,6 +14,8 @@
  *  - 到期判定用「读时惰性过期」，不起定时器，避免留下悬挂 handle 拖住进程退出。
  */
 
+import { classifyFailure, FAILURE_KINDS } from './driver-circuit-policy.mjs';
+
 /** 额度类失败的识别模式（大小写不敏感）。 */
 export const CREDIT_FAILURE_RE = /积分|额度|credits|insufficient|quota/i;
 
@@ -48,12 +50,15 @@ export class CircuitBreaker {
    */
   noteFailure(driverId, reason) {
     const text = typeof reason === 'string' ? reason : (reason?.message ?? String(reason ?? ''));
-    if (!driverId || !this.pattern.test(text)) return { tripped: false, matched: false, state: null };
+    const policy = this.pattern === CREDIT_FAILURE_RE ? classifyFailure(reason) : null;
+    const matched = this.pattern.test(text) || policy?.kind === FAILURE_KINDS.QUOTA;
+    if (!driverId || !matched) return { tripped: false, matched: false, state: null };
     const t = this.now();
     const prev = this.#tripped.get(driverId);
     const state = {
       driverId,
       reason: text.slice(0, 300),
+      kind: policy?.kind ?? FAILURE_KINDS.QUOTA,
       trippedAt: prev?.trippedAt ?? t,
       expiresAt: t + this.cooldownMs,
       cooldownMs: this.cooldownMs,
@@ -91,6 +96,7 @@ export class CircuitBreaker {
       remainingMs,
       hits: s.hits,
       manual: s.manual === true,
+      kind: s.kind ?? null,
     };
   }
 

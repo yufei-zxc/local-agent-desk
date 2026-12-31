@@ -36,6 +36,7 @@ import { ConversationRegistry, ConversationError } from './conversations.mjs';
 import { EventBus } from '../core/eventBus.mjs';
 import { defaultRegistry } from '../core/pluginRegistry.mjs';
 import { AgentDirectory } from '../core/agentCard.mjs';
+import { createProbeTtlCache, probeAllParallel } from './probe-ttl-cache.mjs';
 
 export class CollabController {
   /**
@@ -808,27 +809,48 @@ export class CollabController {
     };
   }
 
-  /** 探活所有 driver，供调用方提前判断可用性。 */
-  async probeDrivers() {
-    const out = [];
-    for (const driver of this.drivers) {
-      // 熔断状态与探活分开报：探活 ok 只代表「连得上」，不代表「有额度能干活」。
-      const circuit = this.circuit.describe(driver.id);
-      const card = this.agentDirectory.get(driver.id);
-      try {
-        const h = await driver.health();
-        this.#healthCache.set(driver.id, h);
-        // creditProbe 是「额度能不能只读探到」的能力声明，不是探活结果：
-        //   none          → 不看额度（模拟成员 / 本地进程）
-        //   ui-menu-only  → 只有打开头像菜单才看得到，只读探测拿不到 → 面板必须显示「额度未核」
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', card, ...h, circuit });
-      } catch (error) {
-        const h = { ok: false, detail: error.message };
-        this.#healthCache.set(driver.id, h);
-        out.push({ id: driver.id, kind: driver.kind, cost: driver.cost, creditProbe: driver.creditProbe ?? 'none', card, ...h, circuit });
-      }
+  /** 探活 TTL 缓存（合并并发惊群 + 5s 热命中 + 15s 软过期后台刷新）。 */
+  #probeCache = null;
+
+  /** 探活所有 driver，供调用方提前判断可用性。支持 { force, allowStale }，默认并行 + 短 TTL 缓存。 */
+  async probeDrivers({ force = false, allowStale = true, timeoutMs = 3500, concurrency = 4 } = {}) {
+    if (!this.#probeCache) {
+      this.#probeCache = createProbeTtlCache({
+        ttlMs: 5000,
+        staleTtlMs: 15000,
+        timeoutMs: Math.max(timeoutMs + 1500, 6000),
+        probeFn: async () => {
+          const results = await probeAllParallel(
+            this.drivers,
+            async (driver) => driver.health(),
+            { timeoutMs, concurrency },
+          );
+          return results.map((res) => {
+            const driver = res.item;
+            const circuit = this.circuit.describe(driver.id);
+            const card = this.agentDirectory.get(driver.id);
+            const h = res.ok
+              ? (res.value && typeof res.value === 'object' ? res.value : { ok: Boolean(res.value) })
+              : { ok: false, detail: res.timedOut ? '探活超时' : (res.error || '探活失败') };
+            this.#healthCache.set(driver.id, h);
+            return {
+              id: driver.id,
+              kind: driver.kind,
+              cost: driver.cost,
+              creditProbe: driver.creditProbe ?? 'none',
+              card,
+              ...h,
+              circuit,
+            };
+          });
+        },
+      });
     }
-    return out;
+    const raw = await this.#probeCache.get({ force: Boolean(force), allowStale: Boolean(allowStale) });
+    // 若调用方要求最新熔断态，按当前 circuit.describe 刷新字段（微秒级无 I/O）
+    return Array.isArray(raw)
+      ? raw.map((item) => ({ ...item, circuit: this.circuit.describe(item.id) }))
+      : raw;
   }
 
   /**

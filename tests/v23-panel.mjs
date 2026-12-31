@@ -173,7 +173,7 @@ console.log('\n[4] WP-08 异常矩阵（HTTP）：无候选/权限门禁/策略�
 
 console.log('\n[5] WP-08 MCP 工具桥接 + 面板断开时如实报错');
 async function mcpTalk(panelUrl, calls) {
-  const child = spawn(process.execPath, ['src/mcp/mcp-server.mjs'], { cwd: process.cwd(), env: { ...process.env, AGENT_COLLAB_PANEL_URL: panelUrl, AGENT_COLLAB_MCP_AUDIT_LOG: join(TMP, 'mcp-audit.jsonl') }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['src/mcp/mcp-server.mjs'], { cwd: new URL('..', import.meta.url), env: { ...process.env, AGENT_COLLAB_PANEL_URL: panelUrl, AGENT_COLLAB_MCP_AUDIT_LOG: join(TMP, 'mcp-audit.jsonl') }, stdio: ['pipe', 'pipe', 'pipe'] });
   const rl = createInterface({ input: child.stdout });
   const pending = new Map();
   rl.on('line', (line) => { try { const msg = JSON.parse(line); if (msg.id != null && pending.has(msg.id)) { const r = pending.get(msg.id); pending.delete(msg.id); r(msg); } } catch { /* ignore */ } });

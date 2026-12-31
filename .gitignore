@@ -61,3 +61,8 @@ config/*-notes.md
 config/*-memory.md
 shared-memory/
 *-延迟启动.vbs
+
+# 本地协作笔记、一次性个人报告与单文件分发产物（不入库）
+AGENTS-SHARED.md
+*-20261231*.md
+agent-collab.single.mjs

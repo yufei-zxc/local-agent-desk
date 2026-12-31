@@ -115,7 +115,7 @@ console.log('\n[3] 超大 diff 截断');
 
 console.log('\n[4] 页面渲染函数：先转义，禁原始 HTML');
 {
-  const html = readFileSync(join(process.cwd(), 'src/panel/index.html'), 'utf8');
+  const html = readFileSync(new URL('../src/panel/panel-app.js', import.meta.url), 'utf8');
   const mdSrc = /function renderMarkdown\(src\) \{[\s\S]*?\n\}/.exec(html)?.[0];
   const diffSrc = /function renderDiff\(payload\) \{[\s\S]*?\n\}/.exec(html)?.[0];
   ok('能取到 renderMarkdown', Boolean(mdSrc));
@@ -133,6 +133,8 @@ console.log('\n[4] 页面渲染函数：先转义，禁原始 HTML');
   ok('列表渲染', md.includes('<li>一</li>'));
   ok('代码块内也转义', md.includes('&lt;b&gt;code&lt;/b&gt;'));
   ok('链接带 noopener', md.includes('rel="noopener noreferrer"'));
+  const inlineCode = renderMarkdown('保留 `a**b**c` 与 `[x](https://a.com)` 原样');
+  ok('行内代码不被粗体或链接规则改写', inlineCode.includes('<code>a**b**c</code>') && inlineCode.includes('<code>[x](https://a.com)</code>'));
 
   const d = renderDiff({ base: 'git HEAD', files: [{ path: '<x>.js', diff: '@@ -1 +1 @@\n-old\n+<script>bad</script>' }] });
   ok('diff 文件名转义', d.includes('&lt;x&gt;.js') && !d.includes('<x>.js'));

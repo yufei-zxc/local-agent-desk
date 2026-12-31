@@ -1892,10 +1892,18 @@ $('fleet').addEventListener('click', (ev) => {
  * 只支持标题、列表、代码块、行内代码、粗体、链接——够看报告，不追求完整语法。
  */
 function renderMarkdown(src) {
-  const inline = (s) => esc(s)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  const inline = (s) => {
+    const codes = [];
+    // 先摘出行内代码占位，避免 ** / [link]() 改写破坏代码原文
+    const protectedText = String(s ?? '').replace(/\u0000/g, '').replace(/`([^`]+)`/g, (_, code) => {
+      const idx = codes.push(`<code>${esc(code)}</code>`) - 1;
+      return `\u0000CODE_${idx}\u0000`;
+    });
+    return esc(protectedText)
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/\u0000CODE_(\d+)\u0000/g, (_, idx) => codes[Number(idx)] ?? '');
+  };
   const lines = String(src ?? '').replace(/\r\n/g, '\n').split('\n');
   const out = [];
   let inCode = false;
@@ -3284,7 +3292,8 @@ function connectSSE() {
   // 另一个标签页改了绑定：跟着刷新，避免两边看到不同的「绑」
   es.addEventListener('memberBindings.changed', () => { loadMemberBindings().then(() => loadDrivers({ probe: false })).catch(() => {}); });
   es.onerror = () => {
-    // SSE 不可用 → 退回 5s 轮询；重连按 2s→4s→8s→16s→30s 退避，页面隐藏时最长 60s 一次
+    if (!es) return;
+    // SSE 不可用 → 退回 5s 轮询；重连按 2s→4s→8s→16s→30s 指数退避并加 ±20% 抖动防惊群，页面隐藏时最长 60s 一次
     es.close();
     es = null;
     connMode = 'poll';
@@ -3292,7 +3301,8 @@ function connectSSE() {
     clearTimeout(esRetry);
     esFailures = Math.min(esFailures + 1, 5);
     const base = Math.min(2000 * 2 ** (esFailures - 1), 30000);
-    const delay = document.hidden ? Math.max(base, 60000) : base;
+    const raw = document.hidden ? Math.max(base, 60000) : base;
+    const delay = Math.round(raw * (0.8 + Math.random() * 0.4));
     esRetry = setTimeout(connectSSE, delay);
   };
 }
@@ -4002,7 +4012,15 @@ refreshAll()
   .finally(() => { boot.finish(); applyHash(); motion.whenReady(connectSSE); loadPresets(); });
 // 5s 轮询兜底：SSE 在线且近 4.5s 内刚有推送时跳过重复轮询；切回可见页时防抖补刷一次。
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !busy) scheduleRefresh();
+  if (document.visibilityState === 'visible') {
+    if (!busy) scheduleRefresh();
+    // 隐藏期间被拉长到 60s 的 SSE 退避，切回前台时立即尝试重连
+    if (!es && boot.done) {
+      clearTimeout(esRetry);
+      esFailures = 0;
+      connectSSE();
+    }
+  }
 });
 timer = setInterval(() => {
   if (busy || document.visibilityState !== 'visible') return;

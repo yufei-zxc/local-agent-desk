@@ -2,9 +2,8 @@
 // 验证 A 未放行时 F 的动效排队、放行后按入队顺序补播，且单个失败不阻断其它。
 import fs from 'node:fs';
 
-const PANEL = new URL('../src/panel/index.html', import.meta.url);
-const html = fs.readFileSync(PANEL, 'utf8').replace(/\r\n/g, '\n');
-const js = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).pop();
+const PANEL = new URL('../src/panel/panel-app.js', import.meta.url);
+const js = fs.readFileSync(PANEL, 'utf8').replace(/\r\n/g, '\n');
 
 const start = js.indexOf('const motionQuery');
 const endMark = 'function disarmIgnite() {\n  pendingIgniteSession = null;\n}';

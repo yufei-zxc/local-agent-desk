@@ -1,8 +1,10 @@
 import { createCoreToolsHub, CORE_TOOLS_CATALOG, buildAssistantBrief } from './core-tools-hub.mjs';
 import { registerCoreToolsOnMcp, ADAPTER_ERROR_CODES } from './mcp-core-tools-adapter.mjs';
+import * as invokeArgs from './invoke-args.mjs';
 import * as taskPipeline from './task-pipeline.mjs';
+import * as taskLinkGuard from './task-link-guard.mjs';
 
-export { CORE_TOOLS_CATALOG, buildAssistantBrief, ADAPTER_ERROR_CODES, taskPipeline };
+export { CORE_TOOLS_CATALOG, buildAssistantBrief, ADAPTER_ERROR_CODES, invokeArgs, taskPipeline, taskLinkGuard };
 
 /**
  * 统一装配第三多功能重核：49 个纯无头核心工具 + 4 个精简 MCP 元工具 + 6 步任务状态机。
@@ -20,8 +22,11 @@ export function createWorkbenchCoreHub({
   const mcpHubBridge = {
     listTools: ({ permissionLevel } = {}) => hub.list({ permission: permissionLevel }),
     describeTool: (id) => hub.describe(id),
-    invokeTool: (id, fnName, args, opts = {}) =>
-      hub.invoke(id, fnName, Array.isArray(args) ? args : (args && typeof args === 'object' ? [args] : []), { callerPermission: opts.permissionLevel }),
+    invokeTool: (id, fnName, args, opts = {}) => {
+      const resolved = Array.isArray(args) ? { ok: true, args } : invokeArgs.resolveInvokeArgs(args);
+      if (!resolved.ok) return Promise.resolve({ ok: false, code: resolved.code, message: resolved.message });
+      return hub.invoke(id, fnName, resolved.args, { callerPermission: opts.permissionLevel });
+    },
   };
   const mcp = registerCoreToolsOnMcp({
     hub: mcpHubBridge,
