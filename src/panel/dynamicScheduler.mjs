@@ -1062,6 +1062,7 @@ export class DynamicScheduler {
       now: this.now,
       log: this.log,
     });
+    this.sharedSync = opts.sharedSync || null;
     this.state = emptyState();
     this.load();
   }
@@ -1657,6 +1658,16 @@ export class DynamicScheduler {
     // 先把上一单调度证据收尾落盘（结论/记分牌/经验同步共享区/释放锁后的状态 save），再去领下一活
     this.syncExperiencesToShared(now);
     this.save();
+    // 验收通过触发共享同步（只针对 done；failed/stuck/blocked 不触发；失败不影响回报本身）
+    let acceptanceSync = null;
+    if (status === 'done' && this.sharedSync) {
+      try {
+        acceptanceSync = this.sharedSync.onAcceptance({ task, experience, seatId }, now);
+      } catch (error) {
+        this.log({ at: iso(now), action: 'shared-sync-acceptance-failed', taskId: task.id, error: error?.message || String(error) });
+        acceptanceSync = { ok: false, trigger: 'acceptance', error: error?.message || String(error) };
+      }
+    }
     // 调度证据收尾后立刻领下一活：席位刚释放且已刷新心跳，拉满模式下立即触发一轮自动领活补满六个执行位
     let nextAssignedTaskId = null;
     if (gearSettings(this.state).autoClaimAllIdle) {
@@ -1677,6 +1688,7 @@ export class DynamicScheduler {
       task: withQueue(taskView(task, now), afterSlot || undefined),
       releasedLocks,
       experience,
+      acceptanceSync,
       nextAssignedTaskId,
       queue,
       queueText: queue.text,
@@ -1890,6 +1902,16 @@ export class DynamicScheduler {
     const shared = this.syncExperiencesToShared(now);
     result.sharedSynced = shared.synced;
     if (shared.synced) result.changed = true;
+    // 6) 夜里汇总触发：只在夜间静默窗口内且今夜未跑过时由 Muse 自主执行（本地写文件，不外呼模型）
+    if (this.sharedSync) {
+      try {
+        const nightRes = this.sharedSync.maybeRunNightly(now);
+        result.nightlySharedSync = nightRes.ran ? { ran: true, nightKey: nightRes.nightKey } : { ran: false };
+        if (nightRes.ran) result.changed = true;
+      } catch (error) {
+        this.log({ at: iso(now), action: 'shared-sync-nightly-failed', error: error?.message || String(error) });
+      }
+    }
     if (result.changed) this.save();
     return result;
   }
@@ -2646,6 +2668,7 @@ export class DynamicScheduler {
       experienceShare: this.experienceShareView(),
       globalExperience: this.experienceLibrary ? this.experienceLibrary.summary(now) : null,
       globalExperienceItems: this.experienceLibrary ? this.experienceLibrary.list({ limit: 15, now }) : [],
+      sharedSync: this.sharedSync ? this.sharedSync.view(20) : null,
       optimizations: this.listOptimizations(20),
       inspections: clone(state.inspections || {}),
       optimizationRules: { idleMs: IDLE_CLAIM_MS, whitelist: SAFE_OPTIMIZATION_KINDS },

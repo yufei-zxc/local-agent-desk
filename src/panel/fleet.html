@@ -292,6 +292,11 @@
       <div class="muse-exp-meta" id="muse-global-exp-meta"></div>
       <div id="muse-global-experiences"></div>
     </details>
+    <details class="muse-details" id="muse-shared-sync-fold" open>
+      <summary>共享同步（三触发自动更新经验库+AGENTS-SHARED · 看新增）<span id="muse-shared-sync-count"></span></summary>
+      <div class="muse-exp-meta" id="muse-shared-sync-meta"></div>
+      <div id="muse-shared-sync-adds"></div>
+    </details>
   </div>
   <div id="muse-msg" class="muse-msg" hidden></div>
 </section>
@@ -1064,6 +1069,42 @@ function renderGlobalExperience(summary, items) {
   }
 }
 
+function renderSharedSync(sync) {
+  const box = byId('muse-shared-sync-adds');
+  if (!box) return;
+  box.replaceChildren();
+  const countEl = byId('muse-shared-sync-count');
+  const metaEl = byId('muse-shared-sync-meta');
+  if (!sync || sync.enabled !== true) {
+    if (countEl) countEl.textContent = '（未启用）';
+    if (metaEl) metaEl.textContent = '当前未挂载共享同步引擎。';
+    box.appendChild(mk('div', 'muse-empty', '暂无共享同步数据'));
+    return;
+  }
+  const tr = sync.triggers || {};
+  const ti = tr.ingest || {};
+  const ta = tr.acceptance || {};
+  const tn = tr.nightly || {};
+  if (countEl) countEl.textContent = `（入库 ${ti.count || 0} · 验收 ${ta.count || 0} · 夜汇 ${tn.count || 0}）`;
+  if (metaEl) {
+    const helperFile = sync.sectionMap?.HELPER || '自动分配分册';
+    metaEl.textContent = `Muse 自主决定不用请示；窗口 ${sync.quietWindow || '00:30–08:00'}（当前${sync.inQuietWindowNow ? '在' : '不在'}窗口内，夜间汇总只本地写文件不外呼）。Pirten 新规 ${sync.rules?.pirNewCount || 0} 条、找帮手规矩 ${sync.rules?.helperCount || 0} 条${sync.rules?.initialSyncedAt ? '已同步规矩层（' + helperFile + '）' : '待同步'}；今夜汇总最近：${tn.lastAt ? fmtClock(tn.lastAt) : '未跑'}。`;
+  }
+  const rows = Array.isArray(sync.recentAdds) ? sync.recentAdds : [];
+  if (!rows.length) {
+    box.appendChild(mk('div', 'muse-empty', '暂无新增同步记录'));
+    return;
+  }
+  for (const row of rows.slice(0, 20)) {
+    const item = mk('div', 'muse-exp-item');
+    const tag = row.ruleLayer ? '已入规矩层' : (row.kind === 'experience' ? '入经验分册' : '台账/汇总');
+    item.appendChild(mk('div', 'muse-exp-title', `[${row.triggerLabel || row.trigger || '同步'}] ${row.title || ''}`));
+    item.appendChild(mk('div', 'muse-exp-meta', `${String(row.at || '').slice(5, 10)} ${fmtClock(row.at)} · ${tag}${row.experienceId ? ` · ${row.experienceId}` : ''} · ${row.decidedBy || 'Muse'}：${row.decisionReason || ''}`));
+    item.appendChild(mk('div', 'muse-exp-detail', `写入位置：${(row.targets || []).join('、') || '仅本地经验库留档'}`));
+    box.appendChild(item);
+  }
+}
+
 function renderConsole(data) {
   renderStatus(data);
   renderDecisions(data.decisions);
@@ -1074,6 +1115,7 @@ function renderConsole(data) {
   renderOptimizations(data.optimizations, data.inspections);
   renderExperiences(data.experiences);
   renderGlobalExperience(data.globalExperience, data.globalExperienceItems);
+  renderSharedSync(data.sharedSync);
 }
 
 async function loadMuseConsole() {

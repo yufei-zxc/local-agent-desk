@@ -66,6 +66,7 @@ import { SeatSessionStore } from './seatSessions.mjs';
 import { canStartIdleSocial, buildIdleTopic } from './idleSocial.mjs';
 import { DynamicScheduler, SchedulerError, buildLiveErrorItems, overflowSummary } from './dynamicScheduler.mjs';
 import { GlobalExperienceLibrary } from './globalExperience.mjs';
+import { SharedSyncEngine } from './sharedSync.mjs';
 import { BridgeError, loadOrCreateBridgeToken, verifyBridgeToken, isLoopbackAddress, assertAllowedFields } from './bridgeAuth.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
@@ -228,6 +229,8 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/experience-library', body: ['domain', 'tags', 'tier', 'tip', 'detail', 'evidence', 'source'], desc: '全局经验库新增条目：tip 一条一技巧（≥6 字）、evidence 证据必填、domain 领域编号、tier 限 T0/T1/T2、tags 最多 3 个，落盘 sessions/global-experience.json' },
   { method: 'POST', path: '/api/experience-library/prune', body: [], desc: '全局经验库 90 天淘汰（幂等）：将超过 90 天未使用且未更新的 active 条目标记 retired 留痕（不硬删），返回本次淘汰清单' },
   { method: 'GET', path: '/api/experience-library/match', query: ['taskId', 'title', 'brief', 'label'], desc: '全局经验库派活注入预览（只读不计使用次数）：按 taskId 或 title/brief/label 预览将注入的 3~5 条技巧（T2→T1→T0 优先）及可直接拼提示词的 experienceBlock' },
+  { method: 'GET', path: '/api/shared-sync', query: ['limit'], desc: '共享同步三触发视图（只读）：入库/验收通过/夜里汇总各自次数与最近时间、Pirten 新规与找帮手规矩同步状态、面板「看新增」最近条目（Muse 自主决定不用请示）' },
+  { method: 'POST', path: '/api/shared-sync/run', body: ['trigger', 'force'], desc: '手动触发共享同步汇总（trigger 仅支持 nightly，缺省即 nightly）：默认守 00:30–08:00 夜间静默窗口与今夜幂等；force=true 可白天立即手动汇总一次（白天手动跑不占用今夜自动窗口）' },
   { method: 'POST', path: '/api/muse-console/think', body: ['taskId', 'force', 'openMeeting', 'limit', 'members', 'format', 'passes'], desc: '调度台慢任务思考（手动触发/补触发）：对 taskId（force=true 可忽略阈值强触一次）或全量符合慢/久未回复条件的在跑任务自动思考原因与解决方式（引用经验库），不确定先派在线空闲普通席位做协助、无空闲席位可派则立会议求助请求；结论落调度日志（mode=auto-think）与判断卡片；openMeeting=true 时把待开会议请求真实开成会议厅房间（可传 members/format/passes）' },
   { method: 'GET', path: '/api/muse-console/thoughts', query: ['taskId', 'limit'], desc: '调度台思考记录（只读）：按任务筛选或取最近思考记录（原因/解决方式/置信度/处置去向）及待开会议求助请求' },
   { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
@@ -1568,15 +1571,30 @@ export function createPanelServer(opts) {
     log,
     now: schedulerNow,
   });
+  const sharedSync = opts.sharedSync || new SharedSyncEngine({
+    rootDir: opts.sharedSyncRootDir ?? dirname(sessionsRoot),
+    statePath: opts.sharedSyncStatePath ?? join(sessionsRoot, 'shared-sync-state.json'),
+    library: globalExperience,
+    log,
+    now: schedulerNow,
+    quietHours: opts.sharedSyncQuietHours,
+    getSchedulerState: () => scheduler.state,
+  });
   const scheduler = new DynamicScheduler({
     path: opts.dynamicSchedulerPath ?? join(sessionsRoot, '.dynamic-scheduler.json'),
     issueLogDir: opts.dynamicIssueLogDir ?? join(sessionsRoot, 'muse-issues'),
     dispatchLogDir: opts.dynamicDispatchLogDir ?? join(sessionsRoot, 'muse-dispatch-log'),
     sharedMemoryDir,
     experienceLibrary: globalExperience,
+    sharedSync,
     log,
     now: schedulerNow,
   });
+  try {
+    sharedSync.ensureInitialRules(schedulerNow());
+  } catch (error) {
+    log({ at: new Date().toISOString(), action: 'shared-sync-init-failed', error: error?.message ?? String(error) });
+  }
   let bridgeToken = null;
   try {
     bridgeToken = loadOrCreateBridgeToken(opts.bridgeTokenPath ?? join(sessionsRoot, 'bridge.token'), opts.bridgeToken);
@@ -2851,7 +2869,15 @@ export function createPanelServer(opts) {
         assertAllowedFields(body, ['domain', 'tags', 'tier', 'tip', 'detail', 'evidence', 'source'], '新增全局经验');
         const item = globalExperience.add(body);
         log({ at: new Date().toISOString(), action: 'global-experience-add', id: item.id, domain: item.domain, tier: item.tier });
-        return sendJson(res, 200, { ok: true, item, summary: globalExperience.summary() });
+        let sync = null;
+        try {
+          sync = sharedSync.onIngest(item, schedulerNow());
+        } catch (syncError) {
+          log({ at: new Date().toISOString(), action: 'shared-sync-ingest-failed', id: item.id, error: syncError?.message ?? String(syncError) });
+          sync = { ok: false, trigger: 'ingest', error: syncError?.message ?? String(syncError) };
+        }
+        const fresh = globalExperience.state.items.find((x) => x.id === item.id) || item;
+        return sendJson(res, 200, { ok: true, item: JSON.parse(JSON.stringify(fresh)), summary: globalExperience.summary(), sync });
       } catch (error) { return sendBridgeError(res, error); }
     }
     if (req.method === 'POST' && pathname === '/api/experience-library/prune') {
@@ -2873,6 +2899,26 @@ export function createPanelServer(opts) {
         }
         const picked = globalExperience.previewForTask(taskLike);
         return sendJson(res, 200, { ok: true, taskId: taskId || null, ...picked });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'GET' && pathname === '/api/shared-sync') {
+      try {
+        return sendJson(res, 200, { ok: true, ...sharedSync.view(q.get('limit')) });
+      } catch (error) { return sendBridgeError(res, error); }
+    }
+    if (req.method === 'POST' && pathname === '/api/shared-sync/run') {
+      try {
+        const body = await readBody(req);
+        assertAllowedFields(body, ['trigger', 'force'], '共享同步触发');
+        if (body.trigger !== undefined && body.trigger !== 'nightly') {
+          throw new BridgeError('共享同步手动触发 trigger 只支持 nightly（夜里汇总）', { status: 400, code: 'bad-sync-trigger', field: 'trigger' });
+        }
+        if (body.force !== undefined && typeof body.force !== 'boolean') {
+          throw new BridgeError('force 必须是布尔值', { status: 400, code: 'bad-sync-force', field: 'force' });
+        }
+        const result = sharedSync.runNightly(schedulerNow(), { force: body.force === true });
+        log({ at: new Date().toISOString(), action: 'shared-sync-manual-run', ran: result.ran === true, nightKey: result.nightKey || null });
+        return sendJson(res, 200, { ...result, view: sharedSync.view(20) });
       } catch (error) { return sendBridgeError(res, error); }
     }
 

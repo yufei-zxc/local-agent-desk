@@ -357,6 +357,50 @@ export class GlobalExperienceLibrary {
     return clone(entry);
   }
 
+  /** 复验合并（共享同步验收触发用）：追加复验证据、刷新 updatedAt（90 天淘汰基准）、累计 verifiedCount，满 promoteAt 次自动 T1→T2。 */
+  recordVerification(id, evidence, now = this.now(), { promoteAt = 3 } = {}) {
+    const item = this.state.items.find((x) => x.id === id);
+    if (!item) return null;
+    const ev = str(evidence, 400);
+    item.verifiedCount = (Number(item.verifiedCount) || 1) + 1;
+    if (ev && !item.evidence.includes(ev.slice(0, 30))) {
+      item.evidence = `${item.evidence}；复验：${ev}`.slice(0, 1200);
+    }
+    item.updatedAt = iso(now);
+    let promoted = false;
+    if (promoteAt > 0 && item.tier === 'T1' && item.verifiedCount >= promoteAt) {
+      item.tier = 'T2';
+      item.promotedAt = iso(now);
+      item.promoteReason = `经 ${item.verifiedCount} 次独立验收复验自动升 T2（Muse 自主决定）`;
+      promoted = true;
+    }
+    this.save();
+    return { item: clone(item), promoted };
+  }
+
+  /** 记录条目已同步到共享文件的位置与时间（不改 useCount）。 */
+  markSharedSync(id, info = {}, now = this.now()) {
+    const item = this.state.items.find((x) => x.id === id);
+    if (!item) return null;
+    item.sharedSync = { ...clone(info), at: iso(now) };
+    this.save();
+    return clone(item);
+  }
+
+  /** 显式调整分级（用于夜间汇总把高频引用 T1 晋级 T2），带理由留痕。 */
+  promoteTier(id, tier, reason = '', now = this.now()) {
+    const target = normalizeTier(tier);
+    const item = this.state.items.find((x) => x.id === id);
+    if (!item || item.status === 'retired' || item.tier === target) return null;
+    const prev = item.tier;
+    item.tier = target;
+    item.updatedAt = iso(now);
+    item.promotedAt = iso(now);
+    item.promoteReason = str(reason || `${prev}→${target} 调整分级`, 200);
+    this.save();
+    return clone(item);
+  }
+
   /** 90 天淘汰：超过 90 天未使用/更新的 active 条目标记 retired 并留原因，返回本次淘汰列表。 */
   pruneExpired(now = this.now(), { deferSave = false } = {}) {
     const retired = [];
