@@ -393,13 +393,22 @@ async function initJadeShell() {
     return;
   }
 
+  // 服务端插件状态（清单页停用/卸载）优先于本地开关：停了就是停了，换浏览器也一致
+  let serverOff = new Set();
+  try {
+    const catRes = await fetch('/api/plugin-catalog', { cache: 'no-store' });
+    const cat = await catRes.json();
+    serverOff = new Set((cat.plugins ?? []).filter(p => p.archived || !p.installed || !p.enabled).map(p => p.id));
+  } catch { /* 接口不可用时退回本地状态，不挡抽屉 */ }
+  baseRegistry = baseRegistry.map(p => serverOff.has(p.id) ? { ...p, enabled: false } : p);
+
   const stateStore = createSafeStorage(STATE_KEY);
   const treeStore = createSafeStorage(TREE_KEY);
   const savedState = stateStore.read(null);
   let registry = baseRegistry.map(p => {
     const match = Array.isArray(savedState) ? savedState.find(s => s && s.id === p.id) : null;
     return match
-      ? { ...p, enabled: typeof match.enabled === 'boolean' ? match.enabled : p.enabled, order: Number.isFinite(match.order) ? match.order : p.order }
+      ? { ...p, enabled: serverOff.has(p.id) ? false : (typeof match.enabled === 'boolean' ? match.enabled : p.enabled), order: Number.isFinite(match.order) ? match.order : p.order }
       : { ...p };
   }).sort((a, b) => a.order - b.order);
 

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>插件清单 · agent-collab</title>
+<script>try{var _t=localStorage.getItem('agent-collab-theme');document.documentElement.dataset.theme=(_t==='obsidian'||_t==='dark')?'obsidian':'paper';}catch{document.documentElement.dataset.theme='paper';}</script>
+<style>
+  :root { --bg:#0f1216; --panel:#161b22; --line:#232b36; --text:#d7dee8; --muted:#8b97a8; --dim:#5d6879; --ok:#3fb950; --bad:#f85149; --warn:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+  header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:12px 18px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:15px; margin:0; }
+  header .spacer { flex:1; }
+  header button, header a { color:var(--text); background:transparent; border:1px solid var(--line); border-radius:6px; padding:5px 10px; font-size:12px; cursor:pointer; text-decoration:none; }
+  .wrap { padding:16px 18px; max-width:1200px; margin:0 auto; }
+  .summary { padding:10px 14px; background:var(--panel); border:1px solid var(--line); border-radius:8px; margin-bottom:14px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .summary .line { font-weight:600; flex:1; }
+  .tools { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .tools input, .tools select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:12px; }
+  .tools input { flex:1; min-width:180px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; display:flex; flex-direction:column; gap:6px; }
+  .card.off { opacity:.62; }
+  .hd { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .name { font-weight:600; font-size:14px; }
+  .badge { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .badge.on { border-color:var(--ok); color:var(--ok); }
+  .badge.arch { border-color:var(--warn); color:var(--warn); }
+  .badge.miss { border-color:var(--bad); color:var(--bad); }
+  .desc { color:var(--muted); font-size:12px; flex:1; }
+  .meta { color:var(--dim); font-size:11px; word-break:break-all; }
+  .acts { display:flex; gap:8px; }
+  .acts button { flex:1; background:transparent; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 0; font-size:12px; cursor:pointer; }
+  .acts button:hover:not(:disabled) { border-color:var(--muted); }
+  .acts button:disabled { opacity:.4; cursor:default; }
+  .acts .danger:hover:not(:disabled) { border-color:var(--bad); color:var(--bad); }
+  .err { color:var(--bad); font-size:12px; margin:8px 0; }
+  .note { color:var(--dim); font-size:12px; margin-top:16px; }
+</style>
+<link rel="stylesheet" href="/design-kit/tokens.css">
+<link rel="stylesheet" href="/design-kit/jade-theme.css">
+<link rel="stylesheet" href="/design-kit/wb-perf-overrides.css">
+<script type="module" src="/design-kit/jade-shell.mjs"></script>
+</head>
+<body id="plugins-page">
+<header>
+  <h1>插件清单</h1>
+  <span class="spacer"></span>
+  <button id="refresh-btn" type="button">立即同步</button>
+  <div class="jade-nav-group" role="navigation" aria-label="主导航">
+    <a href="/room.html?edit=1">会议厅</a>
+    <a href="/live.html">任务实况</a>
+    <a href="/fleet.html">灵感引擎</a>
+    <a href="/agents.html">席位与结论</a>
+    <a href="/plugins.html" aria-current="page">插件</a>
+    <a href="/">总览工作台</a>
+  </div>
+  <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
+</header>
+<div class="wrap">
+  <div class="summary"><span class="line" id="summary-line">加载中…</span><span class="meta" id="summary-meta"></span></div>
+  <div class="tools">
+    <input id="q" type="search" placeholder="搜插件名 / 说明 / id">
+    <select id="filter">
+      <option value="all">全部</option>
+      <option value="enabled">已启用</option>
+      <option value="disabled">已停用</option>
+      <option value="archived">已卸载（归档）</option>
+      <option value="missing">文件缺失</option>
+    </select>
+  </div>
+  <div class="err" id="err"></div>
+  <div class="grid" id="grid"></div>
+  <p class="note" id="loose-note"></p>
+  <p class="note">卸载只是把文件移进 design-kit/plugins-archive/ 归档，不删源；点「恢复」移回原位。停用状态存服务端，换浏览器也一致；抽屉里打开插件前会先看这里的状态。</p>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let data = { plugins: [], looseFiles: [], counts: {} };
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body ? {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  } : { cache: 'no-store' });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || ('HTTP ' + res.status));
+  return json;
+}
+
+function badgeOf(p) {
+  if (p.archived) return ['已卸载 · 归档中', 'badge arch'];
+  if (!p.installed) return ['文件缺失', 'badge miss'];
+  return p.enabled ? ['已启用', 'badge on'] : ['已停用', 'badge'];
+}
+
+function render() {
+  const c = data.counts || {};
+  $('summary-line').textContent = `共 ${c.total ?? 0} 个插件 · 启用 ${c.enabled ?? 0} · 停用 ${c.disabled ?? 0} · 已卸载 ${c.archived ?? 0} · 缺失 ${c.missing ?? 0}`;
+  $('summary-meta').textContent = `未注册散文件 ${c.looseFiles ?? 0} 个`;
+  const q = $('q').value.trim().toLowerCase();
+  const f = $('filter').value;
+  const grid = $('grid');
+  grid.replaceChildren();
+  for (const p of data.plugins) {
+    if (f === 'enabled' && !p.enabled) continue;
+    if (f === 'disabled' && !(p.installed && !p.archived && !p.enabled)) continue;
+    if (f === 'archived' && !p.archived) continue;
+    if (f === 'missing' && (p.installed || p.archived)) continue;
+    if (q && !(p.name + ' ' + p.description + ' ' + p.id).toLowerCase().includes(q)) continue;
+    const card = el('div', 'card' + (p.enabled ? '' : ' off'));
+    const hd = el('div', 'hd');
+    hd.append(el('span', 'name', p.name));
+    const [bt, bc] = badgeOf(p);
+    hd.append(el('span', bc, bt));
+    card.append(hd, el('div', 'desc', p.description || '（无说明）'));
+    card.append(el('div', 'meta', `${p.id} · v${p.version || '?'} · ${p.entry}${p.permissions?.length ? ' · 权限 ' + p.permissions.join(', ') : ''}`));
+    const acts = el('div', 'acts');
+    const toggle = el('button', '', p.enabled ? '停用' : '启用');
+    toggle.disabled = p.archived || !p.installed;
+    toggle.addEventListener('click', () => act('/api/plugin-catalog/toggle', { id: p.id, enabled: !p.enabled }));
+    acts.append(toggle);
+    if (p.archived) {
+      const restore = el('button', '', '恢复');
+      restore.addEventListener('click', () => act('/api/plugin-catalog/restore', { id: p.id }));
+      acts.append(restore);
+    } else {
+      const un = el('button', 'danger', '卸载（归档）');
+      un.disabled = !p.installed;
+      un.addEventListener('click', () => {
+        if (confirm(`卸载「${p.name}」？文件移入归档区，不删源，可恢复。`)) {
+          act('/api/plugin-catalog/uninstall', { id: p.id });
+        }
+      });
+      acts.append(un);
+    }
+    card.append(acts);
+    grid.append(card);
+  }
+  if (!grid.children.length) grid.append(el('p', 'note', '没有符合条件的插件。'));
+  $('loose-note').textContent = data.looseFiles?.length
+    ? '未注册散文件（多为 core/styles 拆分件或未接线存货）：' + data.looseFiles.slice(0, 40).join('、') + (data.looseFiles.length > 40 ? ` 等 ${data.looseFiles.length} 个` : '')
+    : '';
+}
+
+async function act(path, body) {
+  $('err').textContent = '';
+  try {
+    await api(path, body);
+    await load();
+  } catch (e) {
+    $('err').textContent = '操作失败：' + e.message;
+  }
+}
+
+async function load() {
+  try {
+    data = await api('/api/plugin-catalog');
+    render();
+  } catch (e) {
+    $('err').textContent = '加载失败：' + e.message;
+  }
+}
+
+$('refresh-btn').addEventListener('click', load);
+$('q').addEventListener('input', render);
+$('filter').addEventListener('change', render);
+load();
+</script>
+</body>
+</html>

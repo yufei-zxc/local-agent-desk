@@ -53,6 +53,8 @@
     <a href="/room.html?edit=1">会议厅</a>
     <a href="/live.html" aria-current="page">任务实况</a>
     <a href="/fleet.html">灵感引擎</a>
+    <a href="/agents.html">席位与结论</a>
+    <a href="/plugins.html">插件</a>
     <a href="/">总览工作台</a>
   </div>
   <button class="jade-plugin-trigger" type="button" data-jade-plugins>插件</button>
@@ -117,7 +119,8 @@ async function syncLive() {
         name: c.name || id,
         team: c.execution?.pool || 'default',
         phase: ok ? 'online' : 'offline',
-        status: ok ? 'running' : 'error',
+        status: ok ? 'idle' : 'error',
+        lastHeartbeatAt: ok ? now : null,
         lastUpdatedAt: now,
         updatedAt: now,
         detail: `${c.kind || 'unknown'} · ${c.transport?.endpoint || 'CLI / 本地'} · ${ok ? '在线' : '离线 / 未挂端口'}`,

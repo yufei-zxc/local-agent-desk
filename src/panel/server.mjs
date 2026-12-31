@@ -61,6 +61,9 @@ import { redactSensitiveMeta } from '../drivers/driver-url-guard.mjs';
 import { PresetStore, PresetError, expandPlan, evaluateGates, ROLES } from './presets.mjs';
 import { AgentTaskStore } from './agentTasks.mjs';
 import { TaskShareStore } from './taskShare.mjs';
+import { PluginCatalog } from './pluginCatalog.mjs';
+import { SeatSessionStore } from './seatSessions.mjs';
+import { canStartIdleSocial, buildIdleTopic } from './idleSocial.mjs';
 import { MemberBindingStore } from './memberBindings.mjs';
 import { ActivityTracker, appendActivity, readActivity, withSummary } from './activity.mjs';
 import { AutoReviewer } from './autoReview.mjs';
@@ -201,6 +204,11 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/task-share', query: ['limit'], desc: '任务共享列表（只读）：各 agent 报的开始/预计时长/完成，超过预计 150% 未报完成标 overdue（防断链）' },
   { method: 'POST', path: '/api/task-share/start', body: ['agentId', 'title', 'etaMinutes', 'note'], desc: '任务共享：报开始。etaMinutes 是预计分钟数，返回任务 id，报完成时凭 id' },
   { method: 'POST', path: '/api/task-share/finish', body: ['id', 'status', 'note'], desc: '任务共享：报完成。status 只认 done/failed，重复报完成幂等' },
+  { method: 'GET', path: '/api/plugin-catalog', desc: '插件清单（只读）：注册表插件 + 服务端启用/停用/归档状态 + 未注册散文件' },
+  { method: 'POST', path: '/api/plugin-catalog/toggle', body: ['id', 'enabled'], desc: '插件启用/停用，状态落服务端 sessions/.plugin-catalog.json' },
+  { method: 'POST', path: '/api/plugin-catalog/uninstall', body: ['id'], desc: '插件卸载=文件移入 design-kit/plugins-archive/<id>/ 归档，不删源；被宿主页引用时 409 拒绝' },
+  { method: 'POST', path: '/api/plugin-catalog/restore', body: ['id'], desc: '把归档的插件文件移回原位' },
+  { method: 'GET', path: '/api/room-conclusions', query: ['limit', 'q'], desc: '会议厅结论库（只读）：各房间结论汇总（圆桌复盘终稿/发言汇总），可按关键词过滤，不含 driverId' },
   { method: 'GET', path: '/api/presets', desc: '方案、团队、角色位和已注册的成员' },
   { method: 'GET', path: '/api/teams', desc: '团队列表' },
   { method: 'POST', path: '/api/teams', body: ['id', 'name', 'members'], desc: '新建或修改团队' },
@@ -1511,8 +1519,19 @@ export function createPanelServer(opts) {
     log,
     onChange: (task) => hub.broadcast('taskShare.updated', { id: task.id, agentId: task.agentId, state: task.state }),
   });
+  // 插件清单：启用/停用/卸载（归档）状态落服务端，抽屉与清单页共用一份
+  const pluginCatalog = new PluginCatalog({
+    registryPath: join(HERE, 'design-kit', 'registry', 'plugins.example.json'),
+    pluginsDir: join(HERE, 'design-kit', 'plugins'),
+    archiveDir: join(HERE, 'design-kit', 'plugins-archive'),
+    statePath: opts.pluginCatalogPath ?? join(sessionsRoot, '.plugin-catalog.json'),
+    hostDirs: [HERE, join(HERE, 'design-kit'), join(HERE, 'design-kit', 'src')],
+    log,
+  });
   // 成员 ↔ 对话绑定：落服务端，浏览器 localStorage 只当缓存（端口顺延/换浏览器都不该掉）
   const memberBindings = new MemberBindingStore(opts.memberBindingsPath ?? join(sessionsRoot, '.member-bindings.json'), { log });
+  // 专属会话注册表：席位配置卡 + 交接归档
+  const seatSessions = new SeatSessionStore(opts.seatSessionsPath ?? join(sessionsRoot, '.seat-sessions.json'));
   // 订阅控制器事件（优先 EventBus 多播订阅，兼容旧式 onEvent 链式包装）
   const onControllerEvent = (evt) => {
     forwardEvent(evt, { controller, jobs, hub, lock, log });
@@ -2757,6 +2776,76 @@ export function createPanelServer(opts) {
     }
 
     // ---- 任务共享（开始/预计时长/完成上报 + 超时标异常） -------------------
+    if (req.method === 'GET' && pathname === '/api/seat-sessions') {
+      return sendJson(res, 200, { ok: true, seats: seatSessions.list(), archive: seatSessions.data.archive });
+    }
+    if (req.method === 'POST' && pathname === '/api/seat-sessions/update') {
+      const body = await readBody(req);
+      try { return sendJson(res, 200, { ok: true, seat: seatSessions.update(body.seatId, body) }); }
+      catch (e) { return sendJson(res, 400, { error: String(e?.message || e) }); }
+    }
+    if (req.method === 'POST' && pathname === '/api/seat-sessions/rotate') {
+      const body = await readBody(req);
+      try { return sendJson(res, 200, { ok: true, seat: seatSessions.rotate(body.seatId, body.newSessionId, body.handoffCard) }); }
+      catch (e) { return sendJson(res, 400, { error: String(e?.message || e) }); }
+    }
+    if (req.method === 'POST' && pathname === '/api/idle-social/check') {
+      const body = await readBody(req).catch(() => ({}));
+      const verdict = canStartIdleSocial({ seats: Array.isArray(body.seats) ? body.seats : [], todayCount: Number(body.todayCount) || 0, lastStartedAt: body.lastStartedAt || null });
+      return sendJson(res, 200, { ok: true, verdict, topic: verdict.ok ? buildIdleTopic(body.idea || {}) : null });
+    }
+    // ---- 插件清单（启用/停用/卸载归档/恢复） -------------------------------
+    if (req.method === 'GET' && pathname === '/api/plugin-catalog') {
+      return sendJson(res, 200, { ok: true, ...pluginCatalog.list() });
+    }
+    if (req.method === 'POST' && pathname === '/api/plugin-catalog/toggle') {
+      const body = await readBody(req);
+      const plugin = pluginCatalog.toggle(body.id, body.enabled);
+      log({ at: new Date().toISOString(), action: 'plugin-toggle', id: plugin.id, enabled: plugin.enabled });
+      return sendJson(res, 200, { ok: true, plugin });
+    }
+    if (req.method === 'POST' && pathname === '/api/plugin-catalog/uninstall') {
+      const body = await readBody(req);
+      const plugin = pluginCatalog.uninstall(body.id);
+      log({ at: new Date().toISOString(), action: 'plugin-uninstall', id: plugin.id });
+      return sendJson(res, 200, { ok: true, plugin });
+    }
+    if (req.method === 'POST' && pathname === '/api/plugin-catalog/restore') {
+      const body = await readBody(req);
+      const plugin = pluginCatalog.restore(body.id);
+      log({ at: new Date().toISOString(), action: 'plugin-restore', id: plugin.id });
+      return sendJson(res, 200, { ok: true, plugin });
+    }
+
+    // ---- 会议厅结论库（只读汇总，结论现算不落盘，防两份真相） ----------------
+    if (req.method === 'GET' && pathname === '/api/room-conclusions') {
+      const limit = Math.max(1, Math.min(200, Number(q.get('limit')) || 50));
+      const needle = String(q.get('q') ?? '').trim().toLowerCase();
+      const conclusions = [];
+      for (const room of listRooms(sessionsRoot)) {
+        if (conclusions.length >= limit) break;
+        if (room.rulesetId === 'werewolf') continue;
+        let detail;
+        try { detail = readRoom(sessionsRoot, room.id); } catch { continue; }
+        const c = detail.conclusion ?? {};
+        const row = {
+          roomId: room.id,
+          topic: room.topic ?? detail.room?.topic ?? null,
+          formatId: room.rulesetId ?? null,
+          formatName: room.format?.name ?? null,
+          createdAt: room.createdAt ?? null,
+          participants: room.participantNames ?? [],
+          ended: (detail.events ?? []).some((e) => e.type === 'game.ended'),
+          source: c.source ?? 'empty',
+          text: c.text ?? '',
+          validSpeechCount: c.validSpeechCount ?? 0,
+        };
+        if (needle && ![row.topic, row.text, row.participants.join(' ')].join(' ').toLowerCase().includes(needle)) continue;
+        conclusions.push(row);
+      }
+      return sendJson(res, 200, { ok: true, conclusions });
+    }
+
     if (req.method === 'GET' && pathname === '/api/task-share') {
       return sendJson(res, 200, { ok: true, ...taskShare.list({ limit: q.get('limit') }) });
     }
@@ -2770,7 +2859,27 @@ export function createPanelServer(opts) {
       const body = await readBody(req);
       const task = taskShare.finish(body);
       log({ at: new Date().toISOString(), action: 'task-share-finish', id: task.id, agentId: task.agentId, state: task.state });
-      return sendJson(res, 200, { ok: true, task });
+      // agent 互助触发器：共享任务失败自动开会议厅话题找人帮忙。
+      // 防环：互助话题本身产生的任务带 [互助] 标记，失败不再二次触发。
+      let helpRoom = null;
+      if (task.state === 'failed' && !String(task.note || '').includes('[互助]')) {
+        try {
+          helpRoom = await startRoomFromPanel({
+            format: 'groupchat',
+            topic: `[互助] ${task.agentId} 的任务失败了：${task.title}`,
+            members: [
+              { name: 'Gemini', driverId: 'gemini-chat' },
+              { name: '豆包', driverId: 'doubao' },
+            ],
+            rounds: 3,
+            openingMessage: `求助：${task.agentId} 的任务「${task.title}」失败了${task.note ? `（备注：${task.note}）` : ''}。请两位一起想办法：根因可能是什么、怎么绕开或修复、下一步谁来做。结论请给可执行步骤。`,
+          }, req);
+          log({ at: new Date().toISOString(), action: 'help-room-opened', taskId: task.id, room: helpRoom?.id || helpRoom?.roomId || null });
+        } catch (e) {
+          log({ at: new Date().toISOString(), action: 'help-room-failed', taskId: task.id, error: String(e?.message || e) });
+        }
+      }
+      return sendJson(res, 200, { ok: true, task, helpRoom });
     }
 
     if (req.method === 'GET' && pathname === '/api/member-bindings') {
@@ -3719,10 +3828,27 @@ export function createPanelServer(opts) {
       // 这里先探活，让不合格成员落到「探活失败」硬约束上被真淘汰。
       await controller.probeDrivers();
       const hooks = activityHooks();
+      // 派单自动上报：派单即在任务共享里 start，收尾自动 finish，防断链闭环。
+      let shareTask = null;
       const r = dispatch({ controller, sessionsRoot, lock, jobs, hub, log, agentTasks }, body, {
         ...hooks,
-        onSettled: (sessionId, opts) => { autoReview.onSettled(sessionId, opts, { tracker: hooks.tracker }); },
+        onSettled: (sessionId, opts) => {
+          if (shareTask) {
+            try { taskShare.finish({ id: shareTask.id, status: opts?.ok ? 'done' : 'failed', note: opts?.ok ? '派单自动上报：完成' : `派单自动上报：失败 ${opts?.error || ''}`.trim() }); } catch {}
+          }
+          autoReview.onSettled(sessionId, opts, { tracker: hooks.tracker });
+        },
       });
+      if (r.status === 200 && r.payload?.sessionId) {
+        try {
+          shareTask = taskShare.start({
+            agentId: body.driverId || 'dispatch',
+            title: String(body.objective || body.sessionLabel || '派单任务').slice(0, 120),
+            etaMinutes: Number(body.etaMinutes) || 30,
+            note: `[派单] session=${r.payload.sessionId}`,
+          });
+        } catch {}
+      }
       return sendJson(res, r.status, r.payload);
     }
 
