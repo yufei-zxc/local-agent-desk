@@ -28,6 +28,8 @@ node_modules/
 logs/
 boot-shots/
 probe-*.mjs
+# 例外：controller 的探活 TTL 缓存是真源码（被 CollabController.mjs import），不是一次性探针
+!src/controller/probe-ttl-cache.mjs
 probe-*.json
 probe-*.png
 npm-test-*.txt
