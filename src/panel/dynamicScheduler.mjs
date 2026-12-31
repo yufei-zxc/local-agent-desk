@@ -63,7 +63,34 @@ export const OVERFLOW_GEARS = Object.freeze({
 export const DEFAULT_SCHEDULER_SETTINGS = Object.freeze({
   gear: 'paused',
   autoClaimAllIdle: true,
+  executorSlots: 6,
 });
+export const DEFAULT_EXECUTOR_SLOTS = 6;
+export const MAX_EXECUTOR_SLOTS = 12;
+
+/** 专用溢出分流席位（不占用普通六个执行位的计数名额） */
+export function dedicatedOverflowSeatIds() {
+  return new Set([OVERFLOW_POLICY.neonSeatId, OVERFLOW_POLICY.museSeatId, OVERFLOW_POLICY.astraSeatId]);
+}
+
+/** 执行位上限校验：整数 1..MAX_EXECUTOR_SLOTS，非法抛 400。 */
+export function normalizeExecutorSlots(input) {
+  const n = Number(input);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_EXECUTOR_SLOTS) {
+    throw new SchedulerError(`executorSlots 必须是 1..${MAX_EXECUTOR_SLOTS} 的整数`, 'executorSlots', 400, 'bad-executor-slots');
+  }
+  return n;
+}
+
+/** 当前普通执行位中有在途任务的席位数（不含 neon/muse/astra 专用溢出位）。 */
+export function activeExecutorCount(state) {
+  const dedicated = dedicatedOverflowSeatIds();
+  const busy = new Set();
+  for (const t of state?.tasks || []) {
+    if (t && t.seatId && ACTIVE_STATES.has(t.status) && !dedicated.has(t.seatId)) busy.add(t.seatId);
+  }
+  return busy.size;
+}
 
 /** 档位归一：paused（暂停期）/ S（恢复 S 档）；非法非空值抛 400。 */
 export function normalizeGear(input) {
@@ -78,9 +105,12 @@ export function gearSettings(state) {
   const raw = state?.settings || {};
   let gear = DEFAULT_SCHEDULER_SETTINGS.gear;
   try { gear = normalizeGear(raw.gear) || DEFAULT_SCHEDULER_SETTINGS.gear; } catch { gear = DEFAULT_SCHEDULER_SETTINGS.gear; }
+  let executorSlots = DEFAULT_SCHEDULER_SETTINGS.executorSlots;
+  try { if (raw.executorSlots !== undefined) executorSlots = normalizeExecutorSlots(raw.executorSlots); } catch { executorSlots = DEFAULT_SCHEDULER_SETTINGS.executorSlots; }
   return {
     gear,
     autoClaimAllIdle: raw.autoClaimAllIdle === undefined ? DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle : raw.autoClaimAllIdle !== false,
+    executorSlots,
   };
 }
 
@@ -464,6 +494,8 @@ export function overflowSummary(state, now = Date.now()) {
     gear: prof.id,
     gearText: prof.gearText,
     autoClaimAllIdle: cfg.autoClaimAllIdle,
+    executorSlots: cfg.executorSlots,
+    activeExecutors: activeExecutorCount(state),
     gears: Object.values(OVERFLOW_GEARS).map((g) => ({ id: g.id, label: g.label, neonLanes: g.neonLanes, astraEnabled: g.astraEnabled, astraMax: g.astraMax })),
     policy: {
       neonSeatId: OVERFLOW_POLICY.neonSeatId,
@@ -648,7 +680,7 @@ function emptyState() {
     suppressedOptimizations: {},
     inspections: {},
     lastSkipIssueKeys: [],
-    settings: { gear: DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle },
+    settings: { gear: DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle, executorSlots: DEFAULT_SCHEDULER_SETTINGS.executorSlots },
   };
 }
 
@@ -962,6 +994,7 @@ export class DynamicScheduler {
         if (raw.settings && typeof raw.settings === 'object') {
           try { base.settings.gear = normalizeGear(raw.settings.gear) || DEFAULT_SCHEDULER_SETTINGS.gear; } catch { base.settings.gear = DEFAULT_SCHEDULER_SETTINGS.gear; }
           base.settings.autoClaimAllIdle = raw.settings.autoClaimAllIdle === undefined ? DEFAULT_SCHEDULER_SETTINGS.autoClaimAllIdle : raw.settings.autoClaimAllIdle !== false;
+          try { base.settings.executorSlots = raw.settings.executorSlots === undefined ? DEFAULT_SCHEDULER_SETTINGS.executorSlots : normalizeExecutorSlots(raw.settings.executorSlots); } catch { base.settings.executorSlots = DEFAULT_SCHEDULER_SETTINGS.executorSlots; }
         }
       }
       this.state = base;
@@ -980,10 +1013,12 @@ export class DynamicScheduler {
     if (input.autoClaimAllIdle !== undefined && typeof input.autoClaimAllIdle !== 'boolean') {
       throw new SchedulerError('autoClaimAllIdle 必须是布尔值 true/false', 'autoClaimAllIdle', 400, 'bad-auto-claim-config');
     }
+    if (input.executorSlots !== undefined) normalizeExecutorSlots(input.executorSlots);
     const nextAuto = input.autoClaimAllIdle === undefined ? cfg.autoClaimAllIdle : input.autoClaimAllIdle;
-    this.state.settings = { gear: nextGear || DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: nextAuto };
+    const nextSlots = input.executorSlots === undefined ? cfg.executorSlots : normalizeExecutorSlots(input.executorSlots);
+    this.state.settings = { gear: nextGear || DEFAULT_SCHEDULER_SETTINGS.gear, autoClaimAllIdle: nextAuto, executorSlots: nextSlots };
     this.save();
-    this.log({ at: iso(this.now()), action: 'overflow-config-change', gear: this.state.settings.gear, autoClaimAllIdle: nextAuto });
+    this.log({ at: iso(this.now()), action: 'overflow-config-change', gear: this.state.settings.gear, autoClaimAllIdle: nextAuto, executorSlots: nextSlots });
     return { ok: true, ...this.overflowConfigView(), overflow: overflowSummary(this.state, this.now()) };
   }
 
@@ -996,6 +1031,8 @@ export class DynamicScheduler {
       gear: prof.id,
       gearText: prof.gearText,
       autoClaimAllIdle: cfg.autoClaimAllIdle,
+      executorSlots: cfg.executorSlots,
+      activeExecutors: activeExecutorCount(this.state),
       gears: summary.gears,
       policy: summary.policy,
     };
@@ -1413,6 +1450,7 @@ export class DynamicScheduler {
     if (status === 'running') {
       task.status = TASK_STATES.RUNNING;
       applyText();
+      if (this.state.seats[seatId]) this.state.seats[seatId].at = iso(now);
       this.save();
       const slot = slotOfTask(this.state, task, 'doing');
       return {
@@ -1433,6 +1471,7 @@ export class DynamicScheduler {
     const releasedLocks = releaseLocksForTask(this.state, task.id);
     const seat = this.state.seats[seatId];
     if (seat) {
+      seat.at = iso(now); // 来交活即证明在线：刷新心跳时间，避免长任务超 120s 心跳 TTL 被误判离线而接不到下一活
       const remaining = activeTasksOfSeat(this.state, seatId);
       if (remaining.length) {
         // Muse 并行位还有其他在途任务，不提前置闲
@@ -1485,13 +1524,6 @@ export class DynamicScheduler {
       }, now);
     }
     promoteQueued(this.state, now);
-    // 完成即接下一活：拉满模式下席位刚释放就立即触发一轮自动领活，不在原地空等下一轮 tick
-    let nextAssignedTaskId = null;
-    if (gearSettings(this.state).autoClaimAllIdle) {
-      this.tick(now);
-      const mineNow = activeTasksOfSeat(this.state, seatId);
-      nextAssignedTaskId = mineNow[0]?.id ?? null;
-    }
     const splitRes = evaluateSplit(this.state, now);
     if (splitRes.created) {
       this.recordIssue({
@@ -1500,8 +1532,16 @@ export class DynamicScheduler {
         detail: `待办（含冲突排队）${splitRes.pending} 条超过 ${SPLIT_PENDING_THRESHOLD} 条，提示拆分或请示`,
       }, now);
     }
+    // 先把上一单调度证据收尾落盘（结论/记分牌/经验同步共享区/释放锁后的状态 save），再去领下一活
     this.syncExperiencesToShared(now);
     this.save();
+    // 调度证据收尾后立刻领下一活：席位刚释放且已刷新心跳，拉满模式下立即触发一轮自动领活补满六个执行位
+    let nextAssignedTaskId = null;
+    if (gearSettings(this.state).autoClaimAllIdle) {
+      this.tick(now);
+      const mineNow = activeTasksOfSeat(this.state, seatId);
+      nextAssignedTaskId = mineNow[0]?.id ?? null;
+    }
     const afterColumn = status === 'running'
       ? 'doing'
       : (['stuck', 'blocked', 'failed'].includes(status) ? 'stuck' : null);
@@ -1630,7 +1670,12 @@ export class DynamicScheduler {
     const idle = idleSeats(state, now);
     const autoAllIdle = gearSettings(state).autoClaimAllIdle;
     const claimSeats = autoAllIdle ? idleOnlineSeats(state, now) : idle;
+    const dedicatedSeatIds = dedicatedOverflowSeatIds();
+    const maxExecSlots = gearSettings(state).executorSlots;
     for (const seatRow of claimSeats) {
+      const isDedicated = dedicatedSeatIds.has(seatRow.seatId);
+      // 六个普通执行位随时拉满：普通执行席位在跑数达到 executorSlots（默认 6）即停，多余待办留队列等补位
+      if (autoAllIdle && !isDedicated && activeExecutorCount(state) >= maxExecSlots) continue;
       if (activeTaskOfSeat(state, seatRow.seatId)) continue;
       const allTodo = queuedTasks(state, 'todo');
       const todo = autoAllIdle ? allTodo : allTodo.filter((t) => !t.isOverflow);
@@ -2245,6 +2290,8 @@ export class DynamicScheduler {
         stuckFactor: STUCK_FACTOR,
         splitPendingThreshold: SPLIT_PENDING_THRESHOLD,
         dispatchLogEveryClaim: true,
+        executorSlots: gearSettings(state).executorSlots,
+        claimAfterEvidenceSaved: true,
         claimOnIdleHeartbeatAndReport: gearSettings(state).autoClaimAllIdle,
         heartbeatTtlMs: HEARTBEAT_TTL_MS,
         defaults: DEFAULT_SCOREBOARD,

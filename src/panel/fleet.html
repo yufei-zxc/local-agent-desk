@@ -877,7 +877,8 @@ function renderScoreboardAndLocks(data) {
     ovBox.replaceChildren();
     const ov = data.overflow;
     const gearText = ov?.gear === 'S' ? '恢复 S 档（neon 六路 + astra）' : 'Pirten 暂停期（默认 neon 单路）';
-    ovBox.appendChild(mk('div', 'muse-kv', `溢出执行位分流 · 当前档位：${gearText}；${ov?.autoClaimAllIdle === false ? '空闲满 5 分钟自动领活' : '拉满所有 AI 空闲自动领活（空闲心跳即领、完成即接下一活、不闲置）'}`));
+    ovBox.appendChild(mk('div', 'muse-kv', `溢出执行位分流 · 当前档位：${gearText}；${ov?.autoClaimAllIdle === false ? '空闲满 5 分钟自动领活' : '拉满所有 AI 空闲自动领活（空闲心跳即领、证据收尾后接下一活、不闲置）'}`));
+    ovBox.appendChild(mk('div', 'muse-score-row', `普通执行位拉满：当前 ${ov?.activeExecutors ?? 0}/${ov?.executorSlots ?? 6} 个执行位在跑（空闲即派至满位，neon 单路不受占）`));
     if (ov) {
       ovBox.appendChild(mk('div', 'muse-score-row', `${ov.neon?.label || gearText}：占用 ${ov.neon?.active ?? 0}/${ov.neon?.max ?? 1}（空闲 ${ov.neon?.free ?? 0} 路）`));
       if (ov.astra) {

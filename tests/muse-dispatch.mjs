@@ -29,6 +29,9 @@ import {
   OVERFLOW_POLICY,
   OVERFLOW_GEARS,
   DISPATCH_CLAIM_MODES,
+  DEFAULT_EXECUTOR_SLOTS,
+  normalizeExecutorSlots,
+  activeExecutorCount,
   gearSettings,
   classifyTaskLabel,
   planOverflowForTask,
@@ -879,6 +882,23 @@ console.log('\n[2] 桥接接口：令牌校验 / 只允许任务状态字段 / �
     JSON.stringify({ rep: repChain.data, nextCard: chainCard2 && chainCard2.id }).slice(0, 300));
   await call('POST', '/api/bridge/report', { headers: auth, body: { taskId: chainNextId, seatId: 'http-chain-ai', status: 'done', conclusion: '链式2完成' } });
 
+  // 六个执行位 HTTP 配置：默认 6，切换不立即分配、非法值与白名单拦截
+  const exCfgGet = await call('GET', '/api/muse-console/overflow-config');
+  ok('GET overflow-config 返回 executorSlots=6 与 activeExecutors 字段',
+    exCfgGet.status === 200 && exCfgGet.data?.executorSlots === 6 && Number.isInteger(exCfgGet.data?.activeExecutors), exCfgGet.text.slice(0, 200));
+  const exCfgSet = await call('POST', '/api/muse-console/overflow-config', { body: { executorSlots: 4 } });
+  ok('POST overflow-config 改 executorSlots=4 → 200 返回新上限且不触发任务分配',
+    exCfgSet.status === 200 && exCfgSet.data?.executorSlots === 4 && exCfgSet.data?.overflow?.executorSlots === 4, exCfgSet.text.slice(0, 200));
+  const exCfgZero = await call('POST', '/api/muse-console/overflow-config', { body: { executorSlots: 0 } });
+  ok('POST overflow-config 传 executorSlots=0 → 400 bad-executor-slots',
+    exCfgZero.status === 400 && exCfgZero.data?.code === 'bad-executor-slots', exCfgZero.text.slice(0, 120));
+  const exCfgExtra = await call('POST', '/api/muse-console/overflow-config', { body: { executorSlots: 4, hack: 1 } });
+  ok('POST overflow-config 带白名单外字段 → 400 拒绝', exCfgExtra.status === 400, exCfgExtra.text.slice(0, 120));
+  await call('POST', '/api/muse-console/overflow-config', { body: { executorSlots: 6 } });
+  const sixBoard = await call('GET', '/api/muse-console');
+  ok('调度台视图 rules 暴露 executorSlots 与 claimAfterEvidenceSaved',
+    sixBoard.data?.rules?.executorSlots === 6 && sixBoard.data?.rules?.claimAfterEvidenceSaved === true);
+
   ok('全链路日志不回显令牌', !JSON.stringify(logs).includes(token));
   await panel.close();
 }
@@ -905,6 +925,7 @@ console.log('\n[3] 灵感引擎页（fleet.html）Muse 助理调度台结构');
   ok('页面动态渲染问题日志、优化留痕与经验同步标记', script.includes('function renderIssues') && script.includes('function renderOptimizations') && script.includes('sharedSyncedAt'));
   ok('页面渲染溢出执行位标签、档位与分流去向（textContent）', html.includes('id="muse-overflow"') && script.includes('overflowRoute') && script.includes('muse-prio-error') && script.includes('ov.lastAssigned') && script.includes('ov?.gear') && script.includes('ov.astra'));
   ok('页面含领活调度日志只读区块且用 textContent 渲染', html.includes('id="muse-dispatch-log"') && script.includes('function renderDispatchLog') && script.includes('renderDispatchLog(data.dispatchLog)'));
+  ok('页面渲染普通执行位 X/6 拉满状态（textContent）', script.includes('普通执行位拉满') && script.includes('ov?.activeExecutors') && script.includes('ov?.executorSlots'));
   ok('页面仍无 form 标签与 innerHTML', !html.includes('<form') && !/innerHTML/.test(script));
 }
 
@@ -1017,6 +1038,65 @@ console.log('\n[1j] 空闲心跳即领 + 完成即接下一活 + neon 单路持�
     IDLE_SOCIAL_DEFAULTS.quietStart === '00:30' && IDLE_SOCIAL_DEFAULTS.quietEnd === '08:00'
     && nightCheck.ok === false && nightCheck.reasons.includes('夜间静默')
     && !morningCheck.reasons.includes('夜间静默'));
+}
+
+console.log('\n[1k] 随时六个执行空闲立刻派：满 6 封顶、证据收尾落盘后领下一活、超心跳 TTL 交活仍接下一活');
+{
+  ok('executorSlots 默认 6，非法值（0/13/小数/非数字）抛 bad-executor-slots', DEFAULT_EXECUTOR_SLOTS === 6 && normalizeExecutorSlots(4) === 4
+    && ['0', '13', '1.5', 'abc'].every((v) => { try { normalizeExecutorSlots(v); return false; } catch (e) { return e.code === 'bad-executor-slots' && e.status === 400; } }));
+
+  let now = T0;
+  const statePath = join(TMP, 'six-exec.json');
+  const expDir = join(TMP, 'six-exec-exp');
+  const s = new DynamicScheduler({ path: statePath, issueLogDir: join(TMP, 'six-exec-issues'), sharedMemoryDir: expDir, dispatchLogDir: join(TMP, 'six-exec-dl'), now: () => now });
+  ok('新建调度器默认 executorSlots=6 且溢出配置视图带 activeExecutors', gearSettings(s.state).executorSlots === 6 && s.overflowConfigView().executorSlots === 6 && s.overflowConfigView().activeExecutors === 0);
+
+  const tasks = [];
+  for (let i = 1; i <= 8; i += 1) tasks.push(s.dispatch({ title: `六执行实测普通任务 ${i}`, files: [`docs/six-${i}.md`] }, now).task);
+  ok('8 条普通任务先入待办（不指定席位不自动占座）', s.consoleView(now).columns.todo.length === 8);
+
+  const hbResults = [];
+  for (let i = 1; i <= 8; i += 1) hbResults.push(s.heartbeat({ seatId: `exec-${i}`, status: 'idle' }, now + i).autoClaimTaskId);
+  const v6 = s.consoleView(now + 10);
+  ok('8 个在线空闲执行席位逐个上线：只派满 6 个普通执行位，第 7/8 位不超派保持空闲',
+    hbResults.slice(0, 6).every(Boolean) && hbResults[6] === null && hbResults[7] === null
+    && v6.columns.doing.length === 6 && v6.columns.todo.length === 2
+    && new Set(v6.columns.doing.map((t) => t.seatId)).size === 6
+    && v6.overflow.activeExecutors === 6 && v6.overflow.executorSlots === 6
+    && v6.columns.todo[0].queuePosition === 1 && v6.columns.todo[0].queueAhead === 0
+    && v6.columns.todo[1].queuePosition === 2 && v6.columns.todo[1].queueAhead === 1,
+    JSON.stringify({ hb: hbResults, doing: v6.columns.doing.length, todo: v6.columns.todo.length }));
+
+  // exec-1 任务跑 180 秒未发心跳（超 120s TTL 判离线），交活时仍应刷新心跳并领到剩余第 7 条
+  now += 180000;
+  const remainingTodoIds = new Set(s.state.tasks.filter((t) => t.status === 'todo').map((t) => t.id));
+  const firstTaskId = s.state.tasks.find((t) => t.status === 'claimed' && t.seatId === 'exec-1').id;
+  let evidenceSavedBeforeAutoTick = null;
+  const origTick = s.tick.bind(s);
+  s.tick = (at) => {
+    const diskBefore = JSON.parse(readFileSync(statePath, 'utf8'));
+    const prevOnDisk = diskBefore.tasks.find((x) => x.id === firstTaskId);
+    const res = origTick(at);
+    if (res.autoClaimed.some((a) => a.seatId === 'exec-1')) {
+      evidenceSavedBeforeAutoTick = Boolean(prevOnDisk && prevOnDisk.status === 'done' && prevOnDisk.conclusion === '第1单证据结论已收尾');
+    }
+    return res;
+  };
+  const rep = s.report({ taskId: firstTaskId, seatId: 'exec-1', status: 'done', conclusion: '第1单证据结论已收尾' }, now);
+  ok('任务超 120s 心跳 TTL 后交证据：刷新席位在线并立即领到下一活（nextAssignedTaskId 来自剩余待办且归属本席位）',
+    Boolean(rep.nextAssignedTaskId) && remainingTodoIds.has(rep.nextAssignedTaskId) && rep.task.status === 'done' && s.state.seats['exec-1'].at === new Date(now).toISOString() && s.state.seats['exec-1'].status === 'busy'
+    && s.state.tasks.find((t) => t.id === rep.nextAssignedTaskId)?.seatId === 'exec-1',
+    JSON.stringify({ next: rep.nextAssignedTaskId, remainingTodo: [...remainingTodoIds], at: s.state.seats['exec-1'].at }));
+  ok('严格「证据收尾后领下一活」：exec-1 自动领到第 7 条的 tick 触发前，磁盘状态文件已含第 1 单 done 与结论',
+    evidenceSavedBeforeAutoTick === true, String(evidenceSavedBeforeAutoTick));
+  ok('补位后普通执行位仍保持 6/6 拉满，待办只剩第 8 条',
+    activeExecutorCount(s.state) === 6 && s.consoleView(now).columns.doing.length === 6 && s.consoleView(now).columns.todo.length === 1);
+
+  // 自定义 executorSlots=3 并验证持久化重载
+  s.setOverflowConfig({ executorSlots: 3 });
+  const reloaded = new DynamicScheduler({ path: statePath, now: () => now });
+  ok('setOverflowConfig 改 executorSlots=3 后落盘可重载且只读视图不触发分配',
+    gearSettings(reloaded.state).executorSlots === 3 && reloaded.overflowConfigView().executorSlots === 3 && reloaded.overflowConfigView().activeExecutors === activeExecutorCount(s.state));
 }
 
 for (let i = 0; i < 20; i += 1) {
